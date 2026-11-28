@@ -3,10 +3,6 @@ import db from "../../db/database.ts";
 import { requireRole } from "../../middleware/auth.ts";
 import { isValidDailyAuthKey } from "../../utils/auth.ts";
 import { logAudit } from "../../utils/audit.ts";
-import {
-  getNextCategorySequence,
-  generateSmartSku,
-} from "../../utils/autoCoding.ts";
 
 export function registerBomEcoRoutes(router: Router) {
   router.delete(
@@ -209,8 +205,20 @@ export function registerBomEcoRoutes(router: Router) {
         }
 
         const userIdentifier = req.headers["x-user-email"] as string || req.headers["x-user-id"] as string || (req as any).userEmail || (req as any).username || "admin";
+        const userRole = String((req as any).userRole || "").toUpperCase();
+        const userLevel = String((req as any).userLevel || "").toUpperCase();
+        const isExecutive = ["FC", "ADMIN", "SUPERADMIN", "BOD", "DIRECTOR", "GOD_MODE"].includes(userRole);
         const now = new Date().toISOString();
         const isAuthorizedState = project.bom_status === 'AUTHORIZED';
+
+        // CRITICAL GATE: Block silent draft mutation on already-AUTHORIZED BOMs
+        if (is_draft && isAuthorizedState) {
+          return res.status(400).json({
+            error: "BOM is already AUTHORIZED and locked. Draft saves are blocked; changes require an authorized Engineering Change Order (ECO) with Supervisor/Manager/FC PIN and reason.",
+            require_eco: true,
+          });
+        }
+
         const isEco = !is_draft && (isAuthorizedState || !!auth_pin || !!eco_reason);
 
         let ecoId = "";
@@ -224,6 +232,12 @@ export function registerBomEcoRoutes(router: Router) {
              db.prepare("UPDATE projects SET bq_updated_at = ? WHERE id = ?").run(now, projectId);
           }
         } else if (isEco) {
+          if (!isExecutive && userLevel !== "MANAGER" && userLevel !== "SUPERVISOR") {
+            return res.status(403).json({
+              error: "Access denied. Engineering Change Order (ECO) on an authorized BOM requires Supervisor, Manager, FC, or BOD authority.",
+              require_eco: true,
+            });
+          }
           if (!auth_pin) {
             return res.status(400).json({ error: "BOM has already been authorized. Changes require ECO authorization with a Daily Internal Auth Key (PIN).", require_eco: true });
           }
@@ -339,11 +353,15 @@ export function registerBomEcoRoutes(router: Router) {
             let prId = null;
             let hasShortage = false;
 
+            const projQtyRow = db.prepare("SELECT COALESCE(qty, 1) as qty FROM projects WHERE id = ?").get(projectId) as any;
+            const projUnitQty = Math.max(1, Number(projQtyRow?.qty) || 1);
+
             for (const item of items) {
-              const itemId = item.item_id || Array.from(newItemsMap.keys()).find(k => newItemsMap.get(k) === item);
+              const masterRec = resolvedMasterItems.get(item);
+              const itemId = masterRec?.id || item.item_id;
               if (!itemId) continue;
 
-              const required = Number(item.required_qty);
+              const required = (Number(item.required_qty) || 0) * projUnitQty;
               const freeStockRow = getFreeStock.get(itemId) as any;
               const freeStock = freeStockRow ? Number(freeStockRow.f) : 0;
               
@@ -457,6 +475,50 @@ export function registerBomEcoRoutes(router: Router) {
           expected_delivery_date,
         } = req.body;
 
+        if (!project_id || !Array.isArray(items) || items.length === 0) {
+          return res.status(400).json({ error: "project_id and non-empty items array are required." });
+        }
+
+        const project = db
+          .prepare("SELECT id, status, bom_status, COALESCE(qty, 1) as qty FROM projects WHERE id = ?")
+          .get(project_id) as any;
+        if (!project) {
+          return res.status(404).json({ error: "Project not found." });
+        }
+        if (project.status !== "ACTIVE") {
+          return res.status(400).json({
+            error: `Cannot submit BOM for a project with status ${project.status}. Project must be ACTIVE.`,
+          });
+        }
+        if (project.bom_status === "AUTHORIZED") {
+          return res.status(400).json({
+            error: "BOM is already AUTHORIZED. Use the controlled ECO revision flow with Supervisor/Manager/FC PIN.",
+            require_eco: true,
+          });
+        }
+
+        // Enforce Warehouse Master Inventory SKU validation (no ad-hoc SKU injection)
+        const resolvedSubmitItems = new Map<any, any>();
+        for (const item of items) {
+          let masterItem: any = null;
+          if (item.item_id) {
+            masterItem = db
+              .prepare("SELECT * FROM items WHERE id = ? AND deleted_at IS NULL")
+              .get(item.item_id);
+          }
+          if (!masterItem && item.item_code) {
+            masterItem = db
+              .prepare("SELECT * FROM items WHERE item_code = ? COLLATE NOCASE AND deleted_at IS NULL")
+              .get(String(item.item_code).trim());
+          }
+          if (!masterItem) {
+            return res.status(400).json({
+              error: `Unregistered SKU "${item.item_code || item.name || "Unknown"}". All BOM components must be registered in Warehouse > Inventory Master first.`,
+            });
+          }
+          resolvedSubmitItems.set(item, masterItem);
+        }
+
         const insertBom = db.prepare(
           "INSERT INTO boms (id, project_id, item_id, dimension, spec, required_qty, reference, unit_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         );
@@ -472,54 +534,19 @@ export function registerBomEcoRoutes(router: Router) {
           let hasShortage = false;
 
           for (const item of items) {
-            let itemId = item.item_id;
-
-            if (!itemId || item.is_new) {
-              itemId =
-                "ITEM-" +
-                Math.random().toString(36).substr(2, 5).toUpperCase();
-              const rawCat = (item.type || item.category || "RAW").toString().trim().toUpperCase();
-              const allActiveItems = db
-                .prepare("SELECT item_code, type, item_type, category FROM items WHERE deleted_at IS NULL")
-                .all() as any[];
-              const itemName = (item.name || item.item_code || "New Material").toString().trim();
-              let seq = getNextCategorySequence(rawCat, allActiveItems);
-              let smartCode = generateSmartSku(rawCat, itemName, seq);
-              while (db.prepare("SELECT id FROM items WHERE item_code = ? COLLATE NOCASE").get(smartCode)) {
-                seq++;
-                smartCode = generateSmartSku(rawCat, itemName, seq);
-              }
-              const roleUpper = ((req as any).userRole || "").toString().trim().toUpperCase();
-              const canSetPrice = ["PURCHASING", "FC", "ADMIN", "SUPERADMIN", "BOD", "DIRECTOR"].includes(roleUpper);
-              const resolvedInitialPrice = canSetPrice ? (Number(item.unit_price) || 0) : 0;
-
-              db.prepare(
-                "INSERT INTO items (id, item_code, name, uom, dimension, spec, type, unit_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-              ).run(
-                itemId,
-                smartCode,
-                itemName,
-                (item.uom || "PCS").toString().trim().toUpperCase(),
-                item.dimension || "",
-                item.spec || "",
-                "RAW",
-                resolvedInitialPrice,
-              );
-              db.prepare(
-                "INSERT OR IGNORE INTO inventory (item_id, physical_qty, reserved_qty, available_qty, free_stock, allocated_stock) VALUES (?, 0, 0, 0, 0, 0)",
-              ).run(itemId);
-            }
+            const masterItem = resolvedSubmitItems.get(item);
+            const itemId = masterItem.id;
 
             const bomId = "BOM-" + Math.random().toString(36).substr(2, 9);
             insertBom.run(
               bomId,
               project_id,
               itemId,
-              item.dimension,
-              item.spec,
-              item.required_qty,
-              item.reference,
-              item.unit_price || 0,
+              masterItem.dimension ?? item.dimension ?? "",
+              masterItem.spec ?? item.spec ?? "",
+              Number(item.required_qty) || 0,
+              item.reference || "",
+              Number(item.unit_price) || Number(masterItem.unit_price) || 0,
             );
             insertBomConsumption.run(
               "BIC-" + Math.random().toString(36).substr(2, 9),

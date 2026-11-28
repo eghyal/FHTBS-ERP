@@ -708,17 +708,6 @@ target_project_id: "",
     }, 300);
   }, [warehouseItems, user?.username, setRows]);
 
-  const handleOpenInventoryMaster = useCallback(
-    (initialSearch?: string) => {
-      const clean = (initialSearch || "").trim();
-      const query = clean
-        ? `?tab=STOCK&openRegister=1&prefillName=${encodeURIComponent(clean)}`
-        : `?tab=STOCK&openRegister=1`;
-      navigate(`/warehouse${query}`);
-    },
-    [navigate],
-  );
-
   const handleSyncBom = async (pin?: string, reason?: string, isDraft?: boolean): Promise<boolean> => {
     if (!selectedProject) {
       showToast("Please select a project first.", "error");
@@ -1374,7 +1363,6 @@ target_project_id: b.target_project_id || "",
                     setSearchError(null);
                     setSearchModal({ isOpen: true, rowId });
                   }}
-                  onOpenInventoryMaster={handleOpenInventoryMaster}
                 />
               ))}
             </div>
@@ -1409,7 +1397,7 @@ target_project_id: b.target_project_id || "",
                     currentProject?.bom_status === "AUTHORIZED"
                       ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                       : currentProject?.bom_status === "PENDING"
-                        ? "bg-amber-50 text-amber-700 border-amber-200 animate-pulse"
+                        ? "bg-amber-50 text-amber-700 border-amber-200"
                         : currentProject?.bom_status === "REVISION"
                           ? "bg-rose-50 text-rose-700 border-rose-200"
                           : "bg-stone-50 text-stone-600 border-stone-200"
@@ -1623,7 +1611,6 @@ target_project_id: b.target_project_id || "",
         searchError={searchError}
         minQueryLength={2}
         selectItemFromSearch={selectItemFromSearch}
-        onOpenInventoryMaster={handleOpenInventoryMaster}
       />
       {/* Initial BOM Commit Auth Modal */}
       <AuthorizeDocModal

@@ -1,5 +1,4 @@
-import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
-import { storage } from "./firebase.ts";
+// Firebase Storage is loaded lazily only if Tier 1 & Tier 2 server uploads fail.
 
 /**
  * Converts a File or Blob to a standard Base64 Data URL
@@ -100,6 +99,10 @@ async function uploadFileToCloudStorage(
   });
 
   const uploadPromise = (async () => {
+    const [{ ref, uploadBytes, getDownloadURL }, { storage }] = await Promise.all([
+      import("firebase/storage"),
+      import("./firebase.ts"),
+    ]);
     const storageRef = ref(storage, fullPath);
     const snapshot = await uploadBytes(storageRef, file);
     const downloadUrl = await getDownloadURL(snapshot.ref);

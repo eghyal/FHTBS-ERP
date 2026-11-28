@@ -1,7 +1,10 @@
 {
   "name": "Paving Joss",
   "description": "Comprehensive Operational ERP & HRIS system for Paving Joss.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
   ]

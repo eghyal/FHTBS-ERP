@@ -128,7 +128,7 @@ export function WotGenealogyModal({ isOpen, onClose, wot }: WotGenealogyModalPro
           </div>
           <div>
             <span className="text-[10px] text-stone-400 block uppercase font-bold">Current Status</span>
-            <span className="font-bold text-blue-600 uppercase text-[11px]">{wot.status || "QUEUED"}</span>
+            <span className="font-bold text-stone-800 uppercase text-[11px]">{wot.status || "QUEUED"}</span>
           </div>
           <div>
             <span className="text-[10px] text-stone-400 block uppercase font-bold">Active Machine</span>

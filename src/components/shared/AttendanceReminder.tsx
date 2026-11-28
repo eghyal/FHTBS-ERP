@@ -6,14 +6,14 @@ import { Modal } from "@/components/ui/Modal";
 import { apiFetch } from "@/utils/api";
 
 export function AttendanceReminder() {
-  const { user } = useAuth();
+  const { user, isAuthChecking } = useAuth();
   const { showToast } = useToast();
   const [show, setShow] = useState(false);
   const [type, setType] = useState<"CLOCK_IN" | "CLOCK_OUT" | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || isAuthChecking) return;
 
     const checkAttendance = async () => {
       try {
@@ -80,7 +80,7 @@ export function AttendanceReminder() {
     // Check every 10 minutes
     const interval = setInterval(checkAttendance, 10 * 60 * 1000);
     return () => clearInterval(interval);
-  }, [user]);
+  }, [user, isAuthChecking]);
 
   const getLocation = (): Promise<string | null> => {
     return new Promise((resolve) => {

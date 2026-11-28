@@ -120,16 +120,16 @@ export const BopModals: React.FC<BopModalsProps> = React.memo(({
       >
         <div className="space-y-5">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="p-5 rounded-3xl bg-blue-50/70 border border-blue-200 space-y-3">
-              <div className="flex items-center gap-2 text-blue-900 font-black text-sm">
-                <ArrowRight className="w-5 h-5 text-blue-600" />
+            <div className="p-5 rounded-3xl bg-stone-50 dark:bg-stone-800/60 border border-stone-200 dark:border-stone-700 space-y-3">
+              <div className="flex items-center gap-2 text-stone-900 dark:text-stone-100 font-black text-sm">
+                <ArrowRight className="w-5 h-5 text-stone-700 dark:text-stone-300" />
                 <span>Serial Process (Sequential &amp; Ordered)</span>
               </div>
-              <p className="text-xs text-blue-950 leading-relaxed">
+              <p className="text-xs text-stone-700 dark:text-stone-300 leading-relaxed">
                 A new process can only start after its preceding process is{" "}
                 <strong>100% completed</strong>. Tasks must wait in sequence, with zero concurrent overlap.
               </p>
-              <div className="p-3 bg-white dark:bg-stone-900 rounded-2xl border border-blue-100 dark:border-blue-900/60 text-[11px] text-stone-700 dark:text-stone-300 space-y-1">
+              <div className="p-3 bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-700 text-[11px] text-stone-700 dark:text-stone-300 space-y-1">
                 <strong>Real-World Example:</strong>
                 <p>
                   Cooking instant noodles: You must wait for the water to boil completely (Process 1) before you can add the noodles to the pot (Process 2). Process 2 is locked until Process 1 finishes.
@@ -172,7 +172,7 @@ export const BopModals: React.FC<BopModalsProps> = React.memo(({
           <div className="flex justify-end pt-2 border-t border-stone-100">
             <Button
               onClick={() => setShowExplanationModal(false)}
-              className="bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold"
+              className="bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs font-bold"
             >
               Understood &amp; Close
             </Button>
@@ -213,7 +213,7 @@ export const BopModals: React.FC<BopModalsProps> = React.memo(({
 
                 <Button
                   onClick={() => handleApplyPreset(key)}
-                  className="bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shrink-0 h-9"
+                  className="bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs font-bold shrink-0 h-9"
                 >
                   Apply Template
                 </Button>
@@ -239,8 +239,8 @@ export const BopModals: React.FC<BopModalsProps> = React.memo(({
         maxWidth="3xl"
       >
         <div className="space-y-5">
-          <div className="p-3.5 bg-blue-50 border border-blue-200 rounded-2xl text-xs text-blue-950 flex items-start gap-2.5">
-            <PlayCircle className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
+          <div className="p-3.5 bg-stone-50 dark:bg-stone-800/60 border border-stone-200 dark:border-stone-700 rounded-2xl text-xs text-stone-800 dark:text-stone-200 flex items-start gap-2.5">
+            <PlayCircle className="w-5 h-5 text-stone-700 dark:text-stone-300 shrink-0 mt-0.5" />
             <div>
               <strong className="block font-black">Shop Floor Readiness Simulation:</strong>
               <span>
@@ -305,7 +305,7 @@ export const BopModals: React.FC<BopModalsProps> = React.memo(({
           <div className="flex justify-end">
             <Button
               onClick={() => setShowSimulationModal(false)}
-              className="bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold"
+              className="bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs font-bold"
             >
               Close Simulation
             </Button>

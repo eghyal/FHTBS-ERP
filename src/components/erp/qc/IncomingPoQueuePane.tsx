@@ -39,7 +39,7 @@ export const IncomingPoQueuePane = memo(function IncomingPoQueuePane({
       <div className="p-4 border-b border-stone-200/80 bg-stone-50/70 space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Truck className="w-4 h-4 text-blue-600" />
+            <Truck className="w-4 h-4 text-stone-700" />
             <h2 className="text-xs font-bold text-stone-900 uppercase tracking-wider">
               Incoming Vendor PO Queue
             </h2>

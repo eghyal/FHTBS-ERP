@@ -72,7 +72,7 @@ export const GanttLeftMenuPane: React.FC<GanttLeftMenuPaneProps> = ({
         <span className="font-sans font-bold text-stone-800 dark:text-stone-200 truncate">
           Wave, BOP Station &amp; Handover
         </span>
-        <span className="text-[10px] font-mono text-stone-400 dark:text-stone-500 font-normal shrink-0 ml-2">
+        <span className="text-[11px] font-mono text-stone-400 dark:text-stone-500 font-normal shrink-0 ml-2">
           {isLocked ? "Baseline" : "Select · Lock"}
         </span>
       </div>
@@ -133,7 +133,7 @@ export const GanttLeftMenuPane: React.FC<GanttLeftMenuPaneProps> = ({
                     isDragging
                       ? "bg-amber-50/70 dark:bg-amber-950/35"
                       : isSelected
-                        ? "bg-indigo-50/75 dark:bg-indigo-950/40 ring-1 ring-inset ring-indigo-400/60"
+                        ? "bg-stone-100 dark:bg-stone-800/80 ring-1 ring-inset ring-stone-400/70 dark:ring-stone-600"
                         : isRowLocked
                           ? "bg-stone-100/70 dark:bg-stone-850/60"
                           : isExpanded
@@ -151,7 +151,7 @@ export const GanttLeftMenuPane: React.FC<GanttLeftMenuPaneProps> = ({
                         checked={isSelected}
                         onChange={() => {}}
                         onClick={(e) => onWaveSelectionClick(e, wave.wave_number)}
-                        className="w-3.5 h-3.5 rounded border-stone-300 dark:border-stone-700 accent-indigo-600 cursor-pointer shrink-0"
+                        className="w-3.5 h-3.5 rounded border-stone-300 dark:border-stone-700 accent-stone-900 dark:accent-stone-200 cursor-pointer shrink-0"
                         title="Select Wave for batch shift or lock"
                       />
                       <button
@@ -260,18 +260,12 @@ export const GanttLeftMenuPane: React.FC<GanttLeftMenuPaneProps> = ({
                       <span>→</span>
                       <span>
                         BOP{" "}
-                        <strong
-                          className={
-                            isLocked
-                              ? "text-stone-700 dark:text-stone-300"
-                              : "text-indigo-700 dark:text-indigo-300"
-                          }
-                        >
+                        <strong className="text-stone-900 dark:text-stone-100">
                           {formatShortDate(prodNeedDate)}
                         </strong>
                       </span>
                     </div>
-                    <div className="text-[10px] shrink-0 ml-1">
+                    <div className="text-[11px] shrink-0 ml-1">
                       <strong className="text-stone-800 dark:text-stone-200">
                         {canSeeFinancials ? (
                           formatIDR(wave.estimated_cost || 0)

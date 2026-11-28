@@ -187,7 +187,7 @@ export const ActivePoQueuePanel = memo(function ActivePoQueuePanel({
                                   ? "bg-rose-50 text-rose-700 border-rose-200/80"
                                   : po.status === "ISSUED" ||
                                       po.status === "PARTIAL"
-                                    ? "bg-blue-50 text-blue-700 border-blue-200/80"
+                                    ? "bg-stone-100 text-stone-800 border-stone-300"
                                     : "bg-emerald-50 text-emerald-700 border-emerald-200/80"
                       )}
                     >
@@ -341,7 +341,7 @@ export const ActivePoQueuePanel = memo(function ActivePoQueuePanel({
                       )}
 
                       {po.status === "ISSUED" && (
-                        <div className="px-2.5 py-1.5 bg-blue-50/70 text-blue-700 border border-blue-200/70 text-[10px] font-bold rounded-lg flex items-center gap-1">
+                        <div className="px-2.5 py-1.5 bg-stone-100 text-stone-800 border border-stone-200 text-[10px] font-bold rounded-lg flex items-center gap-1">
                           <Truck className="w-3 h-3" /> Awaiting QC Incoming GRN
                         </div>
                       )}
@@ -406,7 +406,7 @@ export const ActivePoQueuePanel = memo(function ActivePoQueuePanel({
                             e.stopPropagation();
                             onOpenEmailModal(po);
                           }}
-                          className="text-blue-700 bg-blue-50 border-blue-200/70 hover:bg-blue-100"
+                          className="text-stone-800 bg-stone-100 border-stone-200 hover:bg-stone-200"
                         >
                           <Send className="w-3.5 h-3.5" />
                         </Button>

@@ -9,9 +9,7 @@ import {
   FileText,
   Plus,
   Search,
-  ChevronRight,
   CheckCircle2,
-  AlertTriangle,
   Filter,
   RefreshCw,
   Briefcase,
@@ -21,11 +19,11 @@ import {
   Send,
   ShoppingBag,
   Printer,
-  Building2,
-  Zap,
+  Clock,
   Calculator,
   Share2,
   ShieldCheck,
+  RotateCcw,
 } from "lucide-react";
 import { AuthorizeDocModal } from "@/components/erp/AuthorizeDocModal";
 import { ReviseDocModal } from "@/components/erp/ReviseDocModal";
@@ -39,12 +37,12 @@ import { NtpPreviewModal } from "@/components/erp/NtpPreviewModal";
 import { SendEmailModal } from "@/components/erp/SendEmailModal";
 import { ConfirmModal } from "@/components/shared/ConfirmModal";
 import { StatCard } from "@/components/ui/StatCard";
-import { HasRole } from "@/components/shared/HasRole";
 import { Action, hasPermission, hasGodMode } from "@/utils/pbac";
 import { Select } from "@/components/ui/Select";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { SegmentedTabs } from "@/components/ui/Tabs";
 import {
   Table,
   TableHeader,
@@ -105,6 +103,11 @@ export default function Quotations() {
   const [revisionNote, setRevisionNote] = useState("");
   const [selectedQuoToAuth, setSelectedQuoToAuth] = useState<any>(null);
   const [authPin, setAuthPin] = useState("");
+  const [fcOverrideContext, setFcOverrideContext] = useState<{
+    pin: string;
+    message: string;
+  } | null>(null);
+  const [fcOverrideReason, setFcOverrideReason] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showCreateProjectModal, setShowCreateProjectModal] = useState(false);
   const [createProjectQuotationId, setCreateProjectQuotationId] = useState("");
@@ -217,24 +220,48 @@ export default function Quotations() {
     });
   };
 
-  const handleAuthorize = async (pin: string) => {
+  const handleAuthorize = async (pin: string, overrideReason?: string) => {
     setIsSubmitting(true);
     try {
+      const payload: Record<string, any> = { pin };
+      if (overrideReason && overrideReason.trim()) {
+        payload.fc_bod_override = true;
+        payload.override_pin = pin;
+        payload.override_reason = overrideReason.trim();
+      }
       const res = await apiFetch(
         `/api/quotations/${selectedQuoToAuth.id}/authorize`,
         {
           method: "POST",
-          body: JSON.stringify({ pin }),
+          body: JSON.stringify(payload),
         },
         user?.username,
       );
       if (res.ok) {
         setShowAuthorizeModal(false);
+        setFcOverrideContext(null);
+        setFcOverrideReason("");
         setAuthPin("");
         fetchQuotations();
-        showToast("Quotation authorized successfully", "success");
+        showToast(
+          overrideReason
+            ? "Quotation authorized via FC/BOD Executive Override"
+            : "Quotation authorized successfully",
+          "success"
+        );
         setSelectedDocForEmail(selectedQuoToAuth);
         setShowEmailModal(true);
+      } else if (res.data?.requires_fc_bod_override) {
+        setShowAuthorizeModal(false);
+        setFcOverrideContext({
+          pin,
+          message:
+            res.error ||
+            res.data.error ||
+            "Credit limit or validity expired. FC/BOD Executive Override required.",
+        });
+        setFcOverrideReason("");
+        showToast(res.error || "FC/BOD Executive Override required", "error");
       } else {
         showToast(res.error || "Failed to authorize quotation", "error");
       }
@@ -401,9 +428,31 @@ export default function Quotations() {
         ),
     [quotations],
   );
-  const pendingCount = quotations.filter((q) => q.status === "PENDING").length;
-  const retailCount = quotations.filter((q) => q.sales_channel === "DIRECT_RETAIL" || q.settlement_type === "IMMEDIATE").length;
-  const b2bCount = quotations.filter((q) => q.sales_channel !== "DIRECT_RETAIL" && q.settlement_type !== "IMMEDIATE").length;
+  const { pendingCount, revisionCount, retailCount, b2bCount } = useMemo(() => {
+    let pending = 0;
+    let revision = 0;
+    let retail = 0;
+    let b2b = 0;
+    for (const q of quotations) {
+      if (q.status === "PENDING") pending++;
+      if (q.status === "REVISION") revision++;
+      const isRetail =
+        q.sales_channel === "DIRECT_RETAIL" || q.settlement_type === "IMMEDIATE";
+      if (isRetail) retail++;
+      else b2b++;
+    }
+    return {
+      pendingCount: pending,
+      revisionCount: revision,
+      retailCount: retail,
+      b2bCount: b2b,
+    };
+  }, [quotations]);
+
+  const hasActiveQuotationFilters =
+    searchQuery.trim() !== "" ||
+    filterStatus !== "ALL" ||
+    filterChannel !== "ALL";
 
   const getQuotationEmailBody = (doc: any) => {
     if (!doc) return "";
@@ -445,7 +494,7 @@ Best regards,`;
   };
 
   return (
-    <div className="space-y-4 animate-in fade-in duration-300 pb-20">
+    <div className="space-y-5 animate-in fade-in duration-300 pb-20">
       <PageHeader
         title="Quotations & NTP"
         subtitle="Commercial quotes & project mandates"
@@ -481,6 +530,7 @@ Best regards,`;
                   variant="primary"
                   size="sm"
                   onClick={() => {
+                    setRevisingQuotation(null);
                     setInitialModalSettlement("CREDIT_TERM");
                     setShowCreateModal(true);
                   }}
@@ -512,7 +562,7 @@ Best regards,`;
             onClick={() => {
               window.location.href = "/erp";
             }}
-            className="shrink-0 bg-white dark:bg-slate-900"
+            className="shrink-0"
           >
             Return to Dashboard
           </Button>
@@ -521,70 +571,91 @@ Best regards,`;
 
       {/* Segmented Workspace Switcher: Sales Quotations vs Notice to Proceed (NTP) */}
       {!isCrossDeptViewer && (
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 p-2 rounded-xl border border-stone-200/80 dark:border-slate-800 shadow-2xs">
-          <div className="flex items-center gap-1 bg-stone-100 dark:bg-slate-800 p-1 rounded-lg">
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab("QUOTATIONS");
-                setSearchParams((prev) => {
-                  const next = new URLSearchParams(prev);
-                  next.set("tab", "quotations");
-                  next.delete("ntp_id");
-                  return next;
-                });
-              }}
-              className={cn(
-                "px-3.5 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-2",
-                activeTab === "QUOTATIONS"
-                  ? "bg-white dark:bg-slate-900 text-stone-900 dark:text-slate-100 shadow-2xs"
-                  : "text-stone-600 dark:text-slate-400 hover:text-stone-900 dark:hover:text-slate-200",
-              )}
-            >
-              <FileText className="w-3.5 h-3.5" />
-              <span>Sales Quotations</span>
-              <span className="font-mono tabular-nums text-[10px] text-stone-500 dark:text-slate-400">
-                ({quotations.length})
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab("NTP");
-                setSearchParams((prev) => {
-                  const next = new URLSearchParams(prev);
-                  next.set("tab", "ntp");
-                  return next;
-                });
-              }}
-              className={cn(
-                "px-3.5 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-2",
-                activeTab === "NTP"
-                  ? "bg-white dark:bg-slate-900 text-stone-900 dark:text-slate-100 shadow-2xs"
-                  : "text-stone-600 dark:text-slate-400 hover:text-stone-900 dark:hover:text-slate-200",
-              )}
-            >
-              <Briefcase className="w-3.5 h-3.5" />
-              <span>Notice to Proceed (NTP)</span>
-              <span className="font-mono tabular-nums text-[10px] text-stone-500 dark:text-slate-400">
-                ({ntps.length})
-              </span>
-            </button>
-          </div>
-
-          <div className="hidden sm:flex items-center gap-2 text-xs text-stone-500 dark:text-slate-400 px-2">
-            <span>Unified Document Standard:</span>
-            <span className="font-mono font-semibold text-stone-800 dark:text-slate-200">
-              NTP Document No. = Project ID
-            </span>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <SegmentedTabs
+            activeId={activeTab}
+            onChange={(nextTab: "QUOTATIONS" | "NTP") => {
+              setActiveTab(nextTab);
+              setSearchParams((prev) => {
+                const next = new URLSearchParams(prev);
+                next.set("tab", nextTab === "NTP" ? "ntp" : "quotations");
+                if (nextTab === "QUOTATIONS") next.delete("ntp_id");
+                return next;
+              });
+            }}
+            items={[
+              {
+                id: "QUOTATIONS",
+                label: "Sales Quotations",
+                icon: <FileText />,
+                count: quotations.length,
+              },
+              {
+                id: "NTP",
+                label: "Notice to Proceed (NTP)",
+                icon: <Briefcase />,
+                count: ntps.length,
+              },
+            ]}
+          />
         </div>
       )}
 
       {activeTab === "QUOTATIONS" ? (
         <>
           {!isCrossDeptViewer && (
-            <div className="flex flex-col md:flex-row gap-2.5 sm:gap-3 items-stretch md:items-center justify-between bg-white dark:bg-slate-900 p-3 sm:p-3.5 rounded-2xl border border-stone-200/80 dark:border-slate-800 shadow-2xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <StatCard
+                title="Active Pipeline Value"
+                value={
+                  canViewDocFinancials(user, "QUOTATION") ? (
+                    formatIDR(totalAmount)
+                  ) : (
+                    <ConfidentialBadge size="sm" />
+                  )
+                }
+                subtitle={`${quotations.length} total quotation record(s)`}
+                icon={TrendingUp}
+                variant="emerald"
+                isLoading={isLoading}
+                className="dark:bg-stone-900 dark:border-stone-800"
+              />
+              <StatCard
+                title="Awaiting Authorization"
+                value={pendingCount}
+                subtitle={
+                  revisionCount > 0
+                    ? `${revisionCount} returned for revision`
+                    : "All pending quotes up to date"
+                }
+                icon={Clock}
+                variant={pendingCount > 0 ? "amber" : "default"}
+                isLoading={isLoading}
+                className="dark:bg-stone-900 dark:border-stone-800"
+              />
+              <StatCard
+                title="Channel Mix"
+                value={`${b2bCount} B2B · ${retailCount} Retail`}
+                subtitle="Corporate project vs direct sales"
+                icon={FileSpreadsheet}
+                variant="default"
+                isLoading={isLoading}
+                className="dark:bg-stone-900 dark:border-stone-800"
+              />
+              <StatCard
+                title="Issued NTP Mandates"
+                value={ntps.length}
+                subtitle="Converted production projects"
+                icon={Briefcase}
+                variant="info"
+                isLoading={isLoadingNtps}
+                className="dark:bg-stone-900 dark:border-stone-800"
+              />
+            </div>
+          )}
+
+          {!isCrossDeptViewer && (
+            <div className="flex flex-col md:flex-row gap-2.5 sm:gap-3 items-stretch md:items-center justify-between bg-white dark:bg-stone-900 p-3 sm:p-3.5 rounded-2xl border border-stone-200/80 dark:border-stone-800 shadow-2xs">
               <div className="w-full md:max-w-md">
                 <Input
                   type="text"
@@ -596,34 +667,48 @@ Best regards,`;
               </div>
               <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full md:w-auto justify-end">
                 {/* Channel Filter */}
-                <div className="h-9 flex items-center gap-1.5 bg-white dark:bg-slate-900 px-3 border border-stone-200 dark:border-slate-700 hover:border-stone-300 rounded-lg shrink-0 flex-1 sm:flex-initial transition-colors">
-                  <Filter className="w-3.5 h-3.5 text-stone-400 shrink-0" />
-                  <select
-                    value={filterChannel}
-                    onChange={(e) => setFilterChannel(e.target.value)}
-                    className="no-base-style w-full text-xs font-semibold text-stone-700 dark:text-slate-200 bg-transparent outline-none cursor-pointer border-none py-0"
-                  >
-                    <option value="ALL">All Channels</option>
-                    <option value="DIRECT_RETAIL">Direct Retail (B2C)</option>
-                    <option value="B2B_PROJECT">B2B Corporate Project</option>
-                  </select>
-                </div>
+                <Select
+                  wrapperClassName="w-full sm:w-44 shrink-0"
+                  leftIcon={<Filter />}
+                  value={filterChannel}
+                  onChange={(e) => setFilterChannel(e.target.value)}
+                  aria-label="Filter Channel"
+                >
+                  <option value="ALL">All Channels</option>
+                  <option value="DIRECT_RETAIL">Direct Retail (B2C)</option>
+                  <option value="B2B_PROJECT">B2B Corporate Project</option>
+                </Select>
 
                 {/* Status Filter */}
-                <div className="h-9 flex items-center gap-1.5 bg-white dark:bg-slate-900 px-3 border border-stone-200 dark:border-slate-700 hover:border-stone-300 rounded-lg shrink-0 flex-1 sm:flex-initial transition-colors">
-                  <select
-                    value={filterStatus}
-                    onChange={(e) => setFilterStatus(e.target.value)}
-                    className="no-base-style w-full text-xs font-semibold text-stone-700 dark:text-slate-200 bg-transparent outline-none cursor-pointer border-none py-0"
+                <Select
+                  wrapperClassName="w-full sm:w-44 shrink-0"
+                  value={filterStatus}
+                  onChange={(e) => setFilterStatus(e.target.value)}
+                  aria-label="Filter Status"
+                >
+                  <option value="ALL">All Statuses</option>
+                  <option value="DRAFT">Draft</option>
+                  <option value="PENDING">Pending Approval</option>
+                  <option value="REVISION">Needs Revision</option>
+                  <option value="APPROVED">Approved / Settled</option>
+                  <option value="PROCESSED">Processed (NTP Issued)</option>
+                  <option value="REJECTED">Rejected</option>
+                </Select>
+
+                {hasActiveQuotationFilters && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setSearchQuery("");
+                      setFilterStatus("ALL");
+                      setFilterChannel("ALL");
+                    }}
+                    leftIcon={<RotateCcw className="w-3.5 h-3.5" />}
                   >
-                    <option value="ALL">All Statuses</option>
-                    <option value="DRAFT">Draft</option>
-                    <option value="PENDING">Pending Approval</option>
-                    <option value="APPROVED">Approved / Settled</option>
-                    <option value="PROCESSED">Processed (NTP Issued)</option>
-                    <option value="REJECTED">Rejected</option>
-                  </select>
-                </div>
+                    Reset
+                  </Button>
+                )}
 
                 <Button
                   variant="secondary"
@@ -669,6 +754,33 @@ Best regards,`;
                     q.status === "APPROVED" || q.status === "PROCESSED";
                   const isRetail =
                     q.sales_channel === "DIRECT_RETAIL" || q.settlement_type === "IMMEDIATE";
+                  const createdTs = q.created_at ? new Date(q.created_at) : null;
+                  const validityDaysNum = Number(q.validity_days) || 20;
+                  const daysElapsed = createdTs
+                    ? Math.floor((Date.now() - createdTs.getTime()) / (1000 * 60 * 60 * 24))
+                    : 0;
+                  const daysRemaining = validityDaysNum - daysElapsed;
+                  const isExpired =
+                    !isRetail &&
+                    !isApproved &&
+                    q.status !== "REJECTED" &&
+                    Boolean(createdTs) &&
+                    daysRemaining < 0;
+                  const createdLabel = createdTs
+                    ? createdTs.toLocaleDateString("en-US", {
+                        day: "2-digit",
+                        month: "short",
+                      })
+                    : null;
+
+                  const statusTone =
+                    q.status === "APPROVED" || q.status === "PROCESSED"
+                      ? "text-emerald-700 dark:text-emerald-400"
+                      : q.status === "PENDING"
+                        ? "text-amber-700 dark:text-amber-400"
+                        : q.status === "REVISION" || q.status === "REJECTED"
+                          ? "text-rose-700 dark:text-rose-400"
+                          : "text-stone-600 dark:text-stone-400";
 
                   return (
                     <TableRow
@@ -686,23 +798,42 @@ Best regards,`;
                     >
                       <TableCell>
                         <div className="flex items-center gap-3.5">
-                          <div className="w-8 h-8 rounded-lg bg-stone-100 border border-stone-200/80 text-stone-600 flex items-center justify-center shrink-0">
+                          <div className="w-8 h-8 rounded-lg bg-stone-100 dark:bg-stone-800 border border-stone-200/80 dark:border-stone-700 text-stone-600 dark:text-stone-300 flex items-center justify-center shrink-0">
                             {isRetail ? (
-                              <ShoppingBag className="w-4 h-4 text-stone-600" />
+                              <ShoppingBag className="w-4 h-4" />
                             ) : isApproved ? (
-                              <CheckCircle2 className="w-4 h-4 text-stone-600" />
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                             ) : (
-                              <FileText className="w-4 h-4 text-stone-500" />
+                              <FileText className="w-4 h-4" />
                             )}
                           </div>
                           <div>
-                            <div className="flex items-center gap-2 mb-0.5 flex-wrap">
-                              <span className="text-[10px] font-bold font-mono tabular-nums text-stone-500 uppercase tracking-wider">
+                            <div className="flex items-center gap-1.5 mb-0.5 flex-wrap">
+                              <span className="text-[10.5px] font-bold font-mono tabular-nums text-stone-500 dark:text-stone-400 uppercase tracking-wider">
                                 {q.quotation_number}
                               </span>
+                              {createdLabel && (
+                                <span className="text-[10.5px] font-mono tabular-nums text-stone-400 dark:text-stone-500">
+                                  · {createdLabel}
+                                </span>
+                              )}
+                              {!isRetail && !isApproved && q.status !== "REJECTED" && (
+                                <span
+                                  className={cn(
+                                    "text-[10px] font-mono tabular-nums font-semibold",
+                                    isExpired
+                                      ? "text-rose-600 dark:text-rose-400"
+                                      : daysRemaining <= 3
+                                        ? "text-amber-600 dark:text-amber-400"
+                                        : "text-stone-400 dark:text-stone-500",
+                                  )}
+                                >
+                                  · {isExpired ? "Expired" : `${daysRemaining}d left`}
+                                </span>
+                              )}
                               {q.receipt_number && (
-                                <span className="text-[9px] font-bold font-mono tabular-nums bg-stone-100 text-stone-700 border border-stone-200 px-1.5 py-0.5 rounded">
-                                  {q.receipt_number}
+                                <span className="text-[10px] font-bold font-mono tabular-nums text-stone-600 dark:text-stone-300">
+                                  · {q.receipt_number}
                                 </span>
                               )}
                               {q.linked_project_id && (
@@ -713,23 +844,23 @@ Best regards,`;
                                     handleOpenNtpByProjectId(q.linked_project_id);
                                   }}
                                   title="Click to preview Notice to Proceed (NTP)"
-                                  className="text-[9.5px] font-bold font-mono tabular-nums text-emerald-700 hover:text-emerald-900 underline decoration-emerald-400/60 underline-offset-2 cursor-pointer"
+                                  className="text-[10px] font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400 hover:text-emerald-900 dark:hover:text-emerald-300 underline decoration-emerald-400/60 underline-offset-2 cursor-pointer"
                                 >
                                   · NTP: {q.linked_project_id}
                                 </button>
                               )}
                             </div>
-                            <div className="text-xs sm:text-sm font-bold text-stone-900 group-hover:text-stone-700 transition-colors">
+                            <div className="text-xs sm:text-sm font-bold text-stone-900 dark:text-stone-100 group-hover:text-stone-700 dark:group-hover:text-white transition-colors">
                               {q.title}
                             </div>
                           </div>
                         </div>
                       </TableCell>
                       <TableCell>
-                        <div className="text-xs sm:text-sm font-bold text-stone-800">
+                        <div className="text-xs sm:text-sm font-bold text-stone-800 dark:text-stone-100">
                           {q.customer_name_manual || q.customer_name || "Walk-In Customer"}
                         </div>
-                        <div className="mt-1 flex items-center gap-2 text-[11px] text-stone-500">
+                        <div className="mt-0.5 flex items-center gap-2 text-[11px] text-stone-500 dark:text-stone-400">
                           {isRetail ? (
                             <span>Direct Retail (B2C)</span>
                           ) : (
@@ -738,18 +869,18 @@ Best regards,`;
                         </div>
                       </TableCell>
                       <TableCell>
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-stone-700">
+                        <span className={cn("text-[11px] font-bold uppercase tracking-wider", statusTone)}>
                           {q.status === "APPROVED" && isRetail ? "SETTLED" : q.status}
                         </span>
                         {q.status === "REVISION" && q.revision_note && (
-                          <div className="mt-1.5 flex items-start gap-1 p-2 bg-stone-50 border border-stone-200 rounded-md text-xs text-stone-700">
-                            <FileText className="w-3.5 h-3.5 shrink-0 mt-0.5 text-stone-400" />
-                            <span className="italic">"{q.revision_note}"</span>
+                          <div className="mt-1.5 flex items-start gap-1.5 p-2 bg-rose-50/70 dark:bg-rose-950/35 border border-rose-200 dark:border-rose-900/60 rounded-md text-xs text-rose-800 dark:text-rose-200">
+                            <FileText className="w-3.5 h-3.5 shrink-0 mt-0.5 text-rose-500 dark:text-rose-400" />
+                            <span className="italic">&ldquo;{q.revision_note}&rdquo;</span>
                           </div>
                         )}
                       </TableCell>
                       <TableCell className="text-right">
-                        <div className="text-xs sm:text-sm font-bold font-mono text-stone-900 tabular-nums">
+                        <div className="text-xs sm:text-sm font-bold font-mono text-stone-900 dark:text-stone-100 tabular-nums">
                           {canViewDocFinancials(user, "QUOTATION") ? (
                             formatIDR(q.grand_total || q.amount || 0)
                           ) : (
@@ -757,7 +888,7 @@ Best regards,`;
                           )}
                         </div>
                         {canViewDocFinancials(user, "QUOTATION") && Number(q.pph_rate) > 0 && (
-                          <div className="text-[10px] font-medium text-stone-500 font-mono tabular-nums">
+                          <div className="text-[10px] font-medium text-stone-500 dark:text-stone-400 font-mono tabular-nums">
                             WHT {q.pph_rate}%
                           </div>
                         )}
@@ -860,7 +991,7 @@ Best regards,`;
                                 e.stopPropagation();
                                 setAtpCtpQuotationId(q.id);
                               }}
-                              leftIcon={<Calculator className="w-3.5 h-3.5 text-indigo-600" />}
+                              leftIcon={<Calculator className="w-3.5 h-3.5 text-stone-700" />}
                             />
                           )}
                           {(q.status === "APPROVED" || q.status === "AUTHORIZED") && !isRetail &&
@@ -918,7 +1049,7 @@ Best regards,`;
         <>
           {/* Notice to Proceed (NTP) Management Registry */}
           {!isCrossDeptViewer && (
-            <div className="flex flex-col md:flex-row gap-2.5 sm:gap-3 items-stretch md:items-center justify-between bg-white dark:bg-slate-900 p-3 sm:p-3.5 rounded-2xl border border-stone-200/80 dark:border-slate-800 shadow-2xs">
+            <div className="flex flex-col md:flex-row gap-2.5 sm:gap-3 items-stretch md:items-center justify-between bg-white dark:bg-stone-900 p-3 sm:p-3.5 rounded-2xl border border-stone-200/80 dark:border-stone-800 shadow-2xs">
               <div className="w-full md:max-w-md">
                 <Input
                   type="text"
@@ -929,19 +1060,18 @@ Best regards,`;
                 />
               </div>
               <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full md:w-auto justify-end">
-                <div className="h-9 flex items-center gap-1.5 bg-white dark:bg-slate-900 px-3 border border-stone-200 dark:border-slate-700 hover:border-stone-300 rounded-lg shrink-0 flex-1 sm:flex-initial transition-colors">
-                  <Filter className="w-3.5 h-3.5 text-stone-400 shrink-0" />
-                  <select
-                    value={ntpStatusFilter}
-                    onChange={(e) => setNtpStatusFilter(e.target.value)}
-                    className="no-base-style w-full text-xs font-semibold text-stone-700 dark:text-slate-200 bg-transparent outline-none cursor-pointer border-none py-0"
-                  >
-                    <option value="ALL">All NTP Mandates</option>
-                    <option value="ACTIVE">Active Execution</option>
-                    <option value="ISSUED">Issued Mandate</option>
-                    <option value="FINISHED">Finished / Closed</option>
-                  </select>
-                </div>
+                <Select
+                  wrapperClassName="w-full sm:w-44 shrink-0"
+                  leftIcon={<Filter />}
+                  value={ntpStatusFilter}
+                  onChange={(e) => setNtpStatusFilter(e.target.value)}
+                  aria-label="Filter NTP Status"
+                >
+                  <option value="ALL">All NTP Mandates</option>
+                  <option value="ACTIVE">Active Execution</option>
+                  <option value="ISSUED">Issued Mandate</option>
+                  <option value="FINISHED">Finished / Closed</option>
+                </Select>
 
                 <Button
                   variant="secondary"
@@ -1005,41 +1135,41 @@ Best regards,`;
                     >
                       <TableCell>
                         <div className="flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-lg bg-stone-100 border border-stone-200/80 text-stone-700 flex items-center justify-center shrink-0">
+                          <div className="w-8 h-8 rounded-lg bg-stone-100 dark:bg-stone-800 border border-stone-200/80 dark:border-stone-700 text-stone-700 dark:text-stone-300 flex items-center justify-center shrink-0">
                             <Briefcase className="w-4 h-4" />
                           </div>
                           <div>
-                            <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums font-bold text-stone-900">
+                            <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums font-bold text-stone-900 dark:text-stone-100">
                               <span>{unifiedDocNo}</span>
                               <span className="text-stone-400 font-normal">·</span>
-                              <span className="text-[10px] font-normal text-stone-500">
+                              <span className="text-[10px] font-normal text-stone-500 dark:text-stone-400">
                                 Issued {issueDate}
                               </span>
                             </div>
-                            <div className="text-xs sm:text-sm font-bold text-stone-900 group-hover:text-stone-700 transition-colors mt-0.5">
+                            <div className="text-xs sm:text-sm font-bold text-stone-900 dark:text-stone-100 group-hover:text-stone-700 dark:group-hover:text-white transition-colors mt-0.5">
                               {ntpRow.project_name || "Project Mandate"}
                             </div>
                           </div>
                         </div>
                       </TableCell>
                       <TableCell>
-                        <div className="text-xs sm:text-sm font-bold text-stone-800">
+                        <div className="text-xs sm:text-sm font-bold text-stone-800 dark:text-stone-100">
                           {ntpRow.customer_name || "Corporate Client"}
                         </div>
-                        <div className="text-[11px] text-stone-500 font-mono tabular-nums mt-0.5">
+                        <div className="text-[11px] text-stone-500 dark:text-stone-400 font-mono tabular-nums mt-0.5">
                           Quo Ref: {ntpRow.quotation_number || ntpRow.quotation_id || "-"}
                         </div>
                       </TableCell>
                       <TableCell>
-                        <div className="text-xs font-bold font-mono tabular-nums text-stone-900">
+                        <div className="text-xs font-bold font-mono tabular-nums text-stone-900 dark:text-stone-100">
                           {ntpRow.qty || 1} {ntpRow.uom || "Unit"}
                         </div>
-                        <div className="text-[11px] text-stone-500 font-mono tabular-nums mt-0.5">
+                        <div className="text-[11px] text-stone-500 dark:text-stone-400 font-mono tabular-nums mt-0.5">
                           Due: {dueDateStr}
                         </div>
                       </TableCell>
                       <TableCell className="text-right">
-                        <div className="text-xs sm:text-sm font-bold font-mono tabular-nums text-stone-900">
+                        <div className="text-xs sm:text-sm font-bold font-mono tabular-nums text-stone-900 dark:text-stone-100">
                           {canViewDocFinancials(user, "NTP") ? (
                             Number(ntpRow.quotation_amount) > 0
                               ? formatIDR(Number(ntpRow.quotation_amount))
@@ -1050,10 +1180,10 @@ Best regards,`;
                         </div>
                       </TableCell>
                       <TableCell>
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
                           {ntpRow.project_status || ntpRow.status || "ISSUED"}
                         </div>
-                        <div className="text-[10px] text-stone-500 mt-0.5">
+                        <div className="text-[10px] text-stone-500 dark:text-stone-400 mt-0.5">
                           {String(ntpRow.lifecycle_stage || "ENGINEERING_PREP").replace(/_/g, " ")}
                         </div>
                       </TableCell>
@@ -1203,8 +1333,64 @@ Best regards,`;
         partnerName={selectedQuoToAuth?.customer_name}
         amount={selectedQuoToAuth?.amount}
         isSubmitting={isSubmitting}
-        onAuthorize={handleAuthorize}
+        onAuthorize={(pin) => handleAuthorize(pin)}
       />
+
+      <Modal
+        isOpen={Boolean(fcOverrideContext && selectedQuoToAuth)}
+        onClose={() => {
+          if (!isSubmitting) {
+            setFcOverrideContext(null);
+            setFcOverrideReason("");
+          }
+        }}
+        title={`FC / BOD Executive Override — ${selectedQuoToAuth?.quotation_number || ""}`}
+        maxWidth="md"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!fcOverrideContext) return;
+            if (!fcOverrideReason.trim()) {
+              showToast("Written override reason is required", "error");
+              return;
+            }
+            handleAuthorize(fcOverrideContext.pin, fcOverrideReason.trim());
+          }}
+          className="space-y-4 text-xs text-stone-700 dark:text-stone-300"
+        >
+          <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-xl space-y-1">
+            <div className="font-bold text-amber-900 dark:text-amber-200">
+              Authorization Guard Triggered
+            </div>
+            <p className="text-amber-800 dark:text-amber-300">{fcOverrideContext?.message}</p>
+          </div>
+          <Input
+            label="Written Executive Override Justification (Audit Logged)"
+            type="text"
+            value={fcOverrideReason}
+            onChange={(e) => setFcOverrideReason(e.target.value)}
+            placeholder="State executive reason for bypassing credit/expiry guard..."
+            required
+          />
+          <div className="flex justify-end gap-2 pt-2 border-t border-stone-200 dark:border-stone-800">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={isSubmitting}
+              onClick={() => {
+                setFcOverrideContext(null);
+                setFcOverrideReason("");
+              }}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" isLoading={isSubmitting}>
+              Approve via FC / BOD Override
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       <ReviseDocModal
         isOpen={showReviseModal && selectedQuoToAuth !== null}

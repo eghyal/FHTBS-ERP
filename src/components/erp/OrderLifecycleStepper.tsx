@@ -112,7 +112,7 @@ export const OrderLifecycleStepper: React.FC<OrderLifecycleStepperProps> = ({
             {data.fulfillmentMode === "MTO" ? "MAKE-TO-ORDER (MTO)" : "MAKE-TO-STOCK (MTS)"}
           </span>
           {data.spkNumber && (
-            <span className="px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-[10px] font-mono font-bold text-indigo-800">
+            <span className="px-2 py-0.5 rounded-md bg-stone-100 border border-stone-200 text-[10px] font-mono font-bold text-stone-800">
               WO: {data.spkNumber}
             </span>
           )}
@@ -174,7 +174,7 @@ export const OrderLifecycleStepper: React.FC<OrderLifecycleStepperProps> = ({
                   {isCompleted ? (
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                   ) : isInProgress ? (
-                    <Clock className="w-4 h-4 text-amber-600 animate-pulse shrink-0" />
+                    <Clock className="w-4 h-4 text-amber-600 shrink-0" />
                   ) : (
                     <IconComponent className="w-3.5 h-3.5 text-stone-400 shrink-0" />
                   )}

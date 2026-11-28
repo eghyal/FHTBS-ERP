@@ -67,15 +67,34 @@ import {
   PanelRight,
   MessageSquare,
   GitPullRequest,
+  Bookmark,
+  Columns3,
+  Pilcrow,
+  Sigma,
+  Square,
+  ListChecks,
+  RefreshCw,
+  FileType,
+  Focus,
+  Link2,
+  BookmarkPlus,
+  StickyNote,
+  Paintbrush,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/utils";
 import {
   DocBlock,
+  DocMarkupDisplayMode,
+  DocRibbonTab,
   LayoutPreset,
   TargetDepartment,
 } from "@/types/workspace";
 import { ERP_DEPARTMENT_OPTIONS, normalizeDepartmentToRole } from "@/constants/rbac";
+import {
+  VISUAL_STYLES_GALLERY,
+  WORDCRAFT_THEME_LIST,
+} from "@/services/wordcraftThemes";
 import {
   LIBRARY_ITEMS,
   buildBlock,
@@ -172,7 +191,7 @@ function FloatingTextToolbar({
           title={isId ? "Tebal (Bold)" : "Bold"}
           className={cn(
             "p-1.5 rounded-lg transition-colors cursor-pointer",
-            selectedBlock?.isBold ? "bg-blue-600 text-white font-black" : "text-stone-300 hover:text-white hover:bg-stone-800"
+            selectedBlock?.isBold ? "bg-stone-700 text-white font-black" : "text-stone-300 hover:text-white hover:bg-stone-800"
           )}
         >
           <Bold className="w-3.5 h-3.5" />
@@ -186,7 +205,7 @@ function FloatingTextToolbar({
           title={isId ? "Miring (Italic)" : "Italic"}
           className={cn(
             "p-1.5 rounded-lg transition-colors cursor-pointer",
-            selectedBlock?.isItalic ? "bg-blue-600 text-white" : "text-stone-300 hover:text-white hover:bg-stone-800"
+            selectedBlock?.isItalic ? "bg-stone-700 text-white" : "text-stone-300 hover:text-white hover:bg-stone-800"
           )}
         >
           <Italic className="w-3.5 h-3.5" />
@@ -200,7 +219,7 @@ function FloatingTextToolbar({
           title={isId ? "Garis Bawah (Underline)" : "Underline"}
           className={cn(
             "p-1.5 rounded-lg transition-colors cursor-pointer",
-            selectedBlock?.isUnderline ? "bg-blue-600 text-white" : "text-stone-300 hover:text-white hover:bg-stone-800"
+            selectedBlock?.isUnderline ? "bg-stone-700 text-white" : "text-stone-300 hover:text-white hover:bg-stone-800"
           )}
         >
           <Underline className="w-3.5 h-3.5" />
@@ -214,7 +233,7 @@ function FloatingTextToolbar({
           title={isId ? "Coret (Strikethrough)" : "Strikethrough"}
           className={cn(
             "p-1.5 rounded-lg transition-colors cursor-pointer",
-            selectedBlock?.isStrikethrough ? "bg-blue-600 text-white" : "text-stone-300 hover:text-white hover:bg-stone-800"
+            selectedBlock?.isStrikethrough ? "bg-stone-700 text-white" : "text-stone-300 hover:text-white hover:bg-stone-800"
           )}
         >
           <Strikethrough className="w-3.5 h-3.5" />
@@ -232,7 +251,7 @@ function FloatingTextToolbar({
           className={cn(
             "p-1.5 rounded-lg transition-colors cursor-pointer",
             (selectedBlock?.alignment || "LEFT") === "LEFT"
-              ? "bg-stone-800 text-blue-400 font-bold"
+              ? "bg-stone-800 text-amber-400 font-bold"
               : "text-stone-300 hover:text-white hover:bg-stone-800"
           )}
         >
@@ -245,7 +264,7 @@ function FloatingTextToolbar({
           className={cn(
             "p-1.5 rounded-lg transition-colors cursor-pointer",
             selectedBlock?.alignment === "CENTER"
-              ? "bg-stone-800 text-blue-400 font-bold"
+              ? "bg-stone-800 text-amber-400 font-bold"
               : "text-stone-300 hover:text-white hover:bg-stone-800"
           )}
         >
@@ -258,7 +277,7 @@ function FloatingTextToolbar({
           className={cn(
             "p-1.5 rounded-lg transition-colors cursor-pointer",
             selectedBlock?.alignment === "RIGHT"
-              ? "bg-stone-800 text-blue-400 font-bold"
+              ? "bg-stone-800 text-amber-400 font-bold"
               : "text-stone-300 hover:text-white hover:bg-stone-800"
           )}
         >
@@ -271,7 +290,7 @@ function FloatingTextToolbar({
           className={cn(
             "p-1.5 rounded-lg transition-colors cursor-pointer",
             selectedBlock?.alignment === "JUSTIFY"
-              ? "bg-stone-800 text-blue-400 font-bold"
+              ? "bg-stone-800 text-amber-400 font-bold"
               : "text-stone-300 hover:text-white hover:bg-stone-800"
           )}
         >
@@ -365,7 +384,7 @@ function FloatingTextToolbar({
                 }}
                 className={cn(
                   "px-2 py-0.5 text-[10px] font-mono rounded hover:bg-stone-700 text-left cursor-pointer",
-                  currentFontSize === sz ? "text-blue-400 font-bold bg-stone-700/60" : "text-stone-300"
+                  currentFontSize === sz ? "text-amber-400 font-bold bg-stone-700/60" : "text-stone-300"
                 )}
               >
                 {sz}px
@@ -503,6 +522,14 @@ export function StudioToolbar({
     viewMode,
     setViewMode,
     layoutMode,
+    setLayoutMode,
+    showRuler,
+    setShowRuler,
+    showGrid,
+    setShowGrid,
+    zoomLevel,
+    setZoomLevel,
+    handleFitZoom,
     pageSetup,
     updatePageSetup,
     setSelectedBlockId,
@@ -558,24 +585,55 @@ export function StudioToolbar({
     openLeftReviewPanel,
     toggleLeftReviewRail,
     rightInspectorOpen,
+    setRightInspectorOpen,
     showRightPanel,
     toggleRightInspector,
+    // WordCraft upgrades
+    footnotes,
+    endnotes,
+    bookmarks,
+    showFormattingMarks,
+    setShowFormattingMarks,
+    markupDisplayMode,
+    setMarkupDisplayMode,
+    showMarginBalloons,
+    setShowMarginBalloons,
+    showStyleInspector,
+    setShowStyleInspector,
+    editingHeaderFooter,
+    setEditingHeaderFooter,
+    applyStylePreset,
+    applyDocumentTheme,
+    addFootnote,
+    addEndnote,
+    addBookmark,
+    insertCrossReference,
+    refreshTocBlocks,
+    serverVersion,
+    autosaveState,
+    autosaveError,
+    lockInfo,
+    performAutosave,
+    reloadLatestFromServer,
+    forceTakeEditLock,
   } = state;
   const {
     handleImportDocx,
     handleExportDocx,
     handleExportPdf,
+    handlePrint,
     handleExportHtml,
     handleExportMarkdown,
     handleExportTxt,
   } = exportHandlers;
 
   const [openMenu, setOpenMenu] = useState<
-    "text" | "address" | "signature" | "footer" | "export" | null
+    "text" | "address" | "signature" | "footer" | "export" | "crossref" | null
   >(null);
   const ribbonPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const pendingTrackCount = trackedChanges.filter((c) => c.status === "PENDING").length;
   const openCommentsCount = comments.filter((c) => !c.resolved).length;
+  const totalRefsCount = footnotes.length + endnotes.length + bookmarks.length;
   const reviewAttentionCount =
     pendingTrackCount + openCommentsCount + preflightReport.errorCount + preflightReport.warningCount;
   const currentPaperLabel =
@@ -699,21 +757,48 @@ export function StudioToolbar({
             />
             <span
               className={cn(
-                "hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold border shrink-0 whitespace-nowrap",
-                dirty
+                "hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold border shrink-0 whitespace-nowrap font-mono tabular-nums",
+                autosaveState === "conflict" || lockInfo.isLockedByOther
+                  ? "bg-rose-50 text-rose-800 border-rose-200"
+                  : autosaveState === "error"
+                  ? "bg-amber-50 text-amber-800 border-amber-300"
+                  : autosaveState === "saving"
+                  ? "bg-stone-100 text-stone-700 border-stone-200"
+                  : dirty
                   ? "bg-amber-50 text-amber-800 border-amber-200"
                   : "bg-stone-50 text-stone-600 border-stone-200"
               )}
+              title={autosaveError || `Document Revision v${serverVersion}`}
             >
-              {dirty ? (
+              {autosaveState === "conflict" ? (
+                <>
+                  <AlertTriangle className="w-3 h-3 text-rose-600" />
+                  <span>v{serverVersion} Conflict</span>
+                </>
+              ) : lockInfo.isLockedByOther ? (
+                <>
+                  <Lock className="w-3 h-3 text-rose-600" />
+                  <span>Locked ({lockInfo.lockedBy})</span>
+                </>
+              ) : autosaveState === "saving" ? (
+                <>
+                  <RefreshCw className="w-3 h-3 animate-spin text-stone-600" />
+                  <span>Saving…</span>
+                </>
+              ) : autosaveState === "error" ? (
+                <>
+                  <AlertTriangle className="w-3 h-3 text-amber-600" />
+                  <span>Sync Error</span>
+                </>
+              ) : dirty ? (
                 <>
                   <span className="w-1.5 h-1.5 rounded-full bg-amber-600" />
-                  <span>Unsaved</span>
+                  <span>v{serverVersion} · Unsaved</span>
                 </>
               ) : (
                 <>
                   <Check className="w-3 h-3 text-emerald-600" />
-                  <span>Saved</span>
+                  <span>v{serverVersion} · Saved</span>
                 </>
               )}
             </span>
@@ -836,6 +921,17 @@ export function StudioToolbar({
                     type="button"
                     onClick={() => {
                       setOpenMenu(null);
+                      handlePrint();
+                    }}
+                    className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-stone-100 text-xs font-semibold text-stone-800 flex items-center gap-2 cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-stone-500" />
+                    <span>Print / Selectable PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
                       handleExportTxt();
                     }}
                     className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-stone-100 text-xs font-semibold text-stone-800 flex items-center gap-2 cursor-pointer"
@@ -922,16 +1018,62 @@ export function StudioToolbar({
         </div>
       </header>
 
-      {/* Row 2A: WordCraft 4-Tab Ribbon Bar */}
+      {/* Conflict / Lock Recovery Banner (shown only when needed) */}
+      {(autosaveState === "conflict" || autosaveState === "error" || lockInfo.isLockedByOther) && (
+        <div className="px-3 sm:px-4 py-1.5 bg-rose-50 border-t border-rose-200 text-rose-900 flex items-center justify-between gap-3 text-[11px]">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+            <span className="font-semibold truncate">
+              {lockInfo.isLockedByOther
+                ? `Edit lock held by ${lockInfo.lockedBy || "another user"}. Take lock or reload before saving.`
+                : autosaveState === "conflict"
+                ? autosaveError || "A newer revision was saved on the server (Version Conflict)."
+                : autosaveError || "Autosave could not sync with the server."}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => reloadLatestFromServer()}
+              className="px-2 py-0.5 rounded bg-white border border-rose-300 text-rose-900 hover:bg-rose-100 font-bold whitespace-nowrap cursor-pointer"
+            >
+              Reload Latest
+            </button>
+            {lockInfo.isLockedByOther && (
+              <button
+                type="button"
+                onClick={() => forceTakeEditLock()}
+                className="px-2 py-0.5 rounded bg-rose-700 text-white hover:bg-rose-800 font-bold whitespace-nowrap cursor-pointer"
+              >
+                Force Take Lock
+              </button>
+            )}
+            {autosaveState === "error" && (
+              <button
+                type="button"
+                onClick={() => performAutosave()}
+                className="px-2 py-0.5 rounded bg-stone-900 text-white hover:bg-stone-800 font-bold whitespace-nowrap cursor-pointer"
+              >
+                Retry Sync
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Row 2A: Full 7-Tab WordCraft Ribbon Bar */}
       <div className="h-9 px-3 sm:px-4 bg-stone-50/90 border-t border-stone-200/80 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
         <div className="flex items-center gap-1">
           {(
             [
+              { id: "HOME", label: "Home", count: 0 },
               { id: "INSERT", label: "Insert", count: 0 },
+              { id: "DESIGN", label: "Design", count: 0 },
               { id: "LAYOUT", label: "Layout", count: 0 },
+              { id: "REFERENCES", label: "References", count: totalRefsCount },
               { id: "REVIEW", label: "Review", count: reviewAttentionCount },
-              { id: "DATA", label: "Data & Routing", count: 0 },
-            ] as const
+              { id: "VIEW", label: "View", count: 0 },
+            ] as ReadonlyArray<{ id: DocRibbonTab; label: string; count: number }>
           ).map((tab) => {
             const active = activeRibbonTab === tab.id && !ribbonCollapsed;
             return (
@@ -957,7 +1099,12 @@ export function StudioToolbar({
                     {tab.count}
                   </span>
                 )}
-                {tab.id === "DATA" && isMergePreview && activeMergeRecord && (
+                {tab.id === "REFERENCES" && tab.count > 0 && (
+                  <span className="font-mono tabular-nums text-[9.5px] px-1.5 py-0.2 rounded bg-stone-200 text-stone-800">
+                    {tab.count}
+                  </span>
+                )}
+                {tab.id === "REFERENCES" && isMergePreview && activeMergeRecord && (
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" title="Live Merge Active" />
                 )}
               </button>
@@ -966,8 +1113,10 @@ export function StudioToolbar({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <span className="hidden lg:inline-flex items-center gap-1.5 font-mono tabular-nums text-[10px] text-stone-500 whitespace-nowrap">
+          <span className="hidden xl:inline-flex items-center gap-1.5 font-mono tabular-nums text-[10px] text-stone-500 whitespace-nowrap">
             <span>{currentPaperLabel}</span>
+            <span>·</span>
+            <span>{pageSetup.columnsCount || 1} col</span>
             <span>·</span>
             <span>{pageSetup.marginTopMm}mm</span>
             <span>·</span>
@@ -987,7 +1136,7 @@ export function StudioToolbar({
         </div>
       </div>
 
-      {/* Row 2B: Active Ribbon Panel */}
+      {/* Row 2B: Active WordCraft Ribbon Panel */}
       {!ribbonCollapsed && (
         <div className="bg-white border-t border-stone-200/70 px-3 sm:px-4 py-1.5 flex items-center justify-between gap-2 overflow-visible flex-wrap">
           <input
@@ -998,7 +1147,168 @@ export function StudioToolbar({
             onChange={handleRibbonPhotoUpload}
           />
 
-          {/* TAB 1: INSERT */}
+          {/* TAB 1: HOME (Typography, Paragraph, Visual Styles Gallery & Style Inspector) */}
+          {activeRibbonTab === "HOME" && (
+            <div className="flex items-center justify-between gap-2 w-full flex-wrap">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {/* Font Family & Size */}
+                <div className="flex items-center gap-1 bg-stone-50 p-0.5 rounded-lg border border-stone-200">
+                  <select
+                    disabled={!isEditable || !selectedBlock}
+                    value={selectedBlock?.fontFamily || "Inter, sans-serif"}
+                    onChange={(e) =>
+                      selectedBlock && updateBlock(selectedBlock.id, { fontFamily: e.target.value })
+                    }
+                    className="px-1.5 py-1 text-[11px] font-semibold bg-transparent text-stone-800 outline-none cursor-pointer disabled:opacity-45"
+                    title="Font Family"
+                  >
+                    <option value="Inter, sans-serif">Inter</option>
+                    <option value="Georgia, serif">Georgia Serif</option>
+                    <option value="Times New Roman, serif">Times Classic</option>
+                    <option value="JetBrains Mono, monospace">JetBrains Mono</option>
+                    <option value="Arial, sans-serif">Arial</option>
+                  </select>
+                  <div className="w-px h-4 bg-stone-200" />
+                  <select
+                    disabled={!isEditable || !selectedBlock}
+                    value={selectedBlock?.fontSize || 12}
+                    onChange={(e) =>
+                      selectedBlock && updateBlock(selectedBlock.id, { fontSize: Number(e.target.value) })
+                    }
+                    className="px-1 py-1 text-[11px] font-mono font-bold bg-transparent text-stone-800 outline-none cursor-pointer disabled:opacity-45"
+                    title="Font Size"
+                  >
+                    {[9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28].map((sz) => (
+                      <option key={sz} value={sz}>
+                        {sz}pt
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Bold / Italic / Underline / Strike */}
+                <div className="flex items-center gap-0.5 bg-stone-50 p-0.5 rounded-lg border border-stone-200">
+                  {(
+                    [
+                      { key: "isBold", icon: Bold, label: "Bold" },
+                      { key: "isItalic", icon: Italic, label: "Italic" },
+                      { key: "isUnderline", icon: Underline, label: "Underline" },
+                      { key: "isStrikethrough", icon: Strikethrough, label: "Strikethrough" },
+                    ] as const
+                  ).map(({ key, icon: Icon, label }) => {
+                    const active = Boolean(selectedBlock?.[key]);
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        disabled={!isEditable || !selectedBlock}
+                        onClick={() =>
+                          selectedBlock && updateBlock(selectedBlock.id, { [key]: !selectedBlock[key] })
+                        }
+                        className={cn(
+                          "p-1.5 rounded-md transition-colors cursor-pointer disabled:opacity-35",
+                          active
+                            ? "bg-stone-900 text-white"
+                            : "text-stone-700 hover:bg-white"
+                        )}
+                        title={label}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Alignment & Line Spacing */}
+                <div className="flex items-center gap-0.5 bg-stone-50 p-0.5 rounded-lg border border-stone-200">
+                  {(
+                    [
+                      { v: "LEFT", icon: AlignLeft, label: "Align Left" },
+                      { v: "CENTER", icon: AlignCenter, label: "Center" },
+                      { v: "RIGHT", icon: AlignRight, label: "Align Right" },
+                      { v: "JUSTIFY", icon: AlignJustify, label: "Justify" },
+                    ] as const
+                  ).map(({ v, icon: Icon, label }) => (
+                    <button
+                      key={v}
+                      type="button"
+                      disabled={!isEditable || !selectedBlock}
+                      onClick={() => selectedBlock && updateBlock(selectedBlock.id, { alignment: v })}
+                      className={cn(
+                        "p-1.5 rounded-md transition-colors cursor-pointer disabled:opacity-35",
+                        selectedBlock?.alignment === v
+                          ? "bg-stone-900 text-white"
+                          : "text-stone-700 hover:bg-white"
+                      )}
+                      title={label}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                    </button>
+                  ))}
+                  <div className="w-px h-4 bg-stone-200 mx-0.5" />
+                  <select
+                    disabled={!isEditable || !selectedBlock}
+                    value={selectedBlock?.lineHeight || 1.5}
+                    onChange={(e) =>
+                      selectedBlock && updateBlock(selectedBlock.id, { lineHeight: Number(e.target.value) })
+                    }
+                    className="px-1.5 py-1 text-[10.5px] font-mono font-bold bg-transparent text-stone-700 outline-none cursor-pointer disabled:opacity-40"
+                    title="Line Spacing"
+                  >
+                    <option value={1.15}>1.15×</option>
+                    <option value={1.35}>1.35×</option>
+                    <option value={1.5}>1.5×</option>
+                    <option value={1.75}>1.75×</option>
+                    <option value={2.0}>2.0×</option>
+                  </select>
+                </div>
+
+                {/* Visual Styles Gallery */}
+                <div className="flex items-center gap-1 bg-stone-50 p-0.5 rounded-lg border border-stone-200 overflow-x-auto max-w-full">
+                  {VISUAL_STYLES_GALLERY.map((preset) => {
+                    const isActive = (selectedBlock?.stylePreset || "NORMAL") === preset.preset;
+                    return (
+                      <button
+                        key={preset.preset}
+                        type="button"
+                        disabled={!isEditable || !selectedBlock}
+                        onClick={() => applyStylePreset(preset.preset)}
+                        className={cn(
+                          "px-2 py-1 rounded-md text-[10.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-40",
+                          isActive
+                            ? "bg-stone-900 text-white"
+                            : "text-stone-700 hover:bg-white"
+                        )}
+                        title={preset.label}
+                      >
+                        {preset.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showStyleInspector;
+                  setShowStyleInspector(next);
+                  if (next) setRightInspectorOpen(true);
+                }}
+                className={cn(
+                  "px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ml-auto",
+                  showStyleInspector
+                    ? "bg-stone-900 text-white border-stone-900"
+                    : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
+                )}
+              >
+                <Paintbrush className="w-3.5 h-3.5" />
+                <span>Style Inspector</span>
+              </button>
+            </div>
+          )}
+
+          {/* TAB 2: INSERT */}
           {activeRibbonTab === "INSERT" && (
             isEditable ? (
               <>
@@ -1025,12 +1335,30 @@ export function StudioToolbar({
                     </button>
                     <button
                       type="button"
+                      onClick={() => handleQuickInsertByKey("TEXT_BOX")}
+                      className="px-2 py-1 rounded-md text-[11px] font-bold text-stone-700 hover:bg-stone-900 hover:text-white flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                      title="Insert Framed Text Box Callout"
+                    >
+                      <Square className="w-3.5 h-3.5" />
+                      <span>Text Box</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleQuickInsertByKey("EQUATION")}
+                      className="px-2 py-1 rounded-md text-[11px] font-bold text-stone-700 hover:bg-stone-900 hover:text-white flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                      title="Insert LaTeX Math Equation"
+                    >
+                      <Sigma className="w-3.5 h-3.5" />
+                      <span>Equation</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => handleQuickInsertByKey("METADATA_GRID")}
                       className="px-2 py-1 rounded-md text-[11px] font-bold text-stone-700 hover:bg-stone-900 hover:text-white flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                       title="Insert Reference Grid"
                     >
                       <Layers className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Meta Grid</span>
+                      <span className="hidden md:inline">Meta Grid</span>
                     </button>
 
                     <div className="relative" onClick={(e) => e.stopPropagation()}>
@@ -1045,7 +1373,7 @@ export function StudioToolbar({
                         )}
                       >
                         <ListOrdered className="w-3.5 h-3.5" />
-                        <span>Lists & Notes</span>
+                        <span>Lists</span>
                         <ChevronDown className="w-3 h-3" />
                       </button>
                       {openMenu === "text" && (
@@ -1093,7 +1421,7 @@ export function StudioToolbar({
                       title="Insert Auto-Sum Budget Table"
                     >
                       <Calculator className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Budget Table</span>
+                      <span className="hidden sm:inline">Budget</span>
                     </button>
                   </div>
 
@@ -1106,17 +1434,19 @@ export function StudioToolbar({
                       title="Upload Photo from Device"
                     >
                       <ImageIcon className="w-3.5 h-3.5" />
-                      <span>Upload Photo</span>
+                      <span>Photo</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleQuickInsertByKey("IMAGE")}
-                      className="px-2 py-1 rounded-md text-[11px] font-bold text-stone-700 hover:bg-white flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-                      title="Insert Photo Frame"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span className="hidden md:inline">Frame</span>
-                    </button>
+                    {!isApproved && (
+                      <button
+                        type="button"
+                        onClick={() => docxInputRef.current?.click()}
+                        className="px-2 py-1 rounded-md text-[11px] font-bold text-stone-700 hover:bg-white flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                        title="Import .DOCX File"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span className="hidden md:inline">.DOCX</span>
+                      </button>
+                    )}
                   </div>
 
                   {/* Address, Sign-off & Footer */}
@@ -1126,7 +1456,7 @@ export function StudioToolbar({
                         type="button"
                         onClick={() => setOpenMenu((m) => (m === "address" ? null : "address"))}
                         className={cn(
-                          "px-2.5 py-1 rounded-lg text-[11px] font-bold border flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors",
+                          "px-2 py-1 rounded-lg text-[11px] font-bold border flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors",
                           openMenu === "address"
                             ? "bg-stone-900 text-white border-stone-900"
                             : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
@@ -1165,7 +1495,7 @@ export function StudioToolbar({
                         type="button"
                         onClick={() => setOpenMenu((m) => (m === "signature" ? null : "signature"))}
                         className={cn(
-                          "px-2.5 py-1 rounded-lg text-[11px] font-bold border flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors",
+                          "px-2 py-1 rounded-lg text-[11px] font-bold border flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors",
                           openMenu === "signature"
                             ? "bg-stone-900 text-white border-stone-900"
                             : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
@@ -1203,14 +1533,14 @@ export function StudioToolbar({
                         type="button"
                         onClick={() => setOpenMenu((m) => (m === "footer" ? null : "footer"))}
                         className={cn(
-                          "px-2.5 py-1 rounded-lg text-[11px] font-bold border flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors",
+                          "px-2 py-1 rounded-lg text-[11px] font-bold border flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors",
                           openMenu === "footer"
                             ? "bg-stone-900 text-white border-stone-900"
                             : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
                         )}
                       >
                         <ShieldCheck className="w-3.5 h-3.5" />
-                        <span>Footer ERP</span>
+                        <span>Footer</span>
                         <ChevronDown className="w-3 h-3" />
                       </button>
                       {openMenu === "footer" && (
@@ -1239,7 +1569,7 @@ export function StudioToolbar({
                   <button
                     type="button"
                     onClick={() => handleQuickInsertByKey("PAGE_BREAK")}
-                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white border border-stone-200 text-stone-700 hover:bg-stone-100 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                    className="px-2 py-1 rounded-lg text-[11px] font-bold bg-white border border-stone-200 text-stone-700 hover:bg-stone-100 flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                     title="Insert Explicit Page Break"
                   >
                     <SeparatorHorizontal className="w-3.5 h-3.5 text-stone-600" />
@@ -1247,12 +1577,21 @@ export function StudioToolbar({
                   </button>
                   <button
                     type="button"
+                    onClick={() => handleQuickInsertByKey("COLUMN_BREAK")}
+                    className="px-2 py-1 rounded-lg text-[11px] font-bold bg-white border border-stone-200 text-stone-700 hover:bg-stone-100 flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                    title="Insert Column Break (for multi-column pages)"
+                  >
+                    <Columns3 className="w-3.5 h-3.5 text-stone-600" />
+                    <span className="hidden lg:inline">Col Break</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setQuickInsertIndex(blocks.length)}
-                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-stone-900 text-white hover:bg-stone-800 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-stone-900 text-white hover:bg-stone-800 flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
                     title="Open Full Block Catalog"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                    <span>All Blocks</span>
+                    <span>All</span>
                   </button>
                 </div>
               </>
@@ -1279,10 +1618,112 @@ export function StudioToolbar({
             )
           )}
 
-          {/* TAB 2: LAYOUT */}
+          {/* TAB 3: DESIGN (Document Themes, Page Border, Watermark, Type & Origin) */}
+          {activeRibbonTab === "DESIGN" && (
+            <div className="flex items-center justify-between gap-2 w-full flex-wrap">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <div className="flex items-center gap-1 bg-stone-50 p-0.5 rounded-lg border border-stone-200 overflow-x-auto">
+                  {WORDCRAFT_THEME_LIST.map((theme) => {
+                    const active = (pageSetup.themeId || "CORPORATE_STONE") === theme.id;
+                    return (
+                      <button
+                        key={theme.id}
+                        type="button"
+                        disabled={!isEditable}
+                        onClick={() => applyDocumentTheme(theme.id)}
+                        className={cn(
+                          "px-2 py-1 rounded-md text-[10.5px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50",
+                          active
+                            ? "bg-stone-900 text-white"
+                            : "text-stone-700 hover:bg-white"
+                        )}
+                        title={theme.subtitle}
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-full border border-black/15 shrink-0"
+                          style={{ backgroundColor: theme.accentColor }}
+                        />
+                        <span>{theme.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!isEditable}
+                  onClick={() => updatePageSetup({ pageBorder: !pageSetup.pageBorder })}
+                  className={cn(
+                    "px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50",
+                    pageSetup.pageBorder
+                      ? "bg-stone-900 text-white border-stone-900"
+                      : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
+                  )}
+                >
+                  <Square className="w-3.5 h-3.5" />
+                  <span>Page Border</span>
+                </button>
+
+                <div className="flex items-center gap-1.5 bg-stone-50 px-2 py-1 rounded-lg border border-stone-200">
+                  <span className="text-[10px] font-bold uppercase text-stone-500">Watermark</span>
+                  <input
+                    type="text"
+                    disabled={!isEditable}
+                    value={pageSetup.watermarkText || ""}
+                    onChange={(e) => updatePageSetup({ watermarkText: e.target.value })}
+                    placeholder="None"
+                    className="w-24 text-[11px] font-semibold bg-white border border-stone-200 rounded px-1.5 py-0.5 text-stone-800 outline-none focus:border-stone-700"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 ml-auto">
+                <div className="flex items-center gap-1.5 bg-stone-50 px-2 py-1 rounded-lg border border-stone-200">
+                  <span className="text-[10px] font-bold uppercase text-stone-500">Type</span>
+                  <select
+                    value={docType}
+                    disabled={!isEditable}
+                    onChange={(e) => {
+                      setDocType(e.target.value);
+                      setDirty(true);
+                    }}
+                    className="text-[11px] font-bold bg-transparent text-stone-900 outline-none cursor-pointer disabled:opacity-60"
+                  >
+                    <option value="MEMORANDUM">Memorandum</option>
+                    <option value="INTERNAL_POLICY">Internal Policy / SOP</option>
+                    <option value="AUTHORIZATION_LETTER">Authorization Letter</option>
+                    <option value="SURAT_PERINTAH">Work Order Letter</option>
+                    <option value="BERITA_ACARA">Handover Certificate</option>
+                    <option value="LAINNYA">Other</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-1.5 bg-stone-50 px-2 py-1 rounded-lg border border-stone-200">
+                  <span className="text-[10px] font-bold uppercase text-stone-500">Origin</span>
+                  <select
+                    value={normalizeDepartmentToRole(department)}
+                    disabled={!isEditable}
+                    onChange={(e) => {
+                      setDepartment(e.target.value);
+                      setDirty(true);
+                    }}
+                    className="text-[11px] font-bold bg-transparent text-stone-900 outline-none cursor-pointer disabled:opacity-60"
+                  >
+                    {ERP_DEPARTMENT_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4: LAYOUT (Paper, Margins, Multi-Column, Inline Header/Footer, Page Setup) */}
           {activeRibbonTab === "LAYOUT" && (
-            <div className="flex items-center justify-between gap-3 w-full flex-wrap">
-              <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center justify-between gap-2 w-full flex-wrap">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <div className="flex items-center gap-1.5 bg-stone-50 px-2 py-1 rounded-lg border border-stone-200">
                   <span className="text-[10px] font-bold uppercase text-stone-500">Paper</span>
                   <select
@@ -1332,7 +1773,7 @@ export function StudioToolbar({
                   </div>
                 )}
 
-                <div className="flex items-center gap-1 bg-stone-50 p-0.5 rounded-lg border border-stone-200">
+                <div className="flex items-center gap-0.5 bg-stone-50 p-0.5 rounded-lg border border-stone-200">
                   <span className="px-1.5 text-[10px] font-bold uppercase text-stone-500">Margins</span>
                   {[
                     { label: "10mm", val: 10 },
@@ -1362,148 +1803,210 @@ export function StudioToolbar({
                   ))}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setPageSetupModalOpen(true)}
-                  className="px-2.5 py-1 rounded-lg border border-stone-200 bg-white hover:bg-stone-100 text-[11px] font-bold text-stone-800 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5 text-stone-600" />
-                  <span>Header, Footer & Watermark…</span>
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 3: REVIEW */}
-          {activeRibbonTab === "REVIEW" && (
-            <div className="flex items-center justify-between gap-2 w-full flex-wrap">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {isEditable && (
-                  <div className="flex items-center gap-1 bg-stone-50 p-0.5 rounded-lg border border-stone-200">
+                {/* Multi-Column Layout Selector */}
+                <div className="flex items-center gap-0.5 bg-stone-50 p-0.5 rounded-lg border border-stone-200">
+                  <span className="px-1.5 text-[10px] font-bold uppercase text-stone-500 flex items-center gap-1">
+                    <Columns3 className="w-3 h-3" /> Cols
+                  </span>
+                  {([1, 2, 3] as const).map((cnt) => (
                     <button
+                      key={cnt}
                       type="button"
-                      onClick={() => setIsTrackChangesEnabled((v) => !v)}
+                      disabled={!isEditable}
+                      onClick={() => updatePageSetup({ columnsCount: cnt })}
                       className={cn(
-                        "px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors",
-                        isTrackChangesEnabled
-                          ? "bg-amber-600 text-white"
+                        "px-2 py-1 rounded-md text-[10.5px] font-mono font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-45",
+                        (pageSetup.columnsCount || 1) === cnt
+                          ? "bg-stone-900 text-white"
                           : "text-stone-700 hover:bg-white"
                       )}
                     >
-                      <GitPullRequest className="w-3.5 h-3.5" />
-                      <span>Track Changes: {isTrackChangesEnabled ? "ON" : "OFF"}</span>
-                      {pendingTrackCount > 0 && (
-                        <span className="font-mono tabular-nums text-[10px] px-1 rounded bg-black/15">
-                          {pendingTrackCount}
-                        </span>
-                      )}
+                      {cnt}
                     </button>
+                  ))}
+                  {(pageSetup.columnsCount || 1) > 1 && (
+                    <select
+                      disabled={!isEditable}
+                      value={pageSetup.columnGapMm ?? 8}
+                      onChange={(e) => updatePageSetup({ columnGapMm: Number(e.target.value) })}
+                      className="px-1.5 py-1 text-[10px] font-mono font-bold bg-transparent text-stone-700 outline-none cursor-pointer"
+                      title="Column Gap (mm)"
+                    >
+                      <option value={4}>4mm</option>
+                      <option value={8}>8mm</option>
+                      <option value={12}>12mm</option>
+                    </select>
+                  )}
+                </div>
 
-                    {pendingTrackCount > 0 && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={acceptAllTrackedChanges}
-                          className="px-2 py-1 rounded-md text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-                        >
-                          Accept All
-                        </button>
-                        <button
-                          type="button"
-                          onClick={rejectAllTrackedChanges}
-                          className="px-2 py-1 rounded-md text-[11px] font-bold text-rose-700 hover:bg-rose-100 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-                        >
-                          Reject All
-                        </button>
-                      </>
+                {/* Direct Inline Header & Footer Triggers */}
+                <div className="flex items-center gap-0.5 bg-stone-50 p-0.5 rounded-lg border border-stone-200">
+                  <button
+                    type="button"
+                    disabled={!isEditable}
+                    onClick={() =>
+                      setEditingHeaderFooter(editingHeaderFooter === "HEADER" ? null : "HEADER")
+                    }
+                    className={cn(
+                      "px-2 py-1 rounded-md text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-45",
+                      editingHeaderFooter === "HEADER"
+                        ? "bg-stone-900 text-white"
+                        : "text-stone-700 hover:bg-white"
                     )}
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => openLeftReviewPanel("COMMENTS")}
-                  className={cn(
-                    "px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors",
-                    leftReviewTab === "COMMENTS"
-                      ? "bg-stone-900 text-white border-stone-900"
-                      : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
-                  )}
-                >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  <span>Margin Comments</span>
-                  <span className="font-mono tabular-nums text-[10px] opacity-80">
-                    ({openCommentsCount})
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setFindOpen(!findOpen)}
-                  className={cn(
-                    "px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors",
-                    findOpen
-                      ? "bg-stone-900 text-white border-stone-900"
-                      : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
-                  )}
-                >
-                  <Search className="w-3.5 h-3.5" />
-                  <span>Find & Replace</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setCompareModalOpen(true)}
-                  disabled={versions.length === 0}
-                  className="px-2.5 py-1 rounded-lg border border-stone-200 bg-white text-stone-700 hover:bg-stone-100 disabled:opacity-40 text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-                  title={
-                    versions.length === 0
-                      ? "Save at least one version to compare changes"
-                      : "Compare Saved Versions"
-                  }
-                >
-                  <GitCompare className="w-3.5 h-3.5" />
-                  <span>Version Diff</span>
-                  {versions.length > 0 && (
-                    <span className="font-mono tabular-nums text-[10px] text-stone-500">
-                      ({versions.length})
-                    </span>
-                  )}
-                </button>
+                  >
+                    Edit Header
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!isEditable}
+                    onClick={() =>
+                      setEditingHeaderFooter(editingHeaderFooter === "FOOTER" ? null : "FOOTER")
+                    }
+                    className={cn(
+                      "px-2 py-1 rounded-md text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-45",
+                      editingHeaderFooter === "FOOTER"
+                        ? "bg-stone-900 text-white"
+                        : "text-stone-700 hover:bg-white"
+                    )}
+                  >
+                    Edit Footer
+                  </button>
+                </div>
               </div>
 
               <button
                 type="button"
-                onClick={() => openLeftReviewPanel("PREFLIGHT")}
-                className={cn(
-                  "px-2.5 py-1 rounded-lg border text-[11px] font-bold font-mono tabular-nums flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ml-auto",
-                  preflightReport.errorCount > 0
-                    ? "bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100"
-                    : preflightReport.warningCount > 0
-                    ? "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100"
-                    : "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"
-                )}
+                onClick={() => setPageSetupModalOpen(true)}
+                className="px-2.5 py-1 rounded-lg border border-stone-200 bg-white hover:bg-stone-100 text-[11px] font-bold text-stone-800 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ml-auto"
               >
-                {preflightReport.errorCount > 0 ? (
-                  <ShieldAlert className="w-3.5 h-3.5" />
-                ) : (
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                )}
-                <span>
-                  {preflightReport.errorCount > 0
-                    ? `Preflight: ${preflightReport.errorCount} Error(s)`
-                    : preflightReport.warningCount > 0
-                    ? `Preflight: ${preflightReport.warningCount} Warning(s)`
-                    : "Preflight Check Passed"}
-                </span>
+                <SlidersHorizontal className="w-3.5 h-3.5 text-stone-600" />
+                <span>Page Setup…</span>
               </button>
             </div>
           )}
 
-          {/* TAB 4: DATA & ROUTING */}
-          {activeRibbonTab === "DATA" && (
+          {/* TAB 5: REFERENCES (TOC, Footnotes, Endnotes, Bookmarks, Cross-Ref, ERP Mail Merge & Routing) */}
+          {activeRibbonTab === "REFERENCES" && (
             <div className="flex items-center justify-between gap-2 w-full flex-wrap">
-              <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {isEditable && (
+                  <>
+                    <div className="flex items-center gap-0.5 bg-stone-50 p-0.5 rounded-lg border border-stone-200">
+                      <button
+                        type="button"
+                        onClick={() => handleQuickInsertByKey("TOC")}
+                        className="px-2 py-1 rounded-md text-[11px] font-bold text-stone-800 hover:bg-stone-900 hover:text-white flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                        title="Insert Auto Table of Contents"
+                      >
+                        <ListChecks className="w-3.5 h-3.5" />
+                        <span>Insert TOC</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => refreshTocBlocks()}
+                        className="px-2 py-1 rounded-md text-[11px] font-bold text-stone-700 hover:bg-white flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                        title="Refresh TOC Page Numbers"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Refresh</span>
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-0.5 bg-stone-50 p-0.5 rounded-lg border border-stone-200">
+                      <button
+                        type="button"
+                        onClick={() => addFootnote()}
+                        className="px-2 py-1 rounded-md text-[11px] font-bold text-stone-800 hover:bg-stone-900 hover:text-white flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                        title="Attach Footnote to Selected Block"
+                      >
+                        <StickyNote className="w-3.5 h-3.5" />
+                        <span>Footnote</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => addEndnote()}
+                        className="px-2 py-1 rounded-md text-[11px] font-bold text-stone-800 hover:bg-stone-900 hover:text-white flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                        title="Attach Endnote Citation"
+                      >
+                        <FileType className="w-3.5 h-3.5" />
+                        <span>Endnote</span>
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-0.5 bg-stone-50 p-0.5 rounded-lg border border-stone-200">
+                      <button
+                        type="button"
+                        onClick={() => addBookmark()}
+                        className="px-2 py-1 rounded-md text-[11px] font-bold text-stone-800 hover:bg-stone-900 hover:text-white flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                        title="Bookmark Selected Block"
+                      >
+                        <BookmarkPlus className="w-3.5 h-3.5" />
+                        <span>Bookmark</span>
+                      </button>
+
+                      <div className="relative" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={() => setOpenMenu((m) => (m === "crossref" ? null : "crossref"))}
+                          className={cn(
+                            "px-2 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors",
+                            openMenu === "crossref"
+                              ? "bg-stone-900 text-white"
+                              : "text-stone-700 hover:bg-white"
+                          )}
+                          title="Insert Bookmark Cross-Reference"
+                        >
+                          <Link2 className="w-3.5 h-3.5" />
+                          <span>Cross-Ref</span>
+                          <ChevronDown className="w-3 h-3" />
+                        </button>
+                        {openMenu === "crossref" && (
+                          <div className="absolute left-0 top-full mt-1.5 w-64 bg-white border border-stone-200 rounded-xl shadow-xl p-1.5 z-50 space-y-1">
+                            <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-stone-400">
+                              Insert Cross-Reference ({bookmarks.length})
+                            </div>
+                            {bookmarks.length === 0 ? (
+                              <div className="px-2 py-2 text-[11px] text-stone-500">
+                                No bookmarks yet. Select a block and click Bookmark first.
+                              </div>
+                            ) : (
+                              bookmarks.map((bm) => (
+                                <button
+                                  key={bm.id}
+                                  type="button"
+                                  onClick={() => {
+                                    insertCrossReference(bm);
+                                    setOpenMenu(null);
+                                  }}
+                                  className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-stone-100 text-xs font-semibold text-stone-800 flex items-center justify-between gap-2 cursor-pointer"
+                                >
+                                  <span className="truncate">{bm.label}</span>
+                                  <span className="text-[10px] font-mono text-stone-400 shrink-0">#{bm.name}</span>
+                                </button>
+                              ))
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => openLeftReviewPanel("REFS")}
+                  className={cn(
+                    "px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors",
+                    leftReviewTab === "REFS"
+                      ? "bg-stone-900 text-white border-stone-900"
+                      : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
+                  )}
+                >
+                  <Bookmark className="w-3.5 h-3.5" />
+                  <span>Manage Refs</span>
+                  <span className="font-mono tabular-nums text-[10px] opacity-80">({totalRefsCount})</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => setMailMergeOpen(true)}
@@ -1517,60 +2020,10 @@ export function StudioToolbar({
                   <Database className="w-3.5 h-3.5" />
                   <span>
                     {isMergePreview && activeMergeRecord
-                      ? `Mail Merge: ${activeMergeRecord.label}`
-                      : "ERP Live Mail Merge"}
+                      ? `Merge: ${activeMergeRecord.label}`
+                      : "ERP Mail Merge"}
                   </span>
                 </button>
-
-                {!isApproved && (
-                  <button
-                    type="button"
-                    onClick={() => docxInputRef.current?.click()}
-                    className="px-2.5 py-1 rounded-lg border border-stone-200 bg-white text-stone-700 hover:bg-stone-100 text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>Import .DOCX</span>
-                  </button>
-                )}
-
-                <div className="flex items-center gap-1.5 bg-stone-50 px-2 py-1 rounded-lg border border-stone-200">
-                  <span className="text-[10px] font-bold uppercase text-stone-500">Type</span>
-                  <select
-                    value={docType}
-                    disabled={!isEditable}
-                    onChange={(e) => {
-                      setDocType(e.target.value);
-                      setDirty(true);
-                    }}
-                    className="text-[11px] font-bold bg-transparent text-stone-900 outline-none cursor-pointer disabled:opacity-60"
-                  >
-                    <option value="MEMORANDUM">Memorandum</option>
-                    <option value="INTERNAL_POLICY">Internal Policy / SOP</option>
-                    <option value="AUTHORIZATION_LETTER">Authorization Letter</option>
-                    <option value="SURAT_PERINTAH">Work Order Letter</option>
-                    <option value="BERITA_ACARA">Handover Certificate</option>
-                    <option value="LAINNYA">Other</option>
-                  </select>
-                </div>
-
-                <div className="flex items-center gap-1.5 bg-stone-50 px-2 py-1 rounded-lg border border-stone-200">
-                  <span className="text-[10px] font-bold uppercase text-stone-500">Origin</span>
-                  <select
-                    value={normalizeDepartmentToRole(department)}
-                    disabled={!isEditable}
-                    onChange={(e) => {
-                      setDepartment(e.target.value);
-                      setDirty(true);
-                    }}
-                    className="text-[11px] font-bold bg-transparent text-stone-900 outline-none cursor-pointer disabled:opacity-60"
-                  >
-                    {ERP_DEPARTMENT_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
               </div>
 
               {/* Authorization Routing Controls */}
@@ -1629,6 +2082,280 @@ export function StudioToolbar({
               </div>
             </div>
           )}
+
+          {/* TAB 6: REVIEW (Track Changes, Markup Mode, Margin Balloons, Find, Compare, Preflight) */}
+          {activeRibbonTab === "REVIEW" && (
+            <div className="flex items-center justify-between gap-2 w-full flex-wrap">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {isEditable && (
+                  <div className="flex items-center gap-1 bg-stone-50 p-0.5 rounded-lg border border-stone-200">
+                    <button
+                      type="button"
+                      onClick={() => setIsTrackChangesEnabled((v) => !v)}
+                      className={cn(
+                        "px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors",
+                        isTrackChangesEnabled
+                          ? "bg-amber-600 text-white"
+                          : "text-stone-700 hover:bg-white"
+                      )}
+                    >
+                      <GitPullRequest className="w-3.5 h-3.5" />
+                      <span>Track: {isTrackChangesEnabled ? "ON" : "OFF"}</span>
+                      {pendingTrackCount > 0 && (
+                        <span className="font-mono tabular-nums text-[10px] px-1 rounded bg-black/15">
+                          {pendingTrackCount}
+                        </span>
+                      )}
+                    </button>
+
+                    <select
+                      value={markupDisplayMode}
+                      onChange={(e) => setMarkupDisplayMode(e.target.value as DocMarkupDisplayMode)}
+                      className="px-1.5 py-1 text-[10.5px] font-bold bg-white border border-stone-200 rounded-md text-stone-800 outline-none cursor-pointer"
+                      title="Inline Redline Markup Display Mode"
+                    >
+                      <option value="ALL">All Markup</option>
+                      <option value="SIMPLE">Simple Markup</option>
+                      <option value="NONE">No Markup</option>
+                    </select>
+
+                    {pendingTrackCount > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={acceptAllTrackedChanges}
+                          className="px-2 py-1 rounded-md text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                        >
+                          Accept All
+                        </button>
+                        <button
+                          type="button"
+                          onClick={rejectAllTrackedChanges}
+                          className="px-2 py-1 rounded-md text-[11px] font-bold text-rose-700 hover:bg-rose-100 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                        >
+                          Reject All
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => openLeftReviewPanel("COMMENTS")}
+                  className={cn(
+                    "px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors",
+                    leftReviewTab === "COMMENTS"
+                      ? "bg-stone-900 text-white border-stone-900"
+                      : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
+                  )}
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>Comments</span>
+                  <span className="font-mono tabular-nums text-[10px] opacity-80">
+                    ({openCommentsCount})
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowMarginBalloons((v) => !v)}
+                  className={cn(
+                    "px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors",
+                    showMarginBalloons
+                      ? "bg-stone-900 text-white border-stone-900"
+                      : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
+                  )}
+                  title="Toggle Right-Margin Comment Balloons beside pages"
+                >
+                  <MessageSquare className="w-3 h-3" />
+                  <span>Balloons</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setFindOpen(!findOpen)}
+                  className={cn(
+                    "px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors",
+                    findOpen
+                      ? "bg-stone-900 text-white border-stone-900"
+                      : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
+                  )}
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span>Find</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setCompareModalOpen(true)}
+                  disabled={versions.length === 0}
+                  className="px-2.5 py-1 rounded-lg border border-stone-200 bg-white text-stone-700 hover:bg-stone-100 disabled:opacity-40 text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                  title={
+                    versions.length === 0
+                      ? "Save at least one version to compare changes"
+                      : "Compare Saved Versions"
+                  }
+                >
+                  <GitCompare className="w-3.5 h-3.5" />
+                  <span>Diff</span>
+                  {versions.length > 0 && (
+                    <span className="font-mono tabular-nums text-[10px] text-stone-500">
+                      ({versions.length})
+                    </span>
+                  )}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => openLeftReviewPanel("PREFLIGHT")}
+                className={cn(
+                  "px-2.5 py-1 rounded-lg border text-[11px] font-bold font-mono tabular-nums flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ml-auto",
+                  preflightReport.errorCount > 0
+                    ? "bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100"
+                    : preflightReport.warningCount > 0
+                    ? "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100"
+                    : "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"
+                )}
+              >
+                {preflightReport.errorCount > 0 ? (
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {preflightReport.errorCount > 0
+                    ? `Preflight: ${preflightReport.errorCount} ERR`
+                    : preflightReport.warningCount > 0
+                    ? `Preflight: ${preflightReport.warningCount} WARN`
+                    : "Preflight OK"}
+                </span>
+              </button>
+            </div>
+          )}
+
+          {/* TAB 7: VIEW (Paginated/Continuous/Focus Mode, Rulers, Formatting Marks ¶, Grid, Zoom) */}
+          {activeRibbonTab === "VIEW" && (
+            <div className="flex items-center justify-between gap-2 w-full flex-wrap">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <div className="flex items-center bg-stone-50 p-0.5 rounded-lg border border-stone-200">
+                  {(
+                    [
+                      { id: "PAGINATED", label: "Print Layout" },
+                      { id: "CONTINUOUS", label: "Web Continuous" },
+                      { id: "FOCUS", label: "Focus Mode" },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setLayoutMode(m.id)}
+                      className={cn(
+                        "px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors",
+                        layoutMode === m.id
+                          ? "bg-stone-900 text-white"
+                          : "text-stone-700 hover:bg-white"
+                      )}
+                    >
+                      {m.id === "FOCUS" && <Focus className="w-3 h-3" />}
+                      <span>{m.label}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowRuler((r) => !r)}
+                  className={cn(
+                    "px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors",
+                    showRuler
+                      ? "bg-stone-900 text-white border-stone-900"
+                      : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
+                  )}
+                >
+                  <Ruler className="w-3.5 h-3.5" />
+                  <span>Interactive Rulers</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowFormattingMarks((v) => !v)}
+                  className={cn(
+                    "px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors",
+                    showFormattingMarks
+                      ? "bg-stone-900 text-white border-stone-900"
+                      : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
+                  )}
+                  title="Show non-printing paragraph marks (¶), indent badges & break markers"
+                >
+                  <Pilcrow className="w-3.5 h-3.5" />
+                  <span>Formatting Marks (¶)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowGrid((g) => !g)}
+                  className={cn(
+                    "px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors",
+                    showGrid
+                      ? "bg-stone-900 text-white border-stone-900"
+                      : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
+                  )}
+                >
+                  <Grid3X3 className="w-3.5 h-3.5" />
+                  <span>Gridlines</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openLeftReviewPanel("OUTLINE")}
+                  className={cn(
+                    "px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors",
+                    leftReviewTab === "OUTLINE"
+                      ? "bg-stone-900 text-white border-stone-900"
+                      : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
+                  )}
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>Navigation Pane</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1 bg-stone-50 p-0.5 rounded-lg border border-stone-200 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => setZoomLevel((z) => Math.max(40, z - 10))}
+                  className="p-1 hover:bg-white rounded text-stone-600 hover:text-stone-900 cursor-pointer"
+                  title="Zoom Out"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoomLevel(100)}
+                  className="px-2 font-mono tabular-nums text-[11px] font-bold text-stone-800 cursor-pointer"
+                >
+                  {zoomLevel}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoomLevel((z) => Math.min(150, z + 10))}
+                  className="p-1 hover:bg-white rounded text-stone-600 hover:text-stone-900 cursor-pointer"
+                  title="Zoom In"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleFitZoom}
+                  className="px-2 py-0.5 rounded text-[10.5px] font-bold text-stone-700 hover:bg-white cursor-pointer"
+                >
+                  Fit
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -1666,10 +2393,16 @@ export function StudioStatusBar({ state }: { state: CanvaStudioState }) {
     activeMergeRecord,
     comments,
     trackedChanges,
+    footnotes,
+    endnotes,
+    bookmarks,
+    showFormattingMarks,
+    setShowFormattingMarks,
   } = state;
 
   const openCommentsCount = comments.filter((c) => !c.resolved).length;
   const pendingTrackCount = trackedChanges.filter((c) => c.status === "PENDING").length;
+  const totalRefsCount = footnotes.length + endnotes.length + bookmarks.length;
 
   return (
     <>
@@ -1703,6 +2436,20 @@ export function StudioStatusBar({ state }: { state: CanvaStudioState }) {
             >
               <BookOpen className="w-3 h-3" />
               <span>Outline</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openLeftReviewPanel("REFS")}
+              className={cn(
+                "px-2 py-0.5 rounded-md text-[10px] font-bold font-mono tabular-nums flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors",
+                leftReviewTab === "REFS" && layoutMode !== "FOCUS"
+                  ? "bg-white text-stone-900 shadow-2xs"
+                  : "text-stone-600 hover:text-stone-900"
+              )}
+              title="Footnotes, Endnotes & Bookmarks"
+            >
+              <Bookmark className="w-3 h-3" />
+              <span>{totalRefsCount}</span>
             </button>
             <button
               type="button"
@@ -1839,6 +2586,20 @@ export function StudioStatusBar({ state }: { state: CanvaStudioState }) {
           >
             <Ruler className="w-3 h-3" />
             <span>Ruler</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowFormattingMarks((v) => !v)}
+            className={cn(
+              "flex px-2 py-1 rounded-lg border text-[10px] font-bold items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors",
+              showFormattingMarks
+                ? "bg-stone-900 text-white border-stone-900"
+                : "bg-white text-stone-600 border-stone-200 hover:bg-stone-50"
+            )}
+            title="Toggle Formatting Marks (¶)"
+          >
+            <Pilcrow className="w-3 h-3" />
           </button>
 
           <button

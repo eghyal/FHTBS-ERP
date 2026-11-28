@@ -23,14 +23,41 @@ import {
   type GeneralRequestBomRow as BomRow,
 } from "@/components/erp/production/general/GeneralRequestMaterialSection";
 
-const CATEGORY_MAP: Record<string, { labelId: string; labelEn: string }> = {
-  MAINTENANCE: { labelId: "Maintenance & Plant", labelEn: "Maintenance & Plant" },
-  TOOLING: { labelId: "Tooling & Moulds", labelEn: "Tooling & Moulds" },
-  RND: { labelId: "R&D & Lab Trial", labelEn: "R&D & Lab Trial" },
-  CONSUMABLE: { labelId: "Consumables & Safety", labelEn: "Consumables & Safety" },
-  INFRASTRUCTURE: { labelId: "Infrastructure & GA", labelEn: "Infrastructure & GA" },
-  SPECIAL_DESIGN: { labelId: "Custom Design / Prototype", labelEn: "Custom Design / Prototype" },
+export const GENERAL_COA_CATEGORY_MAP: Record<
+  string,
+  { code: string; labelId: string; labelEn: string }
+> = {
+  MAINTENANCE: {
+    code: "6106",
+    labelId: "6106 · Machinery Spareparts, Tooling & Plant Maintenance",
+    labelEn: "6106 · Machinery Spareparts, Tooling & Plant Maintenance",
+  },
+  RND: {
+    code: "6107",
+    labelId: "6107 · R&D Materials, Prototypes & Lab Testing",
+    labelEn: "6107 · R&D Materials, Prototypes & Lab Testing",
+  },
+  CONSUMABLE: {
+    code: "6102",
+    labelId: "6102 · General Operational Consumables & HSE Supplies",
+    labelEn: "6102 · General Operational Consumables & HSE Supplies",
+  },
+  TRANSPORTATION: {
+    code: "6103",
+    labelId: "6103 · Fleet Parts & Logistics Equipment",
+    labelEn: "6103 · Fleet Parts & Logistics Equipment",
+  },
 };
+
+function normalizeGeneralCategory(cat?: string): string {
+  const upper = String(cat || "MAINTENANCE").toUpperCase();
+  if (upper === "TOOLING" || upper === "INFRASTRUCTURE") return "MAINTENANCE";
+  if (upper === "SPECIAL_DESIGN") return "RND";
+  if (upper === "OTHERS" || upper === "GENERAL") return "CONSUMABLE";
+  return GENERAL_COA_CATEGORY_MAP[upper] ? upper : "MAINTENANCE";
+}
+
+const CATEGORY_MAP = GENERAL_COA_CATEGORY_MAP;
 
 function defaultExpectedDate(): string {
   const d = new Date();
@@ -308,7 +335,7 @@ export default function GeneralRequest() {
     if (!searchModal.rowId) return;
     if (isFinishGoodItem(item)) {
       showToast(
-        "General Request hanya diperuntukkan bagi item Non-Finished Goods (SSOT).",
+        "General Requests are restricted to Non-Finished Goods items (SSOT).",
         "error",
       );
       return;
@@ -568,14 +595,14 @@ export default function GeneralRequest() {
           return prev.filter((_, i) => i !== rowIndex);
         });
         setHasChecked(false);
-        showToast("Baris item berhasil dihapus", "info");
+        showToast("Item row removed", "info");
       };
 
       if (hasContent) {
         setConfirmModal({
           isOpen: true,
-          title: "Hapus Komponen?",
-          message: `Apakah Anda yakin ingin menghapus "${targetRow.name || targetRow.item_code || "komponen ini"}" dari daftar General Request?`,
+          title: "Remove Component?",
+          message: `Remove "${targetRow.name || targetRow.item_code || "this component"}" from the General Request?`,
           action: () => {
             performRemove();
             setConfirmModal((prev) => ({ ...prev, isOpen: false }));
@@ -591,7 +618,7 @@ export default function GeneralRequest() {
   const handleCheckStock = async () => {
     if (bomRows.length === 0 || bomRows.some((r) => !r.item_id || r.notFound)) {
       showToast(
-        "Pastikan seluruh baris menggunakan Master SKU Non-FG yang terdaftar sebelum validasi stok.",
+        "Ensure all rows use registered Non-FG Master SKUs before validating stock.",
         "error",
       );
       return;
@@ -652,6 +679,7 @@ export default function GeneralRequest() {
   const handleSubmitPr = async () => {
     setIsSubmitting(true);
     try {
+      const normalizedCat = normalizeGeneralCategory(selectedCategory);
       if (revisingPr) {
         const customItems = bomRows
           .filter(
@@ -684,7 +712,7 @@ export default function GeneralRequest() {
         const payload = {
           urgency,
           department: selectedDepartment,
-          category: selectedCategory,
+          category: normalizedCat,
           title: requestTitle || revisingPr.title || revisingPr.project_name,
           drawing_reference: drawingReference || revisingPr.drawing_reference,
           expected_delivery_date:
@@ -740,10 +768,10 @@ export default function GeneralRequest() {
 
         const payload = {
           department: selectedDepartment,
-          category: selectedCategory,
+          category: normalizedCat,
           title:
             requestTitle.trim() ||
-            `${CATEGORY_MAP[selectedCategory]?.labelEn || selectedCategory} - ${getDepartmentLabel(selectedDepartment)}`,
+            `${CATEGORY_MAP[normalizedCat]?.labelEn || normalizedCat} - ${getDepartmentLabel(selectedDepartment)}`,
           remarks: requestTitle.trim() || drawingReference.trim(),
           drawing_reference: drawingReference.trim() || "Attached in System",
           expected_delivery_date:
@@ -765,7 +793,7 @@ export default function GeneralRequest() {
           const data = res.data;
           showToast(
             data && data.pr_created
-              ? `PR Created: ${data.pr_number}`
+              ? `PR Created (${data.pr_number}) & Linked to Procurement Commitment Queue`
               : "No PR needed (Stock fulfilled)",
             "success",
           );
@@ -1041,7 +1069,7 @@ export default function GeneralRequest() {
         setUrgency(data.urgency || "NORMAL");
         if (data.department)
           setSelectedDepartment(normalizeDepartmentToRole(data.department));
-        if (data.category) setSelectedCategory(data.category);
+        if (data.category) setSelectedCategory(normalizeGeneralCategory(data.category));
         if (data.title) setRequestTitle(data.title);
         if (data.drawing_reference) setDrawingReference(data.drawing_reference);
         setBomRows(
@@ -1087,11 +1115,13 @@ export default function GeneralRequest() {
     );
   }, [prs, searchQuery]);
 
+  const activeCategoryKey = normalizeGeneralCategory(selectedCategory);
+
   return (
     <div className="space-y-6 pb-12">
       <PageHeader
         title="General Requests"
-        subtitle="Departmental material requisitions"
+        subtitle="Non-project material, sparepart & R&D requisitions routed through Purchasing (PR → PO → GRN)"
         icon={<ClipboardList className="w-5 h-5" />}
       />
 
@@ -1101,7 +1131,7 @@ export default function GeneralRequest() {
           type="button"
           onClick={() => setActiveTab("FORM")}
           className={cn(
-            "px-4 py-2 text-xs font-bold uppercase tracking-wider rounded-lg transition-all cursor-pointer",
+            "px-4 py-2 text-xs font-bold uppercase tracking-wider rounded-lg transition-all cursor-pointer whitespace-nowrap",
             activeTab === "FORM"
               ? "bg-white text-stone-900 shadow-2xs"
               : "text-stone-500 hover:text-stone-900",
@@ -1113,7 +1143,7 @@ export default function GeneralRequest() {
           type="button"
           onClick={() => setActiveTab("ONGOING")}
           className={cn(
-            "px-4 py-2 text-xs font-bold uppercase tracking-wider rounded-lg transition-all cursor-pointer flex items-center gap-2",
+            "px-4 py-2 text-xs font-bold uppercase tracking-wider rounded-lg transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap",
             activeTab === "ONGOING"
               ? "bg-white text-stone-900 shadow-2xs"
               : "text-stone-500 hover:text-stone-900",
@@ -1129,121 +1159,121 @@ export default function GeneralRequest() {
       {/* Tab 1: Form Generation */}
       {activeTab === "FORM" && (
         <section className="space-y-4">
-          <div className="bg-white border border-stone-200/80 rounded-2xl p-6 shadow-2xs space-y-6">
-            {/* Department & Metadata Controls */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pb-6 border-b border-stone-100">
-              <div className="space-y-2">
-                <label className="block text-[10px] font-bold text-stone-400 tracking-widest uppercase">
-                  Target Department
-                </label>
-                <Select
-                  value={normalizeDepartmentToRole(selectedDepartment)}
-                  onChange={(e) => setSelectedDepartment(e.target.value)}
-                >
-                  {ERP_DEPARTMENT_OPTIONS.map((d) => (
-                    <option key={d.value} value={d.value}>
-                      {d.label}
-                    </option>
-                  ))}
-                </Select>
+            <div className="bg-white border border-stone-200/80 rounded-2xl p-6 shadow-2xs space-y-6">
+              {/* Department & Metadata Controls */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pb-6 border-b border-stone-100">
+                <div className="space-y-2">
+                  <label className="block text-[10px] font-bold text-stone-400 tracking-widest uppercase">
+                    Target Department
+                  </label>
+                  <Select
+                    value={normalizeDepartmentToRole(selectedDepartment)}
+                    onChange={(e) => setSelectedDepartment(e.target.value)}
+                  >
+                    {ERP_DEPARTMENT_OPTIONS.map((d) => (
+                      <option key={d.value} value={d.value}>
+                        {d.label}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="block text-[10px] font-bold text-stone-400 tracking-widest uppercase">
+                    Operational Category (COA 610x)
+                  </label>
+                  <Select
+                    value={activeCategoryKey}
+                    onChange={(e) => setSelectedCategory(e.target.value)}
+                  >
+                    {Object.entries(CATEGORY_MAP).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v.labelEn}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="block text-[10px] font-bold text-stone-400 tracking-widest uppercase">
+                    Requisition Title / Purpose
+                  </label>
+                  <Input
+                    type="text"
+                    placeholder="e.g. Hydraulic Seal & Bearing Replacement"
+                    value={requestTitle}
+                    onChange={(e) => setRequestTitle(e.target.value)}
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <label className="block text-[10px] font-bold text-stone-400 tracking-widest uppercase">
+                    Reference Drawing / Spec Doc
+                  </label>
+                  <Input
+                    type="text"
+                    placeholder="e.g. DWG-MTC-2026-08 / Attached in System"
+                    value={drawingReference}
+                    onChange={(e) => setDrawingReference(e.target.value)}
+                  />
+                </div>
               </div>
 
-              <div className="space-y-2">
-                <label className="block text-[10px] font-bold text-stone-400 tracking-widest uppercase">
-                  Operational Category
-                </label>
-                <Select
-                  value={selectedCategory}
-                  onChange={(e) => setSelectedCategory(e.target.value)}
-                >
-                  {Object.entries(CATEGORY_MAP).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v.labelEn}
-                    </option>
-                  ))}
-                </Select>
-              </div>
+              {/* Material Requirements List - Clean & Elegant BOM Table Structure */}
+              <GeneralRequestMaterialSection
+                bomRows={bomRows}
+                nonFgInventoryItems={nonFgInventoryItems}
+                onRefreshCatalog={handleRefreshCatalog}
+                updateRow={updateRow}
+                onOpenSearchModal={handleOpenSearchModal}
+                onRemoveMaterialRow={handleRemoveMaterialRow}
+                onAddMaterialRow={handleAddMaterialRow}
+              />
 
-              <div className="space-y-2">
-                <label className="block text-[10px] font-bold text-stone-400 tracking-widest uppercase">
-                  Requisition Title / Purpose
-                </label>
-                <Input
-                  type="text"
-                  placeholder="e.g. Hydraulic Seal & Bearing Replacement"
-                  value={requestTitle}
-                  onChange={(e) => setRequestTitle(e.target.value)}
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label className="block text-[10px] font-bold text-stone-400 tracking-widest uppercase">
-                  Reference Drawing / Spec Doc
-                </label>
-                <Input
-                  type="text"
-                  placeholder="e.g. DWG-MTC-2026-08 / Attached in System"
-                  value={drawingReference}
-                  onChange={(e) => setDrawingReference(e.target.value)}
-                />
+              {/* Footer Action Bar */}
+              <div className="flex justify-between items-center pt-4 border-t border-stone-100 gap-3 flex-wrap">
+                <div className="text-[11px] text-stone-500 font-medium">
+                  Need a new SKU? Register it in{" "}
+                  <strong className="text-stone-800">
+                    Warehouse &gt; Inventory Master &amp; Balances
+                  </strong>
+                  .
+                </div>
+                <div className="flex justify-end gap-2.5 ml-auto">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleCheckStock}
+                    disabled={
+                      isChecking ||
+                      bomRows.length === 0 ||
+                      bomRows.some((r) => !r.item_id || r.notFound)
+                    }
+                    isLoading={isChecking}
+                  >
+                    {isChecking ? "Processing stock..." : "Validate Stock"}
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => {
+                      setShowPrModal(true);
+                    }}
+                    disabled={
+                      bomRows.length === 0 ||
+                      !hasChecked ||
+                      bomRows.some((r) => !r.item_id || r.notFound)
+                    }
+                  >
+                    Generate Document
+                  </Button>
+                </div>
               </div>
             </div>
-
-            {/* Material Requirements List - Clean & Elegant BOM Table Structure */}
-            <GeneralRequestMaterialSection
-              bomRows={bomRows}
-              nonFgInventoryItems={nonFgInventoryItems}
-              onRefreshCatalog={handleRefreshCatalog}
-              updateRow={updateRow}
-              onOpenSearchModal={handleOpenSearchModal}
-              onRemoveMaterialRow={handleRemoveMaterialRow}
-              onAddMaterialRow={handleAddMaterialRow}
-            />
-
-          {/* Footer Action Bar */}
-          <div className="flex justify-between items-center bg-stone-50/70 p-4 rounded-2xl border border-stone-200/80 gap-3 flex-wrap">
-            <div className="text-[11px] text-stone-500 font-medium">
-              Need a new SKU? Register it in{" "}
-              <strong className="text-stone-800">
-                Warehouse &gt; Inventory Master &amp; Balances
-              </strong>
-              .
-            </div>
-            <div className="flex justify-end gap-2.5 ml-auto">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleCheckStock}
-                disabled={
-                  isChecking ||
-                  bomRows.length === 0 ||
-                  bomRows.some((r) => !r.item_id || r.notFound)
-                }
-                isLoading={isChecking}
-              >
-                {isChecking ? "Processing stock..." : "Validate Stock"}
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => {
-                  setShowPrModal(true);
-                }}
-                disabled={
-                  bomRows.length === 0 ||
-                  !hasChecked ||
-                  bomRows.some((r) => !r.item_id || r.notFound)
-                }
-              >
-                Generate Document
-              </Button>
-            </div>
-          </div>
-          </div>
         </section>
       )}
 
-      {/* Tab 2: Ongoing Requests */}
+      {/* Tab 2: Ongoing Requests (Procurement PR -> PO -> GRN) */}
       {activeTab === "ONGOING" && (
         <OngoingRequestsSection
           user={user}

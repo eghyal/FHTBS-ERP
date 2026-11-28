@@ -35,6 +35,7 @@ import {
   mmToPx,
   paginateDocumentBlocks,
 } from "../../../services/workspaceDocumentUtils.ts";
+import { SignatureSealBadge } from "./studio/SignatureSealBadge.tsx";
 
 /** Normalize metadata items from both Studio `{ key, value }[]` and legacy `{ label, value }[]` */
 export function normalizeMetadataRows(
@@ -85,7 +86,7 @@ export interface SharedBlockRendererProps {
   createdByName?: string;
 }
 
-export const SharedBlockRenderer: React.FC<SharedBlockRendererProps> = ({
+export const SharedBlockRenderer: React.FC<SharedBlockRendererProps> = React.memo(({
   block,
   tableDataOverride,
   documentStatus = "DRAFT",
@@ -231,13 +232,13 @@ export const SharedBlockRenderer: React.FC<SharedBlockRendererProps> = ({
   ) {
     const palette =
       type === "RECIPIENT_ADDRESS"
-        ? "bg-blue-50/50 border-blue-200/80"
+        ? "bg-stone-50 border-stone-300"
         : type === "PROJECT_SITE_ADDRESS"
         ? "bg-emerald-50/50 border-emerald-200/80"
         : "bg-stone-50 border-stone-200";
     const labelColor =
       type === "RECIPIENT_ADDRESS"
-        ? "text-blue-600"
+        ? "text-stone-700"
         : type === "PROJECT_SITE_ADDRESS"
         ? "text-emerald-700"
         : "text-stone-400";
@@ -448,7 +449,7 @@ export const SharedBlockRenderer: React.FC<SharedBlockRendererProps> = ({
             ? "bg-emerald-50/80 border-emerald-300"
             : styleVariant === "DANGER"
             ? "bg-rose-50/80 border-rose-300"
-            : "bg-blue-50/80 border-blue-300"
+            : "bg-stone-50 border-stone-300"
         )}
       >
         <div
@@ -466,7 +467,7 @@ export const SharedBlockRenderer: React.FC<SharedBlockRendererProps> = ({
                 ? "text-emerald-600"
                 : styleVariant === "DANGER"
                 ? "text-rose-600"
-                : "text-blue-600"
+                : "text-stone-700"
             )}
           />
           {block.title && (
@@ -764,25 +765,17 @@ export const SharedBlockRenderer: React.FC<SharedBlockRendererProps> = ({
             <div className="text-[10px] text-stone-500 uppercase font-bold mb-1 text-center">
               {approverTitleDisplay}
             </div>
-            <div className="h-12 flex items-center justify-center my-1">
+            <div className="min-h-12 flex items-center justify-center my-1">
               {isApproved ? (
-                <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 px-3 py-1 rounded-lg shadow-2xs">
-                  <QRCodeSVG
-                    value={`https://fhtbs-erp.shared/auth/${effectiveDocRef}/${targetDeptKey}/${approverDisplay}`}
-                    size={22}
-                    fgColor="#059669"
+                <div className="w-full max-w-[260px]">
+                  <SignatureSealBadge
+                    seal={block.signatureSeal}
+                    fallbackRef={effectiveDocRef}
+                    department={targetDeptKey}
+                    roleTier={roleTier}
+                    signatoryName={approverDisplay}
+                    compact
                   />
-                  <div className="text-left">
-                    <div className="text-[9px] font-black text-emerald-800 uppercase leading-none mb-0.5">
-                      Authorized & Verified
-                    </div>
-                    <div className="text-[8px] font-mono text-emerald-700 leading-none">
-                      {targetDeptKey} • {roleTier}
-                      {approvedAt
-                        ? ` • ${new Date(approvedAt).toLocaleDateString("en-GB")}`
-                        : ""}
-                    </div>
-                  </div>
                 </div>
               ) : (
                 <div className="flex items-center gap-2 border border-dashed border-stone-300 bg-stone-50/80 px-3 py-1.5 rounded-lg">
@@ -809,33 +802,23 @@ export const SharedBlockRenderer: React.FC<SharedBlockRendererProps> = ({
     return (
       <div className="mt-6 pt-3 border-t border-stone-200">
         <div className={cn("flex", flexRowJustifyClass)}>
-          <div className="w-64 text-center">
+          <div className="w-68 text-center">
             <div className="text-xs font-black uppercase tracking-wider text-stone-900 mb-0.5">
               Authorized By
             </div>
             <div className="text-[10px] text-stone-500 uppercase font-bold mb-1 text-center">
               {approverTitleDisplay}
             </div>
-            <div className="h-12 flex items-center justify-center my-1">
+            <div className="min-h-12 flex items-center justify-center my-1">
               {isApproved ? (
-                <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 px-3 py-1 rounded-lg shadow-2xs">
-                  <QRCodeSVG
-                    value={`https://fhtbs-erp.shared/auth/${effectiveDocRef}/${targetDeptKey}/${approverDisplay}`}
-                    size={22}
-                    fgColor="#059669"
-                  />
-                  <div className="text-left">
-                    <div className="text-[9px] font-black text-emerald-800 uppercase leading-none mb-0.5">
-                      Authorized & Verified
-                    </div>
-                    <div className="text-[8px] font-mono text-emerald-700 leading-none">
-                      {targetDeptKey} • {roleTier}
-                      {approvedAt
-                        ? ` • ${new Date(approvedAt).toLocaleDateString("en-GB")}`
-                        : ""}
-                    </div>
-                  </div>
-                </div>
+                <SignatureSealBadge
+                  seal={block.signatureSeal}
+                  fallbackRef={effectiveDocRef}
+                  department={targetDeptKey}
+                  roleTier={roleTier}
+                  signatoryName={approverDisplay}
+                  compact
+                />
               ) : (
                 <div className="flex items-center gap-2 border border-dashed border-stone-300 bg-stone-50/80 px-3 py-1.5 rounded-lg">
                   <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
@@ -1051,7 +1034,8 @@ export const SharedBlockRenderer: React.FC<SharedBlockRendererProps> = ({
       {block.content || `[${block.type} Block]`}
     </div>
   );
-};
+});
+SharedBlockRenderer.displayName = "SharedBlockRenderer";
 
 /* ============================================================================
  * UNIFIED 1:1 DOCUMENT SHEET RENDERER (Matches Studio .studio-sheet & ERP PrintTemplate)

@@ -96,7 +96,7 @@ export const ShopFloorViewSection: React.FC<ShopFloorViewSectionProps> = React.m
         <div className="lg:col-span-7 bg-white border border-stone-200 rounded-2xl p-5 shadow-2xs flex flex-col justify-between space-y-4">
           <div className="flex items-center justify-between gap-2 border-b border-stone-200 pb-3">
             <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 animate-pulse" />
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-600" />
               <h2 className="text-xs font-bold uppercase tracking-wider text-stone-900">
                 Active Process Orchestra (
                 {runningProcesses.length > 0 ? `${runningProcesses.length} Running` : "Ready"})

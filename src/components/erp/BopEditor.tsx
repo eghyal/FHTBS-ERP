@@ -23,7 +23,6 @@ import {
   ShieldCheck,
   AlertTriangle,
   CheckCircle2,
-  ExternalLink,
   Network,
   Workflow,
   LayoutGrid,
@@ -42,7 +41,6 @@ import {
   PanelRightClose,
   PanelRightOpen,
 } from "lucide-react";
-import { Link } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -54,6 +52,13 @@ import { BopNodeInspector } from "./bop/BopNodeInspector";
 import { BopMatrixView } from "./bop/BopMatrixView";
 import { BopModals } from "./bop/BopModals";
 import { buildBopFlowLayout, isGhostProcurementStep } from "./bop/bopLayoutEngine";
+import { useBopHistory } from "./bop/useBopHistory";
+import { BopCpmAndValidationStrip } from "./bop/BopCpmAndValidationStrip";
+import { BopPublishVersionModal } from "./bop/BopPublishVersionModal";
+import {
+  computeBopCpmAndBottlenecks,
+  validateBopRouting,
+} from "@/utils/bopGraph";
 import { cn } from "@/lib/utils";
 import {
   type BoPStepRow,
@@ -79,6 +84,7 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
   showPrintModal,
   onPrintModalClose,
   readOnly = false,
+  onUnsavedChange,
 }) => {
   const { user } = useAuth();
   const { showToast } = useToast();
@@ -106,7 +112,41 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
       hasGodMode(user)
     );
 
-  const [steps, setSteps] = useState<BoPStepRow[]>([]);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+
+  const {
+    steps,
+    commitSteps,
+    resetHistory,
+    undo: handleUndoSteps,
+    redo: handleRedoSteps,
+    canUndo,
+    canRedo,
+    undoCount,
+    redoCount,
+  } = useBopHistory({
+    enabled: isEngineering,
+    onStepsRestored: (action, label) => {
+      setHasUnsavedChanges(true);
+      showToast(
+        `${action === "UNDO" ? "Undid" : "Redid"}: ${label}`,
+        "info",
+      );
+    },
+  });
+
+  // Compatibility wrapper so child components calling setSteps still record Undo snapshots
+  const setSteps: React.Dispatch<React.SetStateAction<BoPStepRow[]>> = useCallback(
+    (action) => {
+      commitSteps(action, "Edit Step");
+    },
+    [commitSteps],
+  );
+
+  useEffect(() => {
+    onUnsavedChange?.(hasUnsavedChanges);
+  }, [hasUnsavedChanges, onUnsavedChange]);
+
   const [stations, setStations] = useState<any[]>([]);
   const [machines, setMachines] = useState<any[]>([]);
   const [workCenters, setWorkCenters] = useState<any[]>([]);
@@ -114,8 +154,9 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
   const [inventoryItems, setInventoryItems] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [showInstructions, setShowInstructions] = useState(false);
+  const [highlightCpm, setHighlightCpm] = useState(true);
+  const [showPublishVersionModal, setShowPublishVersionModal] = useState(false);
 
   // ECO & Auth Modal States
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -237,6 +278,52 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
     };
   }, [showAddRootDropdown]);
 
+  // Live Topological CPM, Bottleneck & Strict Pre-Flight Validation (Memoized)
+  const cpmAnalysis = useMemo(
+    () =>
+      computeBopCpmAndBottlenecks(steps, stations, {
+        targetOrderQty: Number(effectiveProject?.qty || 0),
+        availableShiftMinutes: 480,
+      }),
+    [steps, stations, effectiveProject?.qty],
+  );
+
+  const bopValidation = useMemo(
+    () =>
+      validateBopRouting({
+        steps,
+        stations,
+        projectBoms,
+      }),
+    [steps, stations, projectBoms],
+  );
+
+  // Stable ref dispatchers so React Flow nodes never hold stale closures
+  const flowActionRef = useRef<{
+    onAddChild: (pId: string, type?: "PROCESS" | "PRODUCT") => void;
+    onAddParallel: (sId: string, type?: "PROCESS" | "PRODUCT") => void;
+    onDelete: (delId: string) => void;
+  }>({
+    onAddChild: () => {},
+    onAddParallel: () => {},
+    onDelete: () => {},
+  });
+
+  const stableOnAddChild = useCallback(
+    (pId: string, type: "PROCESS" | "PRODUCT" = "PROCESS") =>
+      flowActionRef.current.onAddChild(pId, type),
+    [],
+  );
+  const stableOnAddParallel = useCallback(
+    (sId: string, type: "PROCESS" | "PRODUCT" = "PROCESS") =>
+      flowActionRef.current.onAddParallel(sId, type),
+    [],
+  );
+  const stableOnDelete = useCallback(
+    (delId: string) => flowActionRef.current.onDelete(delId),
+    [],
+  );
+
   // Calculate layout coordinates for nodes (delegated to bopLayoutEngine)
   const calculateAutoLayout = useCallback(
     (stepsList: BoPStepRow[]): { nodes: Node[]; edges: Edge[] } =>
@@ -247,14 +334,28 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
         stations,
         machines,
         selectedStepIds: selectedStepIdsRef.current,
-        onAddChild: (pId, type) => handleAddConnectedChild(pId, type),
-        onAddParallel: (sId, type) => handleAddParallelBranch(sId, type),
-        onDelete: (delId) => handleDeleteStep(delId),
+        cpmAnalysis,
+        validationResult: bopValidation,
+        highlightCpm,
+        onAddChild: stableOnAddChild,
+        onAddParallel: stableOnAddParallel,
+        onDelete: stableOnDelete,
       }),
-    [projectBoms, inventoryItems, stations, machines]
+    [
+      projectBoms,
+      inventoryItems,
+      stations,
+      machines,
+      cpmAnalysis,
+      bopValidation,
+      highlightCpm,
+      stableOnAddChild,
+      stableOnAddParallel,
+      stableOnDelete,
+    ],
   );
 
-  // Sync React Flow whenever `steps` changes
+  // Sync React Flow whenever `steps` or diagnostic overlays change
   useEffect(() => {
     if (steps.length > 0) {
       const { nodes: newNodes, edges: newEdges } = calculateAutoLayout(steps);
@@ -264,7 +365,7 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
       setNodes([]);
       setEdges([]);
     }
-  }, [steps, calculateAutoLayout]);
+  }, [steps, calculateAutoLayout, setNodes, setEdges]);
 
   // Load Work Centers & BoP data from backend
   const loadBoPData = async () => {
@@ -338,7 +439,7 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
                   station_id: matchedDraftSt ? matchedDraftSt.id : ""
                 };
               });
-              setSteps(mergedDraft);
+              resetHistory(mergedDraft);
               setHasUnsavedChanges(true);
 
               return;
@@ -404,7 +505,7 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
             station_id: resolvedStationId,
           };
         });
-        setSteps(loadedSteps);
+        resetHistory(loadedSteps);
         setHasUnsavedChanges(false);
         try {
           localStorage.setItem(`bop_draft_${projectId}`, JSON.stringify(loadedSteps));
@@ -418,14 +519,14 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
             const parsedDraft = JSON.parse(savedDraft);
             if (Array.isArray(parsedDraft) && parsedDraft.length > 0) {
               const filteredDraft = parsedDraft.filter((d: any) => !isGhostProcurementStep(d));
-              setSteps(filteredDraft);
+              resetHistory(filteredDraft);
               setHasUnsavedChanges(true);
               
               return;
             }
           } catch (e) {}
         }
-        setSteps([]);
+        resetHistory([]);
         setNodes([]);
         setEdges([]);
         setHasUnsavedChanges(false);
@@ -799,23 +900,33 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
         }
       }
 
-      setSteps((prev) =>
-        prev.map((s) => {
-          if (s.id !== id) return s;
-          const updated = { ...s, [field]: val };
-          if (field === "work_center_id") {
-            const foundWc = workCenters.find((w) => w.id === val);
-            if (foundWc) {
-              updated.work_center_name = foundWc.name || foundWc.code;
+      commitSteps(
+        (prev) =>
+          prev.map((s) => {
+            if (s.id !== id) return s;
+            const updated = { ...s, [field]: val };
+            if (field === "work_center_id") {
+              const foundWc = workCenters.find((w) => w.id === val);
+              if (foundWc) {
+                updated.work_center_name = foundWc.name || foundWc.code;
+              }
             }
-          }
-          return updated;
-        })
+            return updated;
+          }),
+        `Update ${String(field)}`,
+        `${id}:${String(field)}`,
       );
       setHasUnsavedChanges(true);
     },
-    [steps, workCenters, showToast]
+    [steps, workCenters, showToast, commitSteps]
   );
+
+  // Keep React Flow action ref synchronized without triggering full graph re-layout
+  flowActionRef.current = {
+    onAddChild: handleAddConnectedChild,
+    onAddParallel: handleAddParallelBranch,
+    onDelete: handleDeleteStep,
+  };
 
   const handleSelectSingleStep = useCallback(
     (id: string) => {
@@ -870,82 +981,39 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
       return false;
     }
 
-    // Enforce: Station requirement (>= 1) and all processes assigned when submitting for approval
-    if (!isDraft) {
-      if (stations.length < 1) {
-        showToast(
-          "Submit Approval Failed: At least 1 workstation must be registered (>= 1) before submitting BOP for approval. Please register a workstation first.",
-          "error"
-        );
-        setShowStationModal(true);
-        return false;
+    // Always block circular DAG dependencies even on draft saves
+    if (cpmAnalysis.hasCycle) {
+      showToast(
+        "Validation Failed: Circular DAG dependency detected. Break the loop before saving.",
+        "error",
+      );
+      if (cpmAnalysis.cycleNodeIds[0]) {
+        updateSelection([cpmAnalysis.cycleNodeIds[0]]);
       }
-
-      const procSteps = steps.filter((s) => (s.node_type || "PROCESS") === "PROCESS");
-      if (procSteps.length === 0) {
-        showToast(
-          "Submit Approval Failed: At least 1 manufacturing process step is required before submitting BOP for approval.",
-          "error"
-        );
-        return false;
-      }
+      return false;
     }
 
     const invalidSteps = steps.filter((s) => !s.process_name.trim());
     if (invalidSteps.length > 0) {
       showToast("Please fill in the process name for all nodes before saving.", "error");
+      updateSelection([invalidSteps[0].id]);
       return false;
     }
 
-    // Validation: Product Node cannot be dangling (must have at least one incoming or outgoing edge)
-    const danglingProducts = steps.filter(s => {
-      if (s.node_type !== "PRODUCT") return false;
-      const isTarget = steps.some(other => {
-        let p = [];
-        try { p = typeof other.predecessor_ids === 'string' ? JSON.parse(other.predecessor_ids) : other.predecessor_ids || []; } catch(e){}
-        return p.includes(s.id);
-      });
-      let hasSource = false;
-      try {
-        const myP = typeof s.predecessor_ids === 'string' ? JSON.parse(s.predecessor_ids) : s.predecessor_ids || [];
-        hasSource = myP.length > 0;
-      } catch (e) {}
-      
-      return !isTarget && !hasSource;
-    });
-
-    if (danglingProducts.length > 0) {
-      showToast(`Validation Failed: Product Node "${danglingProducts[0].process_name || 'Unknown'}" is dangling without any connections.`, "error");
-      updateSelection(danglingProducts[0].id ? [danglingProducts[0].id] : []);
-      return false;
-    }
-
-    // Validation: 100% BOM Allocation requirement when Publishing (Not Draft)
-    if (!isDraft && projectBoms.length > 0) {
-      const allocatedMap = new Map<string, number>();
-      projectBoms.forEach(b => allocatedMap.set(b.id, 0));
-      
-      steps.forEach(s => {
-        if (s.node_type === "PRODUCT" && s.bom_allocations) {
-           let allocs: any[] = [];
-           try { allocs = typeof s.bom_allocations === 'string' ? JSON.parse(s.bom_allocations) : s.bom_allocations; } catch(e){}
-           allocs.forEach((a: any) => {
-             const curr = allocatedMap.get(a.bom_id) || 0;
-             allocatedMap.set(a.bom_id, curr + (a.fraction || 1));
-           });
+    // Strict BOP Engineering Gate when Submitting for Approval / ECO (Non-Draft)
+    if (!isDraft) {
+      if (!bopValidation.isValid) {
+        const firstErr = bopValidation.errors[0];
+        showToast(
+          `Engineering Gate Blocked (${bopValidation.errors.length} issue${bopValidation.errors.length > 1 ? "s" : ""}): ${firstErr.message}`,
+          "error",
+        );
+        if (firstErr.code === "NO_STATIONS") {
+          setShowStationModal(true);
+        } else if (firstErr.nodeId) {
+          updateSelection([firstErr.nodeId]);
         }
-      });
-      
-      for (const b of projectBoms) {
-        const totalAlloc = allocatedMap.get(b.id) || 0;
-        if (totalAlloc < 0.99) {
-           showToast(`Validation Failed: Material ${b.item_name} is not fully allocated (only ${Math.round(totalAlloc*100)}%). All materials must be 100% allocated before publishing.`, "error");
-           return false;
-        }
-        if (totalAlloc > 1.01) {
-           showToast(`Validation Failed: Material ${b.item_name} is over-allocated (${Math.round(totalAlloc*100)}%). Max is 100%.`, "error");
-           return false;
-        }
+        return false;
       }
     }
 
@@ -1004,45 +1072,49 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
   };
 
   const handlePublishVersion = async () => {
-    // Validate stations before publishing
-    if (stations.length < 1) {
-      showToast("Validation Failed: At least 1 workstation must be registered (>= 1) before publishing.", "error");
-      setShowStationModal(true);
+    if (!bopValidation.isValid) {
+      const firstErr = bopValidation.errors[0];
+      showToast(`Cannot publish version: ${firstErr.message}`, "error");
+      if (firstErr.code === "NO_STATIONS") {
+        setShowStationModal(true);
+      } else if (firstErr.nodeId) {
+        updateSelection([firstErr.nodeId]);
+      }
       return;
     }
-    const missingStations = steps.filter(
-      (s) => (s.node_type || "PROCESS") === "PROCESS" && (!s.station_id || !stations.some((st) => st.id === s.station_id))
-    );
-    if (missingStations.length > 0) {
-      showToast(
-        "All Process nodes must be assigned to an active workstation before publishing.",
-        "error"
-      );
-      return;
-    }
+    setShowPublishVersionModal(true);
+  };
 
-    // Save draft first
+  const handleConfirmPublishVersion = async (versionNumber: string) => {
     const saved = await handleSyncBoP(undefined, undefined, true);
     if (!saved) return;
-    
-    const versionNumber = prompt("Enter version number (e.g., v1.0, v1.1):", "v1.0");
-    if (!versionNumber) return;
 
     try {
       setIsSaving(true);
-      const res = await apiFetch(`/api/production/bop/publish-version`, {
-        method: "POST",
-        body: JSON.stringify({
-          project_id: projectId,
-          version_number: versionNumber,
-        })
-      }, user?.username);
+      const res = await apiFetch(
+        `/api/production/bop/publish-version`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            project_id: projectId,
+            version_number: versionNumber,
+          }),
+        },
+        user?.username,
+      );
 
       if (res.ok) {
-        showToast(res.data.message || `Version ${versionNumber} published`, "success");
+        setShowPublishVersionModal(false);
+        showToast(
+          res.data.message || `Version ${versionNumber} published`,
+          "success",
+        );
         if (onRefreshProject) onRefreshProject();
       } else {
-        showToast(res.data?.error || res.error || "Failed to publish version", "error");
+        showToast(
+          res.data?.error || res.error || "Failed to publish version",
+          "error",
+        );
       }
     } catch (err: any) {
       showToast(err.message || "Error publishing version", "error");
@@ -1527,13 +1599,6 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
             <div className="px-3 py-1.5 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-xl text-xs text-amber-950 dark:text-amber-200 flex items-center gap-2">
               <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
               <span className="font-semibold">BOM Status: {bomStatus}</span>
-              <Link
-                to={`/engineering?projectId=${projectId}`}
-                className="px-2 py-0.5 bg-amber-800 hover:bg-amber-900 text-white rounded-lg text-[10px] font-bold inline-flex items-center gap-1"
-              >
-                <span>Open BOM</span>
-                <ExternalLink className="w-2.5 h-2.5" />
-              </Link>
             </div>
           )}
 
@@ -1598,7 +1663,7 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
                 className="h-9 px-3 flex items-center justify-center rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-800 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-800 transition-all shrink-0 cursor-pointer shadow-xs text-xs font-bold gap-1.5"
                 title="Add Node (Process or Product)"
               >
-                <Plus className="w-4 h-4 text-blue-600" />
+                <Plus className="w-4 h-4 text-stone-700 dark:text-stone-300" />
                 <span>Add Node</span>
                 <ChevronDown className={cn("w-3.5 h-3.5 text-stone-400 transition-transform", showAddRootDropdown && "rotate-180")} />
               </button>
@@ -1611,9 +1676,9 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
                       setShowAddRootDropdown(false);
                       handleAddNewRootNode("PROCESS");
                     }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-stone-800 dark:text-stone-200 hover:bg-blue-50 dark:hover:bg-blue-950/50 rounded-xl transition-colors text-left"
+                    className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 rounded-xl transition-colors text-left"
                   >
-                    <Workflow className="w-4 h-4 text-blue-600 shrink-0" />
+                    <Workflow className="w-4 h-4 text-stone-600 dark:text-stone-400 shrink-0" />
                     <span>Process</span>
                   </button>
 
@@ -1669,7 +1734,7 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
             className="w-9 h-9 flex items-center justify-center rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-600 dark:text-stone-400 hover:bg-stone-50 dark:hover:bg-stone-800 transition-all shrink-0 cursor-pointer shadow-xs"
             title="Simulation Run"
           >
-            <PlayCircle className="w-4 h-4 text-blue-600" />
+            <PlayCircle className="w-4 h-4 text-stone-700 dark:text-stone-300" />
           </button>
 
           <button
@@ -1700,7 +1765,7 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
             className={cn(
               "h-9 px-2.5 flex items-center justify-center gap-1.5 rounded-xl border transition-all shrink-0 cursor-pointer shadow-xs text-xs font-bold",
               isFullscreen
-                ? "border-indigo-300 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300"
+                ? "border-stone-400 dark:border-stone-600 bg-stone-100 dark:bg-stone-800 text-stone-900 dark:text-stone-100"
                 : "border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 text-stone-600 dark:text-stone-400 hover:bg-stone-50 dark:hover:bg-stone-800"
             )}
             title="Toggle Split-Screen Fullscreen Mode"
@@ -1737,10 +1802,10 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
                 type="button"
                 onClick={handlePublishVersion}
                 disabled={isSaving}
-                className="w-9 h-9 p-0 bg-blue-600 hover:bg-blue-700 text-white rounded-xl flex items-center justify-center transition-all shadow-sm disabled:opacity-50 active:scale-95 cursor-pointer"
+                className="w-9 h-9 p-0 bg-stone-900 hover:bg-stone-800 text-white rounded-xl flex items-center justify-center transition-all shadow-sm disabled:opacity-50 active:scale-95 cursor-pointer"
                 title="Publish Snapshot Version"
               >
-                <Share2 className="w-4 h-4 text-blue-100" />
+                <Share2 className="w-4 h-4 text-stone-200" />
               </button>
 
               {(() => {
@@ -1854,14 +1919,14 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
                       "w-9 h-9 p-0 rounded-xl flex items-center justify-center transition-all shadow-sm active:scale-95 cursor-pointer",
                       isSubmitBopBlocked
                         ? "bg-stone-200 dark:bg-stone-800 text-stone-500 border border-stone-300 dark:border-stone-700 cursor-not-allowed opacity-80"
-                        : "bg-blue-600 hover:bg-blue-700 text-white"
+                        : "bg-stone-900 hover:bg-stone-800 text-white"
                     )}
                     title="Submit BOP for Authorization"
                   >
                     {isSaving ? (
                       <Clock className="w-4 h-4 animate-spin text-stone-400" />
                     ) : (
-                      <Send className={cn("w-4 h-4", !isSubmitBopBlocked ? "text-blue-100" : "text-stone-400")} />
+                      <Send className={cn("w-4 h-4", !isSubmitBopBlocked ? "text-stone-100" : "text-stone-400")} />
                     )}
                   </button>
                 );
@@ -1872,6 +1937,28 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
       </div>
 
       {/* VIEW 1: INTERACTIVE REACT FLOW FLOWCHART CANVAS WITH SPLIT-SCREEN RESIZER */}
+      {/* Live Topological CPM, Bottleneck, Undo/Redo & Strict Engineering Gate Strip */}
+      <BopCpmAndValidationStrip
+        cpm={cpmAnalysis}
+        validation={bopValidation}
+        highlightCpm={highlightCpm}
+        onToggleHighlightCpm={() => setHighlightCpm((v) => !v)}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        undoCount={undoCount}
+        redoCount={redoCount}
+        onUndo={handleUndoSteps}
+        onRedo={handleRedoSteps}
+        isEditable={isEngineering}
+        hasUnsavedChanges={hasUnsavedChanges}
+        onFocusNode={(nodeId) => {
+          setViewMode("FLOWCHART");
+          updateSelection([nodeId]);
+          if (isInspectorCollapsed) setIsInspectorCollapsed(false);
+        }}
+        onOpenStations={() => setShowStationModal(true)}
+      />
+
       {viewMode === "FLOWCHART" && (
         <div
           ref={splitContainerRef}
@@ -2017,23 +2104,23 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
               title="Drag to resize Chart & Inspector (Double-click to reset 55/45)"
               className={cn(
                 "hidden lg:flex w-4 shrink-0 items-center justify-center cursor-col-resize group relative z-20 select-none",
-                isDraggingSplit && "bg-indigo-500/10"
+                isDraggingSplit && "bg-stone-500/10"
               )}
             >
               <div
                 className={cn(
                   "w-1 h-24 rounded-full transition-all flex items-center justify-center",
                   isDraggingSplit
-                    ? "bg-indigo-600 h-full w-1"
-                    : "bg-stone-300 dark:bg-stone-700 group-hover:bg-indigo-500 group-hover:h-36"
+                    ? "bg-stone-800 h-full w-1"
+                    : "bg-stone-300 dark:bg-stone-700 group-hover:bg-stone-600 group-hover:h-36"
                 )}
               />
               <div
                 className={cn(
                   "absolute top-1/2 -translate-y-1/2 w-5 h-10 rounded-lg border flex items-center justify-center shadow-xs transition-all",
                   isDraggingSplit
-                    ? "bg-indigo-600 border-indigo-500 text-white scale-105"
-                    : "bg-white dark:bg-stone-900 border-stone-300 dark:border-stone-700 text-stone-400 group-hover:text-indigo-600 group-hover:border-indigo-400"
+                    ? "bg-stone-900 border-stone-700 text-white scale-105"
+                    : "bg-white dark:bg-stone-900 border-stone-300 dark:border-stone-700 text-stone-400 group-hover:text-stone-800 group-hover:border-stone-500"
                 )}
               >
                 <GripVertical className="w-3.5 h-3.5" />
@@ -2159,6 +2246,13 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
         setShowPreviewModal={setShowPreviewModal}
         showConfirmSubmitBopModal={showConfirmSubmitBopModal}
         setShowConfirmSubmitBopModal={setShowConfirmSubmitBopModal}
+      />
+
+      <BopPublishVersionModal
+        isOpen={showPublishVersionModal}
+        onClose={() => setShowPublishVersionModal(false)}
+        onConfirm={handleConfirmPublishVersion}
+        isSubmitting={isSaving}
       />
     </div>
   );

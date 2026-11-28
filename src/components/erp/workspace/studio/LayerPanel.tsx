@@ -66,6 +66,7 @@ import {
   VerticalAlignCenterIcon,
   VerticalAlignBottomIcon,
 } from "./StudioIcons";
+import { StyleInspectorCard } from "./WordcraftCanvasWidgets";
 
 interface StudioInspectorProps {
   isId: boolean;
@@ -551,7 +552,7 @@ export function StudioInspector({
                     {(
                       [
                         { v: "WARNING", label: isId ? "Penting" : "Warning", cls: "bg-amber-100 text-amber-800 border-amber-300" },
-                        { v: "INFO", label: "Info", cls: "bg-blue-100 text-blue-800 border-blue-300" },
+                        { v: "INFO", label: "Info", cls: "bg-stone-100 text-stone-800 border-stone-300" },
                         { v: "SUCCESS", label: isId ? "Sukses" : "Success", cls: "bg-emerald-100 text-emerald-800 border-emerald-300" },
                       ] as const
                     ).map(({ v, label, cls }) => (
@@ -573,7 +574,7 @@ export function StudioInspector({
 
               {/* Photo / Image Inspector Controls */}
               {selectedBlock.type === "IMAGE" && (
-                <div className="p-3 rounded-xl bg-indigo-50/60 border border-indigo-200 space-y-3">
+                <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 space-y-3">
                   <input
                     ref={inspectorPhotoInputRef}
                     type="file"
@@ -582,8 +583,8 @@ export function StudioInspector({
                     onChange={handleInspectorPhotoChange}
                   />
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-black text-indigo-950 uppercase flex items-center gap-1.5">
-                      <ImageIcon className="w-3.5 h-3.5 text-indigo-700" />
+                    <span className="text-[10px] font-black text-stone-900 uppercase flex items-center gap-1.5">
+                      <ImageIcon className="w-3.5 h-3.5 text-stone-700" />
                       <span>{isId ? "Pengaturan Foto & Caption" : "Photo & Caption Settings"}</span>
                     </span>
                   </div>
@@ -592,7 +593,7 @@ export function StudioInspector({
                     <button
                       type="button"
                       onClick={() => inspectorPhotoInputRef.current?.click()}
-                      className="flex-1 py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-2xs"
+                      className="flex-1 py-2 px-3 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-2xs"
                     >
                       <Upload className="w-3.5 h-3.5" />
                       <span>
@@ -626,7 +627,7 @@ export function StudioInspector({
 
                   {/* Quick Width Presets for Photo */}
                   <div>
-                    <label className="text-[9.5px] font-bold text-indigo-900 uppercase block mb-1">
+                    <label className="text-[9.5px] font-bold text-stone-700 uppercase block mb-1">
                       {isId ? "Ukuran Cepat Lebar Foto" : "Quick Photo Width Presets"}
                     </label>
                     <div className="grid grid-cols-4 gap-1">
@@ -653,8 +654,8 @@ export function StudioInspector({
                             className={cn(
                               "py-1 rounded-lg text-[10px] font-bold border cursor-pointer transition-colors",
                               curW === p.w
-                                ? "bg-indigo-600 text-white border-indigo-600"
-                                : "bg-white text-stone-700 border-stone-200 hover:bg-indigo-100/60"
+                                ? "bg-stone-900 text-white border-stone-900"
+                                : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
                             )}
                           >
                             {p.label}
@@ -666,7 +667,7 @@ export function StudioInspector({
 
                   {/* Photo Horizontal Alignment */}
                   <div>
-                    <label className="text-[9.5px] font-bold text-indigo-900 uppercase block mb-1">
+                    <label className="text-[9.5px] font-bold text-stone-700 uppercase block mb-1">
                       {isId ? "Perataan Posisi Foto" : "Photo Alignment"}
                     </label>
                     <div className="grid grid-cols-3 gap-1">
@@ -684,8 +685,8 @@ export function StudioInspector({
                           className={cn(
                             "py-1.5 px-2 rounded-lg text-[10px] font-bold border flex items-center justify-center gap-1 cursor-pointer transition-colors",
                             curHorizontalAlign === v
-                              ? "bg-indigo-600 text-white border-indigo-600"
-                              : "bg-white text-stone-700 border-stone-200 hover:bg-indigo-100/60"
+                              ? "bg-stone-900 text-white border-stone-900"
+                              : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
                           )}
                         >
                           <AIcon className="w-3 h-3" />
@@ -697,7 +698,7 @@ export function StudioInspector({
 
                   {/* Caption Input */}
                   <div>
-                    <label className="text-[9.5px] font-bold text-indigo-900 uppercase block mb-1">
+                    <label className="text-[9.5px] font-bold text-stone-700 uppercase block mb-1">
                       {isId ? "Caption / Keterangan Foto" : "Photo Caption"}
                     </label>
                     <input
@@ -717,7 +718,7 @@ export function StudioInspector({
                           ? "Tulis keterangan foto (kosongkan jika tanpa caption)…"
                           : "Enter photo caption (leave blank to hide)…"
                       }
-                      className="w-full px-2.5 py-1.5 text-[11px] bg-white border border-indigo-200 rounded-lg outline-none focus:border-indigo-600 font-medium text-stone-800"
+                      className="w-full px-2.5 py-1.5 text-[11px] bg-white border border-stone-200 rounded-lg outline-none focus:border-stone-500 font-medium text-stone-800"
                     />
                   </div>
                 </div>
@@ -1537,6 +1538,10 @@ export function LayerPanel({
     layoutMode,
     quickInsertIndex,
     setQuickInsertIndex,
+    pageSetup,
+    showStyleInspector,
+    setShowStyleInspector,
+    applyStylePreset,
   } = state;
 
   const renderLibraryItem = (item: LibraryItem) => {
@@ -1687,6 +1692,16 @@ export function LayerPanel({
     if (!rightInspectorOpen || layoutMode === "FOCUS") return null;
     return (
         <aside className="hidden lg:flex w-72 xl:w-80 bg-white border-l border-stone-200/90 flex-col shrink-0 z-10">
+          {showStyleInspector && (
+            <div className="p-3 border-b border-stone-200 bg-stone-50/70 shrink-0">
+              <StyleInspectorCard
+                selectedBlock={selectedBlock}
+                pageSetup={pageSetup}
+                onResetBlockStyle={() => applyStylePreset("NORMAL")}
+                onClose={() => setShowStyleInspector(false)}
+              />
+            </div>
+          )}
           <StudioInspector
             isId={isId}
             blocks={blocks}
@@ -1782,6 +1797,16 @@ export function LayerPanel({
                 <X className="w-4 h-4" />
               </button>
             </div>
+            {showStyleInspector && (
+              <div className="p-3 border-b border-stone-200 bg-stone-50/70 shrink-0">
+                <StyleInspectorCard
+                  selectedBlock={selectedBlock}
+                  pageSetup={pageSetup}
+                  onResetBlockStyle={() => applyStylePreset("NORMAL")}
+                  onClose={() => setShowStyleInspector(false)}
+                />
+              </div>
+            )}
             <StudioInspector
               isId={isId}
               blocks={blocks}
@@ -1879,7 +1904,7 @@ export function LayerPanel({
                   <button
                     key={item.key}
                     onClick={() => insertBlock(item, quickInsertIndex)}
-                    className="text-left p-2.5 rounded-xl border border-stone-200 bg-white hover:border-blue-300 hover:bg-blue-50/40 transition-all cursor-pointer flex items-start gap-2.5"
+                    className="text-left p-2.5 rounded-xl border border-stone-200 bg-white hover:border-stone-400 hover:bg-stone-50 transition-all cursor-pointer flex items-start gap-2.5"
                   >
                     <span className={cn("w-8 h-8 rounded-lg flex items-center justify-center shrink-0", item.accent)}>
                       <Icon className="w-4 h-4" />

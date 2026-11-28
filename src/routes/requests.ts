@@ -736,6 +736,14 @@ generalRequestsRouter.post(
         return res.status(400).json({ error: "Title, Category, and Department are required" });
       }
 
+      const normCat = String(category).trim().toUpperCase();
+      if (["UTILITIES", "UNEXPECTED", "6104", "6105"].includes(normCat)) {
+        return res.status(400).json({
+          error:
+            "Non-procurement expenses (Utilities 6104 & Unexpected 6105) have been moved to HR Operational (/operational) and cannot be submitted via General Request.",
+        });
+      }
+
       if (!Array.isArray(items) || items.length === 0) {
         return res.status(400).json({ error: "At least one BOM specification item is required" });
       }
@@ -951,6 +959,13 @@ generalRequestsRouter.put(
         target_delivery_date,
         items,
       } = req.body;
+
+      if (category && ["UTILITIES", "UNEXPECTED", "6104", "6105"].includes(String(category).trim().toUpperCase())) {
+        return res.status(400).json({
+          error:
+            "Non-procurement expenses (Utilities 6104 & Unexpected 6105) must be submitted via HR Operational (/operational).",
+        });
+      }
 
       if (Array.isArray(items)) {
         for (const item of items) {

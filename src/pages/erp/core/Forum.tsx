@@ -43,7 +43,17 @@ import { InvoicePreviewModal } from "@/components/erp/InvoicePreviewModal";
 import { generatePDF } from "@/lib/pdfGenerator";
 
 
-export default function Forum() {
+interface ForumProps {
+  embeddedInTeam?: boolean;
+  onInstantMeet?: (thread: Thread) => void;
+  onScheduleForThread?: (thread: Thread) => void;
+}
+
+export default function Forum({
+  embeddedInTeam = false,
+  onInstantMeet,
+  onScheduleForThread,
+}: ForumProps = {}) {
   const { user } = useAuth();
   const { openShareModal } = useShare();
   const { showToast } = useToast();
@@ -323,6 +333,21 @@ export default function Forum() {
   }, [selectedThread?.id, fetchMessages]);
 
   useInterval(fetchMessagesPolling, selectedThread ? 3000 : null);
+
+  useEffect(() => {
+    const handleChatRefresh = (event: Event) => {
+      const detail = (event as CustomEvent<{ threadId?: string }>).detail;
+      fetchThreads();
+      fetchUnreadStats();
+      if (selectedThread?.id && (!detail?.threadId || detail.threadId === selectedThread.id)) {
+        fetchMessages(selectedThread.id, false);
+      }
+    };
+    window.addEventListener("team:chat_refresh", handleChatRefresh as EventListener);
+    return () => {
+      window.removeEventListener("team:chat_refresh", handleChatRefresh as EventListener);
+    };
+  }, [fetchThreads, fetchUnreadStats, fetchMessages, selectedThread?.id]);
 
   useEffect(() => {
     setMessages([]);
@@ -913,21 +938,25 @@ export default function Forum() {
 
 
   return (
-    <div className="space-y-3 lg:space-y-4 lg:pb-12 animate-in fade-in duration-300">
-      <div className={cn(selectedThread ? "hidden lg:block" : "block")}>
-        <PageHeader
-          title="Messages & Collaboration"
-          subtitle="Cross-department communication & approvals"
-          icon={<MessageSquare className="w-5 h-5" />}
-        />
-      </div>
+    <div className={cn(embeddedInTeam ? "space-y-0" : "space-y-3 lg:space-y-4 lg:pb-12 animate-in fade-in duration-300")}>
+      {!embeddedInTeam && (
+        <div className={cn(selectedThread ? "hidden lg:block" : "block")}>
+          <PageHeader
+            title="Messages & Collaboration"
+            subtitle="Cross-department communication & approvals"
+            icon={<MessageSquare className="w-5 h-5" />}
+          />
+        </div>
+      )}
 
       <div
         className={cn(
-          "bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-xs flex flex-col lg:flex-row",
-          selectedThread
-            ? "h-[calc(100dvh-7.5rem)] lg:h-[calc(100vh-14.5rem)] min-h-[420px]"
-            : "h-[calc(100dvh-11.5rem)] lg:h-[calc(100vh-14.5rem)] min-h-[420px]",
+          "bg-white rounded-xl border border-stone-200 overflow-hidden flex flex-col lg:flex-row",
+          embeddedInTeam
+            ? "h-[calc(100vh-16rem)] min-h-[540px]"
+            : selectedThread
+              ? "h-[calc(100dvh-7.5rem)] lg:h-[calc(100vh-14.5rem)] min-h-[420px]"
+              : "h-[calc(100dvh-11.5rem)] lg:h-[calc(100vh-14.5rem)] min-h-[420px]",
         )}
       >
         <input
@@ -993,6 +1022,8 @@ export default function Forum() {
                 pinnedMessages={pinnedMessages}
                 scrollToMessage={scrollToMessage}
                 handleTogglePin={handleTogglePin}
+                onInstantMeet={onInstantMeet}
+                onScheduleForThread={onScheduleForThread}
               />
 
               <ForumMessageStream

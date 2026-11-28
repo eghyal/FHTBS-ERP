@@ -1,6 +1,7 @@
 import { Router } from "express";
 import db from "../../db/database.ts";
-import { requireRole } from "../../middleware/auth.ts";
+import { requireRole, getActor } from "../../middleware/auth.ts";
+import { isValidDailyAuthKey } from "../../utils/auth.ts";
 import { logAudit } from "../../utils/audit.ts";
 import { calculateFinancialBreakdown } from "../../lib/financialEngine.ts";
 import {
@@ -387,16 +388,46 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
 
         for (let dn of unbilled) {
           dn.items = unbilledBatchItems.get(dn.id) || [];
+          const isPartialDn = Boolean(dn.is_partial || dn.delivery_type === "PARTIAL");
+          const hasLineItemsWithPrice = dn.items.some((it: any) => Number(it.unit_price || it.price || 0) > 0);
+          const useLineValuation = isPartialDn || hasLineItemsWithPrice;
+
           const breakdown = calculateFinancialBreakdown({
             items: dn.items,
             discountRate: Number(dn.quotation_discount_rate) || 0,
             taxRate: Number(dn.quotation_tax_rate) || 12,
             pphRate: Number(dn.quotation_pph_rate) || 0,
-            dpp: Number(dn.quotation_dpp) || undefined,
-            roundingFactor: Number(dn.quotation_rounding_factor) || undefined,
-            grandTotal: Number(dn.quotation_grand_total) || undefined,
+            dpp: useLineValuation ? undefined : (Number(dn.quotation_dpp) || undefined),
+            roundingFactor: useLineValuation ? 0 : (Number(dn.quotation_rounding_factor) || undefined),
+            grandTotal: useLineValuation ? undefined : (Number(dn.quotation_grand_total) || undefined),
           });
 
+          // Compute remaining unearned DP balance for this DN's quotation (if any)
+          let dpTotalAmount = 0;
+          let dpAlreadyDeducted = 0;
+          let dpRemainingBalance = 0;
+          const resolvedQuoId = dn.quotation_id || (dn.project_id ? (db.prepare("SELECT quotation_id FROM projects WHERE id = ?").get(dn.project_id) as any)?.quotation_id : null);
+          if (resolvedQuoId) {
+            const dpRow = db
+              .prepare(
+                `SELECT COALESCE(SUM(COALESCE(grand_total, total_amount, 0)), 0) as dp_total
+                 FROM commercial_invoices
+                 WHERE quotation_id = ? AND invoice_category = 'DOWN_PAYMENT'`
+              )
+              .get(resolvedQuoId) as any;
+            const usedRow = db
+              .prepare(
+                `SELECT COALESCE(SUM(COALESCE(dp_deduction_amount, 0)), 0) as dp_used
+                 FROM commercial_invoices
+                 WHERE quotation_id = ? AND COALESCE(invoice_category, 'STANDARD') != 'DOWN_PAYMENT'`
+              )
+              .get(resolvedQuoId) as any;
+            dpTotalAmount = Math.round(Number(dpRow?.dp_total || 0));
+            dpAlreadyDeducted = Math.round(Number(usedRow?.dp_used || 0));
+            dpRemainingBalance = Math.max(0, dpTotalAmount - dpAlreadyDeducted);
+          }
+
+          dn.is_partial = isPartialDn ? 1 : 0;
           dn.gross_amount = breakdown.grossAmount;
           dn.quotation_gross_amount = breakdown.grossAmount;
           dn.discount_rate = breakdown.discountRate;
@@ -406,6 +437,9 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
           dn.calculated_ppn = breakdown.ppnAmount;
           dn.calculated_pph = breakdown.pphAmount;
           dn.calculated_grand_total = breakdown.grandTotal;
+          dn.dp_total_amount = dpTotalAmount;
+          dn.dp_already_deducted = dpAlreadyDeducted;
+          dn.dp_remaining_balance = dpRemainingBalance;
         }
 
         res.json(unbilled);
@@ -447,7 +481,19 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
           ppn_rate,
           pph_rate,
           job_description,
-        } = req.body;
+          pin,
+          auth_pin,
+        } = req.body || {};
+
+        const actor = getActor(req);
+        const suppliedPin = String(pin || auth_pin || "").trim();
+        if (!suppliedPin || !isValidDailyAuthKey(actor, suppliedPin)) {
+          return res.status(400).json({
+            error: "Valid Daily Internal Auth Key (PIN) is strictly required to issue a Commercial AR Invoice.",
+            requires_pin: true,
+          });
+        }
+
         const dnId = req.params.dn_id;
         const dn = db
           .prepare("SELECT * FROM delivery_notes WHERE id = ?")
@@ -457,24 +503,32 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
           return res
             .status(400)
             .json({ error: "Only DELIVERED notes can be invoiced." });
-        if (dn.invoiced_at)
+        const existingCiForDn = db
+          .prepare("SELECT id, ci_number FROM commercial_invoices WHERE dn_id = ? LIMIT 1")
+          .get(dnId) as any;
+        if (dn.invoiced_at || existingCiForDn)
           return res
             .status(400)
-            .json({ error: "Delivery already invoiced." });
+            .json({
+              error: `Delivery Note '${dn.dn_number}' has already been invoiced${existingCiForDn ? ` (${existingCiForDn.ci_number})` : ""}.`,
+            });
 
+        // Strict Quotation linkage ONLY via dn.quotation_id or dn.project_id -> project.quotation_id (NO cross-customer fallback!)
         const quoId = dn.quotation_id;
-        let quotation = quoId
+        const quotation = quoId
           ? (db.prepare("SELECT * FROM quotations WHERE id = ?").get(quoId) as any)
-          : (dn.project_id ? (db.prepare("SELECT q.* FROM quotations q JOIN projects p ON p.quotation_id = q.id WHERE p.id = ?").get(dn.project_id) as any) : null);
+          : (dn.project_id
+              ? (db
+                  .prepare("SELECT q.* FROM quotations q JOIN projects p ON p.quotation_id = q.id WHERE p.id = ?")
+                  .get(dn.project_id) as any)
+              : null);
 
-        if (!quotation && dn.customer_id) {
-          quotation = db.prepare("SELECT * FROM quotations WHERE customer_id = ? ORDER BY created_at DESC LIMIT 1").get(dn.customer_id) as any;
-        }
+        const isPartialDn = Boolean(dn.is_partial || dn.delivery_type === "PARTIAL");
 
         let finalJobDesc = job_description;
         if (!finalJobDesc) {
           if (quotation?.title) {
-            finalJobDesc = quotation.title;
+            finalJobDesc = isPartialDn ? `${quotation.title} (Partial Shipment - ${dn.dn_number})` : quotation.title;
           } else if (dn.project_id) {
             const proj = db
               .prepare("SELECT name FROM projects WHERE id = ?")
@@ -495,6 +549,9 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
           .padStart(3, "0")}`;
 
         const items = getDeliveryNoteItemsWithPrices(dn.id);
+        const hasPricedDnItems = items.some((it: any) => Number(it.unit_price || it.price || 0) > 0);
+        // Never substitute full quotation total on partial Delivery Notes!
+        const shouldUseQuotationTotalsFallback = !isPartialDn && !hasPricedDnItems;
 
         const breakdown = calculateFinancialBreakdown({
           items,
@@ -503,12 +560,35 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
           discountAmount: discount_amount !== undefined && discount_amount !== null && Number(discount_amount) > 0 ? Number(discount_amount) : undefined,
           taxRate: ppn_rate !== undefined && ppn_rate !== null ? Number(ppn_rate) : (Number(quotation?.tax_rate) || 12),
           pphRate: pph_rate !== undefined && pph_rate !== null ? Number(pph_rate) : (Number(quotation?.pph_rate) || 0),
-          dpp: req.body.dpp !== undefined && Number(req.body.dpp) > 0 ? Number(req.body.dpp) : (Number(amount) > 0 ? Number(amount) : Number(quotation?.dpp || 0)),
-          roundingFactor: rounding_factor !== undefined && rounding_factor !== null ? Number(rounding_factor) : Number(quotation?.rounding_factor || 0),
-          grandTotal: Number(grand_total) > 0 ? Number(grand_total) : Number(quotation?.grand_total || 0),
+          dpp:
+            req.body.dpp !== undefined && Number(req.body.dpp) > 0
+              ? Number(req.body.dpp)
+              : Number(amount) > 0
+              ? Number(amount)
+              : shouldUseQuotationTotalsFallback
+              ? Number(quotation?.dpp || 0)
+              : undefined,
+          roundingFactor:
+            rounding_factor !== undefined && rounding_factor !== null
+              ? Number(rounding_factor)
+              : shouldUseQuotationTotalsFallback
+              ? Number(quotation?.rounding_factor || 0)
+              : 0,
+          grandTotal:
+            Number(grand_total) > 0
+              ? Number(grand_total)
+              : shouldUseQuotationTotalsFallback
+              ? Number(quotation?.grand_total || 0)
+              : undefined,
         });
 
+        // Proportional & Capped Down Payment (COA 2106) Knock-Off across Partial or Final Invoices
         let linkedDpInvoice: any = null;
+        let dpTotalGrand = 0;
+        let dpTotalDpp = 0;
+        let dpTotalPpn = 0;
+        let dpAlreadyDeducted = 0;
+
         if (quotation?.id || quotation?.dp_invoice_id) {
           linkedDpInvoice = db
             .prepare(
@@ -517,24 +597,57 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
                ORDER BY created_at DESC LIMIT 1`
             )
             .get(quotation?.dp_invoice_id || "__NONE__", quotation?.id || "__NONE__") as any;
+
+          const dpAgg = db
+            .prepare(
+              `SELECT COALESCE(SUM(COALESCE(grand_total, total_amount, 0)), 0) as sum_grand,
+                      COALESCE(SUM(COALESCE(dpp, amount, 0)), 0) as sum_dpp,
+                      COALESCE(SUM(COALESCE(ppn, 0)), 0) as sum_ppn
+               FROM commercial_invoices
+               WHERE (id = ? OR quotation_id = ?) AND invoice_category = 'DOWN_PAYMENT'`
+            )
+            .get(quotation?.dp_invoice_id || "__NONE__", quotation?.id || "__NONE__") as any;
+
+          const priorDeductAgg = db
+            .prepare(
+              `SELECT COALESCE(SUM(COALESCE(dp_deduction_amount, 0)), 0) as used_dp
+               FROM commercial_invoices
+               WHERE quotation_id = ? AND COALESCE(invoice_category, 'STANDARD') != 'DOWN_PAYMENT'`
+            )
+            .get(quotation?.id || "__NONE__") as any;
+
+          dpTotalGrand = Math.round(Number(dpAgg?.sum_grand || 0));
+          dpTotalDpp = Math.round(Number(dpAgg?.sum_dpp || 0));
+          dpTotalPpn = Math.round(Number(dpAgg?.sum_ppn || 0));
+          dpAlreadyDeducted = Math.round(Number(priorDeductAgg?.used_dp || 0));
         }
 
-        const invoiceCategory = linkedDpInvoice ? "FINAL_SETTLEMENT" : "STANDARD";
-        const parentInvoiceId = linkedDpInvoice ? linkedDpInvoice.id : null;
-        const dpDeductionAmount = linkedDpInvoice
-          ? Math.round(Number(linkedDpInvoice.grand_total || linkedDpInvoice.total_amount || 0))
-          : 0;
-        const dpDppDeducted = linkedDpInvoice
-          ? Math.round(Number(linkedDpInvoice.dpp || linkedDpInvoice.amount || 0))
-          : 0;
-        const dpPpnDeducted = linkedDpInvoice
-          ? Math.round(Number(linkedDpInvoice.ppn || 0))
-          : 0;
+        const remainingDpGrand = Math.max(0, dpTotalGrand - dpAlreadyDeducted);
+        let dpDeductionAmount = 0;
+        if (linkedDpInvoice && remainingDpGrand > 0) {
+          const quotationContractGrand = Number(quotation?.grand_total || 0);
+          const proportionalTarget =
+            isPartialDn && quotationContractGrand > 0
+              ? Math.round(dpTotalGrand * Math.min(1, breakdown.grandTotal / quotationContractGrand))
+              : remainingDpGrand;
+          dpDeductionAmount = Math.max(
+            0,
+            Math.min(remainingDpGrand, proportionalTarget, breakdown.grandTotal)
+          );
+        }
 
+        const dpKnockoffRatio = dpTotalGrand > 0 ? dpDeductionAmount / dpTotalGrand : 0;
+        const dpDppDeducted = Math.round(dpTotalDpp * dpKnockoffRatio);
+        const dpPpnDeducted = Math.round(dpTotalPpn * dpKnockoffRatio);
+        const remainingDpAfter = Math.max(0, remainingDpGrand - dpDeductionAmount);
+
+        const invoiceCategory = dpDeductionAmount > 0 ? "FINAL_SETTLEMENT" : "STANDARD";
+        const parentInvoiceId = dpDeductionAmount > 0 && linkedDpInvoice ? linkedDpInvoice.id : null;
         const effectivePayableTotal = Math.max(0, breakdown.grandTotal - dpDeductionAmount);
-        const effectiveJobDesc = linkedDpInvoice
-          ? `${finalJobDesc} (Pelunasan Final - Potong DP ${linkedDpInvoice.ci_number})`
-          : finalJobDesc;
+        const effectiveJobDesc =
+          dpDeductionAmount > 0 && linkedDpInvoice
+            ? `${finalJobDesc} (${isPartialDn ? "Partial Lot Settlement" : "Pelunasan Final"} - Potong DP ${linkedDpInvoice.ci_number})`
+            : finalJobDesc;
 
         assertAccountingPeriodOpen(db);
         db.transaction(() => {
@@ -603,10 +716,18 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
             },
             "BOTH"
           );
+
+          logAudit(
+            actor,
+            "CREATE_COMMERCIAL_INVOICE",
+            "COMMERCIAL_INVOICE",
+            ciId,
+            `Issued ${isPartialDn ? "Partial " : ""}Commercial Invoice ${ciNumber} for DN ${dn.dn_number} (Gross: ${breakdown.grandTotal}, DP Deducted: ${dpDeductionAmount}, Net Payable: ${effectivePayableTotal}, Remaining DP: ${remainingDpAfter})`
+          );
         })();
 
         try {
-          if (invoiceCategory === "FINAL_SETTLEMENT" && linkedDpInvoice) {
+          if (invoiceCategory === "FINAL_SETTLEMENT" && linkedDpInvoice && dpDeductionAmount > 0) {
             postFinalSettlementInvoiceJournal(db, {
               ci_id: ciId,
               ci_number: ciNumber,
@@ -615,7 +736,7 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
               pph: breakdown.pphAmount,
               dp_dpp_deducted: dpDppDeducted,
               dp_ppn_deducted: dpPpnDeducted,
-              user: (req.headers["x-user-email"] as string) || "SALES",
+              user: actor || "SALES",
             });
           } else {
             postCommercialInvoiceJournal(db, {
@@ -625,7 +746,7 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
               ppn: breakdown.ppnAmount,
               pph: breakdown.pphAmount,
               grand_total: breakdown.grandTotal,
-              user: (req.headers["x-user-email"] as string) || "SALES",
+              user: actor || "SALES",
             });
           }
         } catch (invAccErr) {
@@ -637,7 +758,10 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
           id: ciId,
           ci_number: ciNumber,
           invoice_category: invoiceCategory,
+          is_partial: isPartialDn,
           dp_deduction_amount: dpDeductionAmount,
+          dp_remaining_balance: remainingDpAfter,
+          net_payable_total: effectivePayableTotal,
         });
       } catch (err: any) {
         console.error("Invoicing Error: ", err);

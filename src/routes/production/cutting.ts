@@ -12,6 +12,7 @@ import { recalculateProjectFinancialSummary } from "../../services/projectHppSer
 import { postMaterialIssuanceJournal } from "../../utils/accountingBridge.ts";
 import { calculateTieredOvertimePay } from "../../lib/hrisEngine.ts";
 import { calculateWotCycleEstimation, computeStationManpowerBalancing } from "../../utils/wotCycle.ts";
+import { topologicalSortBopSteps, validateBopRouting } from "../../utils/bopGraph.ts";
 
 import {
   emitProductionUpdate,
@@ -25,7 +26,7 @@ import {
 
 export const cuttingRouter = Router();
 
-cuttingRouter.post("/api/work-orders/:id/release", (req, res) => {
+cuttingRouter.post("/api/work-orders/:id/release", requireRole(["PRODUCTION", "PPIC", "WAREHOUSE", "FC", "BOD", "ADMIN", "SUPERADMIN"]), (req, res) => {
       try {
         const woId = req.params.id;
         const wo = db
@@ -34,6 +35,18 @@ cuttingRouter.post("/api/work-orders/:id/release", (req, res) => {
         if (!wo) return res.status(404).json({ error: "Work order not found" });
         if (["RELEASED", "IN_PROGRESS", "COMPLETED"].includes(String(wo.status || "").toUpperCase())) {
           return res.status(400).json({ error: `Work order is already in ${wo.status} state.` });
+        }
+        if (wo.project_id) {
+          const proj = db.prepare("SELECT bom_status, bop_status FROM projects WHERE id = ?").get(wo.project_id) as any;
+          if (proj) {
+            const bomOk = String(proj.bom_status || "DRAFT").toUpperCase() === "AUTHORIZED";
+            const bopOk = String(proj.bop_status || "DRAFT").toUpperCase() === "AUTHORIZED";
+            if (!bomOk || !bopOk) {
+              return res.status(400).json({
+                error: `HARD STOP (ISA-95 Gate 1 & 5): Work Order tidak dapat dirilis sebelum BOM (${proj.bom_status || "DRAFT"}) dan BOP (${proj.bop_status || "DRAFT"}) ter-otorisasi penuh.`,
+              });
+            }
+          }
         }
 
         const transaction = db.transaction(() => {
@@ -169,7 +182,7 @@ cuttingRouter.post("/api/work-orders/:id/release", (req, res) => {
       }
     });
 
-cuttingRouter.post("/api/work-orders/:id/complete", (req, res) => {
+cuttingRouter.post("/api/work-orders/:id/complete", requireRole(["PRODUCTION", "PPIC", "FC", "BOD", "ADMIN", "SUPERADMIN"]), (req, res) => {
       try {
         const woId = req.params.id;
         const wo = db
@@ -254,7 +267,7 @@ cuttingRouter.post("/api/work-orders/:id/complete", (req, res) => {
       }
     });
 
-cuttingRouter.post("/api/production/work-orders/:id/move-wip", (req, res) => {
+cuttingRouter.post("/api/production/work-orders/:id/move-wip", requireRole(["PRODUCTION", "PPIC", "FC", "BOD", "ADMIN", "SUPERADMIN"]), (req, res) => {
       try {
         const woId = req.params.id;
         const { to_work_center_id, step_sequence, operation_name, good_qty, scrap_qty, notes } = req.body;
@@ -349,7 +362,7 @@ cuttingRouter.post("/api/production/work-orders/:id/move-wip", (req, res) => {
     });
 
 
-cuttingRouter.post(["/api/production/bop", "/api/production/bop/sync"], (req, res) => {
+cuttingRouter.post(["/api/production/bop", "/api/production/bop/sync"], requireRole(["ENGINEERING", "PPIC", "FC", "BOD", "ADMIN", "SUPERADMIN"]), (req, res) => {
       try {
         const { project_id, steps, auth_pin, eco_reason, is_draft } = req.body;
         if (!project_id || !Array.isArray(steps)) {
@@ -377,7 +390,21 @@ cuttingRouter.post(["/api/production/bop", "/api/production/bop/sync"], (req, re
           });
         }
 
-        // Enforce: Cannot submit BOP for approval if BOM is not authorized yet
+        // Always block circular DAG dependencies even on draft saves
+        const topoCheck = topologicalSortBopSteps(steps);
+        if (topoCheck.hasCycle) {
+          return res.status(400).json({
+            error: "Validation Failed: Circular DAG dependency detected in Bill of Process. Remove cyclic connections before saving.",
+            validation_errors: topoCheck.cycleNodeIds.map((nid) => ({
+              code: "DAG_CYCLE",
+              severity: "ERROR",
+              nodeId: nid,
+              message: `Circular dependency involving node ${nid}.`,
+            })),
+          });
+        }
+
+        // Enforce strict BOP engineering gate when submitting for approval or ECO
         if (!is_draft) {
           const currentBomStatus = (project.bom_status || 'DRAFT').toUpperCase();
           if (currentBomStatus !== 'AUTHORIZED') {
@@ -388,7 +415,6 @@ cuttingRouter.post(["/api/production/bop", "/api/production/bop/sync"], (req, re
             });
           }
 
-          // Enforce: Station requirement (>= 1 station) and all processes assigned
           const projectStations = db.prepare(`
             SELECT id, station_code, station_name FROM project_stations 
             WHERE project_id = ? 
@@ -396,27 +422,27 @@ cuttingRouter.post(["/api/production/bop", "/api/production/bop/sync"], (req, re
                OR project_id = (SELECT id FROM projects WHERE spk_number = ?)
             ORDER BY station_sequence ASC, station_code ASC
           `).all(project_id, project_id, project_id) as any[];
-          if (projectStations.length < 1) {
-            return res.status(400).json({
-              error: "Validation Failed: At least 1 workstation must be registered (>= 1) before submitting BOP for approval.",
-              no_stations: true
-            });
-          }
 
-          const processSteps = steps.filter((s: any) => (s.node_type || "PROCESS") === "PROCESS");
-          if (processSteps.length === 0) {
-            return res.status(400).json({
-              error: "Validation Failed: At least 1 manufacturing process step is required before submitting BOP for approval."
-            });
-          }
+          const projectBoms = db.prepare(`
+            SELECT b.id, i.name as item_name, i.item_code
+            FROM boms b
+            LEFT JOIN items i ON b.item_id = i.id
+            WHERE b.project_id = ?
+               OR b.project_id = (SELECT spk_number FROM projects WHERE id = ?)
+               OR b.project_id = (SELECT id FROM projects WHERE spk_number = ?)
+          `).all(project_id, project_id, project_id) as any[];
 
-          const validStationIds = new Set(projectStations.flatMap((st: any) => [st.id, st.station_code].filter(Boolean)));
-          const unassignedSteps = processSteps.filter((s: any) => !s.station_id || !validStationIds.has(s.station_id));
-          if (unassignedSteps.length > 0) {
-            const unassignedNames = unassignedSteps.map((s: any) => s.process_name || 'Unnamed Process').join(", ");
+          const validation = validateBopRouting({
+            steps,
+            stations: projectStations,
+            projectBoms,
+          });
+
+          if (!validation.isValid) {
             return res.status(400).json({
-              error: `Validation Failed: All processes must be assigned to a station before submitting for approval. Found ${unassignedSteps.length} unassigned process(es): ${unassignedNames}.`,
-              unassigned_processes: unassignedSteps.map((s: any) => s.id)
+              error: `Validation Failed (${validation.errors.length} issue${validation.errors.length > 1 ? "s" : ""}): ${validation.errors[0].message}`,
+              no_stations: validation.errors.some((e) => e.code === "NO_STATIONS"),
+              validation_errors: validation.errors,
             });
           }
         }
@@ -428,6 +454,12 @@ cuttingRouter.post(["/api/production/bop", "/api/production/bop/sync"], (req, re
         const userIdentifier = getActor(req);
         const now = new Date().toISOString();
         const isAuthorizedState = project.bop_status === 'AUTHORIZED';
+        if (isAuthorizedState && is_draft) {
+          return res.status(400).json({
+            error: "BOP telah diotorisasi (AUTHORIZED). Perubahan tidak dapat disimpan sebagai Draft tanpa otorisasi ECO (PIN + Alasan Perubahan).",
+            require_eco: true,
+          });
+        }
         const isEco = !is_draft && (isAuthorizedState || !!auth_pin || !!eco_reason);
 
         if (is_draft) {
@@ -436,6 +468,16 @@ cuttingRouter.post(["/api/production/bop", "/api/production/bop/sync"], (req, re
             db.prepare("UPDATE projects SET bop_status = 'DRAFT' WHERE id = ?").run(project_id);
           }
         } else if (isEco) {
+          const userLevelUpper = String((req as any).userLevel || "").toUpperCase();
+          const canAuthorizeEco =
+            ["FC", "BOD", "ADMIN", "SUPERADMIN"].includes(callerRole) ||
+            ["MANAGER", "SUPERVISOR", "SPV", "LEAD", "HEAD"].includes(userLevelUpper);
+          if (!canAuthorizeEco) {
+            return res.status(403).json({
+              error: "Akses ditolak. Perubahan ECO pada BOP yang sudah diotorisasi hanya dapat dilakukan oleh Supervisor/Manager atau FC/BOD.",
+              require_eco: true,
+            });
+          }
           if (!auth_pin) {
             return res.status(400).json({
               error: "BOP telah diotorisasi sebelumnya. Perubahan memerlukan otorisasi ECO dengan Daily Internal Auth Key (PIN).",
@@ -862,30 +904,35 @@ cuttingRouter.post(
           }
 
           const projStations = db.prepare(`
-            SELECT id, station_code FROM project_stations 
+            SELECT id, station_code, station_name FROM project_stations 
             WHERE project_id = ? 
                OR project_id = (SELECT spk_number FROM projects WHERE id = ?)
                OR project_id = (SELECT id FROM projects WHERE spk_number = ?)
           `).all(projectId, projectId, projectId) as any[];
-          if (projStations.length < 1) {
-            return res.status(400).json({
-              error: "Cannot authorize BOP: At least 1 workstation must be registered (>= 1) for this project."
-            });
-          }
 
-          const bopProcessSteps = db.prepare("SELECT id, process_name, station_id FROM bill_of_processes WHERE project_id = ? AND (node_type = 'PROCESS' OR node_type IS NULL)").all(projectId) as any[];
-          if (bopProcessSteps.length === 0) {
-            return res.status(400).json({
-              error: "Cannot authorize BOP: At least 1 manufacturing process step is required."
-            });
-          }
+          const allBopSteps = db.prepare(
+            "SELECT * FROM bill_of_processes WHERE project_id = ? ORDER BY step_sequence ASC"
+          ).all(projectId) as any[];
 
-          const validStationIds = new Set(projStations.flatMap((st: any) => [st.id, st.station_code].filter(Boolean)));
-          const unassignedSteps = bopProcessSteps.filter(s => !s.station_id || !validStationIds.has(s.station_id));
-          if (unassignedSteps.length > 0) {
-            const unassignedNames = unassignedSteps.map((s: any) => s.process_name || 'Unnamed Process').join(", ");
+          const projBoms = db.prepare(`
+            SELECT b.id, i.name as item_name, i.item_code
+            FROM boms b
+            LEFT JOIN items i ON b.item_id = i.id
+            WHERE b.project_id = ?
+               OR b.project_id = (SELECT spk_number FROM projects WHERE id = ?)
+               OR b.project_id = (SELECT id FROM projects WHERE spk_number = ?)
+          `).all(projectId, projectId, projectId) as any[];
+
+          const authValidation = validateBopRouting({
+            steps: allBopSteps,
+            stations: projStations,
+            projectBoms: projBoms,
+          });
+
+          if (!authValidation.isValid) {
             return res.status(400).json({
-              error: `Cannot authorize BOP: All processes must be assigned to a station. Found ${unassignedSteps.length} unassigned process(es): ${unassignedNames}.`
+              error: `Cannot authorize BOP (${authValidation.errors.length} blocking issue${authValidation.errors.length > 1 ? "s" : ""}): ${authValidation.errors[0].message}`,
+              validation_errors: authValidation.errors,
             });
           }
 
@@ -1465,7 +1512,8 @@ export function evaluateProjectScmSupplyGate(projectId: string) {
   `).all(projectId) as any[];
 
   const itemsStatus = bomItems.map((b) => {
-    const reqQty = Math.max(0, Number(b.required_qty) || 0);
+    const unitReqQty = Math.max(0, Number(b.required_qty) || 0);
+    const reqQty = Number((unitReqQty * totalProjectQty).toFixed(4));
 
     // Resolve Point-of-Use (POU) BOP Step for this BOM item
     let pouStep = b.bop_process_id ? allSteps.find((s) => s.id === b.bop_process_id) : null;
@@ -1824,10 +1872,10 @@ export function backflushBomConsumptionForUnits(
         : isPrimaryFabricationStep;
       if (!matchesPou) continue;
 
-      const reqQty = Math.max(0, Number(bom.required_qty) || 0);
-      if (reqQty <= 0) continue;
+      const unitBomRatio = Math.max(0, Number(bom.required_qty) || 0);
+      if (unitBomRatio <= 0) continue;
 
-      const unitBomRatio = reqQty / totalProjectQty;
+      const totalReqQty = Number((unitBomRatio * totalProjectQty).toFixed(4));
       const qtyToBackflush = Number((unitBomRatio * totalDeltaUnits).toFixed(4));
       if (qtyToBackflush <= 0) continue;
 
@@ -1837,7 +1885,7 @@ export function backflushBomConsumptionForUnits(
         WHERE bom_id = ?
       `).get(bom.bom_id) as any;
       const alreadyConsumed = Number(existingRow?.already_consumed || 0);
-      const cappedConsume = Math.max(0, Math.min(qtyToBackflush, reqQty - alreadyConsumed));
+      const cappedConsume = Math.max(0, Math.min(qtyToBackflush, totalReqQty - alreadyConsumed));
 
       if (cappedConsume > 0) {
         db.prepare(`

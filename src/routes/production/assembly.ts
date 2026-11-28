@@ -5,7 +5,7 @@ import crypto from "crypto";
 import QRCode from "qrcode";
 import { requireRole, getActor } from "../../middleware/auth.ts";
 import { logAudit } from "../../utils/audit.ts";
-import { isValidDailyAuthKey } from "../../utils/auth.ts";
+import { isValidDailyAuthKey, verifyFcBodOverride } from "../../utils/auth.ts";
 import { syncProjectGanttTasks } from "../../utils/ganttUtils.ts";
 import { generateSignedWotQr, verifyAndParseWotQr, signWotPayload } from "../../utils/qrCrypto.ts";
 import { recalculateProjectFinancialSummary } from "../../services/projectHppService.ts";
@@ -119,7 +119,89 @@ assemblyRouter.get("/api/production/stations/:stationId/preflight", (req, res) =
       }
     });
 
-assemblyRouter.post("/api/production/stations/:stationId/start-production", (req, res) => {
+const assertWarehouseReadyForProjectStart = (
+  req: any,
+  projectId: string,
+  bopId?: string | null,
+  contextLabel?: string
+): { ok: true } | { ok: false; status: number; payload: any } => {
+  if (!projectId) return { ok: true };
+  const scmGate = evaluateProjectScmSupplyGate(projectId);
+  if (!scmGate || scmGate.total_bom_items === 0) return { ok: true };
+
+  const stepQuota = bopId ? scmGate.process_producible_quotas?.[bopId] : null;
+  const isBlocked = stepQuota
+    ? !stepQuota.is_pou_unlocked && stepQuota.completed_qty < stepQuota.target_qty
+    : !scmGate.any_step_unlocked && !scmGate.all_supplied_to_floor;
+
+  if (!isBlocked) return { ok: true };
+
+  const { fc_bod_override, override_pin, auth_pin, override_reason } = req.body || {};
+  const userIdentifier = String(
+    req.headers?.["x-user-id"] || req.user?.username || req.user?.id || "SYSTEM"
+  ).trim();
+  const userRole = String(req.userRole || req.user?.role || "").trim();
+  const userLevel = String(req.userLevel || req.user?.level || "").trim();
+
+  if (fc_bod_override) {
+    const overrideCheck = verifyFcBodOverride({
+      userIdentifier,
+      userRole,
+      userLevel,
+      pin: override_pin || auth_pin,
+      reason: override_reason,
+      gateName: contextLabel || "WOT Start Warehouse Readiness",
+    });
+
+    if (overrideCheck.ok) {
+      logAudit(
+        userIdentifier,
+        "WOT_START_SCM_OVERRIDE",
+        "PROJECT",
+        projectId,
+        `FC/BOD Override (${userRole || "FC/BOD"}) bypassed Warehouse readiness on ${contextLabel || "WOT Start"}. Reason: ${overrideCheck.reason}`
+      );
+      return { ok: true };
+    }
+
+    return {
+      ok: false,
+      status: overrideCheck.status || 403,
+      payload: {
+        code: "WAREHOUSE_MATERIAL_NOT_READY",
+        requires_fc_bod_override: true,
+        error: overrideCheck.error,
+        scm_gate: scmGate,
+      },
+    };
+  }
+
+  const blockingList =
+    stepQuota && stepQuota.blocking_items.length > 0
+      ? stepQuota.blocking_items
+      : scmGate.items.filter((it: any) => it.scm_stage !== "SUPPLIED_TO_FLOOR");
+  const missingSummary = blockingList
+    .slice(0, 4)
+    .map(
+      (u: any) =>
+        `${u.item_code} (${u.effective_supplied_qty}/${u.required_qty} ${u.uom})`
+    )
+    .join(", ");
+
+  return {
+    ok: false,
+    status: 409,
+    payload: {
+      code: "WAREHOUSE_MATERIAL_NOT_READY",
+      requires_fc_bod_override: true,
+      error: `Warehouse Material Readiness Gate: Cannot start ${contextLabel || "WOT"} until Warehouse dispatches required BOM materials to shop floor [${missingSummary || "unsupplied BOM"}]. Issue materials from Warehouse or apply FC/BOD Executive Override.`,
+      blocking_items: blockingList,
+      scm_gate: scmGate,
+    },
+  };
+};
+
+assemblyRouter.post("/api/production/stations/:stationId/start-production", requireRole(["PRODUCTION", "PPIC", "FC", "BOD", "ADMIN", "SUPERADMIN"]), (req, res) => {
       try {
         const { stationId } = req.params;
         const station = db.prepare("SELECT * FROM project_stations WHERE id = ?").get(stationId) as any
@@ -134,6 +216,17 @@ assemblyRouter.post("/api/production/stations/:stationId/start-production", (req
           AND status IN ('QUEUED', 'TRANSFERRED', 'PLANNED')
           ORDER BY lot_number ASC LIMIT 1
         `).get(stationId, stationId, station.project_id) as any;
+
+        const targetProjectId = eligibleWot?.project_id || station.project_id;
+        const scmCheck = assertWarehouseReadyForProjectStart(
+          req,
+          targetProjectId,
+          eligibleWot?.current_process_id || eligibleWot?.current_bop_id || null,
+          `Station ${station.name || station.station_name || stationId}`
+        );
+        if ("status" in scmCheck) {
+          return res.status(scmCheck.status).json(scmCheck.payload);
+        }
 
         if (eligibleWot) {
           db.prepare(`
@@ -157,7 +250,7 @@ assemblyRouter.post("/api/production/stations/:stationId/start-production", (req
       }
     });
 
-assemblyRouter.post("/api/production/stations/:stationId/start", (req, res) => {
+assemblyRouter.post("/api/production/stations/:stationId/start", requireRole(["PRODUCTION", "PPIC", "FC", "BOD", "ADMIN", "SUPERADMIN"]), (req, res) => {
       try {
         const { stationId } = req.params;
         
@@ -184,6 +277,16 @@ assemblyRouter.post("/api/production/stations/:stationId/start", (req, res) => {
           return res.status(404).json({ error: "No WOT in queue for this station." });
         }
 
+        const scmCheck = assertWarehouseReadyForProjectStart(
+          req,
+          eligibleWot.project_id,
+          eligibleWot.current_process_id || eligibleWot.current_bop_id || null,
+          `WOT ${eligibleWot.lot_number || eligibleWot.id}`
+        );
+        if ("status" in scmCheck) {
+          return res.status(scmCheck.status).json(scmCheck.payload);
+        }
+
         db.prepare(`
           UPDATE work_order_tickets 
           SET status = 'RUNNING', current_station_id = ?, started_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
@@ -198,7 +301,7 @@ assemblyRouter.post("/api/production/stations/:stationId/start", (req, res) => {
     });
 
     // Human Control: Pause Station Processing
-    assemblyRouter.post("/api/production/stations/:stationId/pause", (req, res) => {
+    assemblyRouter.post("/api/production/stations/:stationId/pause", requireRole(["PRODUCTION", "PPIC", "FC", "BOD", "ADMIN", "SUPERADMIN"]), (req, res) => {
       try {
         const { stationId } = req.params;
         const { reason } = req.body;
@@ -224,7 +327,7 @@ assemblyRouter.post("/api/production/stations/:stationId/start", (req, res) => {
     });
 
     // Human Control: Resume / Continue Station Processing
-    assemblyRouter.post("/api/production/stations/:stationId/resume", (req, res) => {
+    assemblyRouter.post("/api/production/stations/:stationId/resume", requireRole(["PRODUCTION", "PPIC", "FC", "BOD", "ADMIN", "SUPERADMIN"]), (req, res) => {
       try {
         const { stationId } = req.params;
 
@@ -259,7 +362,7 @@ assemblyRouter.post("/api/production/stations/:stationId/start", (req, res) => {
     });
 
 
-assemblyRouter.post("/api/production/wot/:id/complete", (req, res) => {
+assemblyRouter.post("/api/production/wot/:id/complete", requireRole(["PRODUCTION", "PPIC", "QA_QC", "FC", "BOD", "ADMIN", "SUPERADMIN"]), (req, res) => {
       try {
         const { id } = req.params;
         const wot = db.prepare("SELECT * FROM work_order_tickets WHERE id = ?").get(id) as any;
@@ -299,7 +402,7 @@ assemblyRouter.post("/api/production/wot/:id/complete", (req, res) => {
       }
     });
 
-assemblyRouter.post("/api/production/stations/:stationId/transfer-ready-wot", (req, res) => {
+assemblyRouter.post("/api/production/stations/:stationId/transfer-ready-wot", requireRole(["PRODUCTION", "PPIC", "FC", "BOD", "ADMIN", "SUPERADMIN"]), (req, res) => {
       try {
         const { stationId } = req.params;
         const currentStation = db.prepare("SELECT * FROM project_stations WHERE id = ?").get(stationId) as any;
@@ -364,14 +467,79 @@ assemblyRouter.get("/api/production/projects/:id/wots", (req, res) => {
       }
     });
 
-assemblyRouter.post("/api/production/projects/:id/wots/generate", async (req, res) => {
+assemblyRouter.post("/api/production/projects/:id/wots/generate", requireRole(["PRODUCTION", "PPIC", "ENGINEERING", "FC", "BOD", "ADMIN", "SUPERADMIN"]), async (req, res) => {
       try {
         const projectId = req.params.id;
-        const { lot_size } = req.body;
+        const { lot_size, fc_bod_override, override_pin, auth_pin, override_reason } = req.body || {};
         const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(projectId) as any;
         if (!project) return res.status(404).json({ error: "Project not found" });
 
-        const totalQty = Number(project.qty) || 1;
+        const bomAuthorized = String(project.bom_status || "").toUpperCase() === "AUTHORIZED";
+        const bopAuthorized = String(project.bop_status || "").toUpperCase() === "AUTHORIZED";
+        const isAccepted =
+          !project.production_acceptance_status ||
+          String(project.production_acceptance_status).toUpperCase() === "ACCEPTED";
+
+        if (!bomAuthorized || !bopAuthorized || !isAccepted) {
+          const missingGates: string[] = [];
+          if (!bomAuthorized) missingGates.push(`BOM (${project.bom_status || "DRAFT"})`);
+          if (!bopAuthorized) missingGates.push(`BOP (${project.bop_status || "DRAFT"})`);
+          if (!isAccepted) missingGates.push(`Production Handshake (${project.production_acceptance_status})`);
+
+          const userIdentifier = String(
+            req.headers["x-user-id"] || (req as any).user?.username || "SYSTEM"
+          ).trim();
+          const userRole = String((req as any).userRole || (req as any).user?.role || "").trim();
+          const userLevel = String((req as any).userLevel || (req as any).user?.level || "").trim();
+
+          if (!fc_bod_override) {
+            return res.status(400).json({
+              error: `Sequential Gate Blocked: Cannot generate WOT lots until prerequisites are authorized: ${missingGates.join(", ")}. Complete authorizations or use FC/BOD Executive Override.`,
+              requires_fc_bod_override: true,
+              missing_gates: missingGates,
+            });
+          }
+
+          const overrideCheck = verifyFcBodOverride({
+            userIdentifier,
+            userRole,
+            userLevel,
+            pin: override_pin || auth_pin,
+            reason: override_reason,
+            gateName: `WOT Generation (${missingGates.join(", ")})`,
+          });
+          if (!overrideCheck.ok) {
+            return res.status(overrideCheck.status || 403).json({
+              error: overrideCheck.error,
+              requires_fc_bod_override: true,
+              missing_gates: missingGates,
+            });
+          }
+          logAudit(
+            userIdentifier,
+            "WOT_GENERATE_GATE_OVERRIDE",
+            "PROJECT",
+            projectId,
+            `FC/BOD Override (${userRole || "FC/BOD"}) generated WOTs bypassing [${missingGates.join(", ")}]. Reason: ${overrideCheck.reason}`
+          );
+        }
+
+        const totalProjectQty = Math.max(1, Number(project.qty) || 1);
+        const existingStats = db
+          .prepare(
+            "SELECT COUNT(*) as count, COALESCE(SUM(qty), 0) as total_qty FROM work_order_tickets WHERE project_id = ? AND COALESCE(status, '') NOT IN ('CANCELLED', 'VOID')"
+          )
+          .get(projectId) as any;
+        const alreadyCommittedQty = Number(existingStats?.total_qty || 0);
+        const remainingQty = Math.max(0, totalProjectQty - alreadyCommittedQty);
+
+        if (remainingQty <= 0) {
+          return res.status(400).json({
+            error: `Cannot generate additional WOTs: Project quantity (${totalProjectQty}) is already 100% covered by ${existingStats?.count || 0} existing WOT lot(s) (${alreadyCommittedQty} units).`,
+          });
+        }
+
+        const totalQty = remainingQty;
         const lotSize = Math.max(1, Number(lot_size) || Number(project.lot_size) || 50);
         const numLots = Math.ceil(totalQty / lotSize);
 
@@ -382,8 +550,7 @@ assemblyRouter.post("/api/production/projects/:id/wots/generate", async (req, re
         `).all(projectId) as any[];
 
         const firstProcess = processes[0] || null;
-        const existingCount = db.prepare("SELECT COUNT(*) as count FROM work_order_tickets WHERE project_id = ?").get(projectId) as any;
-        const startIdx = existingCount?.count || 0;
+        const startIdx = existingStats?.count || 0;
 
         const codePrefix = project.spk_number?.replace(/[^A-Za-z0-9]/g, '') || project.name?.substring(0, 4).toUpperCase().replace(/[^A-Z0-9]/g, '') || 'PRJ';
         const createdWots: any[] = [];
@@ -930,7 +1097,7 @@ assemblyRouter.post("/api/wots/generate-qr-batch", async (req, res) => {
       }
     });
 
-assemblyRouter.post("/api/wots/scan", (req, res) => {
+assemblyRouter.post("/api/wots/scan", requireRole(["PRODUCTION", "PPIC", "QA_QC", "WAREHOUSE", "FC", "BOD", "ADMIN", "SUPERADMIN"]), (req, res) => {
       try {
         const { qr_payload, user_id, device_info, station_id } = req.body;
         if (!qr_payload) return res.status(400).json({ error: "qr_payload is required" });
@@ -978,6 +1145,23 @@ assemblyRouter.post("/api/wots/scan", (req, res) => {
 
         if (!wot) {
           return res.status(404).json({ is_valid: false, message: `WOT tidak ditemukan: "${lotIdentifier}"` });
+        }
+
+        // Check Warehouse stock/dispatch readiness before starting WOT (with FC/BOD override support)
+        const scmCheck = assertWarehouseReadyForProjectStart(
+          req,
+          wot.project_id,
+          wot.current_process_id || wot.bop_id || null,
+          `WOT ${wot.lot_number}`
+        );
+        if ("status" in scmCheck) {
+          return res.status(scmCheck.status).json({
+            ok: false,
+            is_valid: false,
+            wot,
+            next_action: "MATERIAL_BLOCKED",
+            ...scmCheck.payload,
+          });
         }
 
         // Check if machine has active breakdown / NDP
@@ -1062,7 +1246,7 @@ assemblyRouter.post("/api/wots/scan", (req, res) => {
       }
     });
 
-assemblyRouter.post("/api/wots/confirm-completion", (req, res) => {
+assemblyRouter.post("/api/wots/confirm-completion", requireRole(["PRODUCTION", "PPIC", "QA_QC", "FC", "BOD", "ADMIN", "SUPERADMIN"]), (req, res) => {
       try {
         const { wot_id, user_id, user_name, good_units, reject_units, rework_units, reject_reason, notes, device_info } = req.body;
         if (!wot_id) return res.status(400).json({ error: "wot_id is required" });
@@ -1259,7 +1443,7 @@ assemblyRouter.get("/api/production/projects/:id/wots/history", (req, res) => {
 
 
 // Mandatory WOT QR Scan Handshake: Starts Project / Auto-Completes Previous Step & Starts Target Step
-assemblyRouter.post("/api/production/wot/scan-transition", (req, res) => {
+assemblyRouter.post("/api/production/wot/scan-transition", requireRole(["PRODUCTION", "PPIC", "QA_QC", "WAREHOUSE", "FC", "BOD", "ADMIN", "SUPERADMIN"]), (req, res) => {
   try {
     const {
       project_id,
@@ -1272,6 +1456,10 @@ assemblyRouter.post("/api/production/wot/scan-transition", (req, res) => {
       strict_reservation_gate,
       supervisor_override,
       force_material_override,
+      fc_bod_override,
+      override_pin,
+      auth_pin,
+      override_reason,
     } = req.body;
 
     const actor = operator_name || getActor(req) || "Shop Floor Operator";
@@ -1386,49 +1574,79 @@ assemblyRouter.post("/api/production/wot/scan-transition", (req, res) => {
     const isStepBlockedByScm = stepQuota ? !stepQuota.is_pou_unlocked : !scmGate.all_supplied_to_floor;
 
     if (isStepBlockedByScm) {
-      const blockingList =
-        stepQuota && stepQuota.blocking_items.length > 0
-          ? stepQuota.blocking_items
-          : scmGate.items.filter((it) => it.scm_stage !== "SUPPLIED_TO_FLOOR");
+      const userIdentifier = String(
+        req.headers["x-user-id"] || (req as any).user?.username || "SYSTEM"
+      ).trim();
+      const userRole = String((req as any).userRole || (req as any).user?.role || "").trim();
+      const userLevel = String((req as any).userLevel || (req as any).user?.level || "").trim();
 
-      const missingList = blockingList
-        .map(
-          (u: any) =>
-            `${u.item_code} [POU: ${u.bop_process_name}] (Plafon: ${u.max_producible_units}/${scmGate.target_project_qty} unit, Disuplai: ${u.effective_supplied_qty}/${u.required_qty} ${u.uom}, Siap Kirim di Gudang: ${u.available_in_warehouse_to_issue} ${u.uom})`
-        )
-        .join(", ");
+      const overrideCheck = fc_bod_override
+        ? verifyFcBodOverride({
+            userIdentifier,
+            userRole,
+            userLevel,
+            pin: override_pin || auth_pin,
+            reason: override_reason,
+            gateName: `WOT Scan SCM Readiness (${targetStep.process_name})`,
+          })
+        : { ok: false, error: undefined, reason: undefined };
 
-      const errMsg = scmGate.can_partial_wave_issue
-        ? `Interlock SCM Point-of-Use [${targetStep.process_name}]: Terdapat stok di Gudang yang siap disuplai bertahap (Partial Wave) untuk [${missingList}]. Klik 'Supply Partial Wave dari Gudang' atau gunakan fitur 'Substitusi / Pasang Menyusul' untuk membuka plafon produksi!`
-        : `Interlock SCM Point-of-Use [${targetStep.process_name}]: Kuota material untuk proses ini telah mencapai batas stok terkirim (${stepQuota?.max_producible_qty ?? 0}/${scmGate.target_project_qty} unit) karena [${missingList}]. Gunakan 'Substitusi Material Alternatif', 'Pasang Menyusul (Deferred Fitment)', atau ubah Point-of-Use agar proses tetap berjalan!`;
+      if (overrideCheck.ok) {
+        logAudit(
+          userIdentifier,
+          "WOT_SCAN_SCM_OVERRIDE",
+          "WOT",
+          wot.id,
+          `FC/BOD Override (${userRole || "FC/BOD"}) bypassed SCM readiness on step '${targetStep.process_name}' for WOT ${wot.wot_number || wot.lot_number}. Reason: ${overrideCheck.reason}`
+        );
+      } else {
+        const blockingList =
+          stepQuota && stepQuota.blocking_items.length > 0
+            ? stepQuota.blocking_items
+            : scmGate.items.filter((it) => it.scm_stage !== "SUPPLIED_TO_FLOOR");
 
-      return res.status(409).json({
-        code: "SCM_MATERIAL_NOT_SUPPLIED",
-        error: errMsg,
-        reservation_gate_blocked: true,
-        can_issue_from_warehouse: scmGate.can_issue_from_warehouse,
-        can_partial_wave_issue: scmGate.can_partial_wave_issue,
-        has_warehouse_shortage: scmGate.has_warehouse_shortage,
-        scm_gate: scmGate,
-        unreserved_items: blockingList,
-        shortages: blockingList.map((u: any) => ({
-          bom_id: u.bom_id,
-          item_id: u.item_id,
-          item_code: u.item_code,
-          item_name: u.item_name || u.item_code,
-          uom: u.uom,
-          required_qty: Number(u.required_qty || 0),
-          reserved_qty: Number(u.reserved_qty || 0) + Number(u.free_stock || 0),
-          supplied_to_floor_qty: Number(u.effective_supplied_qty || 0),
-          available_in_warehouse_to_issue: Number(u.available_in_warehouse_to_issue || 0),
-          shortage_qty: Math.max(0, Number(u.required_qty || 0) - Number(u.effective_supplied_qty || 0)),
-          bop_process_id: u.bop_process_id,
-          bop_process_name: u.bop_process_name,
-          max_producible_units: u.max_producible_units,
-          scm_stage: u.scm_stage,
-          pr_numbers: u.pr_numbers,
-        })),
-      });
+        const missingList = blockingList
+          .map(
+            (u: any) =>
+              `${u.item_code} [POU: ${u.bop_process_name}] (Plafon: ${u.max_producible_units}/${scmGate.target_project_qty} unit, Disuplai: ${u.effective_supplied_qty}/${u.required_qty} ${u.uom}, Siap Kirim di Gudang: ${u.available_in_warehouse_to_issue} ${u.uom})`
+          )
+          .join(", ");
+
+        const errMsg = fc_bod_override
+          ? overrideCheck.error
+          : scmGate.can_partial_wave_issue
+          ? `Interlock SCM Point-of-Use [${targetStep.process_name}]: Terdapat stok di Gudang yang siap disuplai bertahap (Partial Wave) untuk [${missingList}]. Klik 'Supply Partial Wave dari Gudang' atau gunakan FC/BOD Executive Override.`
+          : `Interlock SCM Point-of-Use [${targetStep.process_name}]: Kuota material untuk proses ini telah mencapai batas stok terkirim (${stepQuota?.max_producible_qty ?? 0}/${scmGate.target_project_qty} unit) karena [${missingList}]. Lakukan Supply Gudang, Substitusi/Deferred Fitment, atau FC/BOD Executive Override.`;
+
+        return res.status(409).json({
+          code: "SCM_MATERIAL_NOT_SUPPLIED",
+          requires_fc_bod_override: true,
+          error: errMsg,
+          reservation_gate_blocked: true,
+          can_issue_from_warehouse: scmGate.can_issue_from_warehouse,
+          can_partial_wave_issue: scmGate.can_partial_wave_issue,
+          has_warehouse_shortage: scmGate.has_warehouse_shortage,
+          scm_gate: scmGate,
+          unreserved_items: blockingList,
+          shortages: blockingList.map((u: any) => ({
+            bom_id: u.bom_id,
+            item_id: u.item_id,
+            item_code: u.item_code,
+            item_name: u.item_name || u.item_code,
+            uom: u.uom,
+            required_qty: Number(u.required_qty || 0),
+            reserved_qty: Number(u.reserved_qty || 0) + Number(u.free_stock || 0),
+            supplied_to_floor_qty: Number(u.effective_supplied_qty || 0),
+            available_in_warehouse_to_issue: Number(u.available_in_warehouse_to_issue || 0),
+            shortage_qty: Math.max(0, Number(u.required_qty || 0) - Number(u.effective_supplied_qty || 0)),
+            bop_process_id: u.bop_process_id,
+            bop_process_name: u.bop_process_name,
+            max_producible_units: u.max_producible_units,
+            scm_stage: u.scm_stage,
+            pr_numbers: u.pr_numbers,
+          })),
+        });
+      }
     }
 
     // GATE 2: Machine Health & NDP Lockdown Interlock
@@ -1448,10 +1666,11 @@ assemblyRouter.post("/api/production/wot/scan-transition", (req, res) => {
     }
 
     const bomCheckRows = db.prepare(`
-      SELECT b.item_id, b.required_qty, i.item_code, i.name as item_name,
+      SELECT b.item_id, (b.required_qty * COALESCE(p.qty, 1)) as required_qty, i.item_code, i.name as item_name,
              COALESCE(inv.free_stock, inv.available_qty, 0) as free_stock,
              (SELECT COALESCE(SUM(ir.qty), 0) FROM inventory_reservations ir WHERE ir.project_id = b.project_id AND ir.item_id = b.item_id AND ir.status IN ('ACTIVE', 'ISSUED', 'SUPPLIED', 'CONSUMED')) as reserved_qty
       FROM boms b
+      JOIN projects p ON b.project_id = p.id
       JOIN items i ON b.item_id = i.id
       LEFT JOIN inventory inv ON b.item_id = inv.item_id
       WHERE b.project_id = ?

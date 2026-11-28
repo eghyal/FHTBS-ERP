@@ -314,8 +314,8 @@ export const PoDocumentModal = memo(function PoDocumentModal({
                   <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 px-3 py-1 rounded-lg">
                     <QrCode className="w-5 h-5 text-emerald-600 shrink-0" />
                     <div className="text-left">
-                      <div className="text-[9px] font-black text-emerald-800 uppercase leading-none mb-0.5">Validated System</div>
-                      <div className="text-[8px] font-mono text-emerald-700 leading-none">
+                      <div className="text-[10px] font-black text-emerald-800 uppercase leading-none mb-0.5">Validated System</div>
+                      <div className="text-[10px] font-mono text-emerald-700 leading-none">
                         {new Date(selectedPoDetails.created_at || Date.now()).toLocaleDateString("en-US")}
                       </div>
                     </div>
@@ -335,13 +335,13 @@ export const PoDocumentModal = memo(function PoDocumentModal({
                     <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 px-3 py-1 rounded-lg">
                       <QrCode className="w-5 h-5 text-emerald-600 shrink-0" />
                       <div className="text-left">
-                        <div className="text-[9px] font-black text-emerald-800 uppercase leading-none mb-0.5">Validated Securely</div>
-                        <div className="text-[8px] font-mono text-emerald-700 leading-none">Digital Approval PIN</div>
+                        <div className="text-[10px] font-black text-emerald-800 uppercase leading-none mb-0.5">Validated Securely</div>
+                        <div className="text-[10px] font-mono text-emerald-700 leading-none">Digital Approval PIN</div>
                       </div>
                     </div>
                   ) : (
                     <div className="border border-dashed border-stone-300 rounded-lg px-3 py-1 bg-stone-50 flex items-center justify-center">
-                      <span className="text-[9.5px] font-bold text-stone-400 uppercase tracking-wider">Awaiting PIN Authorization</span>
+                      <span className="text-[10px] font-bold text-stone-400 uppercase tracking-wider">Awaiting PIN Authorization</span>
                     </div>
                   )}
                 </div>
@@ -368,7 +368,7 @@ export const PoDocumentModal = memo(function PoDocumentModal({
       onClose={onClose}
       title={`Purchase Order: ${selectedPoDetails.po_number || selectedPoDetails.id}`}
       maxWidth="6xl"
-      contentClassName="p-0 flex flex-col min-h-0 bg-stone-100"
+      contentClassName="p-0 flex flex-col min-h-0 bg-stone-100 dark:bg-stone-950"
       footer={
         <div className="w-full flex flex-wrap items-center justify-end gap-2.5">
           <Button variant="secondary" size="sm" onClick={onClose}>
@@ -386,7 +386,7 @@ export const PoDocumentModal = memo(function PoDocumentModal({
         </div>
       }
     >
-      <div className="flex-1 min-h-0 w-full bg-stone-100/80 p-3 sm:p-6 custom-scrollbar overflow-y-auto">
+      <div className="flex-1 min-h-0 w-full bg-stone-100/80 dark:bg-stone-950/80 p-3 sm:p-6 custom-scrollbar overflow-y-auto">
         {printContent}
       </div>
     </Modal>

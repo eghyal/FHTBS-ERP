@@ -31,6 +31,7 @@ import {
   X,
   Moon,
   Sun,
+  Receipt,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { useTheme } from "@/contexts/ThemeContext";
@@ -122,7 +123,7 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
       icon: <Users className="w-6 h-6" />,
       accentBg: "bg-emerald-50",
       accentText: "text-emerald-600",
-      activeGrad: "from-emerald-500 to-teal-600",
+      activeGrad: "from-emerald-600 to-emerald-700",
       glow: "shadow-emerald-500/25",
     },
     {
@@ -130,10 +131,10 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
       name: "Attendance",
       hint: "Shifts & GPS",
       icon: <Clock className="w-6 h-6" />,
-      accentBg: "bg-sky-50",
-      accentText: "text-sky-600",
-      activeGrad: "from-sky-500 to-blue-600",
-      glow: "shadow-sky-500/25",
+      accentBg: "bg-stone-100",
+      accentText: "text-stone-700",
+      activeGrad: "from-stone-800 to-stone-900",
+      glow: "shadow-stone-900/20",
     },
     {
       id: "leave",
@@ -170,10 +171,10 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
       name: "Candidates",
       hint: "Hiring Funnel",
       icon: <UserCheck className="w-6 h-6" />,
-      accentBg: "bg-teal-50",
-      accentText: "text-teal-600",
-      activeGrad: "from-teal-500 to-emerald-600",
-      glow: "shadow-teal-500/25",
+      accentBg: "bg-emerald-50",
+      accentText: "text-emerald-700",
+      activeGrad: "from-emerald-600 to-emerald-700",
+      glow: "shadow-emerald-600/20",
     },
     {
       id: "kpi",
@@ -200,10 +201,10 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
       name: "Portal CMS",
       hint: "Brand & Privacy",
       icon: <Settings className="w-6 h-6" />,
-      accentBg: "bg-sky-50",
-      accentText: "text-sky-600",
+      accentBg: "bg-stone-100",
+      accentText: "text-stone-700",
       activeGrad: "from-[#0284C7] to-[#2563EB]",
-      glow: "shadow-sky-500/25",
+      glow: "shadow-stone-900/20",
     },
   ];
 
@@ -262,8 +263,8 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
     <div className="hris-theme h-screen bg-[#F5F5F8] dark:bg-[#0c0e13] text-[#121318] dark:text-[#eaedf5] font-sans selection:bg-[#FFE3DA] selection:text-[#F25730] flex overflow-hidden relative">
       {/* Multi-Layered Ambient Frosted Glass Backlight Blobs (Apple visionOS / Amie style) with Vibrant Aurora Glow in Dark Mode */}
       <div className="fixed top-[-15%] left-[-6%] w-[600px] h-[600px] bg-gradient-to-br from-[#FF7852]/22 via-[#FFC5B3]/20 to-amber-200/16 dark:from-[#FF5722]/35 dark:via-[#FF7852]/26 dark:to-amber-500/20 rounded-full blur-[140px] hris-blob-1 pointer-events-none z-0" />
-      <div className="fixed top-[12%] right-[-8%] w-[540px] h-[540px] bg-gradient-to-bl from-emerald-400/20 via-teal-200/22 to-sky-200/18 dark:from-emerald-400/32 dark:via-teal-400/26 dark:to-cyan-400/20 rounded-full blur-[135px] hris-blob-2 pointer-events-none z-0" />
-      <div className="fixed bottom-[-18%] left-[25%] w-[660px] h-[660px] bg-gradient-to-tr from-[#FF7852]/14 via-amber-200/16 to-emerald-300/16 dark:from-[#FF5722]/25 dark:via-teal-500/22 dark:to-emerald-400/25 rounded-full blur-[145px] hris-blob-1 pointer-events-none z-0" />
+      <div className="fixed top-[12%] right-[-8%] w-[540px] h-[540px] bg-gradient-to-bl from-emerald-400/18 via-stone-200/20 to-amber-200/16 dark:from-emerald-400/25 dark:via-stone-500/20 dark:to-amber-400/18 rounded-full blur-[135px] hris-blob-2 pointer-events-none z-0" />
+      <div className="fixed bottom-[-18%] left-[25%] w-[660px] h-[660px] bg-gradient-to-tr from-[#FF7852]/14 via-amber-200/16 to-emerald-300/16 dark:from-[#FF5722]/25 dark:via-amber-500/20 dark:to-emerald-400/22 rounded-full blur-[145px] hris-blob-1 pointer-events-none z-0" />
 
       {/* Main Scrollable Content Area */}
       <main
@@ -303,6 +304,15 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
               ref={userMenuRef}
             >
               <Link
+                to="/operational"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/85 hover:bg-white border border-stone-200/80 text-[11px] font-bold text-stone-700 hover:text-stone-950 shadow-2xs transition-all"
+                title="Open Operational OPEX Hub (/operational)"
+              >
+                <Receipt className="w-3.5 h-3.5 text-[#F25730]" />
+                <span className="hidden sm:inline">Operational</span>
+              </Link>
+
+              <Link
                 to="/erp"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/85 hover:bg-white border border-stone-200/80 text-[11px] font-bold text-stone-700 hover:text-stone-950 shadow-2xs transition-all"
                 title="Switch to ERP Workspace (Dashboard, Message, General, ESS)"
@@ -313,7 +323,7 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
 
               <div className="flex items-center gap-2 text-[11px] text-stone-500 font-medium">
                 <div className="flex items-center gap-1.5 bg-stone-50 px-3 py-1.5 rounded-full border border-stone-100 shadow-inner">
-                  <div className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.5)]" />
+                  <div className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.5)]" />
                   <span className="font-mono text-stone-600">
                     {time || "--:--:--"}
                   </span>
@@ -353,7 +363,20 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
                     </button>
                   </div>
 
-                  <div className="px-4 py-2.5 border-b border-stone-200/60 bg-white/70">
+                  <div className="px-4 py-2.5 border-b border-stone-200/60 bg-white/70 space-y-1.5">
+                    <Link
+                      to="/operational"
+                      onClick={() => setShowUserMenu(false)}
+                      className="flex items-center justify-between px-3 py-2 rounded-xl bg-stone-100/80 hover:bg-stone-200/70 text-xs font-bold text-stone-800 transition-colors"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Receipt className="w-3.5 h-3.5 text-[#F25730]" />
+                        <span>Operational OPEX</span>
+                      </span>
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-stone-500">
+                        /operational
+                      </span>
+                    </Link>
                     <Link
                       to="/erp"
                       onClick={() => setShowUserMenu(false)}
@@ -700,7 +723,7 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
         </AnimatePresence>
 
         {/* Soft Ambient Aurora Backlight Aura for Floating Dock */}
-        <div className="absolute inset-x-8 -top-2 -bottom-2 bg-gradient-to-r from-[#FF7852]/15 via-teal-400/15 to-emerald-400/15 dark:from-[#FF7852]/30 dark:via-teal-400/25 dark:to-emerald-400/30 rounded-full blur-2xl pointer-events-none -z-10" />
+        <div className="absolute inset-x-8 -top-2 -bottom-2 bg-gradient-to-r from-[#FF7852]/15 via-amber-400/15 to-emerald-400/15 dark:from-[#FF7852]/25 dark:via-amber-400/20 dark:to-emerald-400/25 rounded-full blur-2xl pointer-events-none -z-10" />
 
         {/* Main Enlarged Floating Dock Bar: 3 Primary Menus (3 Columns) + All Modules Trigger */}
         <nav className="bg-white/82 backdrop-blur-3xl p-2 sm:p-2.5 rounded-[30px] border border-white shadow-[0_24px_60px_-10px_rgba(18,19,24,0.16),0_4px_16px_rgba(18,19,24,0.06),inset_0_1px_1px_rgba(255,255,255,1)] flex items-center gap-2 sm:gap-2.5">

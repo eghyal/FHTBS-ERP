@@ -597,12 +597,67 @@ export function evaluateSystemGates(db: Database.Database, periodKey: string): {
          AND NOT EXISTS (
            SELECT 1 FROM journal_entries je
            WHERE je.reference_id = ft.id
-              OR (ft.reference_id IS NOT NULL AND ft.reference_id != '' AND je.reference_id = ft.reference_id)
+         )
+         AND (
+           ft.reference_id IS NULL OR ft.reference_id = ''
+           OR NOT EXISTS (
+             SELECT 1 FROM journal_entries je
+             WHERE je.reference_id = ft.reference_id
+               AND je.reference_type IN ('PO_PAYMENT', 'INVOICE_PAYMENT', 'PAYROLL', 'EXPENSE', 'VOID_REVERSAL')
+           )
          )`,
     )
     .all(periodKey) as any[];
 
-  const cutoffPassed = uninvoicedDns.length === 0 && unjournaledTxs.length === 0;
+  let openOpexVouchers: any[] = [];
+  let draftRevisionOpexCount = 0;
+  let pendingFinanceOpexCount = 0;
+  try {
+    openOpexVouchers = db
+      .prepare(
+        `SELECT id, expense_number, department, category, title, amount, status, requested_by, requested_at
+         FROM operational_expenses
+         WHERE period_key = ?
+           AND status IN ('DRAFTED', 'REVISION', 'PENDING_FINANCE')
+           AND (pr_id IS NULL OR pr_id = '')`,
+      )
+      .all(periodKey) as any[];
+    for (const op of openOpexVouchers) {
+      if (op.status === "PENDING_FINANCE") pendingFinanceOpexCount++;
+      else draftRevisionOpexCount++;
+    }
+  } catch {
+    openOpexVouchers = [];
+  }
+
+  let pendingStoSessions: any[] = [];
+  let authorizedStoSession: any = null;
+  try {
+    pendingStoSessions = db
+      .prepare(
+        `SELECT id, sto_number, opname_date, status, total_sku_counted, discrepancy_sku_count, net_variance_value
+         FROM sto_sessions
+         WHERE (period_key = ? OR substr(COALESCE(opname_date, created_at), 1, 7) = ?)
+           AND status IN ('DRAFT', 'DRAFTED', 'WH_APPROVED', 'PENDING_FINANCE', 'SUBMITTED', 'REVISION')`,
+      )
+      .all(periodKey, periodKey) as any[];
+    authorizedStoSession = db
+      .prepare(
+        `SELECT * FROM sto_sessions
+         WHERE (period_key = ? OR substr(COALESCE(opname_date, authorized_at), 1, 7) = ?)
+           AND status = 'AUTHORIZED'
+         ORDER BY authorized_at DESC LIMIT 1`,
+      )
+      .get(periodKey, periodKey) as any;
+  } catch {
+    pendingStoSessions = [];
+    authorizedStoSession = null;
+  }
+
+  const cutoffPassed =
+    uninvoicedDns.length === 0 &&
+    unjournaledTxs.length === 0 &&
+    openOpexVouchers.length === 0;
 
   // 4. Inventory & GRNI Sync
   const unpostedGrns = db
@@ -617,6 +672,18 @@ export function evaluateSystemGates(db: Database.Database, periodKey: string): {
     )
     .all(periodKey) as any[];
 
+  const unbilledGrns = db
+    .prepare(
+      `SELECT DISTINCT po.id as po_id, po.po_number, po.supplier_name, g.id as grn_id, g.received_date
+       FROM grns g
+       JOIN purchase_orders po ON po.id = g.po_id
+       WHERE g.qc_status IN ('PASSED', 'CONDITIONAL')
+         AND strftime('%Y-%m', COALESCE(g.received_date, g.created_at)) <= ?
+         AND (po.bill_journal_entry_number IS NULL OR po.bill_journal_entry_number = '')
+         AND COALESCE(po.vendor_invoice_number, '') = ''`,
+    )
+    .all(periodKey) as any[];
+
   const grniBalanceRow = db
     .prepare(
       `SELECT COALESCE(SUM(jel.credit) - SUM(jel.debit), 0) as balance
@@ -627,7 +694,7 @@ export function evaluateSystemGates(db: Database.Database, periodKey: string): {
     )
     .get(periodKey) as { balance: number } | undefined;
 
-  const inventoryPassed = unpostedGrns.length === 0;
+  const inventoryPassed = unpostedGrns.length === 0 && pendingStoSessions.length === 0;
 
   // 5. Trial Balance Equilibrium (Period-scoped & Cumulative)
   const periodTotals = db
@@ -695,24 +762,33 @@ export function evaluateSystemGates(db: Database.Database, periodKey: string): {
       item_code: "GATE_AR_AP_CUTOFF",
       passed: cutoffPassed,
       summary: cutoffPassed
-        ? "0 uninvoiced delivery notes · 0 unjournaled cash transactions."
-        : `${uninvoicedDns.length} uninvoiced DN(s) · ${unjournaledTxs.length} unjournaled cash tx(s)`,
+        ? "0 uninvoiced delivery notes · 0 unjournaled cash transactions · 0 open OPEX vouchers."
+        : `${uninvoicedDns.length} uninvoiced DN(s) · ${unjournaledTxs.length} unjournaled cash tx(s) · ${draftRevisionOpexCount} open HR OPEX draft/revision · ${pendingFinanceOpexCount} pending Finance OPEX`,
       diagnostics: {
         uninvoiced_dn_count: uninvoicedDns.length,
         uninvoiced_dns: uninvoicedDns.slice(0, 10),
         unjournaled_tx_count: unjournaledTxs.length,
         unjournaled_txs: unjournaledTxs.slice(0, 10),
+        pending_opex_count: openOpexVouchers.length,
+        opex_draft_revision_count: draftRevisionOpexCount,
+        opex_pending_finance_count: pendingFinanceOpexCount,
+        pending_opex_requests: openOpexVouchers.slice(0, 10),
       },
     },
     GATE_INVENTORY_GRNI: {
       item_code: "GATE_INVENTORY_GRNI",
       passed: inventoryPassed,
       summary: inventoryPassed
-        ? `All GRNs posted · GRNI (2105) balance Rp ${Math.round(grniBalanceRow?.balance || 0).toLocaleString("en-US")}.`
-        : `${unpostedGrns.length} QC-passed GRN(s) awaiting inventory accrual posting.`,
+        ? `All GRNs posted · 0 pending STO · GRNI (2105) Rp ${Math.round(grniBalanceRow?.balance || 0).toLocaleString("en-US")}${unbilledGrns.length > 0 ? ` · ${unbilledGrns.length} PO awaiting Verify Bill` : ""}.`
+        : `${unpostedGrns.length} unposted GRN(s) · ${pendingStoSessions.length} un-authorized STO session(s).`,
       diagnostics: {
         unposted_grn_count: unpostedGrns.length,
         unposted_grns: unpostedGrns.slice(0, 10),
+        unbilled_grn_count: unbilledGrns.length,
+        unbilled_grns: unbilledGrns.slice(0, 10),
+        pending_sto_count: pendingStoSessions.length,
+        pending_sto_sessions: pendingStoSessions,
+        authorized_sto_number: authorizedStoSession?.sto_number || null,
         grni_2105_balance: Number(grniBalanceRow?.balance || 0),
       },
     },
@@ -768,6 +844,12 @@ export function evaluateSystemGates(db: Database.Database, periodKey: string): {
       uninvoiced_dn_count: uninvoicedDns.length,
       unjournaled_tx_count: unjournaledTxs.length,
       unposted_grn_count: unpostedGrns.length,
+      unbilled_grn_count: unbilledGrns.length,
+      pending_opex_count: openOpexVouchers.length,
+      opex_draft_revision_count: draftRevisionOpexCount,
+      opex_pending_finance_count: pendingFinanceOpexCount,
+      pending_sto_count: pendingStoSessions.length,
+      authorized_sto_number: authorizedStoSession?.sto_number || null,
       grni_2105_balance: Number(grniBalanceRow?.balance || 0),
       period_journal_count: Number(periodTotals.journal_count || 0),
     },
@@ -812,12 +894,17 @@ export function computePeriodFinancialPackage(db: Database.Database, periodKey: 
   let opexSalaries = 0;
   let opexGeneral = 0;
   let opexLogistics = 0;
+  let opexUtilities = 0;
+  let opexUnexpected = 0;
+  let opexMaintenance = 0;
+  let opexRnd = 0;
   let otherOpex = 0;
 
   let totalAssets = 0;
   let totalLiabilities = 0;
   let totalEquity = 0;
   let cashBank1101 = 0;
+  let pettyCash1109 = 0;
   let ar1102 = 0;
   let inventoryTotal = 0;
   let ap2101 = 0;
@@ -826,6 +913,8 @@ export function computePeriodFinancialPackage(db: Database.Database, periodKey: 
   let pph2104 = 0;
   let vatIn1106 = 0;
   let grni2105 = 0;
+  let accruedExpenses2107 = 0;
+  let whtVendor2108 = 0;
 
   const trialBalance = tbRows.map((r) => {
     const pDeb = Number(r.period_debit || 0);
@@ -857,6 +946,10 @@ export function computePeriodFinancialPackage(db: Database.Database, periodKey: 
       else if (r.code === "6101") opexSalaries += periodNet;
       else if (r.code === "6102") opexGeneral += periodNet;
       else if (r.code === "6103") opexLogistics += periodNet;
+      else if (r.code === "6104") opexUtilities += periodNet;
+      else if (r.code === "6105") opexUnexpected += periodNet;
+      else if (r.code === "6106") opexMaintenance += periodNet;
+      else if (r.code === "6107") opexRnd += periodNet;
       else otherOpex += periodNet;
     }
 
@@ -865,6 +958,7 @@ export function computePeriodFinancialPackage(db: Database.Database, periodKey: 
     if (r.category === "EQUITY") totalEquity += cCred - cDeb;
 
     if (r.code === "1101") cashBank1101 = cDeb - cCred;
+    if (r.code === "1109") pettyCash1109 = cDeb - cCred;
     if (r.code === "1102") ar1102 = cDeb - cCred;
     if (["1103", "1104", "1105"].includes(r.code)) inventoryTotal += cDeb - cCred;
     if (r.code === "1106") vatIn1106 = cDeb - cCred;
@@ -873,6 +967,8 @@ export function computePeriodFinancialPackage(db: Database.Database, periodKey: 
     if (r.code === "2103") bpjs2103 = cCred - cDeb;
     if (r.code === "2104") pph2104 = cCred - cDeb;
     if (r.code === "2105") grni2105 = cCred - cDeb;
+    if (r.code === "2107") accruedExpenses2107 = cCred - cDeb;
+    if (r.code === "2108") whtVendor2108 = cCred - cDeb;
 
     return {
       code: r.code,
@@ -893,7 +989,15 @@ export function computePeriodFinancialPackage(db: Database.Database, periodKey: 
 
   const totalCogs = cogsMaterial + cogsLabor + otherDirectCost;
   const grossProfit = revenue - totalCogs;
-  const totalOpex = opexSalaries + opexGeneral + opexLogistics + otherOpex;
+  const totalOpex =
+    opexSalaries +
+    opexGeneral +
+    opexLogistics +
+    opexUtilities +
+    opexUnexpected +
+    opexMaintenance +
+    opexRnd +
+    otherOpex;
   const netProfit = grossProfit - totalOpex;
 
   // Period cash transactions breakdown
@@ -925,6 +1029,10 @@ export function computePeriodFinancialPackage(db: Database.Database, periodKey: 
       opex_salaries: opexSalaries,
       opex_general: opexGeneral,
       opex_logistics: opexLogistics,
+      opex_utilities: opexUtilities,
+      opex_unexpected: opexUnexpected,
+      opex_maintenance: opexMaintenance,
+      opex_rnd: opexRnd,
       other_opex: otherOpex,
       total_opex: totalOpex,
       net_profit: netProfit,
@@ -936,13 +1044,17 @@ export function computePeriodFinancialPackage(db: Database.Database, periodKey: 
       total_equity_before_current_pnl: totalEquity,
       current_period_net_profit: netProfit,
       cash_bank_1101: cashBank1101,
+      petty_cash_1109: pettyCash1109,
       accounts_receivable_1102: ar1102,
       inventory_total: inventoryTotal,
       accounts_payable_2101: ap2101,
       grni_accrual_2105: grni2105,
+      accrued_expenses_2107: accruedExpenses2107,
+      wht_vendor_2108: whtVendor2108,
     },
     tax_bank_summary: {
       gl_cash_bank_1101: cashBank1101,
+      gl_petty_cash_1109: pettyCash1109,
       cash_in_period: Number(cashFlowRow?.cash_in || 0),
       cash_out_period: Number(cashFlowRow?.cash_out || 0),
       net_cash_flow_period: Number(cashFlowRow?.cash_in || 0) - Number(cashFlowRow?.cash_out || 0),
@@ -952,6 +1064,8 @@ export function computePeriodFinancialPackage(db: Database.Database, periodKey: 
       net_vat_payable: vatOut2102 - vatIn1106,
       bpjs_payable_2103: bpjs2103,
       pph_payable_2104: pph2104,
+      wht_vendor_2108: whtVendor2108,
+      accrued_expenses_2107: accruedExpenses2107,
     },
     trial_balance: trialBalance,
     trial_balance_summary: {
@@ -1005,6 +1119,55 @@ export function buildFullClosingWorkspaceState(
           code,
         );
       }
+
+      // Auto-sync REQ_STOCK_OPNAME_BA if an AUTHORIZED STO session exists within this closing date range
+      try {
+        const authStos = db
+          .prepare(
+            `SELECT * FROM sto_sessions
+             WHERE (period_key = ? OR substr(COALESCE(opname_date, authorized_at), 1, 7) = ?)
+               AND status = 'AUTHORIZED'
+             ORDER BY authorized_at DESC`,
+          )
+          .all(normalizedKey, normalizedKey) as any[];
+        if (authStos.length > 0) {
+          const latestSto = authStos[0];
+          const totalCounted = authStos.reduce((s, x) => s + Number(x.total_sku_counted || 0), 0);
+          const totalVar = authStos.reduce((s, x) => s + Number(x.net_variance_value || 0), 0);
+          const stoNumbers = authStos.map((x) => x.sto_number).join(", ");
+          const journals = authStos
+            .map((x) => x.journal_entry_number)
+            .filter(Boolean)
+            .join(", ");
+          db.prepare(`
+            UPDATE closing_required_items
+            SET status = 'VERIFIED',
+                payload_json = ?,
+                submitted_by = COALESCE(submitted_by, ?),
+                submitted_at = COALESCE(submitted_at, ?),
+                verified_by = ?,
+                verified_at = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE period_key = ? AND item_code = 'REQ_STOCK_OPNAME_BA' AND status != 'VERIFIED'
+          `).run(
+            JSON.stringify({
+              opname_date: latestSto.opname_date || latestSto.authorized_at?.slice(0, 10),
+              sku_counted: totalCounted,
+              variance_value: Math.round(totalVar * 100) / 100,
+              sto_number: stoNumbers,
+              journal_entry_number: journals || "ZERO_VARIANCE",
+              opname_notes:
+                latestSto.notes ||
+                `Auto-linked ${authStos.length} authorized Stock Opname document(s): ${stoNumbers}`,
+            }),
+            latestSto.submitted_by || latestSto.created_by || "WAREHOUSE",
+            latestSto.submitted_at || latestSto.created_at,
+            latestSto.authorized_by || "FINANCE",
+            latestSto.authorized_at || new Date().toISOString(),
+            normalizedKey,
+          );
+        }
+      } catch {}
     })();
   }
 

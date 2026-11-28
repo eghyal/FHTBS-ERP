@@ -28,26 +28,53 @@ export const TravelTagModal: React.FC<TravelTagModalProps> = ({
     payloadObj = {};
   }
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
     const raw = typeof tag.qr_payload === "string" ? tag.qr_payload : JSON.stringify(tag.qr_payload);
-    
-    const iframe = document.createElement('iframe');
-    iframe.style.position = 'fixed';
-    iframe.style.right = '0';
-    iframe.style.bottom = '0';
-    iframe.style.width = '0';
-    iframe.style.height = '0';
-    iframe.style.border = '0';
-    
+    const escapeHtml = (val: unknown) =>
+      String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+
+    let qrDataUrl = "";
+    try {
+      const QRCode = (await import("qrcode")).default;
+      qrDataUrl = await QRCode.toDataURL(raw, {
+        errorCorrectionLevel: "H",
+        width: 180,
+        margin: 1,
+      });
+    } catch {
+      qrDataUrl = "";
+    }
+
+    const iframe = document.createElement("iframe");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+
     document.body.appendChild(iframe);
-    
+
     const doc = iframe.contentWindow?.document;
     if (!doc) return;
-    
+
+    const safeTagNumber = escapeHtml(tag.tag_number || lotNum || "QR Code");
+    const safeLotNum = lotNum ? escapeHtml(lotNum) : "";
+    const safeProject = escapeHtml(project?.name || payloadObj.project_name || "N/A");
+    const safeStep = escapeHtml(payloadObj.step_sequence || tag.step_sequence || "");
+    const safeProcess = escapeHtml(payloadObj.process_name || tag.process_name || "Process");
+    const safeOperator = escapeHtml(tag.operator_name || payloadObj.operator || "-");
+
     doc.open();
-    doc.write(`
+    doc.write(`<!doctype html>
       <html>
         <head>
+          <meta charset="utf-8" />
           <title>Print WOT Travel Tag</title>
           <style>
             @media print {
@@ -64,38 +91,32 @@ export const TravelTagModal: React.FC<TravelTagModalProps> = ({
               .meta-val { font-weight: bold; }
             }
           </style>
-          <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
         </head>
         <body>
           <div class="print-card">
             <div class="header">QC PASSED TRAVEL TAG</div>
-            <h3>${tag.tag_number || lotNum || 'QR Code'}</h3>
-            <div id="qr-container" class="qr-container"></div>
+            <h3>${safeTagNumber}</h3>
+            <div class="qr-container">
+              ${qrDataUrl ? `<img class="qr-code" src="${qrDataUrl}" alt="Travel Tag QR" />` : ""}
+            </div>
             <div class="metadata">
-              ${lotNum ? `<div class="meta-row"><span class="meta-label">Lot Number:</span><span class="meta-val">${lotNum}</span></div>` : ''}
-              <div class="meta-row"><span class="meta-label">Project:</span><span class="meta-val">${project?.name || payloadObj.project_name || "N/A"}</span></div>
-              <div class="meta-row"><span class="meta-label">Process:</span><span class="meta-val">Step ${payloadObj.step_sequence || tag.step_sequence}: ${payloadObj.process_name || tag.process_name || "Process"}</span></div>
-              <div class="meta-row"><span class="meta-label">Operator:</span><span class="meta-val">${tag.operator_name || payloadObj.operator}</span></div>
+              ${safeLotNum ? `<div class="meta-row"><span class="meta-label">Lot Number:</span><span class="meta-val">${safeLotNum}</span></div>` : ""}
+              <div class="meta-row"><span class="meta-label">Project:</span><span class="meta-val">${safeProject}</span></div>
+              <div class="meta-row"><span class="meta-label">Process:</span><span class="meta-val">Step ${safeStep}: ${safeProcess}</span></div>
+              <div class="meta-row"><span class="meta-label">Operator:</span><span class="meta-val">${safeOperator}</span></div>
             </div>
           </div>
-          <script>
-            var typeNumber = 0;
-            var errorCorrectionLevel = 'H';
-            var qr = qrcode(typeNumber, errorCorrectionLevel);
-            qr.addData('${raw.replace(/'/g, "\\'")}');
-            qr.make();
-            document.getElementById('qr-container').innerHTML = qr.createImgTag(5, 10);
-            
-            setTimeout(() => {
-              window.print();
-            }, 500);
-          </script>
         </body>
-      </html>
-    `);
+      </html>`);
     doc.close();
-    
-    // We let the script inside iframe call print() after rendering QR
+
+    setTimeout(() => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } catch {}
+    }, 250);
+
     setTimeout(() => {
       if (document.body.contains(iframe)) {
         document.body.removeChild(iframe);
@@ -192,9 +213,9 @@ export const TravelTagModal: React.FC<TravelTagModalProps> = ({
             {/* Metadata */}
             <div className="space-y-2 text-xs">
               {lotNum && (
-                <div className="flex justify-between py-1 border-b border-stone-100 bg-blue-50/50 px-2 rounded-lg">
-                  <span className="text-blue-600 font-bold">WOT / Lot Number:</span>
-                  <span className="font-mono font-bold text-blue-900">{lotNum}</span>
+                <div className="flex justify-between py-1 border-b border-stone-200 bg-stone-100 px-2 rounded-lg">
+                  <span className="text-stone-600 font-bold">WOT / Lot Number:</span>
+                  <span className="font-mono font-bold text-stone-900">{lotNum}</span>
                 </div>
               )}
               <div className="flex justify-between py-1 border-b border-stone-100">

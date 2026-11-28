@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { formatIDR } from "@/lib/utils";
 import { generatePDF } from "@/lib/pdfGenerator";
+import { Modal } from "@/components/ui/Modal";
 
 interface OrderTrackingModalProps {
   isOpen: boolean;
@@ -130,8 +131,6 @@ export function OrderTrackingModal({
       return matchOrderNum || matchCity || matchItems;
     });
   }, [orders, activeTab, searchQuery]);
-
-  if (!isOpen) return null;
 
   // Lookup specific order number on server if not already in the local list
   const handleManualOrderLookup = async (e?: React.FormEvent) => {
@@ -369,15 +368,9 @@ export function OrderTrackingModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 md:p-6 overflow-hidden">
-      {/* Backdrop */}
-      <div
-        className="fixed inset-0 bg-stone-950/55 backdrop-blur-xs transition-opacity duration-200"
-        onClick={onClose}
-      />
-
+    <>
       {/* Hidden A4 Commercial Invoice Template for PDF Generation */}
-      {printingOrder && (
+      {isOpen && printingOrder && (
         <div style={{ position: "fixed", left: "-9999px", top: "-9999px" }}>
           <div
             ref={invoicePrintRef}
@@ -604,9 +597,14 @@ export function OrderTrackingModal({
       )}
 
       {/* Main Modal Window */}
-      <div
-        className="relative bg-[#faf9f6] rounded-2xl sm:rounded-3xl max-w-4xl w-full max-h-[92dvh] overflow-hidden shadow-2xl border border-stone-200 flex flex-col z-10 animate-in zoom-in-95 duration-150"
-        onClick={(e) => e.stopPropagation()}
+      <Modal
+        isOpen={isOpen}
+        onClose={onClose}
+        uiTheme="erp"
+        hideCloseButton
+        maxWidth="2xl"
+        className="bg-[#faf9f6] rounded-t-2xl sm:rounded-3xl overflow-hidden"
+        contentClassName="p-0 flex flex-col overflow-hidden"
       >
         {/* Modal Header */}
         <div className="bg-white px-4 sm:px-6 py-4 border-b border-stone-200 flex items-center justify-between gap-3 shrink-0">
@@ -1269,7 +1267,7 @@ export function OrderTrackingModal({
             })
           )}
         </div>
-      </div>
-    </div>
+      </Modal>
+    </>
   );
 }

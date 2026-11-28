@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
+import { Button } from "@/components/ui";
 import { formatIDR } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
 import { canViewDocFinancials } from "@/utils/rbacFinancials";
@@ -1141,8 +1142,8 @@ export const InteractiveWaveGanttCanvas: React.FC<
           onDoubleClick={() => setLeftPanelWidthPx(370)}
           className={`w-1.5 shrink-0 cursor-col-resize z-40 transition-colors select-none flex items-center justify-center ${
             isResizingSplitter
-              ? "bg-indigo-600"
-              : "bg-stone-200 dark:bg-stone-800 hover:bg-indigo-500 active:bg-indigo-600"
+              ? "bg-stone-700 dark:bg-stone-300"
+              : "bg-stone-200 dark:bg-stone-800 hover:bg-stone-500 active:bg-stone-700"
           }`}
           title="Drag to resize menu width (Double-click to reset 370px)"
         >
@@ -1178,7 +1179,7 @@ export const InteractiveWaveGanttCanvas: React.FC<
                 width: `${Math.abs(marqueeState.currentX - marqueeState.startX)}px`,
                 height: `${Math.abs(marqueeState.currentY - marqueeState.startY)}px`,
               }}
-              className="absolute z-40 border-2 border-indigo-500 bg-indigo-500/15 rounded pointer-events-none"
+              className="absolute z-40 border-2 border-stone-700 dark:border-stone-300 bg-stone-700/10 dark:bg-stone-200/15 rounded pointer-events-none"
             />
           )}
 
@@ -1221,7 +1222,7 @@ export const InteractiveWaveGanttCanvas: React.FC<
                 {masterStartPct !== null && (
                   <div
                     style={{ left: `${masterStartPct}%` }}
-                    className="absolute top-0.5 -translate-x-1/2 z-20 px-1.5 py-0.2 rounded bg-indigo-600 text-white text-[8.5px] font-mono font-bold shadow-xs pointer-events-none whitespace-nowrap"
+                    className="absolute top-0.5 -translate-x-1/2 z-20 px-1.5 py-0.2 rounded bg-amber-600 text-white text-[9px] font-mono font-bold shadow-xs pointer-events-none whitespace-nowrap"
                     title={`Master T0 Start: ${masterStartDate}`}
                   >
                     T0 START
@@ -1457,14 +1458,15 @@ export const InteractiveWaveGanttCanvas: React.FC<
             <span className="text-xs font-bold uppercase tracking-wider text-stone-700 dark:text-stone-300">
               Fullscreen Bottleneck &amp; Lead-Time Diagnostic Panel
             </span>
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="xs"
+              leftIcon={<X className="w-3.5 h-3.5" />}
               onClick={() => setShowFullscreenDiagnostics(false)}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-stone-500 hover:text-stone-900 dark:hover:text-stone-100 cursor-pointer"
             >
-              <X className="w-3.5 h-3.5" />
-              <span>Close Panel</span>
-            </button>
+              Close Panel
+            </Button>
           </div>
           <WaveBottleneckInsightPanel
             metrics={liveMetrics}

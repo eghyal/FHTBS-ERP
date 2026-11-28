@@ -251,19 +251,29 @@ export const IntegrityReconciliationWidget: React.FC<{
               Run Check
             </Button>
 
-            {isFullControl && (
+            {activeSubTab === "GL" && isFullControl && (
               <Button
                 type="button"
-                variant={isOverallHealthy ? "secondary" : "primary"}
+                variant={
+                  report?.generalLedgerIntegrity?.isHealthy
+                    ? "secondary"
+                    : "primary"
+                }
                 size="xs"
                 onClick={handleAutoRepair}
-                disabled={loading || repairing || isOverallHealthy}
+                disabled={
+                  loading ||
+                  repairing ||
+                  Boolean(report?.generalLedgerIntegrity?.isHealthy)
+                }
                 isLoading={repairing}
                 leftIcon={
                   !repairing ? <Wrench className="w-3.5 h-3.5" /> : undefined
                 }
               >
-                {isOverallHealthy ? "All Reconciled" : "Auto-Repair"}
+                {report?.generalLedgerIntegrity?.isHealthy
+                  ? "GL Balanced"
+                  : "Auto-Repair GL"}
               </Button>
             )}
           </div>

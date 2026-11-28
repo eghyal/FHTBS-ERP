@@ -29,6 +29,7 @@ import {
   ERP_DEPARTMENT_OPTIONS,
   normalizeDepartmentToRole,
 } from "@/constants/rbac";
+import { PRODUCTION_WORK_CENTERS as WORK_CENTERS } from "@/constants/hris";
 
 interface HrVacanciesTabProps {
   jobs: any[];
@@ -36,14 +37,6 @@ interface HrVacanciesTabProps {
   showToast: (msg: string, type?: "success" | "error" | "info") => void;
   onRefresh: () => void;
 }
-
-const WORK_CENTERS = [
-  { id: "WC-CUT", label: "WC-CUT — Cutting & Batching" },
-  { id: "WC-FAB", label: "WC-FAB — Hydraulic Press & Fabrication" },
-  { id: "WC-FIN", label: "WC-FIN — Curing & Surface Finishing" },
-  { id: "WC-ASSY", label: "WC-ASSY — Palletizing & Packaging" },
-  { id: "WC-QC", label: "WC-QC — Quality Control & Lab" },
-];
 
 export const HrVacanciesTab: React.FC<HrVacanciesTabProps> = React.memo(
   ({ jobs, currentUser, showToast, onRefresh }) => {
@@ -454,7 +447,7 @@ export const HrVacanciesTab: React.FC<HrVacanciesTabProps> = React.memo(
                         {activeJob.employment_type_default || "PKWT"}
                       </span>
                       {activeJob.target_work_center_id && (
-                        <span className="px-2.5 py-1 rounded-full bg-sky-50 text-sky-800 border border-sky-200/70 text-[11px] font-mono font-bold inline-flex items-center gap-1">
+                        <span className="px-2.5 py-1 rounded-full bg-stone-100 text-stone-800 border border-stone-200 text-[11px] font-mono font-bold inline-flex items-center gap-1">
                           <Factory className="w-3 h-3" />
                           {activeJob.target_work_center_id}
                         </span>
@@ -473,7 +466,7 @@ export const HrVacanciesTab: React.FC<HrVacanciesTabProps> = React.memo(
                         {activeJob.location || "Head Office"}
                       </span>
                       <span className="inline-flex items-center gap-1.5">
-                        <Clock className="w-4 h-4 text-sky-600" />
+                        <Clock className="w-4 h-4 text-stone-600" />
                         {activeJob.type || "Full-time"}
                       </span>
                       {activeJob.closing_date && (

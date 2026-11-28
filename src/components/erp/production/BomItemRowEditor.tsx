@@ -95,9 +95,6 @@ export const BomItemRowEditor = memo(function BomItemRowEditor({
           <div className="col-span-8 space-y-1.5">
             <label className="text-[9px] font-bold text-stone-400 uppercase tracking-[0.15em] px-1 flex items-center justify-between">
               <span>Component Name & Description</span>
-              <span className="text-[8px] text-stone-400 font-bold uppercase flex items-center gap-1">
-                <Lock className="w-2.5 h-2.5" /> Synced from Inventory Master
-              </span>
             </label>
             <input
               type="text"
@@ -220,7 +217,7 @@ export const BomItemRowEditor = memo(function BomItemRowEditor({
               {row.item_id &&
                 row.matrix_unit_price &&
                 row.unit_price !== row.matrix_unit_price && (
-                  <span className="text-amber-600 animate-pulse lowercase font-bold tracking-normal italic flex items-center gap-1.5 font-mono">
+                  <span className="text-amber-600 lowercase font-bold tracking-normal italic flex items-center gap-1.5 font-mono">
                     <AlertTriangle className="w-3.5 h-3.5" /> Out of Sync
                   </span>
                 )}

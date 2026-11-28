@@ -7,7 +7,6 @@ import {
   ChevronRight,
   ChevronLeft,
   AlertCircle,
-  ArrowRight,
   CheckCircle2,
 } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -363,7 +362,7 @@ export const OverviewProjectMonitorGrid = React.memo(function OverviewProjectMon
                                   : task.status === "IN_PROGRESS"
                                     ? "bg-amber-400 shadow-amber-200"
                                     : task.status === "REJECTED"
-                                      ? "bg-rose-500 shadow-rose-200 animate-pulse"
+                                      ? "bg-rose-500 shadow-rose-200"
                                       : task.status === "CANCELLED"
                                         ? "bg-stone-100 shadow-stone-100"
                                         : "bg-stone-300 shadow-stone-100",
@@ -464,33 +463,32 @@ export const OverviewActionRequiredPanel = React.memo(function OverviewActionReq
 }: OverviewActionRequiredPanelProps) {
   return (
     <div className="space-y-3 sm:space-y-4 flex flex-col h-full">
-      <div className="text-[10px] text-stone-500 font-bold uppercase tracking-widest flex items-center justify-between w-full">
+      <div className="text-[11px] text-stone-500 font-bold uppercase tracking-widest flex items-center justify-between w-full">
         <span>Action Required</span>
         {actionRequiredCount > 0 && (
-          <span className="bg-red-500 text-white rounded-md text-[8.5px] px-2 py-0.5 font-bold tracking-normal animate-pulse shadow-2xs">
+          <span className="bg-rose-600 text-white rounded-md text-[10px] px-2 py-0.5 font-bold tracking-normal shadow-2xs tabular-nums">
             {actionRequiredCount} REQUIRED
           </span>
         )}
       </div>
-      <div className="border border-stone-200/70 rounded-xl sm:rounded-2xl overflow-hidden bg-white shadow-[0_2px_10px_rgba(0,0,0,0.02)] transition-shadow duration-300 hover:shadow-[0_8px_30px_rgba(0,0,0,0.04)] h-[360px] sm:h-[560px] flex flex-col">
+      <div className="border border-stone-200/70 rounded-xl sm:rounded-2xl overflow-hidden bg-white shadow-[0_2px_10px_rgba(0,0,0,0.02)] h-[360px] sm:h-[560px] flex flex-col">
         <div className="p-3.5 sm:p-5 flex-1 overflow-y-auto custom-scrollbar flex flex-col gap-3">
           {filteredActions.map((action, i) => (
-            <Link
+            <div
               key={i}
-              to={action.link}
               className={cn(
-                "p-3.5 sm:p-4 rounded-xl border transition-all shrink-0 card-elegant group flex flex-col justify-between action-required-card",
+                "p-3.5 sm:p-4 rounded-xl border shrink-0 flex flex-col justify-between action-required-card",
                 action.priority === "HIGH"
-                  ? "border-red-200/80 ring-1 ring-red-400/20 bg-red-50/30 hover:bg-red-50/50"
-                  : "border-stone-200/80 hover:bg-stone-50",
+                  ? "border-rose-200/80 bg-rose-50/40"
+                  : "border-stone-200/80 bg-stone-50/30",
               )}
             >
               <div>
                 <div
                   className={cn(
-                    "w-8 h-8 rounded-lg shrink-0 flex items-center justify-center mb-2.5 transition-colors",
+                    "w-8 h-8 rounded-lg shrink-0 flex items-center justify-center mb-2.5",
                     action.priority === "HIGH"
-                      ? "bg-red-100 text-red-600"
+                      ? "bg-rose-100 text-rose-600"
                       : "bg-stone-100 text-stone-600",
                   )}
                 >
@@ -503,11 +501,7 @@ export const OverviewActionRequiredPanel = React.memo(function OverviewActionReq
                   {action.description}
                 </p>
               </div>
-              <div className="mt-3.5 flex items-center gap-1.5 text-[9px] font-bold text-stone-900 group-hover:gap-2.5 transition-all uppercase tracking-wider">
-                {resolveLabel}{" "}
-                <ArrowRight className="w-3 h-3 text-stone-500 group-hover:text-stone-900 transition-colors" />
-              </div>
-            </Link>
+            </div>
           ))}
           {filteredActions.length === 0 && (
             <div className="flex flex-col items-center justify-center flex-1 text-center text-stone-400 min-h-[160px]">

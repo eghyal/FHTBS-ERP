@@ -317,7 +317,7 @@ export const ProcessQcLedgerTabs = memo(function ProcessQcLedgerTabs({
                         <strong>CAPA:</strong> {ncr.corrective_action || "-"}
                       </div>
                       {ncr.replacement_pr_number && (
-                        <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-mono tabular-nums font-bold">
+                        <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-stone-100 text-stone-800 border border-stone-200 text-[10px] font-mono tabular-nums font-bold">
                           <PackagePlus className="w-3 h-3" />
                           PR: {ncr.replacement_pr_number}
                         </div>

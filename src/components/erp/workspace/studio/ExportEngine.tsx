@@ -55,17 +55,27 @@ export function useExportEngine(state: CanvaStudioState) {
     showGrid,
     setShowGrid,
     setIsExportingPdf,
+    hydrateImportedMeta,
   } = state;
 
   const handlePrint = useCallback(() => {
     setViewMode("preview");
     setZoomLevel(100);
     setSelectedBlockId(null);
+    const dims = getPaperDimensions(layoutPreset, customWidthMm, customHeightMm);
+    const styleId = "wordcraft-dynamic-print-page";
+    let styleEl = document.getElementById(styleId) as HTMLStyleElement | null;
+    if (!styleEl) {
+      styleEl = document.createElement("style");
+      styleEl.id = styleId;
+      document.head.appendChild(styleEl);
+    }
+    styleEl.textContent = `@media print { @page { size: ${dims.widthMm}mm ${dims.heightMm}mm; margin: 0; } body.printing-workspace { background: #ffffff !important; } }`;
     document.body.classList.add("printing-workspace");
     setTimeout(() => {
       window.print();
-    }, 60);
-  }, []);
+    }, 80);
+  }, [layoutPreset, customWidthMm, customHeightMm, setViewMode, setZoomLevel, setSelectedBlockId]);
 
   const handleImportDocx = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -84,8 +94,13 @@ export function useExportEngine(state: CanvaStudioState) {
           );
           return;
         }
+        const importedMeta = extractDocumentMeta(parsed.blocks);
         const nonKopImported = parsed.blocks.filter(
-          (b) => b.type !== "OFFICIAL_LETTERHEAD" && b.type !== "letterhead"
+          (b) =>
+            b.type !== "OFFICIAL_LETTERHEAD" &&
+            b.type !== "letterhead" &&
+            b.type !== "DOCUMENT_META" &&
+            b.id !== "__doc_meta__"
         );
         const currentKop =
           blocksRef.current.find((b) => b.type === "OFFICIAL_LETTERHEAD") || OFFICIAL_KOP_SURAT_BLOCK;
@@ -107,6 +122,9 @@ export function useExportEngine(state: CanvaStudioState) {
           ...(!importedHasSig && existingSig ? [existingSig] : []),
         ];
         applyBlocks(nextBlocks);
+        if (hydrateImportedMeta) {
+          hydrateImportedMeta(importedMeta);
+        }
         if (!docTitle || docTitle === "Untitled Document" || docTitle === "Dokumen Baru Tanpa Judul" || docTitle === "New Blank Document") {
           const cleanFileName = file.name.replace(/\.docx$/i, "").replace(/[_-]+/g, " ");
           if (cleanFileName) setDocTitle(cleanFileName);
@@ -114,7 +132,7 @@ export function useExportEngine(state: CanvaStudioState) {
         notify(
           isId
             ? `Berhasil mengimpor ${nonKopImported.length} blok dari "${file.name}".`
-            : `Imported ${nonKopImported.length} blocks from "${file.name}".`,
+            : `Imported ${nonKopImported.length} blocks (with styles & metadata) from "${file.name}".`,
           "success"
         );
       } catch {
@@ -124,7 +142,7 @@ export function useExportEngine(state: CanvaStudioState) {
         );
       }
     },
-    [applyBlocks, docTitle, isId, notify]
+    [applyBlocks, docTitle, hydrateImportedMeta, isId, notify, setDocTitle]
   );
 
   const handleExportDocx = useCallback(() => {
@@ -132,6 +150,8 @@ export function useExportEngine(state: CanvaStudioState) {
       const safeCode = (docTitle || documentId || "ERP_Document")
         .trim()
         .replace(/[^a-zA-Z0-9-_]/g, "_");
+      const currentBlocks = getBlocksWithMeta();
+      const activeSeal = currentBlocks.find((b) => b.signatureSeal)?.signatureSeal || null;
       const generated = generateDocxBinaryBuffer({
         id: documentId || "DOC-STUDIO",
         document_code: documentId || safeCode,
@@ -142,7 +162,8 @@ export function useExportEngine(state: CanvaStudioState) {
         custom_width_mm: customWidthMm,
         custom_height_mm: customHeightMm,
         status: initialStatus || "DRAFT",
-        blocks: getBlocksWithMeta(),
+        blocks: currentBlocks,
+        securitySeal: activeSeal,
       });
       const blob = new Blob([generated.buffer], {
         type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -186,10 +207,23 @@ export function useExportEngine(state: CanvaStudioState) {
         setZoomLevel(100);
         await new Promise((r) => setTimeout(r, 220));
 
+        const activeSeal = blocksRef.current.find((b) => b.signatureSeal)?.signatureSeal;
         await generatePDF(sheetRef.current, filename, {
           orientation: paperDims.orientation,
           format: [paperDims.widthMm, paperDims.heightMm],
           marginMm: 0,
+          metadata: activeSeal
+            ? {
+                title: docTitle || filename,
+                subject: `ERP_SEAL:${activeSeal.sealCode}`,
+                author: activeSeal.signerName || department,
+                keywords: `ERP_SEAL=${activeSeal.sealCode};FP=${activeSeal.signerFingerprint};SHA256=${activeSeal.contentSha256};HMAC=${activeSeal.hmacShort || ""}`,
+              }
+            : {
+                title: docTitle || filename,
+                subject: `ERP_DOCUMENT:${documentId || safeCode}`,
+                author: department,
+              },
         });
         notify(
           isId

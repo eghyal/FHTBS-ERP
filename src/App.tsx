@@ -82,10 +82,8 @@ const Procurement = lazyRetry(() => import("./pages/erp/procurement/Procurement"
 const ProcurementPlan = lazyRetry(() => import("./pages/erp/procurement/ProcurementPlan"));
 const PpicPlanningHub = lazyRetry(() => import("./pages/erp/ppic/PpicPlanningHub"));
 const PpicProjectDetail = lazyRetry(() => import("./pages/erp/ppic/PpicProjectDetail"));
-const MaterialAllocations = lazyRetry(() => import("./pages/erp/ppic/MaterialAllocations"));
 const Engineering = lazyRetry(() => import("./pages/erp/production/Engineering"));
 const BopEngineeringPage = lazyRetry(() => import("./pages/erp/production/BopPage"));
-const Requests = lazyRetry(() => import("./pages/erp/production/Requests"));
 const ProjectDetails = lazyRetry(() => import("./pages/erp/production/ProjectDetails"));
 const ShopFloorProjectDetail = lazyRetry(() => import("./pages/erp/production/ShopFloorProjectDetail"));
 const ShopFloorTerminal = lazyRetry(() => import("./pages/erp/production/terminal/FloorTerminal"));
@@ -98,7 +96,7 @@ const Warehouse = lazyRetry(() => import("./pages/erp/inventory/Warehouse"));
 const Vendors = lazyRetry(() => import("./pages/erp/procurement/Vendors"));
 const Logs = lazyRetry(() => import("./pages/erp/admin/Logs"));
 const Login = lazyRetry(() => import("./pages/auth/Login"));
-const Forum = lazyRetry(() => import("./pages/erp/core/Forum"));
+const Team = lazyRetry(() => import("./pages/erp/core/Team"));
 const ManageAccounts = lazyRetry(() => import("./pages/erp/admin/Accounts"));
 const CloudMigrationHub = lazyRetry(() => import("./pages/erp/admin/MigrationHub"));
 const Workflow = lazyRetry(() => import("./pages/erp/admin/Workflow"));
@@ -123,8 +121,10 @@ const PotentialCustomers = lazyRetry(() => import("./pages/erp/sales/Leads"));
 const HrLogin = lazyRetry(() => import("./pages/auth/HrLogin"));
 const NotFound = lazyRetry(() => import("./pages/NotFound"));
 const GeneralRequest = lazyRetry(() => import("./pages/erp/production/GeneralRequest"));
+const Operational = lazyRetry(() => import("./pages/erp/hr/Operational"));
 const DocumentWorkspace = lazyRetry(() => import("./pages/general/Workspace").then(m => ({ default: m.DocumentWorkspace })));
 const PublicCmsAdmin = lazyRetry(() => import("./pages/erp/admin/PublicCmsAdmin"));
+const VerifyDocument = lazyRetry(() => import("./pages/public/VerifyDocument"));
 
 import HrLayout from "@/components/layouts/HrLayout";
 import { Action, hasGodMode, hasPermission } from "./utils/pbac";
@@ -142,8 +142,12 @@ function ProtectedRoute({
   fcOnly?: boolean;
   allowCrossDepartmentPreview?: boolean;
 }) {
-  const { user } = useAuth();
+  const { user, isAuthChecking } = useAuth();
   const location = useLocation();
+
+  if (isAuthChecking) {
+    return <Loader fullScreen text="Verifying Session..." />;
+  }
 
   if (!user) return <Navigate to="/login" replace />;
 
@@ -212,15 +216,12 @@ function PageWrapper({ children }: { children: React.ReactNode }) {
 
 function AnimatedRoutes() {
   const location = useLocation();
-  const { user } = useAuth();
+  const { user, isAuthChecking } = useAuth();
 
-  const isPublicOrAuthRoute = [
-    "/",
-    "/careers",
-    "/shop",
-    "/login",
-    "/hr-login",
-  ].includes(location.pathname);
+  const isPublicOrAuthRoute =
+    ["/", "/careers", "/shop", "/login", "/hr-login", "/verify"].includes(
+      location.pathname,
+    ) || location.pathname.startsWith("/verify/");
   const isHrRoute =
     location.pathname === "/hr" ||
     location.pathname.startsWith("/hr/") ||
@@ -242,6 +243,26 @@ function AnimatedRoutes() {
             <Suspense fallback={<Loader fullScreen text="Loading..." />}>
               <PageWrapper>
                 <PublicHome />
+              </PageWrapper>
+            </Suspense>
+          }
+        />
+        <Route
+          path="/verify"
+          element={
+            <Suspense fallback={<Loader fullScreen text="Loading Verification Portal..." />}>
+              <PageWrapper>
+                <VerifyDocument />
+              </PageWrapper>
+            </Suspense>
+          }
+        />
+        <Route
+          path="/verify/:sealCode"
+          element={
+            <Suspense fallback={<Loader fullScreen text="Verifying Signature Seal..." />}>
+              <PageWrapper>
+                <VerifyDocument />
               </PageWrapper>
             </Suspense>
           }
@@ -269,7 +290,9 @@ function AnimatedRoutes() {
         <Route
           path="/login"
           element={
-            user ? (
+            isAuthChecking ? (
+              <Loader fullScreen text="Verifying Session..." />
+            ) : user ? (
               <Navigate to="/erp" replace />
             ) : (
               <Suspense
@@ -285,7 +308,9 @@ function AnimatedRoutes() {
         <Route
           path="/hr-login"
           element={
-            user ? (
+            isAuthChecking ? (
+              <Loader fullScreen text="Verifying HR Session..." />
+            ) : user ? (
               <Navigate to="/hr" replace />
             ) : (
               <Suspense
@@ -303,7 +328,9 @@ function AnimatedRoutes() {
         <Route
           path="/hr"
           element={
-            !user ? (
+            isAuthChecking ? (
+              <Loader fullScreen text="Verifying HR Session..." />
+            ) : !user ? (
               <Navigate to="/hr-login" replace />
             ) : user.role !== "HR" && !hasGodMode(user) ? (
               <Navigate to="/erp" replace />
@@ -323,7 +350,9 @@ function AnimatedRoutes() {
         <Route
           path="/hr/*"
           element={
-            !user ? (
+            isAuthChecking ? (
+              <Loader fullScreen text="Verifying HR Session..." />
+            ) : !user ? (
               <Navigate to="/hr-login" replace />
             ) : user.role !== "HR" && !hasGodMode(user) ? (
               <Navigate to="/erp" replace />
@@ -347,7 +376,9 @@ function AnimatedRoutes() {
         <Route
           path="/*"
           element={
-            !user ? (
+            isAuthChecking ? (
+              <Loader fullScreen text="Verifying Session..." />
+            ) : !user ? (
               <Navigate to="/login" replace />
             ) : (
               <Layout>
@@ -485,9 +516,7 @@ function AnimatedRoutes() {
                             requiredAction={Action.PLAN_PRODUCTION_MRP}
                             allowedRoles={["PPIC"]}
                           >
-                            <PageWrapper>
-                              <MaterialAllocations />
-                            </PageWrapper>
+                            <Navigate to="/ppic?tab=allocations" replace />
                           </ProtectedRoute>
                         }
                       />
@@ -691,9 +720,7 @@ function AnimatedRoutes() {
                             requiredAction={Action.VIEW_DESIGN_REQUESTS}
                             allowedRoles={["PPIC"]}
                           >
-                            <PageWrapper>
-                              <Requests />
-                            </PageWrapper>
+                            <Navigate to="/procurement-plan?tab=pr-registry" replace />
                           </ProtectedRoute>
                         }
                       />
@@ -703,6 +730,19 @@ function AnimatedRoutes() {
                           <PageWrapper>
                             <GeneralRequest />
                           </PageWrapper>
+                        }
+                      />
+                      <Route
+                        path="/operational"
+                        element={
+                          <ProtectedRoute
+                            requiredAction={Action.VIEW_OPERATIONAL_OPEX}
+                            allowedRoles={["HR", "FINANCE", "FC", "ADMIN", "SUPERADMIN", "SUPER_ADMIN", "BOD", "DIRECTOR", "GOD_MODE"]}
+                          >
+                            <PageWrapper>
+                              <Operational />
+                            </PageWrapper>
+                          </ProtectedRoute>
                         }
                       />
                       <Route
@@ -882,10 +922,26 @@ function AnimatedRoutes() {
                         }
                       />
                       <Route
+                        path="/team"
+                        element={
+                          <PageWrapper>
+                            <Team />
+                          </PageWrapper>
+                        }
+                      />
+                      <Route
+                        path="/team/meet/:roomCode"
+                        element={
+                          <PageWrapper>
+                            <Team />
+                          </PageWrapper>
+                        }
+                      />
+                      <Route
                         path="/forum"
                         element={
                           <PageWrapper>
-                            <Forum />
+                            <Team />
                           </PageWrapper>
                         }
                       />
@@ -982,6 +1038,11 @@ function PageTitleManager() {
   useEffect(() => {
     const { pathname } = location;
 
+    if (pathname === "/verify" || pathname.startsWith("/verify/")) {
+      document.title = "Verify Document Seal - Paving Joss";
+      return;
+    }
+
     // Public routes: /, /login, /hr-login, /careers, /careers/*, /shop, /shop/*
     if (
       pathname === "/" ||
@@ -1036,6 +1097,12 @@ function OfflineSyncManager() {
 
 import { MobileMonitoringProvider } from "./contexts/MonitoringContext";
 import { ThemeProvider } from "./contexts/ThemeContext";
+import {
+  MeetingSessionProvider,
+  FloatingMeetingHost,
+} from "./contexts/MeetingSessionContext";
+import { MusicPlayerProvider } from "./contexts/MusicPlayerContext";
+import { GlobalMusicMiniBar } from "./components/erp/music/GlobalMusicMiniBar";
 
 export default function App() {
   return (
@@ -1044,20 +1111,26 @@ export default function App() {
         <LanguageProvider>
           <NotificationProvider>
             <ToastProvider>
-              <ShareProvider>
-                <MotionConfig reducedMotion="user">
-                  <BrowserRouter>
-                    <ThemeProvider>
-                      <MobileMonitoringProvider>
-                        <PageTitleManager />
-                        <OfflineSyncManager />
-                        <AnimatedRoutes />
-                        <AttendanceReminder />
-                      </MobileMonitoringProvider>
-                    </ThemeProvider>
-                  </BrowserRouter>
-                </MotionConfig>
-              </ShareProvider>
+              <MotionConfig reducedMotion="user">
+                <BrowserRouter>
+                  <ThemeProvider>
+                    <MobileMonitoringProvider>
+                      <MeetingSessionProvider>
+                        <MusicPlayerProvider>
+                          <ShareProvider>
+                            <PageTitleManager />
+                            <OfflineSyncManager />
+                            <AnimatedRoutes />
+                            <AttendanceReminder />
+                            <FloatingMeetingHost />
+                            <GlobalMusicMiniBar />
+                          </ShareProvider>
+                        </MusicPlayerProvider>
+                      </MeetingSessionProvider>
+                    </MobileMonitoringProvider>
+                  </ThemeProvider>
+                </BrowserRouter>
+              </MotionConfig>
             </ToastProvider>
           </NotificationProvider>
         </LanguageProvider>

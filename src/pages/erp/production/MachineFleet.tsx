@@ -230,7 +230,7 @@ export default function MachineFleet() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 pb-20">
       {/* Page Header */}
       <PageHeader
         title="Machine Fleet"
@@ -296,7 +296,7 @@ export default function MachineFleet() {
           label="Cumulative Capacity"
           value={`${stats.totalCap.toLocaleString()} u/h`}
           subtitle="Total rated equipment throughput"
-          icon={<Zap className="w-5 h-5 text-indigo-600" />}
+          icon={<Zap className="w-5 h-5 text-amber-600" />}
           variant="indigo"
         />
       </div>
@@ -479,8 +479,8 @@ export default function MachineFleet() {
                     {/* BOP Routing Bypass */}
                     <TableCell className="text-center">
                       {m.bypass_multi_station ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[9.5px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200" title="Bypasses multi-station queue in single direct pass">
-                          <Zap className="w-3 h-3 text-indigo-600" />
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[9.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200" title="Bypasses multi-station queue in single direct pass">
+                          <Zap className="w-3 h-3 text-amber-600" />
                           Bypass
                         </span>
                       ) : (
@@ -503,7 +503,7 @@ export default function MachineFleet() {
                           }}
                           title="Configure BOP Routing Linkages"
                         >
-                          <Workflow className="w-3.5 h-3.5 text-blue-600" />
+                          <Workflow className="w-3.5 h-3.5 text-stone-600" />
                         </Button>
 
                         {/* Print QR Tag */}

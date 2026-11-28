@@ -89,7 +89,7 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
           isDragging
             ? "bg-amber-50/70 dark:bg-amber-950/35"
             : isSelected
-              ? "bg-indigo-50/75 dark:bg-indigo-950/40 ring-1 ring-inset ring-indigo-400/60"
+              ? "bg-stone-100 dark:bg-stone-800/80 ring-1 ring-inset ring-stone-400/70 dark:ring-stone-600"
               : isRowLocked
                 ? "bg-stone-100/60 dark:bg-stone-850/50"
                 : isExpanded
@@ -125,7 +125,7 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
         {masterStartPct !== null && (
           <div
             style={{ left: `${masterStartPct}%` }}
-            className="absolute top-0 bottom-0 w-px border-l border-dashed border-indigo-400/50 pointer-events-none z-10"
+            className="absolute top-0 bottom-0 w-px border-l border-dashed border-amber-500/60 pointer-events-none z-10"
           />
         )}
 
@@ -199,7 +199,7 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
                   ? "#78716c"
                   : isStarving
                     ? "#e11d48"
-                    : "#4f46e5"
+                    : "#44403c"
               }
               strokeWidth="1.75"
               strokeDasharray={isStarving ? "3,2" : "none"}
@@ -229,7 +229,7 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
                   ? "#78716c"
                   : isStarving
                     ? "#e11d48"
-                    : "#4f46e5"
+                    : "#44403c"
               }
             />
           </svg>
@@ -293,7 +293,7 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
                   : severity === "WARNING"
                     ? "bg-amber-600 ring-1 ring-amber-300 cursor-grab active:cursor-grabbing"
                     : "bg-emerald-600 cursor-grab active:cursor-grabbing"
-          } ${isSelected ? "ring-2 ring-indigo-300 dark:ring-indigo-400" : ""}`}
+          } ${isSelected ? "ring-2 ring-stone-900 dark:ring-stone-100" : ""}`}
           title={
             effectiveLocked
               ? `Wave ${wave.wave_number} Locked: Procurement ${orderDate} → ${arrivalDate} (${procDurationDays}d duration)`
@@ -353,7 +353,7 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
           className={`absolute h-7 rounded-md text-white flex items-center justify-between px-2.5 text-[10px] font-mono tabular-nums shadow-xs z-10 ${
             isLocked
               ? "bg-stone-400 dark:bg-stone-700"
-              : "bg-indigo-600 dark:bg-indigo-700 hover:bg-indigo-500"
+              : "bg-stone-800 dark:bg-stone-700 hover:bg-stone-700 dark:hover:bg-stone-600"
           }`}
           title={`Downstream BOP Execution Plan: ${wave.bop_process_summary} (${prodNeedDate} → ${prodEndDate}, ${prodDurationDays}d)`}
         >
@@ -423,7 +423,7 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
                       : itemSlack < 0
                         ? "bg-rose-500"
                         : isCriticalDriver
-                          ? "bg-teal-600 dark:bg-teal-700"
+                          ? "bg-amber-600 dark:bg-amber-700"
                           : "bg-emerald-500/90 dark:bg-emerald-600/90"
                   }`}
                   title={`${it.item_code}: Order ${itemOrderDate} → Arrival ${arrivalDate} (Vendor LT: ${itemLt}d, Handover: ${itemSlack >= 0 ? `+${itemSlack}d` : `${itemSlack}d`})`}
@@ -437,7 +437,7 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
 
                 <div
                   style={{ left: `${itemNeedPct}%` }}
-                  className="absolute top-2 bottom-2 w-1 -translate-x-1/2 rounded-full bg-indigo-600 dark:bg-indigo-400 z-10"
+                  className="absolute top-2 bottom-2 w-1 -translate-x-1/2 rounded-xs bg-stone-800 dark:bg-stone-200 z-10"
                   title={`BOP Station Need Date: ${itemNeedDate}`}
                 />
               </div>

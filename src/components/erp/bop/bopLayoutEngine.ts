@@ -1,6 +1,10 @@
 import { Edge, MarkerType, Node } from "@xyflow/react";
 import { BopNodeData } from "@/components/erp/BopFlowNode";
 import { BoPStepRow, BopProductRole } from "../bopTypes";
+import type {
+  BopCpmAnalysisResult,
+  BopValidationResult,
+} from "@/utils/bopGraph";
 
 export function isGhostProcurementStep(s: any): boolean {
   const id = String(s?.id || "");
@@ -23,6 +27,9 @@ export interface BopLayoutOptions {
   stations: any[];
   machines: any[];
   selectedStepIds: string[];
+  cpmAnalysis?: BopCpmAnalysisResult | null;
+  validationResult?: BopValidationResult | null;
+  highlightCpm?: boolean;
   onAddChild: (parentId: string, type: "PROCESS" | "PRODUCT") => void;
   onAddParallel: (siblingId: string, type: "PROCESS" | "PRODUCT") => void;
   onDelete: (id: string) => void;
@@ -39,6 +46,9 @@ export function buildBopFlowLayout({
   stations,
   machines,
   selectedStepIds,
+  cpmAnalysis,
+  validationResult,
+  highlightCpm = true,
   onAddChild,
   onAddParallel,
   onDelete,
@@ -138,23 +148,40 @@ export function buildBopFlowLayout({
         }
       }
 
+      const edgeId = `edge_${predId}_to_${s.id}`;
+      const isCriticalEdge = Boolean(
+        highlightCpm && cpmAnalysis?.criticalEdgeIds?.has(edgeId),
+      );
+
+      if (isCriticalEdge) {
+        strokeColor = "#dc2626";
+        strokeDasharray = "none";
+        edgeLabel = edgeLabel ? `CPM · ${edgeLabel}` : "Critical Path";
+        labelBgStyle = { fill: "#fef2f2", color: "#991b1b", fillOpacity: 0.96 };
+        labelStyle = { fill: "#991b1b", fontWeight: "bold", fontSize: 10 };
+      }
+
       edgeList.push({
-        id: `edge_${predId}_to_${s.id}`,
+        id: edgeId,
         source: predId,
         target: s.id,
         type: "smoothstep",
-        animated: true,
+        animated: isCriticalEdge,
         label: edgeLabel,
         labelBgPadding: [8, 4],
         labelBgBorderRadius: 4,
         labelBgStyle,
         labelStyle,
-        style: { stroke: strokeColor, strokeWidth: 2.5, strokeDasharray },
+        style: {
+          stroke: strokeColor,
+          strokeWidth: isCriticalEdge ? 3.2 : 2.2,
+          strokeDasharray,
+        },
         markerEnd: {
           type: MarkerType.ArrowClosed,
           color: strokeColor,
-          width: 18,
-          height: 18,
+          width: isCriticalEdge ? 20 : 18,
+          height: isCriticalEdge ? 20 : 18,
         },
       });
     });
@@ -414,6 +441,9 @@ export function buildBopFlowLayout({
       incomingCount: (incomingMap[step.id] || []).length,
       outgoingCount: (outgoingMap[step.id] || []).length,
       isRoot: (incomingMap[step.id] || []).length === 0,
+      highlight_cpm: highlightCpm,
+      cpm_metrics: cpmAnalysis?.nodeMetrics?.[step.id] || null,
+      validation_issues: validationResult?.nodeIssuesMap?.[step.id] || [],
       onAddChild,
       onAddParallel,
       onDelete,

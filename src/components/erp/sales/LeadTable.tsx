@@ -151,23 +151,22 @@ export function PotentialCustomersTable({
                 </TableCell>
 
                 <TableCell>
-                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider border border-stone-200/90 bg-stone-50/70 text-stone-700 inline-flex items-center gap-1 font-mono">
+                  <div className="flex items-center gap-2">
                     <span
                       className={cn(
-                        "w-1.5 h-1.5 rounded-full shrink-0",
+                        "text-xs font-bold font-mono tracking-tight",
                         c.lead_grade === "A"
-                          ? "bg-amber-500"
+                          ? "text-amber-700"
                           : c.lead_grade === "B"
-                            ? "bg-stone-600"
-                            : c.lead_grade === "C"
-                              ? "bg-stone-400"
-                              : "bg-stone-300"
+                            ? "text-stone-900"
+                            : "text-stone-500"
                       )}
-                    />
-                    Grade {c.lead_grade || "D"}
-                  </span>
-                  <div className="text-[10px] text-stone-400 mt-1 font-mono tabular-nums">
-                    Score: {c.potential_score || 0}/100
+                    >
+                      Grade {c.lead_grade || "D"}
+                    </span>
+                    <span className="text-[11px] text-stone-400 font-mono tabular-nums">
+                      {c.potential_score || 0}/100
+                    </span>
                   </div>
                 </TableCell>
 
@@ -182,19 +181,19 @@ export function PotentialCustomersTable({
 
                 <TableCell>
                   {isScouting ? (
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider border border-stone-200/90 bg-stone-50/70 text-stone-700 inline-flex items-center gap-1 font-mono">
-                      <Loader2 className="w-3 h-3 animate-spin text-stone-500" />
-                      Profiling...
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-700">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-stone-500" />
+                      Scouting...
                     </span>
                   ) : c.scout_status === "SCOUTED" ? (
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider border border-stone-200/90 bg-stone-50/70 text-stone-700 inline-flex items-center gap-1 font-mono">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                      Profiled
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      Scouted
                     </span>
                   ) : (
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider border border-stone-200/90 bg-stone-50/70 text-stone-700 inline-flex items-center gap-1 font-mono">
-                      <span className="w-1.5 h-1.5 rounded-full bg-stone-400 shrink-0" />
-                      Pending
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-stone-500">
+                      <Clock className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                      Not Scouted
                     </span>
                   )}
                   {c.scouted_at && (
@@ -209,13 +208,13 @@ export function PotentialCustomersTable({
 
                 <TableCell>
                   {c.profiling_consent ? (
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider border border-stone-200/90 bg-stone-50/70 text-stone-700 inline-flex items-center gap-1 font-mono">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                       Consented
                     </span>
                   ) : (
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider border border-stone-200/90 bg-stone-50/70 text-stone-700 inline-flex items-center gap-1 font-mono">
-                      <span className="w-1.5 h-1.5 rounded-full bg-stone-400 shrink-0" />
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-stone-500">
+                      <ShieldAlert className="w-3.5 h-3.5 text-stone-400 shrink-0" />
                       First-Party Only
                     </span>
                   )}
@@ -225,17 +224,20 @@ export function PotentialCustomersTable({
                   <div className="flex items-center justify-end gap-1.5">
                     <Button
                       type="button"
-                      variant="secondary"
-                      size="icon-xs"
+                      variant={c.scout_status === "SCOUTED" ? "secondary" : "primary"}
+                      size="xs"
                       onClick={() => onScoutSingle(c.id)}
                       disabled={isScouting}
-                      title="Run Scout AI Analysis"
+                      title="Run Local OSINT Scout Engine"
+                      leftIcon={
+                        isScouting ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <UserSearch className="w-3 h-3" />
+                        )
+                      }
                     >
-                      {isScouting ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <UserCheck className="w-3.5 h-3.5 text-stone-600" />
-                      )}
+                      {isScouting ? "Scouting..." : c.scout_status === "SCOUTED" ? "Re-Scout" : "Scout"}
                     </Button>
 
                     {c.phone && (
@@ -273,7 +275,7 @@ export function PotentialCustomersTable({
 
                     <Button
                       type="button"
-                      variant="primary"
+                      variant="secondary"
                       size="xs"
                       onClick={() => onViewDetail(c)}
                       rightIcon={<ExternalLink className="w-3 h-3" />}

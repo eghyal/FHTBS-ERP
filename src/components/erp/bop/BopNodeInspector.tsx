@@ -144,7 +144,7 @@ export const BopNodeInspector: React.FC<BopNodeInspectorProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => setShowStationModal(true)}
-                  className="text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                  className="text-[10px] font-bold text-stone-700 dark:text-stone-300 hover:text-stone-950 hover:underline cursor-pointer"
                 >
                   + Manage Stations
                 </button>
@@ -320,7 +320,7 @@ export const BopNodeInspector: React.FC<BopNodeInspectorProps> = React.memo(({
                   }
                   className="flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white hover:bg-white dark:hover:bg-stone-900 border border-transparent"
                 >
-                  <Workflow className="w-3.5 h-3.5 text-blue-600" />
+                  <Workflow className="w-3.5 h-3.5 text-stone-600 dark:text-stone-300" />
                   <span>Process</span>
                 </button>
                 <button
@@ -411,7 +411,7 @@ export const BopNodeInspector: React.FC<BopNodeInspectorProps> = React.memo(({
                       : "text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100"
                   )}
                 >
-                  <Workflow className="w-3.5 h-3.5 text-blue-600" />
+                  <Workflow className="w-3.5 h-3.5 text-stone-700 dark:text-stone-300" />
                   <span>Process</span>
                 </button>
                 <button
@@ -436,7 +436,7 @@ export const BopNodeInspector: React.FC<BopNodeInspectorProps> = React.memo(({
                 className={cn(
                   "px-3 py-2 rounded-xl border text-xs flex items-center justify-between gap-2",
                   selectedProductRole === "WIP_SUB_ASSY"
-                    ? "bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800 text-indigo-950 dark:text-indigo-200"
+                    ? "bg-stone-100 dark:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-900 dark:text-stone-100"
                     : selectedProductRole === "FINISHED_GOOD"
                     ? "bg-emerald-50/70 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-950 dark:text-emerald-200"
                     : "bg-amber-50/70 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-950 dark:text-amber-200"
@@ -445,7 +445,7 @@ export const BopNodeInspector: React.FC<BopNodeInspectorProps> = React.memo(({
                 <div className="font-bold flex items-center gap-1.5 truncate">
                   {selectedProductRole === "WIP_SUB_ASSY" ? (
                     <>
-                      <ShieldCheck className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                      <ShieldCheck className="w-3.5 h-3.5 text-stone-700 dark:text-stone-300 shrink-0" />
                       <span>WIP / Sub-Assembly</span>
                     </>
                   ) : selectedProductRole === "FINISHED_GOOD" ? (
@@ -507,7 +507,7 @@ export const BopNodeInspector: React.FC<BopNodeInspectorProps> = React.memo(({
                   <button
                     type="button"
                     onClick={() => setShowStationModal(true)}
-                    className="text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer flex items-center gap-0.5"
+                    className="text-[10px] font-bold text-stone-700 dark:text-stone-300 hover:text-stone-950 hover:underline cursor-pointer flex items-center gap-0.5"
                   >
                     <Plus className="w-3 h-3" />
                     <span>Manage Stations</span>
@@ -559,7 +559,7 @@ export const BopNodeInspector: React.FC<BopNodeInspectorProps> = React.memo(({
                         parseFloat(e.target.value)
                       )
                     }
-                    className="w-full bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-xl px-3 py-2 text-xs font-bold font-mono tabular-nums text-stone-900 dark:text-stone-100 focus:bg-white dark:focus:bg-stone-900 focus:outline-indigo-500"
+                    className="w-full bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-xl px-3 py-2 text-xs font-bold font-mono tabular-nums text-stone-900 dark:text-stone-100 focus:bg-white dark:focus:bg-stone-900 focus:outline-stone-500"
                   />
                 </div>
               )}
@@ -691,7 +691,7 @@ export const BopNodeInspector: React.FC<BopNodeInspectorProps> = React.memo(({
                           className={cn(
                             "flex items-center justify-between p-2 rounded-xl border text-xs cursor-pointer transition-all",
                             isFeedsInto
-                              ? "bg-blue-700 text-white border-blue-800 shadow-2xs"
+                              ? "bg-stone-900 text-white border-stone-900 shadow-2xs"
                               : "bg-stone-50 dark:bg-stone-800/70 hover:bg-stone-100 dark:hover:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-200"
                           )}
                         >
@@ -701,7 +701,7 @@ export const BopNodeInspector: React.FC<BopNodeInspectorProps> = React.memo(({
                                 "px-1.5 py-0.5 rounded text-[9px] font-mono font-bold",
                                 otherStep.node_type === "PRODUCT"
                                   ? "bg-amber-500 text-white"
-                                  : "bg-blue-600 text-white"
+                                  : "bg-stone-700 text-white"
                               )}
                             >
                               {otherStep.node_type === "PRODUCT" ? "PROD" : "PROC"}
@@ -725,7 +725,7 @@ export const BopNodeInspector: React.FC<BopNodeInspectorProps> = React.memo(({
                                 updatedOtherPreds
                               );
                             }}
-                            className="rounded text-blue-600 focus:ring-blue-600"
+                            className="rounded text-emerald-600 focus:ring-emerald-600"
                           />
                         </label>
                       );

@@ -38,7 +38,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         name: "Potential Customers",
         path: "/potential-customers",
         roles: ["SALES", "FC", "ADMIN", "GOD_MODE"],
-        badge: "AI Scout",
+        badge: "OSINT Scout",
       },
       {
         name: "Customer Profiles",
@@ -86,16 +86,6 @@ export const NAV_GROUPS: NavGroupConfig[] = [
       {
         name: "PPIC Planning Hub",
         path: "/ppic",
-        action: Action.PLAN_PRODUCTION_MRP,
-      },
-      {
-        name: "Design Requests",
-        path: "/requests",
-        action: Action.VIEW_DESIGN_REQUESTS,
-      },
-      {
-        name: "Material Allocations",
-        path: "/ppic/material-allocations",
         action: Action.PLAN_PRODUCTION_MRP,
       },
       {
@@ -248,6 +238,12 @@ export const NAV_GROUPS: NavGroupConfig[] = [
     items: [
       { name: "Staff Self Service", path: "/ess" },
       {
+        name: "Operational",
+        path: "/operational",
+        roles: ["HR", "FINANCE", "FC", "ADMIN", "SUPERADMIN", "SUPER_ADMIN", "BOD", "DIRECTOR", "GOD_MODE"],
+        action: Action.VIEW_OPERATIONAL_OPEX,
+      },
+      {
         name: "HRIS Portal",
         path: "/hr",
         roles: ["HR", "FC", "ADMIN", "SUPERADMIN", "BOD", "DIRECTOR", "GOD_MODE"],
@@ -260,6 +256,11 @@ export const NAV_GROUPS: NavGroupConfig[] = [
       {
         name: "Master Data Hub",
         path: "/data-center",
+        roles: ["FC", "ADMIN", "SUPERADMIN", "BOD", "DIRECTOR", "GOD_MODE"],
+      },
+      {
+        name: "Master Data Import",
+        path: "/import",
         roles: ["FC", "ADMIN", "SUPERADMIN", "BOD", "DIRECTOR", "GOD_MODE"],
       },
       {

@@ -102,10 +102,13 @@ export const PendingPrQueuePanel = memo(function PendingPrQueuePanel({
           <TableHeader>
             <TableRow hoverable={false}>
               <TableHead className="w-10 text-center">
-                <button
+                <Button
                   type="button"
+                  size="icon-sm"
+                  variant="ghost"
                   onClick={onToggleSelectAll}
-                  className="text-stone-500 hover:text-stone-900 inline-flex items-center justify-center"
+                  className="h-7 w-7 text-stone-500 hover:text-stone-900"
+                  title="Toggle select all"
                 >
                   {selectablePrs.length > 0 &&
                   selectedPrItems.size === selectablePrs.length ? (
@@ -113,7 +116,7 @@ export const PendingPrQueuePanel = memo(function PendingPrQueuePanel({
                   ) : (
                     <Square className="w-4 h-4" />
                   )}
-                </button>
+                </Button>
               </TableHead>
               <TableHead>PR Document &amp; Source</TableHead>
               <TableHead>Material Specification</TableHead>
@@ -169,14 +172,14 @@ export const PendingPrQueuePanel = memo(function PendingPrQueuePanel({
                         >
                           <span>{pr.pr_number}</span>
                           {isGeneralRequest && (
-                            <span className="px-1.5 py-0.5 text-[9px] font-bold bg-amber-100 text-amber-900 border border-amber-300 rounded uppercase tracking-wider">
+                            <span className="px-1.5 py-0.5 text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300 rounded uppercase tracking-wider">
                               Dept: {pr.general_request_department || "Internal"}
                             </span>
                           )}
                           {(pr.urgency === "URGENT" || pr.urgency === "CRITICAL") && (
                             <span
                               className={cn(
-                                "px-1.5 py-0.5 text-[9px] font-bold rounded uppercase tracking-wider",
+                                "px-1.5 py-0.5 text-[11px] font-bold rounded uppercase tracking-wider",
                                 pr.urgency === "CRITICAL"
                                   ? "bg-rose-600 text-white"
                                   : "bg-amber-500 text-white"
@@ -186,7 +189,7 @@ export const PendingPrQueuePanel = memo(function PendingPrQueuePanel({
                             </span>
                           )}
                           {isCancelled && (
-                            <span className="px-1.5 py-0.5 text-[9px] font-bold bg-stone-100 text-stone-500 border border-stone-200 rounded uppercase">
+                            <span className="px-1.5 py-0.5 text-[11px] font-bold bg-stone-100 text-stone-500 border border-stone-200 rounded uppercase">
                               Cancelled
                             </span>
                           )}
@@ -234,7 +237,7 @@ export const PendingPrQueuePanel = memo(function PendingPrQueuePanel({
                             target="_blank"
                             rel="noopener noreferrer"
                             onClick={(e) => e.stopPropagation()}
-                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-stone-700 hover:text-stone-900 underline"
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-stone-700 hover:text-stone-900 underline"
                           >
                             <FileText className="w-3 h-3 shrink-0" />
                             <span>Drawing Reference</span>
@@ -298,7 +301,7 @@ export const PendingPrQueuePanel = memo(function PendingPrQueuePanel({
                     <div className="text-xs font-bold text-stone-900">
                       {pr.qty}
                     </div>
-                    <div className="text-[10px] text-stone-500 uppercase">
+                    <div className="text-[11px] text-stone-500 uppercase">
                       {pr.uom}
                     </div>
                   </TableCell>

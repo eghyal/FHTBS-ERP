@@ -8,6 +8,8 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { apiFetch } from "@/utils/api";
 import { Button } from "@/components/ui/Button";
+import { Modal } from "@/components/ui/Modal";
+import { Input } from "@/components/ui/Input";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { FgrPreviewModal } from "@/components/erp/FgrPreviewModal";
 import {
@@ -92,9 +94,13 @@ export default function ProcessQualityControl() {
     cost_of_poor_quality: "150000",
   });
 
-  // FGR Preview Modal State
+  // FGR Preview & Authorization Modal State
   const [selectedFgrProject, setSelectedFgrProject] = useState<QcProjectItem | null>(null);
   const [selectedFgrDoc, setSelectedFgrDoc] = useState<any | null>(null);
+  const [fgrAuthTarget, setFgrAuthTarget] = useState<QcProjectItem | null>(null);
+  const [fgrAuthPin, setFgrAuthPin] = useState("");
+  const [fgrOverrideMsg, setFgrOverrideMsg] = useState<string | null>(null);
+  const [fgrOverrideReason, setFgrOverrideReason] = useState("");
 
   const fetchProcessQcHub = useCallback(async () => {
     setIsLoading(true);
@@ -373,61 +379,90 @@ export default function ProcessQualityControl() {
   );
 
   const handleAuthorizeFgr = useCallback(
-    async (proj: QcProjectItem) => {
+    (proj: QcProjectItem) => {
+      setFgrAuthTarget(proj);
+      setFgrAuthPin("");
+      setFgrOverrideReason("");
       if (proj.open_ncr_count > 0) {
-        showToast(
-          `Cannot release FGR while ${proj.open_ncr_count} open NCR(s) remain unresolved on ${proj.name}.`,
-          "error"
+        setFgrOverrideMsg(
+          `${proj.open_ncr_count} open NCR(s) remain unresolved on ${proj.name}. Resolve NCR(s) first or provide FC/BOD Executive Override.`
         );
-        return;
-      }
-      if (
+      } else if (
         proj.total_bop_steps > 0 &&
         proj.fai_completed_count < proj.total_bop_steps
       ) {
-        showToast(
-          `Cannot release FGR: ${
-            proj.total_bop_steps - proj.fai_completed_count
-          } BOP step(s) still require First Article Inspection (FAI) sign-off.`,
-          "error"
+        setFgrOverrideMsg(
+          `${proj.total_bop_steps - proj.fai_completed_count} BOP step(s) still require First Article Inspection (FAI) sign-off. Complete FAI or provide FC/BOD Executive Override.`
         );
-        return;
-      }
-      setIsSubmitting(true);
-      try {
-        const res = await apiFetch(
-          `/api/production/projects/${proj.id}/finish-and-inbound`,
-          {
-            method: "POST",
-            body: JSON.stringify({
-              inspector_id: user?.id || user?.username || "QA-QC",
-              notes: "Final QA & FGR Authorized via Process Quality Control Hub",
-            }),
-          },
-          user?.username
-        );
-        if (res.ok) {
-          showToast(
-            `FGR Authorized for ${proj.name}! Finished goods inbounded to Warehouse.`,
-            "success"
-          );
-          fetchProcessQcHub();
-          if (res.data?.fgr) {
-            setSelectedFgrProject(proj);
-            setSelectedFgrDoc(res.data.fgr);
-          }
-        } else {
-          showToast(res.error || "Failed to authorize FGR", "error");
-        }
-      } catch (err) {
-        console.error(err);
-        showToast("Error authorizing FGR", "error");
-      } finally {
-        setIsSubmitting(false);
+      } else {
+        setFgrOverrideMsg(null);
       }
     },
-    [fetchProcessQcHub, showToast, user?.id, user?.username]
+    []
   );
+
+  const handleConfirmAuthorizeFgr = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!fgrAuthTarget) return;
+    if (!fgrAuthPin.trim()) {
+      showToast("Daily Authorization PIN is required to release FGR.", "error");
+      return;
+    }
+    if (fgrOverrideMsg && !fgrOverrideReason.trim()) {
+      showToast("Written FC/BOD override reason is required while quality gates are open.", "error");
+      return;
+    }
+
+    const proj = fgrAuthTarget;
+    setIsSubmitting(true);
+    try {
+      const bodyPayload: Record<string, any> = {
+        pin: fgrAuthPin.trim(),
+        inspector_id: user?.id || user?.username || "QA-QC",
+        notes: "Final QA & FGR Authorized via Process Quality Control Hub",
+      };
+      if (fgrOverrideMsg && fgrOverrideReason.trim()) {
+        bodyPayload.fc_bod_override = true;
+        bodyPayload.override_pin = fgrAuthPin.trim();
+        bodyPayload.override_reason = fgrOverrideReason.trim();
+      }
+      const res = await apiFetch(
+        `/api/production/projects/${proj.id}/finish-and-inbound`,
+        {
+          method: "POST",
+          body: JSON.stringify(bodyPayload),
+        },
+        user?.username
+      );
+      if (res.ok) {
+        showToast(
+          `FGR Authorized for ${proj.name}! Finished goods inbounded to Warehouse.`,
+          "success"
+        );
+        setFgrAuthTarget(null);
+        setFgrAuthPin("");
+        setFgrOverrideMsg(null);
+        setFgrOverrideReason("");
+        fetchProcessQcHub();
+        if (res.data?.fgr) {
+          setSelectedFgrProject(proj);
+          setSelectedFgrDoc(res.data.fgr);
+        }
+      } else if (res.data?.requires_fc_bod_override) {
+        setFgrOverrideMsg(
+          res.error || res.data.error || "Interlock active. FC/BOD Executive Override required."
+        );
+        showToast(res.error || "FGR release requires FC/BOD override", "error");
+      } else {
+        showToast(res.error || "Failed to authorize FGR", "error");
+      }
+    } catch (err) {
+      console.error(err);
+      showToast("Error authorizing FGR", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   const handleOpenFgrCertificate = useCallback(
     async (proj: QcProjectItem) => {
@@ -574,6 +609,63 @@ export default function ProcessQualityControl() {
           fgr={selectedFgrDoc}
         />
       )}
+
+      {/* MODAL 4: FGR DAILY PIN AUTHORIZATION MODAL */}
+      <Modal
+        isOpen={Boolean(fgrAuthTarget)}
+        onClose={() => {
+          if (!isSubmitting) setFgrAuthTarget(null);
+        }}
+        title={`Authorize FGR & Inbound — ${fgrAuthTarget?.name || ""}`}
+        maxWidth="md"
+      >
+        <form onSubmit={handleConfirmAuthorizeFgr} className="space-y-4 text-xs text-stone-700">
+          <div className="p-3 bg-stone-50 border border-stone-200 rounded-xl">
+            Releasing the Finished Goods Receipt (FGR) will inbound QC-passed units into Warehouse Finished Goods inventory and post the WIP → FG General Ledger journal.
+          </div>
+
+          <Input
+            label="Daily Authorization PIN (Required)"
+            type="password"
+            value={fgrAuthPin}
+            onChange={(e) => setFgrAuthPin(e.target.value)}
+            placeholder="Enter your 6-digit Daily Auth PIN"
+            required
+            className="font-mono tracking-widest font-bold"
+          />
+
+          {fgrOverrideMsg && (
+            <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl space-y-2">
+              <div className="font-bold text-amber-900">
+                Quality Gate Interlock — FC / BOD Override Required
+              </div>
+              <p className="text-amber-800">{fgrOverrideMsg}</p>
+              <Input
+                label="Written Executive Override Reason"
+                type="text"
+                value={fgrOverrideReason}
+                onChange={(e) => setFgrOverrideReason(e.target.value)}
+                placeholder="Document executive justification..."
+                required
+              />
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-stone-200">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={isSubmitting}
+              onClick={() => setFgrAuthTarget(null)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" isLoading={isSubmitting}>
+              {fgrOverrideMsg ? "Authorize with FC/BOD Override" : "Authorize & Release FGR"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

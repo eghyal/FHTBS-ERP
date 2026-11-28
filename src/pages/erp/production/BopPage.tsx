@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { BopEngineeringEditor } from "@/components/erp/BopEditor";
@@ -6,12 +6,11 @@ import { useAutoSave } from "@/hooks/useAutoSave";
 import { apiFetch } from "@/utils/api";
 import { Select } from "@/components/ui/Select";
 import { Button } from "@/components/ui/Button";
-import { Printer, GitFork, Layers } from "lucide-react";
-import { useLanguage } from "@/contexts/LanguageContext";
+import { Modal } from "@/components/ui/Modal";
+import { Printer, GitFork, Layers, AlertTriangle, RefreshCw } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 
 export default function BopEngineeringPage() {
-  const { language } = useLanguage();
   const { user } = useAuth();
   const { id: paramProjectId } = useParams<{ id?: string }>();
   const [searchParams] = useSearchParams();
@@ -25,6 +24,12 @@ export default function BopEngineeringPage() {
   const [isLoadingProjects, setIsLoadingProjects] = useState(true);
   const [showPrintModal, setShowPrintModal] = useState(false);
 
+  // Unsaved-changes guard when switching manufacturing projects
+  const [hasUnsavedBopChanges, setHasUnsavedBopChanges] = useState(false);
+  const [pendingProjectSwitchId, setPendingProjectSwitchId] = useState<
+    string | null
+  >(null);
+
   const { data: selectedProject, setData: setSelectedProject } =
     useAutoSave<string>("engineering_bop_selected_project", queryProjectId);
 
@@ -32,9 +37,9 @@ export default function BopEngineeringPage() {
     if (queryProjectId && queryProjectId !== selectedProject) {
       setSelectedProject(queryProjectId);
     }
-  }, [queryProjectId]);
+  }, [queryProjectId, selectedProject, setSelectedProject]);
 
-  const fetchProjects = async () => {
+  const fetchProjects = useCallback(async () => {
     try {
       setIsLoadingProjects(true);
       const res = await apiFetch("/api/projects", {}, user?.username);
@@ -62,7 +67,9 @@ export default function BopEngineeringPage() {
         if (queryProjectId) {
           setSelectedProject(queryProjectId);
         } else if (!selectedProject && mfgProjects.length > 0) {
-          const firstProj = mfgProjects.find((p: any) => p.status !== "COMPLETED") || mfgProjects[0];
+          const firstProj =
+            mfgProjects.find((p: any) => p.status !== "COMPLETED") ||
+            mfgProjects[0];
           setSelectedProject(firstProj?.id || "");
         }
       }
@@ -71,32 +78,57 @@ export default function BopEngineeringPage() {
     } finally {
       setIsLoadingProjects(false);
     }
-  };
+  }, [queryProjectId, selectedProject, setSelectedProject, user?.username]);
 
   useEffect(() => {
     fetchProjects();
-  }, []);
+  }, [fetchProjects]);
 
   const currentProject = useMemo(() => {
     return projects.find((p) => p.id === selectedProject) || null;
   }, [projects, selectedProject]);
 
+  const handleProjectSelectChange = (nextProjectId: string) => {
+    if (nextProjectId === selectedProject) return;
+    if (hasUnsavedBopChanges) {
+      setPendingProjectSwitchId(nextProjectId);
+      return;
+    }
+    setSelectedProject(nextProjectId);
+  };
+
+  const handleConfirmDiscardAndSwitch = () => {
+    if (pendingProjectSwitchId !== null) {
+      setHasUnsavedBopChanges(false);
+      setSelectedProject(pendingProjectSwitchId);
+    }
+    setPendingProjectSwitchId(null);
+  };
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 pb-20">
       <PageHeader
         title="Bill of Process"
-        subtitle="Process route & workstation declaration"
+        subtitle="Process route, CPM critical path & workstation declaration"
         icon={<GitFork className="w-5 h-5" />}
         actions={
-          <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              onClick={fetchProjects}
+              variant="secondary"
+              size="sm"
+              isLoading={isLoadingProjects}
+              leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
+            >
+              Refresh
+            </Button>
             {selectedProject && (
               <Button
                 onClick={() => setShowPrintModal(true)}
                 variant="primary"
                 size="sm"
-                className="text-xs font-bold gap-1.5 h-9 rounded-xl shadow-xs"
+                leftIcon={<Printer className="w-3.5 h-3.5" />}
               >
-                <Printer className="w-3.5 h-3.5 text-white" />
                 Export PDF
               </Button>
             )}
@@ -105,24 +137,34 @@ export default function BopEngineeringPage() {
       />
 
       {/* Project Selector Box */}
-      <div className="bg-white dark:bg-stone-900 rounded-2xl p-4 sm:p-5 border border-stone-200/80 dark:border-stone-800 shadow-2xs">
+      <div className="bg-white dark:bg-stone-900 rounded-2xl p-4 sm:p-5 border border-stone-200/80 dark:border-stone-800">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-0.5">
-            <h3 className="text-xs font-black text-stone-900 dark:text-stone-100 uppercase tracking-wider">
-              Manufacturing Project
-            </h3>
+            <div className="flex items-center gap-2">
+              <h3 className="text-xs font-bold text-stone-900 dark:text-stone-100">
+                Manufacturing Project
+              </h3>
+              {hasUnsavedBopChanges && (
+                <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                  · Unsaved changes in current routing
+                </span>
+              )}
+            </div>
             <p className="text-xs text-stone-500 dark:text-stone-400">
-              Select an active project to configure its process routing.
+              Select an active project to configure its process routing, CPM critical path, and BOM allocation.
             </p>
           </div>
 
           <div className="w-full sm:w-80">
             <Select
               value={selectedProject}
-              onChange={(e) => setSelectedProject(e.target.value)}
-              className="rounded-xl border-stone-200 dark:border-stone-700 focus:ring-stone-900 focus:border-stone-900 font-bold text-xs"
+              onChange={(e) => handleProjectSelectChange(e.target.value)}
+              disabled={isLoadingProjects && projects.length === 0}
+              className="rounded-xl border-stone-200 dark:border-stone-700 focus:ring-stone-900 focus:border-stone-900 font-semibold text-xs"
             >
-              <option value="">-- Select Project --</option>
+              <option value="">
+                {isLoadingProjects ? "Loading projects..." : "-- Select Project --"}
+              </option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {`[${p.spk_number || p.id}] ${p.name}`}
@@ -141,11 +183,12 @@ export default function BopEngineeringPage() {
           onRefreshProject={fetchProjects}
           showPrintModal={showPrintModal}
           onPrintModalClose={() => setShowPrintModal(false)}
+          onUnsavedChange={setHasUnsavedBopChanges}
         />
       ) : (
         <div className="bg-stone-50/60 dark:bg-stone-900/60 rounded-2xl border border-stone-200/80 dark:border-stone-800 p-14 text-center space-y-2.5 max-w-xl mx-auto mt-6">
           <Layers className="w-9 h-9 text-stone-300 dark:text-stone-600 mx-auto" />
-          <h3 className="text-sm font-black text-stone-800 dark:text-stone-200 uppercase tracking-wide">
+          <h3 className="text-sm font-bold text-stone-800 dark:text-stone-200">
             No Project Selected
           </h3>
           <p className="text-xs text-stone-500 dark:text-stone-400">
@@ -153,6 +196,42 @@ export default function BopEngineeringPage() {
           </p>
         </div>
       )}
+
+      {/* Unsaved-Changes Switch Guard Modal */}
+      <Modal
+        isOpen={pendingProjectSwitchId !== null}
+        onClose={() => setPendingProjectSwitchId(null)}
+        title="Unsaved BOP Routing Changes"
+        size="sm"
+      >
+        <div className="space-y-4">
+          <div className="flex items-start gap-3 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800">
+            <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <p className="text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+              You have unsaved edits in the current Bill of Process routing. Switching projects now will discard those uncommitted changes.
+            </p>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-stone-200 dark:border-stone-800">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setPendingProjectSwitchId(null)}
+            >
+              Stay &amp; Save Draft
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
+              onClick={handleConfirmDiscardAndSwitch}
+            >
+              Discard &amp; Switch
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

@@ -16,6 +16,11 @@ import {
   DocCommentThread,
   DocTrackedChange,
   DocFootnote,
+  DocBookmark,
+  DocRibbonTab,
+  DocMarkupDisplayMode,
+  DocThemeId,
+  DocumentMetaEnvelope,
   WorkspaceLayoutMode,
   MailMergeSourceRecord,
   MailMergeSourceType,
@@ -34,6 +39,7 @@ import {
   mergeDocumentMeta,
   paginateDocumentBlocks,
   buildDocumentOutline,
+  buildAutoTocEntries,
   findMatchesInBlocks,
   replaceSingleMatchInBlocks,
   replaceAllMatchesInBlocks,
@@ -43,6 +49,10 @@ import {
   summarizeBlockChange,
   mmToPx,
 } from "@/services/workspaceDocumentUtils";
+import {
+  buildStylePatchForPreset,
+  getWordcraftTheme,
+} from "@/services/wordcraftThemes";
 import {
   CanvaStudioEditorProps,
   DEPARTMENT_ROUTING_CONFIG,
@@ -77,6 +87,7 @@ export function useCanvaStudioState({
   initialCustomWidthMm = 210,
   initialCustomHeightMm = 297,
   initialStatus,
+  initialVersion = 1,
   versions = [],
   events = [],
   onClone,
@@ -97,12 +108,24 @@ export function useCanvaStudioState({
   const [customWidthMm, setCustomWidthMm] = useState<number>(initialCustomWidthMm || 210);
   const [customHeightMm, setCustomHeightMm] = useState<number>(initialCustomHeightMm || 297);
 
-  /* ---------- WordCraft Meta Envelope (PageSetup, Comments, TrackChanges, Footnotes) ---------- */
+  /* ---------- WordCraft Meta Envelope (PageSetup, Comments, TrackChanges, Footnotes, Endnotes, Bookmarks) ---------- */
   const initialMeta = useMemo(() => extractDocumentMeta(initialBlocks || []), []);
   const [pageSetup, setPageSetup] = useState<DocPageSetup>(initialMeta.pageSetup);
   const [comments, setComments] = useState<DocCommentThread[]>(initialMeta.comments);
   const [trackedChanges, setTrackedChanges] = useState<DocTrackedChange[]>(initialMeta.trackedChanges);
-  const [footnotes] = useState<DocFootnote[]>(initialMeta.footnotes);
+  const [footnotes, setFootnotes] = useState<DocFootnote[]>(initialMeta.footnotes || []);
+  const [endnotes, setEndnotes] = useState<DocFootnote[]>(initialMeta.endnotes || []);
+  const [bookmarks, setBookmarks] = useState<DocBookmark[]>(initialMeta.bookmarks || []);
+
+  /* ---------- Hardened Persistence, Autosave & Edit-Lock State ---------- */
+  const [serverVersion, setServerVersion] = useState<number>(initialVersion || 1);
+  const [autosaveState, setAutosaveState] = useState<"idle" | "saving" | "saved" | "error" | "conflict">("idle");
+  const [autosaveError, setAutosaveError] = useState<string | null>(null);
+  const [lockInfo, setLockInfo] = useState<{
+    lockedBy: string | null;
+    expiresAt: string | null;
+    isLockedByOther: boolean;
+  }>({ lockedBy: null, expiresAt: null, isLockedByOther: false });
 
   /* ---------- Routing (auto-triggered by signature blocks, fallback to HR when none) ---------- */
   const visibleInitialBlocks = useMemo(() => stripMetaBlocks(initialBlocks || []), []);
@@ -245,17 +268,22 @@ export function useCanvaStudioState({
     typeof window !== "undefined" ? window.innerWidth >= 1280 : true
   );
   const [showLeftReviewDrawer, setShowLeftReviewDrawer] = useState(false);
-  const [activeRibbonTab, setActiveRibbonTab] = useState<"INSERT" | "LAYOUT" | "REVIEW" | "DATA">(
-    initialStatus === "APPROVED" ? "REVIEW" : "INSERT"
+  const [activeRibbonTab, setActiveRibbonTab] = useState<DocRibbonTab>(
+    initialStatus === "APPROVED" ? "REVIEW" : "HOME"
   );
   const [ribbonCollapsed, setRibbonCollapsed] = useState(false);
   const [zoomLevel, setZoomLevel] = useState<number>(100);
   const [showGrid, setShowGrid] = useState<boolean>(false);
+  const [showFormattingMarks, setShowFormattingMarks] = useState<boolean>(false);
+  const [markupDisplayMode, setMarkupDisplayMode] = useState<DocMarkupDisplayMode>("ALL");
+  const [showMarginBalloons, setShowMarginBalloons] = useState<boolean>(true);
+  const [showStyleInspector, setShowStyleInspector] = useState<boolean>(false);
+  const [editingHeaderFooter, setEditingHeaderFooter] = useState<"HEADER" | "FOOTER" | null>(null);
   const [viewMode, setViewMode] = useState<"edit" | "preview">("edit");
   const [layoutMode, setLayoutMode] = useState<WorkspaceLayoutMode>("PAGINATED");
   const [showRuler, setShowRuler] = useState<boolean>(true);
   const [leftReviewTab, setLeftReviewTab] = useState<
-    "PAGES" | "OUTLINE" | "COMMENTS" | "CHANGES" | "PREFLIGHT" | null
+    "PAGES" | "OUTLINE" | "REFS" | "COMMENTS" | "CHANGES" | "PREFLIGHT" | null
   >(() => (typeof window !== "undefined" && window.innerWidth >= 1280 ? "PAGES" : null));
   const [activePageNumber, setActivePageNumber] = useState<number>(1);
   const lastPageJumpAtRef = useRef<number>(0);
@@ -1310,8 +1338,20 @@ export function useCanvaStudioState({
       comments,
       trackedChanges,
       footnotes,
+      endnotes,
+      bookmarks,
     });
-  }, [pageSetup, comments, trackedChanges, footnotes]);
+  }, [pageSetup, comments, trackedChanges, footnotes, endnotes, bookmarks]);
+
+  const hydrateImportedMeta = useCallback((meta: DocumentMetaEnvelope) => {
+    if (meta.pageSetup) setPageSetup(meta.pageSetup);
+    if (Array.isArray(meta.comments)) setComments(meta.comments);
+    if (Array.isArray(meta.trackedChanges)) setTrackedChanges(meta.trackedChanges);
+    if (Array.isArray(meta.footnotes)) setFootnotes(meta.footnotes);
+    if (Array.isArray(meta.endnotes)) setEndnotes(meta.endnotes);
+    if (Array.isArray(meta.bookmarks)) setBookmarks(meta.bookmarks);
+    setDirty(true);
+  }, []);
 
   /* ---------- Save ---------- */
   const handleSave = useCallback(
@@ -1322,6 +1362,8 @@ export function useCanvaStudioState({
         comments,
         trackedChanges,
         footnotes,
+        endnotes,
+        bookmarks,
       });
       const sigBlocks = currentBlocks.filter(
         (b) => b.type === "SIGNATURE_COLUMN" || b.type === "SIGNATURE_STAMP" || b.type === "DUAL_SIGNATURE"
@@ -1339,7 +1381,7 @@ export function useCanvaStudioState({
             );
 
       try {
-        await onSave(
+        const result = await onSave(
           {
             title: docTitle.trim() || "Untitled Document",
             document_type: docType,
@@ -1352,10 +1394,31 @@ export function useCanvaStudioState({
             authorization_department: effectiveDept,
             authorization_user_name: targetAuthName.trim(),
             submitForApproval,
+            expected_version: documentId ? serverVersion : undefined,
           },
           { closeAfter }
         );
+        if (result && result.conflict) {
+          setAutosaveState("conflict");
+          setAutosaveError(
+            result.error ||
+              `Version conflict: server is at v${result.currentVersion ?? serverVersion + 1}. Reload latest before saving.`
+          );
+          return;
+        }
+        if (result && result.ok === false) {
+          setAutosaveState("error");
+          setAutosaveError(result.error || "Failed to save document.");
+          return;
+        }
+        if (result && typeof result.version === "number") {
+          setServerVersion(result.version);
+        } else if (documentId) {
+          setServerVersion((v) => v + 1);
+        }
         setDirty(false);
+        setAutosaveState("saved");
+        setAutosaveError(null);
         setLastSavedAt(new Date());
         if (!closeAfter) {
           notify("Draft saved. You can keep editing.", "success");
@@ -1379,6 +1442,10 @@ export function useCanvaStudioState({
       comments,
       trackedChanges,
       footnotes,
+      endnotes,
+      bookmarks,
+      documentId,
+      serverVersion,
       notify,
     ]
   );
@@ -1388,6 +1455,343 @@ export function useCanvaStudioState({
     setPageSetup((prev) => ({ ...prev, ...patch }));
     setDirty(true);
   }, []);
+
+  /* ---------- WordCraft Styles, Themes, Footnotes, Endnotes & Bookmarks ---------- */
+  const applyStylePreset = useCallback(
+    (presetId: NonNullable<DocBlock["stylePreset"]>) => {
+      if (!selectedBlockId) {
+        notify("Select a text or heading block first to apply a style.", "info");
+        return;
+      }
+      const patch = buildStylePatchForPreset(presetId);
+      const next = blocksRef.current.map((b) => (b.id === selectedBlockId ? { ...b, ...patch } : b));
+      applyBlocks(next);
+      notify(`Applied style preset: ${presetId.replace("_", " ")}`, "success");
+    },
+    [selectedBlockId, applyBlocks, notify]
+  );
+
+  const applyDocumentTheme = useCallback(
+    (themeId: DocThemeId) => {
+      const theme = getWordcraftTheme(themeId);
+      setPageSetup((prev) => ({ ...prev, themeId }));
+      setDirty(true);
+      notify(`Document theme set to ${theme.name}.`, "success");
+    },
+    [notify]
+  );
+
+  const addFootnote = useCallback(
+    (blockId?: string, initialText = "") => {
+      const targetId = blockId || selectedBlockId || blocksRef.current[1]?.id || blocksRef.current[0]?.id;
+      if (!targetId) return;
+      const nextNum = footnotes.length + 1;
+      const item: DocFootnote = {
+        id: `fn-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        number: nextNum,
+        referenceBlockId: targetId,
+        text: initialText.trim() || `Footnote reference ${nextNum}`,
+        kind: "FOOTNOTE",
+      };
+      setFootnotes((prev) => [...prev, item]);
+      setDirty(true);
+      notify(`Inserted Footnote [${nextNum}].`, "success");
+    },
+    [selectedBlockId, footnotes.length, notify]
+  );
+
+  const updateFootnote = useCallback((id: string, text: string) => {
+    setFootnotes((prev) => prev.map((f) => (f.id === id ? { ...f, text } : f)));
+    setDirty(true);
+  }, []);
+
+  const deleteFootnote = useCallback((id: string) => {
+    setFootnotes((prev) =>
+      prev.filter((f) => f.id !== id).map((f, idx) => ({ ...f, number: idx + 1 }))
+    );
+    setDirty(true);
+  }, []);
+
+  const addEndnote = useCallback(
+    (blockId?: string, initialText = "") => {
+      const targetId = blockId || selectedBlockId || blocksRef.current[1]?.id || blocksRef.current[0]?.id;
+      if (!targetId) return;
+      const nextNum = endnotes.length + 1;
+      const item: DocFootnote = {
+        id: `en-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        number: nextNum,
+        referenceBlockId: targetId,
+        text: initialText.trim() || `Endnote citation ${nextNum}`,
+        kind: "ENDNOTE",
+      };
+      setEndnotes((prev) => [...prev, item]);
+      setDirty(true);
+      notify(`Inserted Endnote [e${nextNum}].`, "success");
+    },
+    [selectedBlockId, endnotes.length, notify]
+  );
+
+  const updateEndnote = useCallback((id: string, text: string) => {
+    setEndnotes((prev) => prev.map((e) => (e.id === id ? { ...e, text } : e)));
+    setDirty(true);
+  }, []);
+
+  const deleteEndnote = useCallback((id: string) => {
+    setEndnotes((prev) =>
+      prev.filter((e) => e.id !== id).map((e, idx) => ({ ...e, number: idx + 1 }))
+    );
+    setDirty(true);
+  }, []);
+
+  const addBookmark = useCallback(
+    (labelInput?: string, blockId?: string) => {
+      const targetId = blockId || selectedBlockId || blocksRef.current[1]?.id || blocksRef.current[0]?.id;
+      if (!targetId) {
+        notify("Select a block to attach a bookmark.", "info");
+        return;
+      }
+      const targetBlock = blocksRef.current.find((b) => b.id === targetId);
+      const rawLabel =
+        (labelInput || "").trim() ||
+        targetBlock?.title?.slice(0, 32) ||
+        `Section_${bookmarks.length + 1}`;
+      const safeName = rawLabel.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32) || `bm_${bookmarks.length + 1}`;
+      const bm: DocBookmark = {
+        id: `bm-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        name: safeName,
+        blockId: targetId,
+        label: rawLabel,
+        createdAt: new Date().toISOString(),
+      };
+      setBookmarks((prev) => [...prev, bm]);
+      setDirty(true);
+      notify(`Bookmark "${rawLabel}" created.`, "success");
+    },
+    [selectedBlockId, bookmarks.length, notify]
+  );
+
+  const deleteBookmark = useCallback((id: string) => {
+    setBookmarks((prev) => prev.filter((b) => b.id !== id));
+    setDirty(true);
+  }, []);
+
+  const insertCrossReference = useCallback(
+    (bookmark: DocBookmark) => {
+      const targetId = selectedBlockId;
+      const refToken = `[See: ${bookmark.label}]`;
+      if (targetId) {
+        const next = blocksRef.current.map((b) => {
+          if (b.id !== targetId) return b;
+          const base = b.content || "";
+          return { ...b, content: base ? `${base} ${refToken}` : refToken };
+        });
+        applyBlocks(next);
+        notify(`Cross-reference "${bookmark.label}" inserted.`, "success");
+      } else {
+        notify("Select a paragraph block to insert the cross-reference.", "info");
+      }
+    },
+    [selectedBlockId, applyBlocks, notify]
+  );
+
+  const refreshTocBlocks = useCallback(() => {
+    setDirty(true);
+    notify("Table of Contents refreshed with current headings & page numbers.", "success");
+  }, [notify]);
+
+  /* ---------- Edit-Lock Heartbeat & Debounced Autosave ---------- */
+  const canAutoPersist = Boolean(
+    documentId &&
+      initialStatus !== "APPROVED" &&
+      initialStatus !== "ARCHIVED" &&
+      initialStatus !== "PENDING_APPROVAL"
+  );
+
+  const acquireOrRefreshLock = useCallback(
+    async (force = false) => {
+      if (!canAutoPersist || !documentId) return;
+      try {
+        const res = await apiFetch(
+          `/api/workspace-documents/${encodeURIComponent(documentId)}/lock`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "acquire", force }),
+          },
+          actorUsername
+        );
+        if (res.status === 423) {
+          const d = (res.data as any) || {};
+          setLockInfo({
+            lockedBy: d.locked_by || "another user",
+            expiresAt: d.expires_at || null,
+            isLockedByOther: true,
+          });
+          return;
+        }
+        if (res.ok) {
+          const d = (res.data as any)?.data || {};
+          setLockInfo({
+            lockedBy: d.locked_by || actorUsername,
+            expiresAt: d.expires_at || null,
+            isLockedByOther: false,
+          });
+          if (typeof d.current_version === "number" && d.current_version > serverVersion) {
+            setServerVersion(d.current_version);
+          }
+        }
+      } catch {
+        // non-blocking lock heartbeat
+      }
+    },
+    [canAutoPersist, documentId, actorUsername, serverVersion]
+  );
+
+  useEffect(() => {
+    if (!canAutoPersist || !documentId) return;
+    acquireOrRefreshLock(false);
+    const interval = setInterval(() => {
+      acquireOrRefreshLock(false);
+    }, 90000);
+    return () => {
+      clearInterval(interval);
+      apiFetch(
+        `/api/workspace-documents/${encodeURIComponent(documentId)}/lock`,
+        { method: "DELETE" },
+        actorUsername
+      ).catch(() => {});
+    };
+  }, [canAutoPersist, documentId, actorUsername]);
+
+  const performAutosave = useCallback(async () => {
+    if (!canAutoPersist || !documentId || lockInfo.isLockedByOther || isSaving) return;
+    setAutosaveState("saving");
+    setAutosaveError(null);
+    try {
+      const contentWithMeta = getBlocksWithMeta();
+      const res = await apiFetch(
+        `/api/workspace-documents/${encodeURIComponent(documentId)}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: docTitle.trim() || "Untitled Document",
+            document_type: docType,
+            department: department || "General",
+            content: contentWithMeta,
+            layout_preset: layoutPreset,
+            custom_width_mm: layoutPreset === "CUSTOM" ? customWidthMm : null,
+            custom_height_mm: layoutPreset === "CUSTOM" ? customHeightMm : null,
+            authorization_role: targetAuthRole,
+            authorization_department: targetAuthDept,
+            authorization_user_name: targetAuthName.trim(),
+            expected_version: serverVersion,
+            autosave: true,
+          }),
+        },
+        actorUsername
+      );
+      if (res.status === 409) {
+        const d = (res.data as any) || {};
+        setAutosaveState("conflict");
+        setAutosaveError(
+          d.error ||
+            `Version conflict: server is at v${d.current_version ?? serverVersion + 1}. Reload latest version.`
+        );
+        return;
+      }
+      if (res.status === 423) {
+        const d = (res.data as any) || {};
+        setLockInfo({
+          lockedBy: d.locked_by || "another user",
+          expiresAt: d.expires_at || null,
+          isLockedByOther: true,
+        });
+        setAutosaveState("error");
+        setAutosaveError(d.error || "Document locked by another user.");
+        return;
+      }
+      if (!res.ok) {
+        const d = (res.data as any) || {};
+        setAutosaveState("error");
+        setAutosaveError(d.error || "Autosave failed.");
+        return;
+      }
+      const returnedVersion = (res.data as any)?.data?.current_version;
+      if (typeof returnedVersion === "number") setServerVersion(returnedVersion);
+      setAutosaveState("saved");
+      setAutosaveError(null);
+      setDirty(false);
+      setLastSavedAt(new Date());
+    } catch (err: any) {
+      setAutosaveState("error");
+      setAutosaveError(err?.message || "Network error during autosave.");
+    }
+  }, [
+    canAutoPersist,
+    documentId,
+    lockInfo.isLockedByOther,
+    isSaving,
+    getBlocksWithMeta,
+    docTitle,
+    docType,
+    department,
+    layoutPreset,
+    customWidthMm,
+    customHeightMm,
+    targetAuthRole,
+    targetAuthDept,
+    targetAuthName,
+    serverVersion,
+    actorUsername,
+  ]);
+
+  useEffect(() => {
+    if (!dirty || !canAutoPersist || lockInfo.isLockedByOther || autosaveState === "conflict") return;
+    const timer = setTimeout(() => {
+      performAutosave();
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [dirty, canAutoPersist, lockInfo.isLockedByOther, autosaveState, performAutosave]);
+
+  const reloadLatestFromServer = useCallback(async () => {
+    if (!documentId) return;
+    try {
+      const res = await apiFetch(
+        `/api/workspace-documents/${encodeURIComponent(documentId)}`,
+        {},
+        actorUsername
+      );
+      if (!res.ok) {
+        notify("Failed to reload latest document version.", "error");
+        return;
+      }
+      const d = (res.data as any)?.data || res.data;
+      if (!d) return;
+      const rawContent = Array.isArray(d.content)
+        ? d.content
+        : typeof d.content_json === "string"
+        ? JSON.parse(d.content_json || "[]")
+        : [];
+      const meta = extractDocumentMeta(rawContent);
+      hydrateImportedMeta(meta);
+      applyBlocks(stripMetaBlocks(rawContent), { history: false });
+      if (d.title) setDocTitle(d.title);
+      if (d.layout_preset) setLayoutPreset(d.layout_preset);
+      if (typeof d.current_version === "number") setServerVersion(d.current_version);
+      setDirty(false);
+      setAutosaveState("saved");
+      setAutosaveError(null);
+      notify(`Reloaded latest server revision (v${d.current_version || 1}).`, "success");
+    } catch {
+      notify("Error reloading latest server document.", "error");
+    }
+  }, [documentId, actorUsername, hydrateImportedMeta, applyBlocks, notify]);
+
+  const forceTakeEditLock = useCallback(async () => {
+    await acquireOrRefreshLock(true);
+    notify("Edit lock refreshed.", "info");
+  }, [acquireOrRefreshLock, notify]);
 
   const addCommentThread = useCallback(
     (blockId: string, text: string, selectedText = "") => {
@@ -1545,6 +1949,8 @@ export function useCanvaStudioState({
     () => paginateDocumentBlocks(displayBlocks, paperDims, pageSetup, measuredHeights),
     [displayBlocks, paperDims, pageSetup, measuredHeights]
   );
+
+  const tocEntries = useMemo(() => buildAutoTocEntries(paginatedPages, 3), [paginatedPages]);
 
   const outlineNodes = useMemo(() => buildDocumentOutline(blocks), [blocks]);
 
@@ -2181,7 +2587,7 @@ export function useCanvaStudioState({
 
   /* ---------- Responsive Rail Toggles (Desktop + Mobile/Tablet Drawer) ---------- */
   const openLeftReviewPanel = useCallback(
-    (tab: "PAGES" | "OUTLINE" | "COMMENTS" | "CHANGES" | "PREFLIGHT") => {
+    (tab: "PAGES" | "OUTLINE" | "REFS" | "COMMENTS" | "CHANGES" | "PREFLIGHT") => {
       setLeftReviewTab(tab);
       if (layoutMode === "FOCUS") setLayoutMode("PAGINATED");
       if (typeof window !== "undefined" && window.innerWidth < 1024) {
@@ -2418,6 +2824,16 @@ export function useCanvaStudioState({
     setLayoutMode,
     showRuler,
     setShowRuler,
+    showFormattingMarks,
+    setShowFormattingMarks,
+    markupDisplayMode,
+    setMarkupDisplayMode,
+    showMarginBalloons,
+    setShowMarginBalloons,
+    showStyleInspector,
+    setShowStyleInspector,
+    editingHeaderFooter,
+    setEditingHeaderFooter,
     leftReviewTab,
     setLeftReviewTab,
     pageSetup,
@@ -2437,6 +2853,29 @@ export function useCanvaStudioState({
     acceptAllTrackedChanges,
     rejectAllTrackedChanges,
     footnotes,
+    addFootnote,
+    updateFootnote,
+    deleteFootnote,
+    endnotes,
+    addEndnote,
+    updateEndnote,
+    deleteEndnote,
+    bookmarks,
+    addBookmark,
+    deleteBookmark,
+    insertCrossReference,
+    applyStylePreset,
+    applyDocumentTheme,
+    refreshTocBlocks,
+    hydrateImportedMeta,
+    tocEntries,
+    serverVersion,
+    autosaveState,
+    autosaveError,
+    lockInfo,
+    performAutosave,
+    reloadLatestFromServer,
+    forceTakeEditLock,
     paginatedPages,
     activePageNumber,
     setActivePageNumber,

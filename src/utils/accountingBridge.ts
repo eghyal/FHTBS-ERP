@@ -176,38 +176,152 @@ export function postGoodsReceiptJournal(
     grn_id,
     po_number,
     total_inventory_cost,
+    debit_account,
+    entry_date,
     user,
   }: {
     grn_id: string;
     po_number: string;
     total_inventory_cost: number;
+    debit_account?: { code: string; name: string };
+    entry_date?: string;
     user?: string;
   },
 ) {
   if (total_inventory_cost <= 0) return null;
 
+  const targetDebit = debit_account || {
+    code: "1104",
+    name: "Persediaan Bahan Baku Proyek (Project Raw Materials)",
+  };
+
   return postJournalEntry(db, {
     reference_type: "GRN",
     reference_id: grn_id,
     reference_number: po_number,
-    description: `Inventory Physical Intake for PO ${po_number} (GRN: ${grn_id})`,
+    description: `${targetDebit.code === "1104" ? "Inventory Physical Intake" : "Non-Stock OPEX Goods Receipt"} for PO ${po_number} (GRN: ${grn_id})`,
+    entry_date,
     lines: [
       {
-        account_code: "1104",
-        account_name: "Raw Materials Inventory",
+        account_code: targetDebit.code,
+        account_name: targetDebit.name,
         debit: total_inventory_cost,
         credit: 0,
-        memo: `Physical stock intake PO ${po_number}`,
+        memo: `${targetDebit.code === "1104" ? "Physical stock intake" : "Non-stock OPEX receipt"} PO ${po_number}`,
       },
       {
         account_code: "2105",
-        account_name: "Unbilled GRN Accrual (GRNI)",
+        account_name: "Akrual Penerimaan Barang Belum Difakturkan (GRNI)",
         debit: 0,
         credit: total_inventory_cost,
-        memo: `Accrued liability for PO ${po_number}`,
+        memo: `Accrued GRNI liability for PO ${po_number}`,
       },
     ],
     created_by: user || "WAREHOUSE_INTAKE",
+  });
+}
+
+// 1b. Vendor Bill Verification (Payables Verify Bill: Clears 2105 GRNI -> 2101 AP + 1106 Input VAT + 2108 WHT)
+export function postVendorBillJournal(
+  db: Database.Database,
+  {
+    po_id,
+    po_number,
+    vendor_invoice_number,
+    grni_dpp_amount,
+    vat_in_amount = 0,
+    wht_amount = 0,
+    billed_variance_amount = 0,
+    variance_account,
+    entry_date,
+    user,
+  }: {
+    po_id: string;
+    po_number: string;
+    vendor_invoice_number: string;
+    grni_dpp_amount: number;
+    vat_in_amount?: number;
+    wht_amount?: number;
+    billed_variance_amount?: number;
+    variance_account?: { code: string; name: string };
+    entry_date?: string;
+    user?: string;
+  },
+) {
+  const safeGrni = Math.round(Math.max(0, grni_dpp_amount) * 100) / 100;
+  const safeVat = Math.round(Math.max(0, vat_in_amount) * 100) / 100;
+  const safeWht = Math.round(Math.max(0, wht_amount) * 100) / 100;
+  const safeVariance = Math.round(billed_variance_amount * 100) / 100;
+
+  if (safeGrni <= 0 && safeVat <= 0) return null;
+
+  const lines: JournalLine[] = [];
+
+  if (safeGrni > 0) {
+    lines.push({
+      account_code: "2105",
+      account_name: "Akrual Penerimaan Barang Belum Difakturkan (GRNI)",
+      debit: safeGrni,
+      credit: 0,
+      memo: `Clear GRNI accrual against Vendor Bill ${vendor_invoice_number} (PO ${po_number})`,
+    });
+  }
+
+  if (safeVat > 0) {
+    lines.push({
+      account_code: "1106",
+      account_name: "PPN Masukan (Prepaid VAT / Input VAT)",
+      debit: safeVat,
+      credit: 0,
+      memo: `Input VAT recognition for Vendor Bill ${vendor_invoice_number}`,
+    });
+  }
+
+  const varAcc = variance_account || {
+    code: "6102",
+    name: "Beban Operasional Umum, Konsumsi & K3 (Price Variance)",
+  };
+  if (Math.abs(safeVariance) >= 0.01) {
+    lines.push({
+      account_code: varAcc.code,
+      account_name: varAcc.name,
+      debit: safeVariance > 0 ? safeVariance : 0,
+      credit: safeVariance < 0 ? Math.abs(safeVariance) : 0,
+      memo: `Invoice vs GRN variance for PO ${po_number}`,
+    });
+  }
+
+  if (safeWht > 0) {
+    lines.push({
+      account_code: "2108",
+      account_name: "Hutang Pajak Vendor PPh 23 / PPh 4(2) (Vendor WHT Payable)",
+      debit: 0,
+      credit: safeWht,
+      memo: `Withholding tax deducted on Vendor Bill ${vendor_invoice_number}`,
+    });
+  }
+
+  const netApCredit = Math.round(Math.max(0, safeGrni + safeVat + safeVariance - safeWht) * 100) / 100;
+  if (netApCredit > 0) {
+    lines.push({
+      account_code: "2101",
+      account_name: "Hutang Usaha (Accounts Payable)",
+      debit: 0,
+      credit: netApCredit,
+      memo: `AP recognized for Vendor Bill ${vendor_invoice_number} (PO ${po_number})`,
+    });
+  }
+
+  if (lines.length < 2) return null;
+
+  return postJournalEntry(db, {
+    reference_type: "VENDOR_BILL",
+    reference_id: po_id,
+    reference_number: vendor_invoice_number || po_number,
+    description: `Vendor Bill Verification (${vendor_invoice_number}) for PO ${po_number}`,
+    entry_date,
+    lines,
+    created_by: user || "FINANCE_PAYABLES",
   });
 }
 
@@ -532,35 +646,45 @@ export function postPurchaseOrderPaymentJournal(
     po_id,
     po_number,
     payment_amount,
+    payment_source = "BANK_1101",
+    entry_date,
     user,
   }: {
     po_id: string;
     po_number: string;
     payment_amount: number;
+    payment_source?: string;
+    entry_date?: string;
     user?: string;
   },
 ) {
   if (payment_amount <= 0) return null;
+  const isPettyCash = String(payment_source || "").toUpperCase() === "PETTY_CASH_1109";
+  const creditCode = isPettyCash ? "1109" : "1101";
+  const creditName = isPettyCash
+    ? "Kas Kecil Operasional (Petty Cash)"
+    : "Kas & Rekening Bank (Cash & Bank)";
 
   return postJournalEntry(db, {
     reference_type: "PO_PAYMENT",
     reference_id: po_id,
     reference_number: po_number,
     description: `Supplier Settlement for PO ${po_number}`,
+    entry_date,
     lines: [
       {
         account_code: "2101",
-        account_name: "Accounts Payable",
+        account_name: "Hutang Usaha (Accounts Payable)",
         debit: payment_amount,
         credit: 0,
         memo: `AP settlement for PO ${po_number}`,
       },
       {
-        account_code: "1101",
-        account_name: "Cash & Bank Accounts",
+        account_code: creditCode,
+        account_name: creditName,
         debit: 0,
         credit: payment_amount,
-        memo: `Bank disbursement for PO ${po_number}`,
+        memo: `${isPettyCash ? "Petty Cash" : "Bank"} disbursement for PO ${po_number}`,
       },
     ],
     created_by: user || "FINANCE_DISBURSEMENT",
@@ -732,6 +856,8 @@ export function postProductionFinishJournal(
     total_labor_cost = 0,
     total_overhead_cost = 0,
     user,
+    reference_id,
+    fgr_number,
   }: {
     project_id: string;
     spk_number: string;
@@ -739,10 +865,14 @@ export function postProductionFinishJournal(
     total_labor_cost?: number;
     total_overhead_cost?: number;
     user?: string;
+    reference_id?: string;
+    fgr_number?: string;
   },
 ) {
   const totalCost = total_material_cost + total_labor_cost + total_overhead_cost;
   if (totalCost <= 0) return null;
+
+  const refLabel = fgr_number ? `${spk_number} (${fgr_number})` : spk_number;
 
   const lines: JournalLine[] = [
     {
@@ -750,14 +880,14 @@ export function postProductionFinishJournal(
       account_name: "Finished Goods Inventory",
       debit: totalCost,
       credit: 0,
-      memo: `Finished Goods intake from completed Work Order ${spk_number}`,
+      memo: `Finished Goods intake from Work Order ${refLabel}`,
     },
     {
       account_code: "1105",
       account_name: "Work in Progress (WIP Inventory)",
       debit: 0,
       credit: total_material_cost,
-      memo: `WIP raw material relief for Work Order ${spk_number}`,
+      memo: `WIP raw material relief for Work Order ${refLabel}`,
     },
   ];
 
@@ -767,7 +897,7 @@ export function postProductionFinishJournal(
       account_name: "Direct Labor Absorbed",
       debit: 0,
       credit: total_labor_cost,
-      memo: `Direct Labor absorbed into finished goods Work Order ${spk_number}`,
+      memo: `Direct Labor absorbed into finished goods Work Order ${refLabel}`,
     });
   }
 
@@ -777,69 +907,396 @@ export function postProductionFinishJournal(
       account_name: "Applied Factory Overhead",
       debit: 0,
       credit: total_overhead_cost,
-      memo: `Factory overhead absorbed into finished goods Work Order ${spk_number}`,
+      memo: `Factory overhead absorbed into finished goods Work Order ${refLabel}`,
     });
   }
 
   return postJournalEntry(db, {
     reference_type: "PRODUCTION_FINISH",
-    reference_id: project_id,
-    reference_number: spk_number || project_id,
-    description: `Production Completion & Finished Goods Capitalization for Work Order ${spk_number}`,
+    reference_id: reference_id || project_id,
+    reference_number: fgr_number || spk_number || project_id,
+    description: `Production Completion & Finished Goods Capitalization for Work Order ${refLabel}`,
     lines,
     created_by: user || "PRODUCTION_QC_FINISH",
   });
 }
 
-// 9. Operational Expense Posting (Cash / Bank -> OPEX)
+export function resolveOpexCoaMeta(coaOrCategory?: string | null): { code: string; name: string; category: string } {
+  const key = String(coaOrCategory || "").trim().toUpperCase();
+  if (key === "TRANSPORTATION" || key === "6103") {
+    return {
+      code: "6103",
+      name: "Beban Logistik, Armada & Pengiriman (Freight & Transport)",
+      category: "TRANSPORTATION",
+    };
+  }
+  if (key === "UTILITIES" || key === "6104") {
+    return {
+      code: "6104",
+      name: "Beban Utilitas Listrik, Air & Internet (Utilities)",
+      category: "UTILITIES",
+    };
+  }
+  if (key === "UNEXPECTED" || key === "6105") {
+    return {
+      code: "6105",
+      name: "Beban Operasional Tak Terduga (Unexpected Opex)",
+      category: "UNEXPECTED",
+    };
+  }
+  if (key === "MAINTENANCE" || key === "TOOLING" || key === "INFRASTRUCTURE" || key === "6106") {
+    return {
+      code: "6106",
+      name: "Beban Pemeliharaan Mesin, Tooling & Pabrik (Maintenance & Plant)",
+      category: "MAINTENANCE",
+    };
+  }
+  if (key === "RND" || key === "SPECIAL_DESIGN" || key === "6107") {
+    return {
+      code: "6107",
+      name: "Beban Riset, Pengembangan & Uji Lab (R&D & Prototype)",
+      category: "RND",
+    };
+  }
+  return {
+    code: "6102",
+    name: "Beban Operasional Umum, Konsumsi & K3 (Consumables & GA)",
+    category: key === "OTHERS" ? "OTHERS" : "CONSUMABLE",
+  };
+}
+
+// 9. Operational Expense Posting (Bank 1101 / Petty Cash 1109 / Accrual 2107 + Input VAT 1106 + Vendor WHT 2108)
 export function postExpenseJournal(
   db: Database.Database,
   {
     tx_id,
+    reference_number,
     category,
+    coa_code,
+    coa_name,
     amount,
+    dpp_amount,
+    vat_in_amount = 0,
+    wht_amount = 0,
+    payment_source = "BANK_1101",
     notes,
     entry_date,
     user,
   }: {
     tx_id: string;
+    reference_number?: string;
     category: string;
+    coa_code?: string;
+    coa_name?: string;
     amount: number;
+    dpp_amount?: number;
+    vat_in_amount?: number;
+    wht_amount?: number;
+    payment_source?: string;
     notes?: string;
     entry_date?: string;
     user?: string;
   },
 ) {
-  if (amount <= 0) return null;
-  const isLogistics = String(category || "").toUpperCase() === "TRANSPORTATION";
-  const accountCode = isLogistics ? "6103" : "6102";
-  const accountName = isLogistics
-    ? "Beban Logistik & Pengiriman (Freight Out)"
-    : "Beban Operasional & Umum (General & Admin)";
+  const safeVat = Math.round(Math.max(0, Number(vat_in_amount) || 0) * 100) / 100;
+  const safeWht = Math.round(Math.max(0, Number(wht_amount) || 0) * 100) / 100;
+  const resolvedDpp =
+    dpp_amount !== undefined && Number(dpp_amount) > 0
+      ? Math.round(Number(dpp_amount) * 100) / 100
+      : Math.round(Math.max(0, Number(amount) - safeVat + safeWht) * 100) / 100;
+
+  if (resolvedDpp <= 0 && Number(amount) <= 0) return null;
+  const effectiveDpp = resolvedDpp > 0 ? resolvedDpp : Math.round(Number(amount) * 100) / 100;
+
+  const coaMeta = resolveOpexCoaMeta(coa_code || category);
+  let accountCode = coa_code && coa_code.trim() ? coa_code.trim() : coaMeta.code;
+  let accountName = coa_name && coa_name.trim() ? coa_name.trim() : coaMeta.name;
+
+  // Prefer live COA master name if code exists
+  try {
+    const dbCoa = db.prepare("SELECT code, name FROM chart_of_accounts WHERE code = ?").get(accountCode) as any;
+    if (dbCoa) {
+      accountCode = dbCoa.code;
+      accountName = dbCoa.name;
+    }
+  } catch {
+    // fallback to resolved metadata
+  }
+
+  const srcUpper = String(payment_source || "BANK_1101").toUpperCase();
+  let creditCode = "1101";
+  let creditName = "Kas & Rekening Bank (Cash & Bank)";
+  if (srcUpper === "PETTY_CASH_1109" || srcUpper === "1109") {
+    creditCode = "1109";
+    creditName = "Kas Kecil Operasional (Petty Cash)";
+  } else if (srcUpper === "ACCRUAL_2107" || srcUpper === "2107") {
+    creditCode = "2107";
+    creditName = "Beban Yang Masih Harus Dibayar (Accrued Expenses)";
+  }
+
+  const lines: JournalLine[] = [
+    {
+      account_code: accountCode,
+      account_name: accountName,
+      debit: effectiveDpp,
+      credit: 0,
+      memo: notes || `Operational expense - ${coaMeta.category}`,
+    },
+  ];
+
+  if (safeVat > 0) {
+    lines.push({
+      account_code: "1106",
+      account_name: "PPN Masukan (Prepaid VAT / Input VAT)",
+      debit: safeVat,
+      credit: 0,
+      memo: `Input VAT on OPEX ${reference_number || tx_id}`,
+    });
+  }
+
+  if (safeWht > 0) {
+    lines.push({
+      account_code: "2108",
+      account_name: "Hutang Pajak Vendor PPh 23 / PPh 4(2) (Vendor WHT Payable)",
+      debit: 0,
+      credit: safeWht,
+      memo: `Vendor WHT withheld on OPEX ${reference_number || tx_id}`,
+    });
+  }
+
+  const netCredit = Math.round(Math.max(0, effectiveDpp + safeVat - safeWht) * 100) / 100;
+  if (netCredit > 0) {
+    lines.push({
+      account_code: creditCode,
+      account_name: creditName,
+      debit: 0,
+      credit: netCredit,
+      memo: `${creditCode === "2107" ? "Accrual recognition" : creditCode === "1109" ? "Petty Cash disbursement" : "Bank disbursement"} for ${reference_number || tx_id}`,
+    });
+  }
 
   return postJournalEntry(db, {
     reference_type: "EXPENSE",
     reference_id: tx_id,
-    reference_number: tx_id,
-    description: `Operational Expense (${category}): ${notes || category}`,
+    reference_number: reference_number || tx_id,
+    description: `Operational Expense [${accountCode} · ${coaMeta.category}]: ${notes || coaMeta.category}`,
+    entry_date,
+    lines,
+    created_by: user || "FINANCE_EXPENSE",
+  });
+}
+
+// 9a-bis. Settle Accrued Expense (Dr 2107 Accrued Expenses / Cr 1101 Bank or 1109 Petty Cash)
+export function postAccrualSettlementJournal(
+  db: Database.Database,
+  {
+    tx_id,
+    reference_number,
+    amount,
+    payment_source = "BANK_1101",
+    notes,
+    entry_date,
+    user,
+  }: {
+    tx_id: string;
+    reference_number: string;
+    amount: number;
+    payment_source?: string;
+    notes?: string;
+    entry_date?: string;
+    user?: string;
+  },
+) {
+  const safeAmt = Math.round(Math.max(0, Number(amount) || 0) * 100) / 100;
+  if (safeAmt <= 0) return null;
+
+  const isPettyCash = String(payment_source || "").toUpperCase() === "PETTY_CASH_1109";
+  const creditCode = isPettyCash ? "1109" : "1101";
+  const creditName = isPettyCash
+    ? "Kas Kecil Operasional (Petty Cash)"
+    : "Kas & Rekening Bank (Cash & Bank)";
+
+  return postJournalEntry(db, {
+    reference_type: "EXPENSE",
+    reference_id: tx_id,
+    reference_number,
+    description: `Settlement of Accrued Expense ${reference_number}${notes ? `: ${notes}` : ""}`,
     entry_date,
     lines: [
       {
-        account_code: accountCode,
-        account_name: accountName,
-        debit: amount,
+        account_code: "2107",
+        account_name: "Beban Yang Masih Harus Dibayar (Accrued Expenses)",
+        debit: safeAmt,
         credit: 0,
-        memo: notes || `Operational expense - ${category}`,
+        memo: `Clear accrued expense ${reference_number}`,
       },
       {
-        account_code: "1101",
-        account_name: "Kas & Rekening Bank (Cash & Bank)",
+        account_code: creditCode,
+        account_name: creditName,
         debit: 0,
-        credit: amount,
-        memo: `Cash/Bank disbursement for ${tx_id}`,
+        credit: safeAmt,
+        memo: `${isPettyCash ? "Petty Cash" : "Bank"} settlement for accrued ${reference_number}`,
       },
     ],
-    created_by: user || "FINANCE_EXPENSE",
+    created_by: user || "FINANCE_SETTLEMENT",
+  });
+}
+
+// 9c. Book Closing Adjustment Journal (Petty Cash Variance & Month-End Accruals, allowed during SOFT_LOCKED)
+export function postClosingAdjustmentJournal(
+  db: Database.Database,
+  {
+    reference_id,
+    reference_number,
+    description,
+    entry_date,
+    lines,
+    user,
+  }: {
+    reference_id: string;
+    reference_number: string;
+    description: string;
+    entry_date?: string;
+    lines: JournalLine[];
+    user?: string;
+  },
+) {
+  if (!lines || lines.length < 2) return null;
+  return postJournalEntry(db, {
+    reference_type: "MANUAL_ADJUSTMENT",
+    reference_id,
+    reference_number,
+    description,
+    entry_date,
+    lines,
+    created_by: user || "FINANCE_BOOK_CLOSING",
+    allowSoftLockAdjustment: true,
+  });
+}
+
+// 9b. Stock Taking Opname (STO) Inventory Variance Journal Posting
+export function postStoVarianceJournal(
+  db: Database.Database,
+  {
+    sto_id,
+    sto_number,
+    fg_gain = 0,
+    fg_loss = 0,
+    rm_gain = 0,
+    rm_loss = 0,
+    wip_gain = 0,
+    wip_loss = 0,
+    entry_date,
+    user,
+  }: {
+    sto_id: string;
+    sto_number: string;
+    fg_gain?: number;
+    fg_loss?: number;
+    rm_gain?: number;
+    rm_loss?: number;
+    wip_gain?: number;
+    wip_loss?: number;
+    entry_date?: string;
+    user?: string;
+  },
+) {
+  const lines: JournalLine[] = [];
+  const safeFgGain = Math.round(Math.max(0, fg_gain) * 100) / 100;
+  const safeFgLoss = Math.round(Math.max(0, fg_loss) * 100) / 100;
+  const safeRmGain = Math.round(Math.max(0, rm_gain) * 100) / 100;
+  const safeRmLoss = Math.round(Math.max(0, rm_loss) * 100) / 100;
+  const safeWipGain = Math.round(Math.max(0, wip_gain) * 100) / 100;
+  const safeWipLoss = Math.round(Math.max(0, wip_loss) * 100) / 100;
+
+  if (safeFgGain > 0) {
+    lines.push({
+      account_code: "1103",
+      account_name: "Finished Goods Inventory",
+      debit: safeFgGain,
+      credit: 0,
+      memo: `STO ${sto_number} - Finished Goods surplus`,
+    });
+  }
+  if (safeFgLoss > 0) {
+    lines.push({
+      account_code: "1103",
+      account_name: "Finished Goods Inventory",
+      debit: 0,
+      credit: safeFgLoss,
+      memo: `STO ${sto_number} - Finished Goods shortage`,
+    });
+  }
+  if (safeRmGain > 0) {
+    lines.push({
+      account_code: "1104",
+      account_name: "Raw Material Inventory",
+      debit: safeRmGain,
+      credit: 0,
+      memo: `STO ${sto_number} - Raw Material physical surplus`,
+    });
+  }
+  if (safeRmLoss > 0) {
+    lines.push({
+      account_code: "1104",
+      account_name: "Raw Material Inventory",
+      debit: 0,
+      credit: safeRmLoss,
+      memo: `STO ${sto_number} - Raw Material physical shortage`,
+    });
+  }
+  if (safeWipGain > 0) {
+    lines.push({
+      account_code: "1105",
+      account_name: "Work in Progress (WIP Inventory)",
+      debit: safeWipGain,
+      credit: 0,
+      memo: `STO ${sto_number} - WOT WIP physical surplus`,
+    });
+  }
+  if (safeWipLoss > 0) {
+    lines.push({
+      account_code: "1105",
+      account_name: "Work in Progress (WIP Inventory)",
+      debit: 0,
+      credit: safeWipLoss,
+      memo: `STO ${sto_number} - WOT WIP physical shortage`,
+    });
+  }
+
+  const totalLoss = Math.round((safeFgLoss + safeRmLoss + safeWipLoss) * 100) / 100;
+  const totalGain = Math.round((safeFgGain + safeRmGain + safeWipGain) * 100) / 100;
+
+  if (totalLoss > 0) {
+    lines.push({
+      account_code: "5101",
+      account_name: "COGS Material & Inventory Variance (STO)",
+      debit: totalLoss,
+      credit: 0,
+      memo: `STO ${sto_number} - Physical inventory & WIP shortage variance`,
+    });
+  }
+  if (totalGain > 0) {
+    lines.push({
+      account_code: "5101",
+      account_name: "COGS Material & Inventory Variance (STO)",
+      debit: 0,
+      credit: totalGain,
+      memo: `STO ${sto_number} - Physical inventory & WIP surplus recovery`,
+    });
+  }
+
+  if (lines.length < 2) return null;
+
+  return postJournalEntry(db, {
+    reference_type: "MANUAL_ADJUSTMENT",
+    reference_id: sto_id,
+    reference_number: sto_number,
+    description: `Stock Opname Physical & WIP Variance Adjustment (${sto_number})`,
+    entry_date,
+    lines,
+    created_by: user || "FINANCE_STO_AUTH",
+    allowSoftLockAdjustment: true,
   });
 }
 

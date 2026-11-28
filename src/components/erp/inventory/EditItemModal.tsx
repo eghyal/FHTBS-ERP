@@ -5,6 +5,7 @@ import { Select } from "@/components/ui/Select";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { generateAutoSku } from "./AddItemModal";
+import { DEFAULT_MANPOWER_OPERATORS } from "@/constants/production";
 
 export interface EditItemModalProps {
   isOpen: boolean;
@@ -17,17 +18,6 @@ export interface EditItemModalProps {
   manpowerRoster?: any[];
   user?: any;
 }
-
-const DEFAULT_MANPOWER_OPERATORS = [
-  "Bambang Sudirman",
-  "Agus Pratama",
-  "Dedi Supriyanto",
-  "Rian Hidayat",
-  "Hendra Wijaya",
-  "Fajar Nugroho",
-  "Eko Prasetyo",
-  "Wahyu Santoso",
-];
 
 export function EditItemModal({
   isOpen,

@@ -28,9 +28,11 @@ import {
   Image as ImageIcon,
   Clock,
   MessageSquare,
+  RefreshCw,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { DocBlock } from "@/types/workspace";
+import { SignatureSealBadge } from "./SignatureSealBadge";
 import {
   normalizeHorizontalAlign,
   normalizeVerticalAlign,
@@ -50,8 +52,22 @@ import {
   isMetaBlock,
   DEFAULT_PAGE_SETUP,
 } from "@/services/workspaceDocumentUtils";
+import type { AutoTocEntry } from "@/services/workspaceDocumentUtils";
+import { getWordcraftTheme } from "@/services/wordcraftThemes";
 import type { CanvaStudioState } from "./useStudioState";
 import { GridCraftTableEditor } from "./GridCraftTableEditor";
+import { WordcraftMathView } from "./WordcraftMathView";
+import {
+  InteractiveHorizontalRuler,
+  InteractiveVerticalRuler,
+} from "./WordcraftRulers";
+import {
+  InlineHeaderFooterEditor,
+  InlineRedlineDiffBanner,
+  MarginCommentBalloons,
+  PageFootnotesArea,
+  DocumentEndnotesSection,
+} from "./WordcraftCanvasWidgets";
 
 interface InlineTextProps {
   value: string;
@@ -189,6 +205,10 @@ interface BlockContentProps {
   onSelectBlock?: () => void;
   onTableColResizeStart?: (e: React.MouseEvent, blockId: string, colIndex: number, currentWidth: number) => void;
   onTableRowResizeStart?: (e: React.MouseEvent, blockId: string, rowIndex: number, currentHeight: number) => void;
+  tocEntries?: AutoTocEntry[];
+  onJumpToBlock?: (blockId: string) => void;
+  onRefreshToc?: () => void;
+  equationNumber?: number;
 }
 
 function BlockContent({
@@ -205,6 +225,10 @@ function BlockContent({
   onSelectBlock,
   onTableColResizeStart,
   onTableRowResizeStart,
+  tocEntries = [],
+  onJumpToBlock,
+  onRefreshToc,
+  equationNumber,
 }: BlockContentProps) {
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -411,13 +435,13 @@ function BlockContent({
     case "PROJECT_SITE_ADDRESS": {
       const palette =
         block.type === "RECIPIENT_ADDRESS"
-          ? "bg-blue-50/50 border-blue-200/80"
+          ? "bg-stone-50 border-stone-300"
           : block.type === "PROJECT_SITE_ADDRESS"
           ? "bg-emerald-50/50 border-emerald-200/80"
           : "bg-stone-50 border-stone-200";
       const labelColor =
         block.type === "RECIPIENT_ADDRESS"
-          ? "text-blue-600"
+          ? "text-stone-700"
           : block.type === "PROJECT_SITE_ADDRESS"
           ? "text-emerald-700"
           : "text-stone-400";
@@ -548,7 +572,7 @@ function BlockContent({
               ? "bg-amber-50/80 border-amber-300"
               : block.style === "SUCCESS"
               ? "bg-emerald-50/80 border-emerald-300"
-              : "bg-blue-50/80 border-blue-300"
+              : "bg-stone-50 border-stone-300"
           )}
         >
           <div className={cn("font-bold flex items-center gap-1.5 uppercase text-[11px] tracking-wide shrink-0", flexRowJustifyClass)}>
@@ -559,7 +583,7 @@ function BlockContent({
                   ? "text-amber-600"
                   : block.style === "SUCCESS"
                   ? "text-emerald-600"
-                  : "text-blue-600"
+                  : "text-stone-700"
               )}
             />
             <InlineInput
@@ -777,23 +801,16 @@ function BlockContent({
                 placeholder="Signatory title"
                 className="text-[10px] text-stone-500 uppercase font-bold mb-1 text-center"
               />
-              <div className="h-12 flex items-center justify-center my-1">
+              <div className="min-h-14 flex items-center justify-center my-1.5">
                 {isApproved ? (
-                  <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 px-3 py-1 rounded-lg shadow-2xs">
-                    <QRCodeSVG
-                      value={`https://fhtbs-erp.shared/auth/${effectiveRef}/${targetDeptKey}/${block.signatoryName || "( Officer Name )"}`}
-                      size={22}
-                      fgColor="#059669"
-                    />
-                    <div className="text-left">
-                      <div className="text-[9px] font-black text-emerald-800 uppercase leading-none mb-0.5">
-                        Authorized & Verified
-                      </div>
-                      <div className="text-[8px] font-mono text-emerald-700 leading-none">
-                        {targetDeptKey} • {roleTier}
-                      </div>
-                    </div>
-                  </div>
+                  <SignatureSealBadge
+                    seal={block.signatureSeal}
+                    fallbackRef={effectiveRef}
+                    department={targetDeptKey}
+                    roleTier={roleTier}
+                    signatoryName={block.signatoryName || block.signatureData?.approvedBy}
+                    compact
+                  />
                 ) : (
                   <div className="flex items-center gap-2 border border-dashed border-stone-300 bg-stone-50/80 px-3 py-1.5 rounded-lg">
                     <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
@@ -802,7 +819,7 @@ function BlockContent({
                         Awaiting Authorization
                       </div>
                       <div className="text-[8px] font-mono text-stone-500 leading-none">
-                        Route: {targetDeptKey} • {roleTier}
+                        Route: {targetDeptKey} · {roleTier}
                       </div>
                     </div>
                   </div>
@@ -871,23 +888,16 @@ function BlockContent({
               placeholder="Signatory title"
               className="text-[10px] text-stone-500 uppercase font-bold mb-1 text-center"
             />
-            <div className="h-12 flex items-center justify-center my-1">
+            <div className="min-h-14 flex items-center justify-center my-1.5">
               {isApproved ? (
-                <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 px-3 py-1 rounded-lg shadow-2xs">
-                  <QRCodeSVG
-                    value={`https://fhtbs-erp.shared/auth/${effectiveRef}/${targetDeptKey}/${block.signatoryName || "( Officer Name )"}`}
-                    size={22}
-                    fgColor="#059669"
-                  />
-                  <div className="text-left">
-                    <div className="text-[9px] font-black text-emerald-800 uppercase leading-none mb-0.5">
-                      Authorized & Verified
-                    </div>
-                    <div className="text-[8px] font-mono text-emerald-700 leading-none">
-                      {targetDeptKey} • {roleTier}
-                    </div>
-                  </div>
-                </div>
+                <SignatureSealBadge
+                  seal={block.signatureSeal}
+                  fallbackRef={effectiveRef}
+                  department={targetDeptKey}
+                  roleTier={roleTier}
+                  signatoryName={block.signatoryName || block.signatureData?.approvedBy}
+                  compact
+                />
               ) : (
                 <div className="flex items-center gap-2 border border-dashed border-stone-300 bg-stone-50/80 px-3 py-1.5 rounded-lg">
                   <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
@@ -896,7 +906,7 @@ function BlockContent({
                       Awaiting Authorization
                     </div>
                     <div className="text-[8px] font-mono text-stone-500 leading-none">
-                      Route: {targetDeptKey} • {roleTier}
+                      Route: {targetDeptKey} · {roleTier}
                     </div>
                   </div>
                 </div>
@@ -1140,7 +1150,7 @@ function BlockContent({
                   <button
                     type="button"
                     onClick={() => photoInputRef.current?.click()}
-                    className="px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1 cursor-pointer"
+                    className="px-2 py-0.5 rounded bg-stone-900 hover:bg-stone-800 text-white flex items-center gap-1 cursor-pointer"
                     title={isId ? "Ganti Foto" : "Replace Photo"}
                   >
                     <Upload className="w-3 h-3" />
@@ -1180,11 +1190,11 @@ function BlockContent({
                 if (editable) photoInputRef.current?.click();
               }}
               className={cn(
-                "w-full min-h-[180px] rounded-xl border-2 border-dashed border-indigo-200 bg-indigo-50/40 hover:bg-indigo-50/80 transition-colors flex flex-col items-center justify-center p-6 text-center gap-2",
+                "w-full min-h-[180px] rounded-xl border-2 border-dashed border-stone-300 bg-stone-50 hover:bg-stone-100/80 transition-colors flex flex-col items-center justify-center p-6 text-center gap-2",
                 editable ? "cursor-pointer" : "cursor-default"
               )}
             >
-              <div className="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center">
+              <div className="w-10 h-10 rounded-xl bg-stone-200/80 text-stone-700 flex items-center justify-center">
                 <ImageIcon className="w-5 h-5" />
               </div>
               <div className="text-xs font-bold text-stone-800">
@@ -1240,6 +1250,219 @@ function BlockContent({
       );
     }
 
+    case "COLUMN_BREAK": {
+      if (!editable) {
+        return <div className="h-0 break-after-column" aria-hidden="true" />;
+      }
+      return (
+        <div className="py-1.5 flex items-center gap-2 select-none" style={{ breakAfter: "column" }}>
+          <div className="flex-1 border-t border-dashed border-amber-400" />
+          <span className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-[9.5px] font-mono font-bold uppercase tracking-wider text-amber-800 whitespace-nowrap">
+            {isId ? "Pemisah Kolom" : "Column Break"}
+          </span>
+          <div className="flex-1 border-t border-dashed border-amber-400" />
+        </div>
+      );
+    }
+
+    case "TOC": {
+      const maxLevel = block.tocMaxLevel || 3;
+      const filteredToc = tocEntries.filter((e) => e.level <= maxLevel);
+      return (
+        <div className="rounded-lg border border-stone-200 bg-stone-50/70 p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-stone-200">
+            <InlineInput
+              value={block.title || "Table of Contents"}
+              onChange={(v) => onUpdate({ title: v })}
+              editable={editable}
+              onFocus={onSelectBlock}
+              placeholder="Table of Contents"
+              className="text-sm font-bold uppercase tracking-wider text-stone-900"
+            />
+            {editable && isSelected && (
+              <div
+                className="flex items-center gap-1.5 shrink-0 print:hidden"
+                data-export-ignore="true"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <select
+                  value={maxLevel}
+                  onChange={(e) =>
+                    onUpdate({ tocMaxLevel: Number(e.target.value) as 1 | 2 | 3 })
+                  }
+                  className="text-[10px] font-mono font-bold bg-white border border-stone-300 rounded px-1.5 py-0.5 text-stone-700"
+                  title="Heading Depth"
+                >
+                  <option value={1}>H1</option>
+                  <option value={2}>H1–H2</option>
+                  <option value={3}>H1–H3</option>
+                </select>
+                {onRefreshToc && (
+                  <button
+                    type="button"
+                    onClick={onRefreshToc}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-stone-900 text-white hover:bg-stone-800 text-[10px] font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    <RefreshCw className="w-2.5 h-2.5" /> Refresh
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          {filteredToc.length === 0 ? (
+            <p className="text-xs italic text-stone-500">
+              Add Heading or titled section blocks to auto-populate the Table of Contents.
+            </p>
+          ) : (
+            <div className="space-y-1.5">
+              {filteredToc.map((entry) => (
+                <button
+                  key={`${entry.blockId}-${entry.title}`}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onJumpToBlock?.(entry.blockId);
+                  }}
+                  style={{ paddingLeft: `${(entry.level - 1) * 14}px` }}
+                  className="w-full flex items-baseline gap-2 text-left group hover:bg-stone-100 rounded px-1 py-0.5 cursor-pointer transition-colors"
+                >
+                  <span
+                    className={cn(
+                      "text-xs text-stone-800 group-hover:text-stone-950 truncate",
+                      entry.level === 1 ? "font-bold" : "font-medium"
+                    )}
+                  >
+                    {entry.title}
+                  </span>
+                  <span className="flex-1 border-b border-dotted border-stone-300 min-w-[20px]" />
+                  <span className="text-[11px] font-mono tabular-nums font-bold text-stone-600 shrink-0">
+                    {entry.pageNumber}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    case "EQUATION": {
+      return (
+        <WordcraftMathView
+          latex={block.equationLatex || block.content || ""}
+          equationNumber={equationNumber}
+          numbered={block.equationNumbered !== false}
+          label={block.equationLabel}
+          isSelected={editable && isSelected}
+          onChangeLatex={
+            editable
+              ? (next) => onUpdate({ equationLatex: next, content: next })
+              : undefined
+          }
+          onChangeLabel={
+            editable
+              ? (next) => onUpdate({ equationLabel: next })
+              : undefined
+          }
+          onToggleNumbered={
+            editable
+              ? (next) => onUpdate({ equationNumbered: next })
+              : undefined
+          }
+        />
+      );
+    }
+
+    case "TEXT_BOX": {
+      const tone = block.textBoxTone || "NEUTRAL";
+      const borderStyle = block.textBoxBorderStyle || "SOLID";
+      const widthPct = block.textBoxWidthPercent || 100;
+      const toneClasses: Record<string, string> = {
+        NEUTRAL: "bg-stone-50 border-stone-300 text-stone-900",
+        WARNING: "bg-amber-50/70 border-amber-300 text-amber-950",
+        ACCENT: "bg-emerald-50/70 border-emerald-300 text-emerald-950",
+        INFO: "bg-slate-50 border-slate-300 text-slate-900",
+      };
+      const borderClasses: Record<string, string> = {
+        SOLID: "border",
+        DASHED: "border border-dashed",
+        DOUBLE: "border-4 border-double",
+      };
+      return (
+        <div
+          style={{ width: `${widthPct}%` }}
+          className={cn(
+            "rounded-lg p-3.5 space-y-1.5 mx-auto",
+            toneClasses[tone] || toneClasses.NEUTRAL,
+            borderClasses[borderStyle] || borderClasses.SOLID
+          )}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <InlineInput
+              value={block.title || ""}
+              onChange={(v) => onUpdate({ title: v })}
+              editable={editable}
+              onFocus={onSelectBlock}
+              placeholder="Callout Title…"
+              className="text-xs font-bold uppercase tracking-wider"
+            />
+            {editable && isSelected && (
+              <div
+                className="flex items-center gap-1 shrink-0 print:hidden"
+                data-export-ignore="true"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <select
+                  value={tone}
+                  onChange={(e) =>
+                    onUpdate({ textBoxTone: e.target.value as DocBlock["textBoxTone"] })
+                  }
+                  className="text-[9.5px] font-semibold bg-white border border-stone-300 rounded px-1 py-0.5 text-stone-700"
+                >
+                  <option value="NEUTRAL">Neutral</option>
+                  <option value="INFO">Info</option>
+                  <option value="WARNING">Warning</option>
+                  <option value="ACCENT">Accent</option>
+                </select>
+                <select
+                  value={borderStyle}
+                  onChange={(e) =>
+                    onUpdate({
+                      textBoxBorderStyle: e.target.value as DocBlock["textBoxBorderStyle"],
+                    })
+                  }
+                  className="text-[9.5px] font-semibold bg-white border border-stone-300 rounded px-1 py-0.5 text-stone-700"
+                >
+                  <option value="SOLID">Solid</option>
+                  <option value="DASHED">Dashed</option>
+                  <option value="DOUBLE">Double</option>
+                </select>
+                <select
+                  value={widthPct}
+                  onChange={(e) =>
+                    onUpdate({ textBoxWidthPercent: Number(e.target.value) })
+                  }
+                  className="text-[9.5px] font-mono bg-white border border-stone-300 rounded px-1 py-0.5 text-stone-700"
+                >
+                  <option value={100}>100%</option>
+                  <option value={80}>80%</option>
+                  <option value={60}>60%</option>
+                </select>
+              </div>
+            )}
+          </div>
+          <InlineTextarea
+            value={block.content || ""}
+            onChange={(v) => onUpdate({ content: v })}
+            editable={editable}
+            onFocus={onSelectBlock}
+            placeholder="Write highlighted notes, executive summary, or callout instructions…"
+            className="text-xs leading-relaxed"
+          />
+        </div>
+      );
+    }
+
     default:
       return null;
   }
@@ -1275,110 +1498,12 @@ function BlockHeightTracker({
   return <div ref={ref}>{children}</div>;
 }
 
-function HorizontalMillimeterRuler({
-  widthMm,
-  marginLeftMm,
-  marginRightMm,
-}: {
-  widthMm: number;
-  marginLeftMm: number;
-  marginRightMm: number;
-}) {
-  const widthPx = mmToPx(widthMm);
-  const leftMarginPx = mmToPx(marginLeftMm);
-  const rightMarginPx = mmToPx(marginRightMm);
-  const ticks: number[] = [];
-  for (let m = 0; m <= widthMm; m += 10) ticks.push(m);
-
-  return (
-    <div
-      style={{ width: `${widthPx}px` }}
-      className="h-5 bg-white border border-stone-300 rounded-t-md relative overflow-hidden select-none shrink-0 print:hidden"
-    >
-      <div
-        style={{ width: `${leftMarginPx}px` }}
-        className="absolute left-0 top-0 bottom-0 bg-stone-200/70 border-r border-stone-300"
-      />
-      <div
-        style={{ width: `${rightMarginPx}px` }}
-        className="absolute right-0 top-0 bottom-0 bg-stone-200/70 border-l border-stone-300"
-      />
-      {ticks.map((mm) => {
-        const cm = Math.round(mm / 10);
-        return (
-          <div
-            key={mm}
-            style={{ left: `${mmToPx(mm)}px` }}
-            className="absolute bottom-0 top-0 flex flex-col justify-end pointer-events-none"
-          >
-            {mm > 0 && mm < widthMm && (
-              <span className="text-[8px] font-mono text-stone-500 leading-none pl-0.5 mb-0.5 tabular-nums">
-                {cm}
-              </span>
-            )}
-            <div className="w-px h-1.5 bg-stone-400" />
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function VerticalMillimeterRuler({
-  heightMm,
-  marginTopMm,
-  marginBottomMm,
-}: {
-  heightMm: number;
-  marginTopMm: number;
-  marginBottomMm: number;
-}) {
-  const heightPx = mmToPx(heightMm);
-  const topMarginPx = mmToPx(marginTopMm);
-  const bottomMarginPx = mmToPx(marginBottomMm);
-  const ticks: number[] = [];
-  for (let m = 0; m <= heightMm; m += 20) ticks.push(m);
-
-  return (
-    <div
-      style={{ height: `${heightPx}px` }}
-      className="w-5 bg-white border border-stone-300 rounded-l-md relative overflow-hidden select-none shrink-0 print:hidden"
-    >
-      <div
-        style={{ height: `${topMarginPx}px` }}
-        className="absolute top-0 left-0 right-0 bg-stone-200/70 border-b border-stone-300"
-      />
-      <div
-        style={{ height: `${bottomMarginPx}px` }}
-        className="absolute bottom-0 left-0 right-0 bg-stone-200/70 border-t border-stone-300"
-      />
-      {ticks.map((mm) => {
-        const cm = Math.round(mm / 10);
-        return (
-          <div
-            key={mm}
-            style={{ top: `${mmToPx(mm)}px` }}
-            className="absolute left-0 right-0 flex items-start justify-end pointer-events-none"
-          >
-            {mm > 0 && mm < heightMm && (
-              <span className="text-[7px] font-mono text-stone-500 leading-none pr-0.5 pt-0.5 tabular-nums">
-                {cm}
-              </span>
-            )}
-            <div className="h-px w-1.5 bg-stone-400" />
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-
 export function StudioCanvas({ state }: { state: CanvaStudioState }) {
   const {
     isId,
     documentId,
     documentCode,
+    docTitle,
     docType,
     isApproved,
     department,
@@ -1390,9 +1515,10 @@ export function StudioCanvas({ state }: { state: CanvaStudioState }) {
     sheetRef,
     blocksContainerRef,
     alignGuides,
-    blocks,
+    blocks: _blocks,
     blocksRef,
     selectedBlockId,
+    selectedBlock,
     setSelectedBlockId,
     setQuickInsertIndex,
     insertBlock,
@@ -1420,10 +1546,17 @@ export function StudioCanvas({ state }: { state: CanvaStudioState }) {
     displayBlocks,
     paginatedPages,
     pageSetup,
+    updatePageSetup,
     layoutMode,
+    setLayoutMode,
     showRuler,
     comments,
+    replyToComment,
+    toggleResolveComment,
+    deleteCommentThread,
     trackedChanges,
+    acceptTrackedChange,
+    rejectTrackedChange,
     findOpen,
     findMatches,
     activeMatchIndex,
@@ -1434,9 +1567,42 @@ export function StudioCanvas({ state }: { state: CanvaStudioState }) {
     isMergePreview,
     activeMergeRecord,
     setIsMergePreview,
+    // WordCraft upgrades
+    showFormattingMarks,
+    markupDisplayMode,
+    showMarginBalloons,
+    editingHeaderFooter,
+    setEditingHeaderFooter,
+    footnotes,
+    updateFootnote,
+    deleteFootnote,
+    endnotes,
+    updateEndnote,
+    deleteEndnote,
+    tocEntries,
+    jumpToBlock,
+    refreshTocBlocks,
+    serverVersion,
   } = state;
 
   const activeSetup = pageSetup || DEFAULT_PAGE_SETUP;
+  const activeTheme = useMemo(
+    () => getWordcraftTheme(activeSetup.themeId),
+    [activeSetup.themeId]
+  );
+
+  const equationNumberMap = useMemo(() => {
+    const map = new Map<string, number>();
+    let seq = 0;
+    for (const b of displayBlocks) {
+      if (b.type === "EQUATION" && b.equationNumbered !== false) {
+        seq += 1;
+        map.set(b.id, seq);
+      }
+    }
+    return map;
+  }, [displayBlocks]);
+
   const headerBlock = displayBlocks.find((b) => b.type === "HEADER" || b.type === "heading");
   const headerRef = headerBlock?.content
     ? headerBlock.content.replace(/^(NO\.?|REF\.?|NOMOR)\s*[:.]?\s*/i, "").trim()
@@ -1454,13 +1620,28 @@ export function StudioCanvas({ state }: { state: CanvaStudioState }) {
   const watermarkLabel = !isApproved ? "DRAFT" : activeSetup.watermarkText || "";
   const isFocus = layoutMode === "FOCUS";
   const showRulersNow = showRuler && !isFocus;
+  const isMultiColumn = (activeSetup.columnsCount || 1) > 1;
 
   const sheetPaddingStyle: React.CSSProperties = {
     paddingTop: `${mmToPx(activeSetup.marginTopMm)}px`,
     paddingRight: `${mmToPx(activeSetup.marginRightMm)}px`,
     paddingBottom: `${mmToPx(activeSetup.marginBottomMm)}px`,
     paddingLeft: `${mmToPx(activeSetup.marginLeftMm)}px`,
+    fontFamily: activeTheme.bodyFont,
+    color: activeTheme.inkColor,
   };
+
+  const fullWidthSpanTypes = new Set([
+    "OFFICIAL_LETTERHEAD",
+    "letterhead",
+    "TOC",
+    "TABLE",
+    "METADATA_GRID",
+    "SIGNATURE_COLUMN",
+    "DUAL_SIGNATURE",
+    "FOOTER",
+    "FOOTER_BLOCK",
+  ]);
 
   // Sync activePageNumber smoothly as the user scrolls paginated sheets
   useEffect(() => {
@@ -1542,11 +1723,17 @@ export function StudioCanvas({ state }: { state: CanvaStudioState }) {
         : "";
 
     const openCommentsCount = comments.filter((c) => c.blockId === block.id && !c.resolved).length;
-    const pendingTrackCount = trackedChanges.filter(
+    const pendingTrackChangesForBlock = trackedChanges.filter(
       (c) => c.blockId === block.id && c.status === "PENDING"
-    ).length;
+    );
+    const pendingTrackCount = pendingTrackChangesForBlock.length;
+    const blockFootnotes = footnotes.filter((fn) => fn.referenceBlockId === block.id);
+    const blockEndnotes = endnotes.filter((en) => en.referenceBlockId === block.id);
     const isActiveFindHit = activeFindMatch?.blockId === block.id;
     const hasAnyFindHit = findOpen && findMatches.some((m) => m.blockId === block.id);
+    const indentLeftPx = !isPositionLocked && block.indentLeftMm ? mmToPx(block.indentLeftMm) : 0;
+    const firstLineIndentPx =
+      !isPositionLocked && block.firstLineIndentMm ? mmToPx(block.firstLineIndentMm) : 0;
 
     return (
       <BlockHeightTracker
@@ -1576,6 +1763,10 @@ export function StudioCanvas({ state }: { state: CanvaStudioState }) {
                   : block.height
                 : undefined,
             maxWidth: "100%",
+            paddingLeft: indentLeftPx > 0 ? `${indentLeftPx}px` : undefined,
+            textIndent: firstLineIndentPx !== 0 ? `${firstLineIndentPx}px` : undefined,
+            columnSpan: isMultiColumn && fullWidthSpanTypes.has(block.type) ? "all" : undefined,
+            breakInside: isMultiColumn ? "avoid" : undefined,
             transform:
               !isPositionLocked && (block.x || block.y)
                 ? `translate(${block.x || 0}px, ${block.y || 0}px)`
@@ -1636,7 +1827,7 @@ export function StudioCanvas({ state }: { state: CanvaStudioState }) {
             selfAlignClass,
             isKop ? "w-full px-0 py-1" : "p-2",
             isEditable && isSelected
-              ? "ring-2 ring-blue-500 bg-blue-50/10"
+              ? "ring-2 ring-stone-800 bg-stone-100/20"
               : isActiveFindHit
               ? "ring-2 ring-amber-500 bg-amber-50/30"
               : hasAnyFindHit
@@ -1653,14 +1844,14 @@ export function StudioCanvas({ state }: { state: CanvaStudioState }) {
           {/* Out-of-flow quick-insert zone (zero impact on flex gap-6 spacing) */}
           {isEditable && showGapBefore && idx >= 1 && (
             <div className="absolute -top-5 inset-x-0 h-4 group/gap z-20 flex items-center justify-center print:hidden">
-              <div className="absolute inset-x-8 top-1/2 h-px bg-blue-300 opacity-0 group-hover/gap:opacity-100 transition-opacity" />
+              <div className="absolute inset-x-8 top-1/2 h-px bg-stone-400 opacity-0 group-hover/gap:opacity-100 transition-opacity" />
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   setQuickInsertIndex(idx);
                 }}
-                className="relative opacity-0 group-hover/gap:opacity-100 transition-opacity w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center shadow-md hover:scale-110 cursor-pointer"
+                className="relative opacity-0 group-hover/gap:opacity-100 transition-opacity w-5 h-5 rounded-full bg-stone-900 text-white flex items-center justify-center shadow-md hover:scale-110 cursor-pointer"
                 title={isId ? "Sisipkan blok di sini" : "Insert block here"}
               >
                 <Plus className="w-3 h-3" />
@@ -1724,15 +1915,15 @@ export function StudioCanvas({ state }: { state: CanvaStudioState }) {
 
             {/* Drop indicator lines */}
             {dropIndicator?.id === block.id && dropIndicator.pos === "before" && (
-              <div className="absolute -top-2 inset-x-0 h-1 bg-blue-500 rounded-full z-40 pointer-events-none" />
+              <div className="absolute -top-2 inset-x-0 h-1 bg-stone-800 rounded-full z-40 pointer-events-none" />
             )}
             {dropIndicator?.id === block.id && dropIndicator.pos === "after" && (
-              <div className="absolute -bottom-2 inset-x-0 h-1 bg-blue-500 rounded-full z-40 pointer-events-none" />
+              <div className="absolute -bottom-2 inset-x-0 h-1 bg-stone-800 rounded-full z-40 pointer-events-none" />
             )}
 
             {/* Left handles: reorder grip + free move (hidden on locked Kop & pinned Footer) */}
             {isEditable && isSelected && !isPositionLocked && (
-              <div className="absolute -top-3.5 left-2 flex items-center bg-blue-600 text-white rounded-lg shadow-md z-30 text-[10px] font-bold overflow-hidden">
+              <div className="absolute -top-3.5 left-2 flex items-center bg-stone-900 text-white rounded-lg shadow-md z-30 text-[10px] font-bold overflow-hidden">
                 <span
                   draggable
                   onDragStart={(e) => {
@@ -1744,22 +1935,22 @@ export function StudioCanvas({ state }: { state: CanvaStudioState }) {
                     setDragBlockId(null);
                     setDropIndicator(null);
                   }}
-                  className="flex items-center gap-1 px-2 py-1 hover:bg-blue-700 cursor-grab active:cursor-grabbing"
+                  className="flex items-center gap-1 px-2 py-1 hover:bg-stone-800 cursor-grab active:cursor-grabbing"
                   title={isId ? "Seret untuk mengubah urutan blok" : "Drag to reorder block"}
                 >
-                  <GripVertical className="w-3 h-3 text-blue-200" />
+                  <GripVertical className="w-3 h-3 text-stone-300" />
                   <span className="hidden sm:inline">{isId ? "Urutkan" : "Reorder"}</span>
                 </span>
-                <span className="w-px h-4 bg-blue-500" />
+                <span className="w-px h-4 bg-stone-700" />
                 <span
                   onMouseDown={(e) => handleStartDrag(e, block.id)}
-                  className="flex items-center gap-1 px-2 py-1 hover:bg-blue-700 cursor-grab active:cursor-grabbing"
+                  className="flex items-center gap-1 px-2 py-1 hover:bg-stone-800 cursor-grab active:cursor-grabbing"
                   title={isId ? "Tahan & geser untuk posisi bebas" : "Hold & drag for free positioning"}
                 >
                   <Move className="w-3 h-3 text-amber-300" />
                   <span className="hidden sm:inline">{isId ? "Geser" : "Move"}</span>
                   {isMoved && (
-                    <span className="font-mono text-[9px] text-blue-200 bg-blue-800/80 px-1 rounded">
+                    <span className="font-mono text-[9px] text-stone-200 bg-stone-800 px-1 rounded">
                       ({block.x || 0}, {block.y || 0})
                     </span>
                   )}
@@ -1769,7 +1960,7 @@ export function StudioCanvas({ state }: { state: CanvaStudioState }) {
 
             {/* Live drag tooltip */}
             {dragging && dragging.blockId === block.id && (
-              <div className="absolute -top-9 left-1/2 -translate-x-1/2 bg-blue-900 text-white text-[10px] font-mono px-2.5 py-1 rounded-md shadow-xl z-50 flex items-center gap-1.5 pointer-events-none">
+              <div className="absolute -top-9 left-1/2 -translate-x-1/2 bg-stone-900 text-white text-[10px] font-mono px-2.5 py-1 rounded-md shadow-xl z-50 flex items-center gap-1.5 pointer-events-none">
                 <Move className="w-3 h-3 text-amber-300" />
                 <span>
                   X: {block.x || 0}px, Y: {block.y || 0}px {showGrid ? "(snap)" : ""}
@@ -1935,16 +2126,16 @@ export function StudioCanvas({ state }: { state: CanvaStudioState }) {
               <>
                 <div
                   onMouseDown={(e) => handleStartResize(e, block.id, "se")}
-                  className="absolute -bottom-1.5 -right-1.5 w-3.5 h-3.5 bg-blue-600 border-2 border-white rounded-xs shadow-md cursor-nwse-resize z-40 hover:scale-125 transition-transform"
+                  className="absolute -bottom-1.5 -right-1.5 w-3.5 h-3.5 bg-stone-900 border-2 border-white rounded-xs shadow-md cursor-nwse-resize z-40 hover:scale-125 transition-transform"
                   title={isId ? "Tahan & geser untuk ubah ukuran" : "Hold & drag to resize"}
                 />
                 <div
                   onMouseDown={(e) => handleStartResize(e, block.id, "s")}
-                  className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-8 h-2 bg-blue-500/80 border border-white rounded-full shadow-2xs cursor-ns-resize z-40 hover:bg-blue-600 transition-colors"
+                  className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-8 h-2 bg-stone-700/80 border border-white rounded-full shadow-2xs cursor-ns-resize z-40 hover:bg-stone-900 transition-colors"
                 />
                 <div
                   onMouseDown={(e) => handleStartResize(e, block.id, "e")}
-                  className="absolute top-1/2 -right-1 -translate-y-1/2 w-2 h-8 bg-blue-500/80 border border-white rounded-full shadow-2xs cursor-ew-resize z-40 hover:bg-blue-600 transition-colors"
+                  className="absolute top-1/2 -right-1 -translate-y-1/2 w-2 h-8 bg-stone-700/80 border border-white rounded-full shadow-2xs cursor-ew-resize z-40 hover:bg-stone-900 transition-colors"
                 />
                 {resizing && resizing.blockId === block.id && liveDimensions && (
                   <div className="absolute -bottom-8 right-0 bg-stone-900/90 text-white text-[10px] font-mono px-2 py-0.5 rounded shadow-lg z-50 pointer-events-none">
@@ -1969,7 +2160,69 @@ export function StudioCanvas({ state }: { state: CanvaStudioState }) {
               onSelectBlock={() => setSelectedBlockId(block.id)}
               onTableColResizeStart={handleTableColResizeStart}
               onTableRowResizeStart={handleTableRowResizeStart}
+              tocEntries={tocEntries}
+              onJumpToBlock={jumpToBlock}
+              onRefreshToc={refreshTocBlocks}
+              equationNumber={equationNumberMap.get(block.id)}
             />
+
+            {/* Footnote & Endnote Superscript Reference Badges */}
+            {(blockFootnotes.length > 0 || blockEndnotes.length > 0) && (
+              <div className="mt-0.5 flex flex-wrap items-center gap-1 select-none">
+                {blockFootnotes.map((fn) => (
+                  <button
+                    key={fn.id}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setLeftReviewTab("REFS");
+                    }}
+                    title={`Footnote [${fn.number}]: ${fn.text}`}
+                    className="text-[9px] font-mono font-bold text-stone-700 bg-stone-100 border border-stone-200 px-1 rounded cursor-pointer hover:bg-stone-200"
+                  >
+                    ^{fn.number}
+                  </button>
+                ))}
+                {blockEndnotes.map((en) => (
+                  <button
+                    key={en.id}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setLeftReviewTab("REFS");
+                    }}
+                    title={`Endnote [e${en.number}]: ${en.text}`}
+                    className="text-[9px] font-mono font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1 rounded cursor-pointer hover:bg-amber-100"
+                  >
+                    ^e{en.number}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Non-Printing Formatting Marks (¶) */}
+            {showFormattingMarks && !isKop && (
+              <span
+                data-export-ignore="true"
+                className="absolute bottom-1 right-1.5 text-[10px] font-mono text-stone-500/80 select-none pointer-events-none print:hidden"
+                title={`Block: ${block.type} | Indent: ${block.indentLeftMm || 0}mm / 1st: ${block.firstLineIndentMm || 0}mm`}
+              >
+                {block.indentLeftMm || block.firstLineIndentMm
+                  ? `⇥${block.indentLeftMm || 0}mm `
+                  : ""}
+                ¶
+              </span>
+            )}
+
+            {/* Inline Redline Diff on Canvas for Pending Track Changes */}
+            {pendingTrackChangesForBlock.length > 0 && (
+              <InlineRedlineDiffBanner
+                change={pendingTrackChangesForBlock[pendingTrackChangesForBlock.length - 1]}
+                mode={markupDisplayMode}
+                onAccept={acceptTrackedChange}
+                onReject={rejectTrackedChange}
+              />
+            )}
           </div>
       </BlockHeightTracker>
     );
@@ -2036,14 +2289,14 @@ export function StudioCanvas({ state }: { state: CanvaStudioState }) {
     isEditable &&
     displayBlocks.length > 0 && (
       <div className="absolute -bottom-5 inset-x-0 h-4 group/gap z-20 flex items-center justify-center print:hidden">
-        <div className="absolute inset-x-8 top-1/2 h-px bg-blue-300 opacity-0 group-hover/gap:opacity-100 transition-opacity" />
+        <div className="absolute inset-x-8 top-1/2 h-px bg-stone-400 opacity-0 group-hover/gap:opacity-100 transition-opacity" />
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
             setQuickInsertIndex(firstFooterIdx >= 0 ? firstFooterIdx : displayBlocks.length);
           }}
-          className="relative opacity-0 group-hover/gap:opacity-100 transition-opacity w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center shadow-md hover:scale-110 cursor-pointer"
+          className="relative opacity-0 group-hover/gap:opacity-100 transition-opacity w-5 h-5 rounded-full bg-stone-900 text-white flex items-center justify-center shadow-md hover:scale-110 cursor-pointer"
           title={isId ? "Sisipkan blok di akhir" : "Insert block at end"}
         >
           <Plus className="w-3 h-3" />
@@ -2076,6 +2329,26 @@ export function StudioCanvas({ state }: { state: CanvaStudioState }) {
           : "bg-stone-200/70 bg-[radial-gradient(#d6d3d1_1px,transparent_1px)] [background-size:16px_16px]"
       )}
     >
+      {/* Floating Focus Mode Exit Bar */}
+      {isFocus && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          data-export-ignore="true"
+          className="mb-4 px-3.5 py-1.5 rounded-full bg-stone-900/95 text-white text-xs flex items-center gap-3 shadow-lg print:hidden"
+        >
+          <span className="font-semibold text-stone-200 truncate max-w-[240px]">
+            Focus Mode · {docTitle}
+          </span>
+          <button
+            type="button"
+            onClick={() => setLayoutMode("PAGINATED")}
+            className="px-2.5 py-0.5 rounded-full bg-white text-stone-900 hover:bg-stone-200 text-[11px] font-bold cursor-pointer whitespace-nowrap"
+          >
+            Exit Focus
+          </button>
+        </div>
+      )}
+
       {/* Live Mail Merge Preview Banner */}
       {isMergePreview && activeMergeRecord && (
         <div
@@ -2104,11 +2377,23 @@ export function StudioCanvas({ state }: { state: CanvaStudioState }) {
         className="flex flex-col items-center shrink-0"
       >
         {showRulersNow && (
-          <div className="flex items-center mb-1.5 pl-6 print:hidden">
-            <HorizontalMillimeterRuler
+          <div className="flex items-center mb-1.5 pl-6 self-start print:hidden">
+            <InteractiveHorizontalRuler
+              widthPx={paperDims.widthPx}
               widthMm={paperDims.widthMm}
-              marginLeftMm={activeSetup.marginLeftMm}
-              marginRightMm={activeSetup.marginRightMm}
+              pageSetup={activeSetup}
+              activeBlockIndentLeftMm={selectedBlock?.indentLeftMm || 0}
+              activeBlockFirstLineIndentMm={selectedBlock?.firstLineIndentMm || 0}
+              hasActiveBlock={Boolean(isEditable && selectedBlock && !selectedBlock.isLocked)}
+              onChangeMargins={(patch) => isEditable && updatePageSetup(patch)}
+              onChangeBlockIndent={
+                isEditable && selectedBlock
+                  ? (patch) => updateBlock(selectedBlock.id, patch)
+                  : undefined
+              }
+              onChangeTabStops={
+                isEditable ? (stopsMm) => updatePageSetup({ tabStopsMm: stopsMm }) : undefined
+              }
             />
           </div>
         )}
@@ -2116,124 +2401,144 @@ export function StudioCanvas({ state }: { state: CanvaStudioState }) {
         <div className="flex items-start gap-1.5">
           {showRulersNow && (
             <div className="print:hidden">
-              <VerticalMillimeterRuler
+              <InteractiveVerticalRuler
+                heightPx={paperDims.heightPx}
                 heightMm={paperDims.heightMm}
-                marginTopMm={activeSetup.marginTopMm}
-                marginBottomMm={activeSetup.marginBottomMm}
+                pageSetup={activeSetup}
+                onChangeMargins={(patch) => isEditable && updatePageSetup(patch)}
               />
             </div>
           )}
 
           {layoutMode === "PAGINATED" ? (
-            <div ref={sheetRef} className="flex flex-col gap-6 items-center">
+            <div ref={sheetRef} className="flex flex-col gap-6 items-start">
               {paginatedPages.map((page, pIdx) => {
                 const isLastPage = pIdx === paginatedPages.length - 1;
                 const pageBodyBlocks = page.blocks.filter((b) => !isFooterBlock(b));
                 const pageFooterBlocks = page.blocks.filter(isFooterBlock);
+                const pageBlockIds = new Set(page.blocks.map((b) => b.id));
+                const pageFootnotes = footnotes.filter((fn) =>
+                  pageBlockIds.has(fn.referenceBlockId)
+                );
                 return (
-                  <div
-                    key={page.pageNumber}
-                    data-studio-page={page.pageNumber}
-                    onClick={() => setActivePageNumber(page.pageNumber)}
-                    style={{
-                      width: `${paperDims.widthPx}px`,
-                      minHeight: `${paperDims.heightPx}px`,
-                      ...sheetPaddingStyle,
-                    }}
-                    className="studio-sheet scroll-mt-6 bg-white shadow-xl rounded-xl border border-stone-300 relative print:shadow-none print:border-none print:rounded-none z-0 shrink-0 flex flex-col box-border text-stone-900 font-sans"
-                  >
-                    {watermarkLabel && (
-                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0 overflow-hidden rounded-xl print:rounded-none">
-                        <div className="text-[140px] font-black text-stone-900 opacity-[0.03] select-none rotate-[-45deg] tracking-widest uppercase">
-                          {watermarkLabel}
-                        </div>
-                      </div>
-                    )}
-                    {showGrid && isEditable && (
-                      <div className="absolute inset-0 pointer-events-none rounded-xl overflow-hidden z-0 opacity-40 print:hidden">
-                        <svg className="w-full h-full" width="100%" height="100%">
-                          <defs>
-                            <pattern
-                              id={`smallGrid-p${page.pageNumber}`}
-                              width="10"
-                              height="10"
-                              patternUnits="userSpaceOnUse"
-                            >
-                              <path
-                                d="M 10 0 L 0 0 0 10"
-                                fill="none"
-                                stroke="#cbd5e1"
-                                strokeWidth="0.5"
-                                strokeDasharray="1,2"
-                              />
-                            </pattern>
-                            <pattern
-                              id={`grid-p${page.pageNumber}`}
-                              width="50"
-                              height="50"
-                              patternUnits="userSpaceOnUse"
-                            >
-                              <rect
-                                width="50"
-                                height="50"
-                                fill={`url(#smallGrid-p${page.pageNumber})`}
-                              />
-                              <path
-                                d="M 50 0 L 0 0 0 50"
-                                fill="none"
-                                stroke="#94a3b8"
-                                strokeWidth="0.8"
-                              />
-                            </pattern>
-                          </defs>
-                          <rect
-                            width="100%"
-                            height="100%"
-                            fill={`url(#grid-p${page.pageNumber})`}
-                          />
-                        </svg>
-                      </div>
-                    )}
-
+                  <div key={page.pageNumber} className="flex items-start gap-4">
                     <div
-                      ref={pIdx === 0 ? blocksContainerRef : undefined}
-                      className="flex-1 flex flex-col gap-6 relative z-10 w-full"
-                      onClick={(e) => e.stopPropagation()}
+                      data-studio-page={page.pageNumber}
+                      onClick={() => setActivePageNumber(page.pageNumber)}
+                      style={{
+                        width: `${paperDims.widthPx}px`,
+                        minHeight: `${paperDims.heightPx}px`,
+                        ...sheetPaddingStyle,
+                      }}
+                      className={cn(
+                        "studio-sheet scroll-mt-6 bg-white shadow-xl rounded-xl border border-stone-300 relative print:shadow-none print:border-none print:rounded-none z-0 shrink-0 flex flex-col box-border",
+                        activeSetup.pageBorder && "ring-2 ring-inset ring-stone-800/80"
+                      )}
                     >
-                      {pIdx === 0 && renderAlignGuides()}
-                      {pageBodyBlocks.map((block) => {
-                        const globalIdx = displayBlocks.findIndex((b) => b.id === block.id);
-                        return renderBlockCard(block, globalIdx >= 0 ? globalIdx : 0, true);
-                      })}
-                      {isLastPage && renderAutoFooterBlock()}
-                    </div>
+                      {renderSheetOverlays(page.pageNumber)}
 
-                    {pageFooterBlocks.length > 0 && (
+                      {/* Inline 3-Column Running Header */}
+                      <div className="relative z-10 shrink-0">
+                        <InlineHeaderFooterEditor
+                          zone="HEADER"
+                          pageSetup={activeSetup}
+                          pageNumber={page.pageNumber}
+                          totalPages={paginatedPages.length}
+                          docTitle={docTitle}
+                          docCode={effectiveDocCode}
+                          department={department}
+                          version={serverVersion}
+                          isEditing={isEditable && editingHeaderFooter === "HEADER"}
+                          onStartEdit={() => isEditable && setEditingHeaderFooter("HEADER")}
+                          onCloseEdit={() => setEditingHeaderFooter(null)}
+                          onUpdatePageSetup={updatePageSetup}
+                        />
+                      </div>
+
                       <div
+                        ref={pIdx === 0 ? blocksContainerRef : undefined}
+                        style={
+                          isMultiColumn
+                            ? {
+                                columnCount: activeSetup.columnsCount || 1,
+                                columnGap: `${activeSetup.columnGapMm ?? 8}mm`,
+                              }
+                            : undefined
+                        }
                         className={cn(
-                          "mt-auto pt-4 flex flex-col gap-3 relative z-10 w-full shrink-0",
-                          activeSetup.showPageNumbers ? "pb-1" : "pb-0"
+                          "flex-1 relative z-10 w-full",
+                          isMultiColumn ? "block space-y-4" : "flex flex-col gap-6"
                         )}
                         onClick={(e) => e.stopPropagation()}
                       >
-                        {pageFooterBlocks.map((block) => {
+                        {pIdx === 0 && renderAlignGuides()}
+                        {pageBodyBlocks.map((block) => {
                           const globalIdx = displayBlocks.findIndex((b) => b.id === block.id);
-                          return renderBlockCard(block, globalIdx >= 0 ? globalIdx : 0, false);
+                          return renderBlockCard(block, globalIdx >= 0 ? globalIdx : 0, true);
                         })}
+                        {isLastPage && renderAutoFooterBlock()}
                       </div>
-                    )}
 
-                    {activeSetup.showPageNumbers && (
-                      <div
-                        className={cn(
-                          "flex items-center justify-end text-[9.5px] font-mono text-stone-500 tabular-nums relative z-10 select-none shrink-0",
-                          pageFooterBlocks.length > 0 ? "mt-2" : "mt-3"
+                      {/* Page-bottom Footnotes & Final-page Endnotes */}
+                      <div className="relative z-10 shrink-0">
+                        <PageFootnotesArea
+                          footnotes={pageFootnotes}
+                          onSelectBlock={jumpToBlock}
+                          onUpdateFootnote={updateFootnote}
+                          onDeleteFootnote={deleteFootnote}
+                        />
+                        {isLastPage && (
+                          <DocumentEndnotesSection
+                            endnotes={endnotes}
+                            onSelectBlock={jumpToBlock}
+                            onUpdateEndnote={updateEndnote}
+                            onDeleteEndnote={deleteEndnote}
+                          />
                         )}
-                      >
-                        <span>
-                          Page {page.pageNumber} of {paginatedPages.length}
-                        </span>
                       </div>
+
+                      {pageFooterBlocks.length > 0 && (
+                        <div
+                          className="mt-4 pt-3 flex flex-col gap-3 relative z-10 w-full shrink-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {pageFooterBlocks.map((block) => {
+                            const globalIdx = displayBlocks.findIndex((b) => b.id === block.id);
+                            return renderBlockCard(block, globalIdx >= 0 ? globalIdx : 0, false);
+                          })}
+                        </div>
+                      )}
+
+                      {/* Inline 3-Column Running Footer */}
+                      <div className="relative z-10 shrink-0 mt-auto">
+                        <InlineHeaderFooterEditor
+                          zone="FOOTER"
+                          pageSetup={activeSetup}
+                          pageNumber={page.pageNumber}
+                          totalPages={paginatedPages.length}
+                          docTitle={docTitle}
+                          docCode={effectiveDocCode}
+                          department={department}
+                          version={serverVersion}
+                          isEditing={isEditable && editingHeaderFooter === "FOOTER"}
+                          onStartEdit={() => isEditable && setEditingHeaderFooter("FOOTER")}
+                          onCloseEdit={() => setEditingHeaderFooter(null)}
+                          onUpdatePageSetup={updatePageSetup}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Anchored Right-Margin Comment Balloons */}
+                    {showMarginBalloons && !isFocus && (
+                      <MarginCommentBalloons
+                        pageBlocks={page.blocks}
+                        comments={comments}
+                        selectedBlockId={selectedBlockId}
+                        onSelectBlock={jumpToBlock}
+                        onReplyComment={replyToComment}
+                        onToggleResolveComment={toggleResolveComment}
+                        onDeleteComment={deleteCommentThread}
+                      />
                     )}
                   </div>
                 );
@@ -2244,55 +2549,115 @@ export function StudioCanvas({ state }: { state: CanvaStudioState }) {
               const continuousBodyBlocks = displayBlocks.filter((b) => !isFooterBlock(b));
               const continuousFooterBlocks = displayBlocks.filter(isFooterBlock);
               return (
-                <div
-                  ref={sheetRef}
-                  style={{
-                    width: `${paperDims.widthPx}px`,
-                    minHeight: `${paperDims.heightPx}px`,
-                    ...sheetPaddingStyle,
-                  }}
-                  className="studio-sheet bg-white shadow-xl rounded-xl border border-stone-300 relative print:shadow-none print:border-none z-0 shrink-0 flex flex-col box-border"
-                >
-                  {renderSheetOverlays(1)}
+                <div className="flex items-start gap-4">
                   <div
-                    ref={blocksContainerRef}
-                    className="flex-1 flex flex-col gap-6 relative z-10 w-full"
-                    onClick={(e) => e.stopPropagation()}
+                    ref={sheetRef}
+                    style={{
+                      width: `${paperDims.widthPx}px`,
+                      minHeight: `${paperDims.heightPx}px`,
+                      ...sheetPaddingStyle,
+                    }}
+                    className={cn(
+                      "studio-sheet bg-white shadow-xl rounded-xl border border-stone-300 relative print:shadow-none print:border-none z-0 shrink-0 flex flex-col box-border",
+                      activeSetup.pageBorder && "ring-2 ring-inset ring-stone-800/80"
+                    )}
                   >
-                    {renderAlignGuides()}
-                    {continuousBodyBlocks.map((block) => {
-                      const globalIdx = displayBlocks.findIndex((b) => b.id === block.id);
-                      return renderBlockCard(block, globalIdx >= 0 ? globalIdx : 0, true);
-                    })}
-                    {renderAutoFooterBlock()}
-                  </div>
-
-                  {continuousFooterBlocks.length > 0 && (
+                    {renderSheetOverlays(1)}
+                    <div className="relative z-10 shrink-0">
+                      <InlineHeaderFooterEditor
+                        zone="HEADER"
+                        pageSetup={activeSetup}
+                        pageNumber={1}
+                        totalPages={paginatedPages.length}
+                        docTitle={docTitle}
+                        docCode={effectiveDocCode}
+                        department={department}
+                        version={serverVersion}
+                        isEditing={isEditable && editingHeaderFooter === "HEADER"}
+                        onStartEdit={() => isEditable && setEditingHeaderFooter("HEADER")}
+                        onCloseEdit={() => setEditingHeaderFooter(null)}
+                        onUpdatePageSetup={updatePageSetup}
+                      />
+                    </div>
                     <div
+                      ref={blocksContainerRef}
+                      style={
+                        isMultiColumn
+                          ? {
+                              columnCount: activeSetup.columnsCount || 1,
+                              columnGap: `${activeSetup.columnGapMm ?? 8}mm`,
+                            }
+                          : undefined
+                      }
                       className={cn(
-                        "mt-auto pt-4 flex flex-col gap-3 relative z-10 w-full shrink-0",
-                        activeSetup.showPageNumbers ? "pb-1" : "pb-0"
+                        "flex-1 relative z-10 w-full",
+                        isMultiColumn ? "block space-y-4" : "flex flex-col gap-6"
                       )}
                       onClick={(e) => e.stopPropagation()}
                     >
-                      {continuousFooterBlocks.map((block) => {
+                      {renderAlignGuides()}
+                      {continuousBodyBlocks.map((block) => {
                         const globalIdx = displayBlocks.findIndex((b) => b.id === block.id);
-                        return renderBlockCard(block, globalIdx >= 0 ? globalIdx : 0, false);
+                        return renderBlockCard(block, globalIdx >= 0 ? globalIdx : 0, true);
                       })}
+                      {renderAutoFooterBlock()}
                     </div>
-                  )}
 
-                  {activeSetup.showPageNumbers && (
-                    <div
-                      className={cn(
-                        "flex items-center justify-end text-[9.5px] font-mono text-stone-500 tabular-nums relative z-10 select-none shrink-0",
-                        continuousFooterBlocks.length > 0 ? "mt-2" : "mt-3"
-                      )}
-                    >
-                      <span>
-                        Page 1 of {paginatedPages.length}
-                      </span>
+                    <div className="relative z-10 shrink-0">
+                      <PageFootnotesArea
+                        footnotes={footnotes}
+                        onSelectBlock={jumpToBlock}
+                        onUpdateFootnote={updateFootnote}
+                        onDeleteFootnote={deleteFootnote}
+                      />
+                      <DocumentEndnotesSection
+                        endnotes={endnotes}
+                        onSelectBlock={jumpToBlock}
+                        onUpdateEndnote={updateEndnote}
+                        onDeleteEndnote={deleteEndnote}
+                      />
                     </div>
+
+                    {continuousFooterBlocks.length > 0 && (
+                      <div
+                        className="mt-4 pt-3 flex flex-col gap-3 relative z-10 w-full shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {continuousFooterBlocks.map((block) => {
+                          const globalIdx = displayBlocks.findIndex((b) => b.id === block.id);
+                          return renderBlockCard(block, globalIdx >= 0 ? globalIdx : 0, false);
+                        })}
+                      </div>
+                    )}
+
+                    <div className="relative z-10 shrink-0 mt-auto">
+                      <InlineHeaderFooterEditor
+                        zone="FOOTER"
+                        pageSetup={activeSetup}
+                        pageNumber={1}
+                        totalPages={paginatedPages.length}
+                        docTitle={docTitle}
+                        docCode={effectiveDocCode}
+                        department={department}
+                        version={serverVersion}
+                        isEditing={isEditable && editingHeaderFooter === "FOOTER"}
+                        onStartEdit={() => isEditable && setEditingHeaderFooter("FOOTER")}
+                        onCloseEdit={() => setEditingHeaderFooter(null)}
+                        onUpdatePageSetup={updatePageSetup}
+                      />
+                    </div>
+                  </div>
+
+                  {showMarginBalloons && !isFocus && (
+                    <MarginCommentBalloons
+                      pageBlocks={displayBlocks}
+                      comments={comments}
+                      selectedBlockId={selectedBlockId}
+                      onSelectBlock={jumpToBlock}
+                      onReplyComment={replyToComment}
+                      onToggleResolveComment={toggleResolveComment}
+                      onDeleteComment={deleteCommentThread}
+                    />
                   )}
                 </div>
               );

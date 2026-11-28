@@ -21,6 +21,16 @@ import {
   stripMetaBlocks,
 } from "../services/workspaceDocumentUtils.ts";
 import {
+  attachSealMetadataToSignatureBlocks,
+  ensureDocumentSignatureSealsTable,
+  getLatestSealForDocument,
+  issueDocumentSignatureSeal,
+  revokeDocumentSeal,
+  supersedeActiveSealsForDocument,
+  verifySealCodeAgainstLiveDocument,
+  verifyUploadedDocxForensicSeal,
+} from "../services/documentSignatureSecurity.ts";
+import {
   initWorkspaceTable,
   generateNextDocumentCode,
   recordDocumentEvent,
@@ -757,6 +767,7 @@ workspaceDocumentsRouter.put("/api/workspace-documents/:id", (req, res) => {
       authorization_department,
       authorization_user_name,
       change_summary,
+      autosave,
     } = validation.data;
 
     const nowIso = new Date().toISOString();
@@ -791,11 +802,76 @@ workspaceDocumentsRouter.put("/api/workspace-documents/:id", (req, res) => {
       contentJson = JSON.stringify(parsedBlocks);
     }
 
-    const nextVersion = Number(existing.current_version || 1) + 1;
     const nextTitle = title?.trim() || existing.title;
     const nextLayout = (layout_preset || existing.layout_preset || "A4_PORTRAIT") as any;
     const nextCustomWidthMm = Number(custom_width_mm ?? existing.custom_width_mm) || 210;
     const nextCustomHeightMm = Number(custom_height_mm ?? existing.custom_height_mm) || 297;
+
+    // Lightweight debounced autosave: persist draft state + refresh lock expiry without spamming revision snapshots
+    if (autosave) {
+      const lockExpIso = new Date(Date.now() + 120000).toISOString();
+      const runAutosaveTx = db.transaction(() => {
+        db.prepare(`
+          UPDATE workspace_documents SET
+            title = COALESCE(?, title),
+            document_type = COALESCE(?, document_type),
+            department = COALESCE(?, department),
+            content_format = COALESCE(?, content_format),
+            content_json = ?,
+            layout_preset = COALESCE(?, layout_preset),
+            custom_width_mm = ?,
+            custom_height_mm = ?,
+            authorization_role = COALESCE(?, authorization_role),
+            authorization_department = COALESCE(?, authorization_department),
+            authorization_user_name = COALESCE(?, authorization_user_name),
+            updated_at = ?
+          WHERE id = ?
+        `).run(
+          title?.trim() || null,
+          document_type || null,
+          department || null,
+          content_format || null,
+          contentJson,
+          layout_preset || null,
+          nextCustomWidthMm,
+          nextCustomHeightMm,
+          finalAuthRole || null,
+          finalAuthDept || null,
+          authorization_user_name ?? null,
+          nowIso,
+          id
+        );
+
+        db.prepare(`
+          UPDATE workspace_document_locks
+          SET expires_at = ?
+          WHERE document_id = ? AND locked_by_username = ?
+        `).run(lockExpIso, id, currentUsername);
+
+        db.prepare(`
+          UPDATE workspace_documents
+          SET lock_expires_at = ?
+          WHERE id = ? AND locked_by_username = ?
+        `).run(lockExpIso, id, currentUsername);
+      });
+      runAutosaveTx();
+
+      return res.json({
+        success: true,
+        autosaved: true,
+        message: `Draft autosaved (v${Number(existing.current_version || 1)}).`,
+        data: {
+          id,
+          document_code: existing.document_code,
+          title: nextTitle,
+          current_version: Number(existing.current_version || 1),
+          updated_at: nowIso,
+          lock_expires_at: lockExpIso,
+        },
+      });
+    }
+
+    const nextVersion = Number(existing.current_version || 1) + 1;
 
     const docxArtifact = generateDocxBinaryBuffer({
       id,
@@ -847,6 +923,12 @@ workspaceDocumentsRouter.put("/api/workspace-documents/:id", (req, res) => {
         authorization_user_name ?? null,
         nowIso,
         id
+      );
+
+      // Automatically supersede any prior active cryptographic seals when document content changes
+      supersedeActiveSealsForDocument(
+        id,
+        `Document updated to version ${nextVersion}`,
       );
 
       const verId = `WSV-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
@@ -1229,6 +1311,22 @@ workspaceDocumentsRouter.post("/api/workspace-documents/:id/approve", (req, res)
     } catch (_) {}
 
     const curVer = Number(existing.current_version || 1);
+    const mintedSeal = issueDocumentSignatureSeal({
+      documentId: id,
+      documentCode: existing.document_code,
+      documentTitle: existing.title,
+      documentVersion: curVer,
+      blocks: parsedBlocks,
+      signerUserId: approverUserId,
+      signerUsername: approverUsername,
+      signerName: approverName,
+      signerRole: userRole,
+      signerDepartment: existing.authorization_department || existing.department || "HR",
+      issuedAt: nowIso,
+    });
+    const sealedBlocks = attachSealMetadataToSignatureBlocks(parsedBlocks, mintedSeal.record);
+    const sealedContentJson = JSON.stringify(sealedBlocks);
+
     const docxArtifact = generateDocxBinaryBuffer({
       id,
       document_code: existing.document_code,
@@ -1239,7 +1337,8 @@ workspaceDocumentsRouter.post("/api/workspace-documents/:id/approve", (req, res)
       custom_width_mm: existing.custom_width_mm,
       custom_height_mm: existing.custom_height_mm,
       status: "APPROVED",
-      blocks: parsedBlocks,
+      blocks: sealedBlocks,
+      securitySeal: mintedSeal.envelope,
     });
     const docxPath = saveDocxArtifactToDisk(id, curVer, docxArtifact.buffer);
 
@@ -1257,7 +1356,8 @@ workspaceDocumentsRouter.post("/api/workspace-documents/:id/approve", (req, res)
       authorization_role: existing.authorization_role,
       approved_by: approverName,
       approved_at: nowIso,
-      blocks: parsedBlocks,
+      blocks: sealedBlocks,
+      securitySeal: mintedSeal.envelope,
     });
     const pdfPath = savePdfArtifactToDisk(id, curVer, pdfArtifact.buffer);
 
@@ -1265,6 +1365,7 @@ workspaceDocumentsRouter.post("/api/workspace-documents/:id/approve", (req, res)
       db.prepare(`
         UPDATE workspace_documents SET
           status = 'APPROVED',
+          content_json = ?,
           approved_by = ?,
           approved_by_user_id = ?,
           approved_by_username = ?,
@@ -1282,6 +1383,7 @@ workspaceDocumentsRouter.post("/api/workspace-documents/:id/approve", (req, res)
           updated_at = ?
         WHERE id = ?
       `).run(
+        sealedContentJson,
         approverName,
         approverUserId,
         approverUsername,
@@ -1313,7 +1415,7 @@ workspaceDocumentsRouter.post("/api/workspace-documents/:id/approve", (req, res)
         eventType: "APPROVED",
         fromStatus: "PENDING_APPROVAL",
         toStatus: "APPROVED",
-        note: `Approved by ${approverName} (${userRole})${approvalNote ? ` — Note: ${approvalNote}` : ""}. SHA-256: ${pdfArtifact.sha256.slice(0, 16)}`,
+        note: `Approved by ${approverName} (${userRole})${approvalNote ? ` — Note: ${approvalNote}` : ""}. Seal: ${mintedSeal.record.seal_code} | FP: ${mintedSeal.record.signer_fingerprint}`,
         createdAt: nowIso,
       });
 
@@ -1331,6 +1433,7 @@ workspaceDocumentsRouter.post("/api/workspace-documents/:id/approve", (req, res)
           approved_at: nowIso,
           file_hash: docxArtifact.sha256,
           approved_file_hash: pdfArtifact.sha256,
+          seal_code: mintedSeal.record.seal_code,
         }
       );
     });
@@ -1350,6 +1453,8 @@ workspaceDocumentsRouter.post("/api/workspace-documents/:id/approve", (req, res)
         approved_at: nowIso,
         file_hash: docxArtifact.sha256,
         approved_file_hash: pdfArtifact.sha256,
+        signature_seal: mintedSeal.envelope,
+        visual_profile: mintedSeal.visualProfile,
       },
     });
   } catch (err: any) {
@@ -1859,6 +1964,7 @@ workspaceDocumentsRouter.post("/api/workspace-documents/:id/lock", (req, res) =>
         locked_by_user_id: currentUserId,
         locked_at: nowIso,
         expires_at: expIso,
+        current_version: Number(existing.current_version || 1),
       },
     });
   } catch (err: any) {
@@ -2830,5 +2936,90 @@ workspaceDocumentsRouter.get("/api/workspace-documents/:id/export/:fmt", (req, r
   }
 });
 
+// 22. Cryptographic Signature Seal Registry & Public Verification Portal Endpoints
+workspaceDocumentsRouter.get("/api/workspace-documents/:id/seals", (req, res) => {
+  try {
+    ensureDocumentSignatureSealsTable();
+    const authReq = req as AuthenticatedRequest;
+    const { id } = req.params;
+    const doc: any = db.prepare("SELECT * FROM workspace_documents WHERE id = ?").get(id);
+    if (!doc) return res.status(404).json({ error: "Document not found" });
+    if (!canUserReadDocument(doc, authReq)) return res.status(403).json({ error: "Forbidden" });
+
+    const rows = db
+      .prepare(
+        "SELECT seal_code, document_code, document_version, content_sha256, signer_name, signer_role, signer_department, signer_fingerprint, status, issued_at, revoked_at, revoked_reason FROM document_signature_seals WHERE document_id = ? ORDER BY issued_at DESC",
+      )
+      .all(id);
+    res.json({ success: true, latest: getLatestSealForDocument(id), seals: rows });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+workspaceDocumentsRouter.post("/api/workspace-documents/:id/seals/:sealCode/revoke", (req, res) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const { id, sealCode } = req.params;
+    const userRole = String(authReq.userRole || "").toUpperCase();
+    const userLevel = String(authReq.userLevel || "STAFF").toUpperCase();
+    if (!isExecutiveOrFc(userRole, userLevel) && userLevel !== "MANAGER") {
+      return res.status(403).json({
+        error: "Only FC, Admin, or Manager may revoke an active cryptographic signature seal.",
+      });
+    }
+    const reason = String(req.body?.reason || "Revoked by administrator").trim().slice(0, 240);
+    const ok = revokeDocumentSeal(sealCode, reason);
+    if (!ok) return res.status(404).json({ error: "Signature seal not found" });
+    recordDocumentEvent({
+      documentId: id,
+      actorUserId: authReq.userId || "system",
+      actorUsername: authReq.username || "admin",
+      actorRole: userRole,
+      eventType: "SEAL_REVOKED",
+      note: `Seal ${sealCode} revoked: ${reason}`,
+      createdAt: new Date().toISOString(),
+    });
+    res.json({ success: true, sealCode, status: "REVOKED" });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Public QR / Code128 Barcode Verification Endpoint (rate-limited at server.ts)
+workspaceDocumentsRouter.get("/api/public/verify-document/:sealCode", (req, res) => {
+  try {
+    const result = verifySealCodeAgainstLiveDocument(req.params.sealCode);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ success: true, verification: result });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message || "Verification failed" });
+  }
+});
+
+// Public Forensic DOCX Hidden-Seal Upload Verifier (base64 JSON payload, max 8MB decoded)
+workspaceDocumentsRouter.post("/api/public/verify-document/upload", async (req, res) => {
+  try {
+    const rawBase64 = typeof req.body?.fileBase64 === "string" ? req.body.fileBase64.trim() : "";
+    if (!rawBase64) {
+      return res.status(400).json({ success: false, error: "fileBase64 is required." });
+    }
+    const cleaned = rawBase64.includes(",") ? rawBase64.split(",").pop() || "" : rawBase64;
+    const buffer = Buffer.from(cleaned, "base64");
+    if (buffer.length === 0 || buffer.length > 8 * 1024 * 1024) {
+      return res.status(400).json({
+        success: false,
+        error: "Invalid DOCX file size (must be between 1 byte and 8 MB).",
+      });
+    }
+    const verification = await verifyUploadedDocxForensicSeal(new Uint8Array(buffer));
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ success: true, verification });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message || "DOCX verification failed" });
+  }
+});
+
 export default workspaceDocumentsRouter;
+
 

@@ -5,9 +5,10 @@ import crypto from "crypto";
 import QRCode from "qrcode";
 import { requireRole, getActor } from "../../middleware/auth.ts";
 import { logAudit } from "../../utils/audit.ts";
-import { isValidDailyAuthKey } from "../../utils/auth.ts";
+import { isValidDailyAuthKey, verifyFcBodOverride } from "../../utils/auth.ts";
 import { syncProjectGanttTasks } from "../../utils/ganttUtils.ts";
 import { generateSignedWotQr, verifyAndParseWotQr, signWotPayload } from "../../utils/qrCrypto.ts";
+import { evaluateProjectScmSupplyGate } from "./cutting.ts";
 
 import {
   emitProductionUpdate,
@@ -680,6 +681,64 @@ bopRouter.post("/api/production/bop/:id/status", requireRole(["PRODUCTION", "PPI
               return res.status(400).json({
                 error: `Tidak dapat menjalankan '${current.process_name}'! Stok bahan setengah jadi (WIP) dari '${wipCheck.bottleneckProcess}' belum tersedia (Input minimum selesai: ${wipCheck.minInputProduced}, sudah diolah: ${wipCheck.currentConsumed}).`
               });
+            }
+
+            // Warehouse Stock / Dispatch Readiness Gate (bypassable only via FC/BOD Executive Override with PIN + Reason)
+            if (current.node_type !== 'PRODUCT') {
+              const scmGate = evaluateProjectScmSupplyGate(current.project_id);
+              const stepQuota = scmGate?.process_producible_quotas?.[id];
+              const isMaterialBlocked =
+                scmGate &&
+                scmGate.total_bom_items > 0 &&
+                stepQuota &&
+                !stepQuota.is_pou_unlocked &&
+                stepQuota.completed_qty < stepQuota.target_qty;
+
+              if (isMaterialBlocked) {
+                const { fc_bod_override, override_pin, auth_pin, override_reason } = req.body || {};
+                const userIdentifier = String(
+                  req.headers["x-user-id"] || (req as any).user?.username || "SYSTEM"
+                ).trim();
+                const userRole = String((req as any).userRole || (req as any).user?.role || "").trim();
+                const userLevel = String((req as any).userLevel || (req as any).user?.level || "").trim();
+
+                const overrideCheck = fc_bod_override
+                  ? verifyFcBodOverride({
+                      userIdentifier,
+                      userRole,
+                      userLevel,
+                      pin: override_pin || auth_pin,
+                      reason: override_reason,
+                      gateName: `BOP Start SCM Readiness (${current.process_name})`,
+                    })
+                  : { ok: false, error: undefined, reason: undefined };
+
+                if (!overrideCheck.ok) {
+                  const blockingSummary = (stepQuota.blocking_items || [])
+                    .slice(0, 4)
+                    .map(
+                      (u: any) =>
+                        `${u.item_code} (${u.item_name}): Supplied ${u.effective_supplied_qty}/${u.required_qty} ${u.uom}`
+                    )
+                    .join("; ");
+                  return res.status(409).json({
+                    code: "WAREHOUSE_MATERIAL_NOT_READY",
+                    requires_fc_bod_override: true,
+                    error: fc_bod_override
+                      ? overrideCheck.error
+                      : `Warehouse Material Readiness Gate: Cannot start '${current.process_name}' before Warehouse issues required BOM stock to shop floor (${blockingSummary || "unsupplied BOM items"}). Issue material from Warehouse or use FC/BOD Executive Override.`,
+                    blocking_items: stepQuota.blocking_items || [],
+                    scm_gate: scmGate,
+                  });
+                }
+                logAudit(
+                  userIdentifier,
+                  "BOP_START_SCM_OVERRIDE",
+                  "BOP",
+                  id,
+                  `FC/BOD Override (${userRole || "FC/BOD"}) bypassed Warehouse readiness for BOP '${current.process_name}' on project ${current.project_id}. Reason: ${overrideCheck.reason}`
+                );
+              }
             }
           } else if (status === 'COMPLETED') {
             // For full completion: All predecessors must be 100% completed

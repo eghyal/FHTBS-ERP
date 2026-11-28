@@ -61,6 +61,8 @@ export default function Payables() {
   const [authPin, setAuthPin] = useState("");
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("BANK TRANSFER");
+  const [paymentSource, setPaymentSource] = useState<"BANK_1101" | "PETTY_CASH_1109">("BANK_1101");
+  const [postingDate, setPostingDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [paymentNotes, setPaymentNotes] = useState("");
   const [vendorInvoiceNumber, setVendorInvoiceNumber] = useState("");
   const [vendorInvoiceAmount, setVendorInvoiceAmount] = useState("");
@@ -158,6 +160,7 @@ export default function Payables() {
             pin: authPin,
             vendor_invoice_number: vendorInvoiceNumber.trim(),
             vendor_invoice_amount: vendorInvoiceAmount ? Number(vendorInvoiceAmount) : undefined,
+            posting_date: postingDate,
             notes: paymentNotes,
           }),
         },
@@ -165,7 +168,26 @@ export default function Payables() {
       );
 
       if (res.ok) {
-        showToast("Vendor invoice verified & matched (3-Way Match Passed)", "success");
+        const jeNo = res.data?.bill_journal_entry_number;
+        showToast(
+          jeNo
+            ? `Vendor invoice verified & GRNI cleared to AP (${jeNo})`
+            : "Vendor invoice verified & matched (3-Way Match Passed)",
+          "success",
+        );
+        setSelectedPO((prev: any) =>
+          prev
+            ? {
+                ...prev,
+                vendor_invoice_number: res.data?.vendor_invoice_number || vendorInvoiceNumber.trim(),
+                vendor_invoice_amount:
+                  res.data?.vendor_invoice_amount ??
+                  (vendorInvoiceAmount ? Number(vendorInvoiceAmount) : prev.vendor_invoice_amount),
+                bill_verified_at: new Date().toISOString(),
+                bill_journal_entry_number: jeNo || prev.bill_journal_entry_number,
+              }
+            : prev,
+        );
         fetchPayables();
       } else {
         showToast(res.error || "Failed to verify vendor invoice", "error");
@@ -189,7 +211,9 @@ export default function Payables() {
           body: JSON.stringify({
             pin: authPin,
             amount: paymentAmount ? Number(paymentAmount) : undefined,
-            payment_method: paymentMethod,
+            payment_method: paymentSource === "PETTY_CASH_1109" ? "PETTY CASH" : paymentMethod,
+            payment_source: paymentSource,
+            posting_date: postingDate,
             notes: paymentNotes,
             vendor_invoice_number: vendorInvoiceNumber,
             vendor_invoice_amount: vendorInvoiceAmount ? Number(vendorInvoiceAmount) : undefined,
@@ -330,15 +354,33 @@ export default function Payables() {
                                   <Building2 className="w-3 h-3" />
                                   {po.supplier_name}
                                 </div>
+                                <div className="text-[10px] font-mono text-stone-500 mt-0.5 tabular-nums">
+                                  {po.expense_coa_code
+                                    ? `COA ${po.expense_coa_code} · Non-Stock OPEX`
+                                    : "COA 1104 · Inventory"}
+                                  {po.bill_journal_entry_number
+                                    ? ` · Bill GL ${po.bill_journal_entry_number}`
+                                    : ""}
+                                </div>
                               </div>
                             </div>
                           </TableCell>
                           <TableCell>
-                            <div className="flex items-center gap-2 mb-2">
-                              {po.vendor_invoice_status === "MATCHED" ? (
+                            <div className="flex items-center flex-wrap gap-2 mb-2">
+                              {po.bill_verified_at || po.bill_journal_entry_number || po.three_way_match_status === "VERIFIED" ? (
                                 <Badge variant="success" size="sm">
                                   <CheckCircle className="w-3 h-3 mr-1" />
-                                  3-Way Matched
+                                  Bill Verified ({po.bill_journal_entry_number || "AP 2101"})
+                                </Badge>
+                              ) : po.three_way_match_status === "AWAITING_IQC" ? (
+                                <Badge variant="warning" size="sm">
+                                  <AlertTriangle className="w-3 h-3 mr-1" />
+                                  Awaiting IQC ({po.pending_iqc_grn_count || 1} GRN)
+                                </Badge>
+                              ) : po.three_way_match_status === "AWAITING_PUTAWAY" ? (
+                                <Badge variant="warning" size="sm">
+                                  <AlertTriangle className="w-3 h-3 mr-1" />
+                                  Awaiting Warehouse Putaway ({po.pending_putaway_grn_count || 1} GRN)
                                 </Badge>
                               ) : grnValue <= 0 ? (
                                 <Badge variant="warning" size="sm">
@@ -353,8 +395,13 @@ export default function Payables() {
                               ) : (
                                 <Badge variant="info" size="sm">
                                   <ShieldCheck className="w-3 h-3 mr-1" />
-                                  Unbilled GRN Accrued
+                                  Ready to Verify (GRNI 2105)
                                 </Badge>
+                              )}
+                              {Number(po.rejected_qty_total || 0) > 0 && (
+                                <span className="text-[10px] font-mono font-semibold text-rose-700 dark:text-rose-400">
+                                  · {po.rejected_qty_total} QC-Rejected (excluded)
+                                </span>
                               )}
                             </div>
                             <div className="grid grid-cols-3 gap-4 text-xs font-mono tabular-nums">
@@ -368,7 +415,7 @@ export default function Payables() {
                               </div>
                               <div className="flex flex-col">
                                 <span className="text-[9px] font-sans font-bold text-stone-400 uppercase tracking-widest">
-                                  Received (GRN)
+                                  QC-Passed Intake
                                 </span>
                                 <span className="font-bold text-emerald-600">
                                   {formatIDR(grnValue)}
@@ -437,6 +484,7 @@ export default function Payables() {
                                         ? rem.toString()
                                         : (po.total_amount || 0).toString()
                                     );
+                                    setVendorInvoiceNumber(po.vendor_invoice_number || "");
                                     setVendorInvoiceAmount(
                                       (
                                         po.vendor_invoice_amount ||
@@ -444,6 +492,12 @@ export default function Payables() {
                                         0
                                       ).toString()
                                     );
+                                    setPaymentSource(
+                                      po.payment_source === "PETTY_CASH_1109"
+                                        ? "PETTY_CASH_1109"
+                                        : "BANK_1101"
+                                    );
+                                    setPostingDate(new Date().toISOString().slice(0, 10));
                                     setAuthPin("");
                                     setShowPayModal(true);
                                   }}
@@ -597,9 +651,9 @@ export default function Payables() {
                     <span className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest mb-1">Receipt (GRN)</span>
                     <span className="text-sm font-black font-mono tabular-nums text-emerald-950">{formatIDR(selectedPO.received_amount || 0)}</span>
                   </div>
-                  <div className="p-4 flex flex-col items-center justify-center bg-blue-50/50">
-                    <span className="text-[10px] font-bold text-blue-600 uppercase tracking-widest mb-1">Vendor Invoice</span>
-                    <span className="text-sm font-black font-mono tabular-nums text-blue-950">
+                  <div className="p-4 flex flex-col items-center justify-center bg-stone-50">
+                    <span className="text-[10px] font-bold text-stone-600 uppercase tracking-widest mb-1">Vendor Invoice</span>
+                    <span className="text-sm font-black font-mono tabular-nums text-stone-900">
                       {vendorInvoiceAmount ? formatIDR(Number(vendorInvoiceAmount)) : "Pending"}
                     </span>
                   </div>
@@ -636,17 +690,27 @@ export default function Payables() {
                     {vendorInvoiceAmount && selectedPO && (
                       (() => {
                         const billed = Number(vendorInvoiceAmount);
-                        const expected = selectedPO.total_amount;
-                        const dev = Math.abs(billed - expected);
-                        const devPct = (dev / (expected || 1)) * 100;
+                        const grnReceived = Number(selectedPO.received_amount || 0);
+                        if (grnReceived <= 0) {
+                          return (
+                            <div className="mt-1.5 p-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 bg-amber-50 text-amber-800 border border-amber-200">
+                              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                ISA-95 Gate 4: No GRN has passed IQC &amp; Warehouse Putaway yet. Verification and payment will be rejected.
+                              </span>
+                            </div>
+                          );
+                        }
+                        const dev = Math.abs(billed - grnReceived);
+                        const devPct = (dev / grnReceived) * 100;
                         const isExceeded = devPct > 5;
                         return (
                           <div className={`mt-1.5 p-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 ${isExceeded ? "bg-rose-50 text-rose-700 border border-rose-200" : "bg-emerald-50 text-emerald-700 border border-emerald-200"}`}>
                             <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                             <span>
-                              {isExceeded 
-                                ? `3-Way Match Alert: ${devPct.toFixed(1)}% deviation exceeds the 5% hard-stop limit! Payment will be rejected.` 
-                                : `3-Way Match Valid: ${devPct.toFixed(1)}% deviation is within tolerance (<= 5%).`}
+                              {isExceeded
+                                ? `3-Way Match Alert: ${devPct.toFixed(1)}% deviation vs QC-Passed Intake exceeds the 5% hard-stop limit!`
+                                : `3-Way Match Valid: ${devPct.toFixed(1)}% deviation vs QC-Passed Intake (<= 5%).`}
                             </span>
                           </div>
                         );
@@ -669,10 +733,19 @@ export default function Payables() {
                   )}`}
                 />
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <Select
+                    label="GL Payment Source (Cash/Bank)"
+                    value={paymentSource}
+                    onChange={(e) => setPaymentSource(e.target.value as "BANK_1101" | "PETTY_CASH_1109")}
+                  >
+                    <option value="BANK_1101">1101 · Bank / Transfer</option>
+                    <option value="PETTY_CASH_1109">1109 · Petty Cash</option>
+                  </Select>
                   <Select
                     label={t("Payment Method")}
                     value={paymentMethod}
+                    disabled={paymentSource === "PETTY_CASH_1109"}
                     onChange={(e) => setPaymentMethod(e.target.value)}
                   >
                     <option value="BANK TRANSFER">Bank Transfer</option>
@@ -681,12 +754,41 @@ export default function Payables() {
                     <option value="CHEQUE">Cheque</option>
                   </Select>
                   <Input
+                    label="GL Posting Date"
+                    type="date"
+                    value={postingDate}
+                    onChange={(e) => setPostingDate(e.target.value)}
+                    className="font-mono"
+                  />
+                  <Input
                     label={t("Notes")}
                     type="text"
                     placeholder="Optional notes"
                     value={paymentNotes}
                     onChange={(e) => setPaymentNotes(e.target.value)}
                   />
+                </div>
+
+                {/* GL Journal Impact Preview */}
+                <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 text-xs space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-stone-800">
+                    <span>GL Accounting Flow (3-Way Match → Settlement)</span>
+                    <span className="font-mono text-[11px] text-stone-600">
+                      {selectedPO.bill_journal_entry_number
+                        ? `Bill Verified: ${selectedPO.bill_journal_entry_number}`
+                        : "GRNI 2105 awaiting Bill Verification"}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-stone-600 font-mono leading-relaxed">
+                    <div>
+                      1. Verify Bill: Dr 2105 GRNI + Dr 1106 Input VAT → Cr 2101 Accounts Payable
+                      {Number(selectedPO.pph_rate || 0) > 0 ? " + Cr 2108 Withholding Tax Payable" : ""}
+                    </div>
+                    <div>
+                      2. Authorize &amp; Pay: Dr 2101 Accounts Payable → Cr{" "}
+                      {paymentSource === "PETTY_CASH_1109" ? "1109 Petty Cash" : "1101 Cash & Bank"}
+                    </div>
+                  </div>
                 </div>
               </div>
 

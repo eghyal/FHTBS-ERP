@@ -240,3 +240,87 @@ export function angkaKeTerbilang(nilai: number): string {
   }
   return result + " Rupiah";
 }
+
+/**
+ * Converts numeric value to English words for commercial invoices.
+ */
+export function angkaKeTerbilangEn(nilai: number): string {
+  const n = Math.floor(Math.abs(nilai || 0));
+  if (n === 0) return "Zero";
+
+  const ones = [
+    "",
+    "One",
+    "Two",
+    "Three",
+    "Four",
+    "Five",
+    "Six",
+    "Seven",
+    "Eight",
+    "Nine",
+    "Ten",
+    "Eleven",
+    "Twelve",
+    "Thirteen",
+    "Fourteen",
+    "Fifteen",
+    "Sixteen",
+    "Seventeen",
+    "Eighteen",
+    "Nineteen",
+  ];
+  const tens = [
+    "",
+    "",
+    "Twenty",
+    "Thirty",
+    "Forty",
+    "Fifty",
+    "Sixty",
+    "Seventy",
+    "Eighty",
+    "Ninety",
+  ];
+
+  function convertChunk(num: number): string {
+    if (num === 0) return "";
+    if (num < 20) return ones[num];
+    if (num < 100) {
+      return tens[Math.floor(num / 10)] + (num % 10 !== 0 ? " " + ones[num % 10] : "");
+    }
+    return (
+      ones[Math.floor(num / 100)] +
+      " Hundred" +
+      (num % 100 !== 0 ? " " + convertChunk(num % 100) : "")
+    );
+  }
+
+  let temp = "";
+  if (n < 1000) {
+    temp = convertChunk(n);
+  } else if (n < 1000000) {
+    temp =
+      convertChunk(Math.floor(n / 1000)) +
+      " Thousand " +
+      angkaKeTerbilangEn(n % 1000);
+  } else if (n < 1000000000) {
+    temp =
+      convertChunk(Math.floor(n / 1000000)) +
+      " Million " +
+      angkaKeTerbilangEn(n % 1000000);
+  } else if (n < 1000000000000) {
+    temp =
+      convertChunk(Math.floor(n / 1000000000)) +
+      " Billion " +
+      angkaKeTerbilangEn(n % 1000000000);
+  } else {
+    temp =
+      convertChunk(Math.floor(n / 1000000000000)) +
+      " Trillion " +
+      angkaKeTerbilangEn(n % 1000000000000);
+  }
+
+  return temp.replace(/\bZero\b/g, "").replace(/\s+/g, " ").trim();
+}
+

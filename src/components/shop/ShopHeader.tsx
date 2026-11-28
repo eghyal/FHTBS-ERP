@@ -47,21 +47,21 @@ export function ShopHeader({
             type="button"
             onClick={handleBack}
             className="flex items-center gap-1.5 py-2 px-2.5 sm:px-3 rounded-xl bg-stone-100 hover:bg-stone-200 active:scale-95 text-stone-800 font-bold text-xs border border-stone-200/80 transition-all touch-manipulation cursor-pointer shrink-0 shadow-2xs whitespace-nowrap"
-            title="Back"
-            aria-label="Back"
+            title="Kembali"
+            aria-label="Kembali"
           >
             <ArrowLeft className="w-4 h-4 text-stone-700" />
-            <span className="text-xs font-bold">Back</span>
+            <span className="text-xs font-bold">Kembali</span>
           </button>
 
           <Link to="/shop" className="flex items-center gap-2 group shrink-0">
             <img
               src="/logo.png"
-              alt="Paving Joss Logo"
+              alt="Logo Paving Joss"
               className="h-8 sm:h-9 w-auto object-contain transition-transform group-hover:scale-105"
             />
             <span className="text-sm sm:text-xl font-black text-stone-900 tracking-tight whitespace-nowrap">
-              Factory Store
+              Toko Pabrik
             </span>
           </Link>
         </div>
@@ -139,8 +139,8 @@ export function ShopHeader({
               <button
                 onClick={onOpenAuth}
                 className="flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 sm:py-2.5 rounded-xl text-xs font-bold text-stone-700 hover:text-stone-900 bg-white hover:bg-stone-50 border border-stone-200/90 shadow-2xs transition-all touch-manipulation cursor-pointer whitespace-nowrap shrink-0"
-                title="Sign In"
-                aria-label="Sign In"
+                title="Masuk"
+                aria-label="Masuk"
               >
                 <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24">
                   <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
@@ -148,7 +148,7 @@ export function ShopHeader({
                   <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
                   <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
                 </svg>
-                <span>Sign In</span>
+                <span>Masuk</span>
               </button>
             )
           )}
@@ -157,11 +157,11 @@ export function ShopHeader({
           <button
             onClick={onOpenTracking}
             className="relative flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm font-bold text-stone-700 hover:text-stone-900 bg-white hover:bg-stone-100 border border-stone-200/90 shadow-2xs transition-all active:scale-95 touch-manipulation cursor-pointer whitespace-nowrap shrink-0"
-            title={customer ? "View My Orders" : "Sign In to View Orders"}
-            aria-label="My Orders"
+            title={customer ? "Lihat Pesanan Saya" : "Masuk untuk Melihat Pesanan"}
+            aria-label="Pesanan Saya"
           >
             <Package className="w-4 h-4 text-stone-700 shrink-0" />
-            <span>Orders</span>
+            <span>Pesanan</span>
             {customer && orderCount > 0 && (
               <span className="bg-rose-50 text-[#b02524] border border-rose-200/80 text-[10px] sm:text-[11px] font-black font-mono tabular-nums px-1.5 py-0.5 rounded-full min-w-[18px] text-center leading-tight">
                 {orderCount > 99 ? "99+" : orderCount}
@@ -173,11 +173,11 @@ export function ShopHeader({
           <button
             onClick={onOpenCart}
             className="relative flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-lg bg-[#b02524] hover:bg-[#8e1d1c] text-white font-bold text-xs sm:text-sm shadow-sm hover:shadow-md transition-all active:scale-95 touch-manipulation cursor-pointer whitespace-nowrap shrink-0"
-            aria-label="View Cart"
-            title="Shopping Cart"
+            aria-label="Lihat Keranjang"
+            title="Keranjang Belanja"
           >
             <ShoppingBag className="w-4 h-4 shrink-0" />
-            <span className="hidden sm:inline">Cart</span>
+            <span className="hidden sm:inline">Keranjang</span>
             {cartItemCount > 0 && (
               <span className="bg-white/20 text-white text-[10px] sm:text-[11px] font-black font-mono tabular-nums px-1.5 sm:px-2 py-0.5 rounded-full min-w-[18px] sm:min-w-[20px] text-center leading-tight">
                 {cartItemCount > 99 ? "99+" : cartItemCount}

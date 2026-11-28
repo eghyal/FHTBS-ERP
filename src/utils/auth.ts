@@ -1,15 +1,36 @@
+const clientDailyAuthKeys = new Map<string, string>();
+
+export const setClientDailyAuthKeyCache = (
+  username: string | undefined | null,
+  key: string | undefined | null,
+  dateStr = new Date().toISOString().slice(0, 10),
+): void => {
+  if (!username || !key) return;
+  const clean = String(username).trim().toLowerCase();
+  if (!clean) return;
+  clientDailyAuthKeys.set(`${clean}::${dateStr}`, String(key).trim().toUpperCase());
+};
+
 const getDailyAuthKeyForDate = (
   username: string | undefined | null,
   dateStr: string,
 ): string => {
-
   if (!username || typeof username !== "string") return "";
   const cleanUsername = String(username).trim().toLowerCase();
   if (!cleanUsername) return "";
+
+  const cached = clientDailyAuthKeys.get(`${cleanUsername}::${dateStr}`);
+  if (cached) return cached;
+
+  const globalSeed =
+    typeof globalThis !== "undefined" && (globalThis as any).__fhtbs_daily_auth_secret
+      ? String((globalThis as any).__fhtbs_daily_auth_secret)
+      : "";
   const secretSeed =
-    typeof process !== "undefined" && process.env?.DAILY_AUTH_SECRET
+    globalSeed ||
+    (typeof process !== "undefined" && process.env?.DAILY_AUTH_SECRET
       ? process.env.DAILY_AUTH_SECRET
-      : "_sec_fhtbs_2026";
+      : "_sec_fhtbs_2026");
   const seedStr = cleanUsername + (typeof dateStr === "string" ? dateStr : "") + secretSeed;
   let hash = 0;
   for (let i = 0; i < seedStr.length; i++) {
@@ -64,4 +85,60 @@ export const isValidDailyAuthKey = (
 
   return false;
 };
+
+export const FC_BOD_OVERRIDE_ROLES = [
+  "FC",
+  "BOD",
+  "DIRECTOR",
+  "ADMIN",
+  "SUPERADMIN",
+  "GOD_MODE",
+];
+
+export const isFcBodRole = (
+  userRole: string | undefined | null,
+  userLevel?: string | undefined | null,
+): boolean => {
+  const roleUpper = String(userRole || "").trim().toUpperCase();
+  const levelUpper = String(userLevel || "").trim().toUpperCase();
+  return (
+    FC_BOD_OVERRIDE_ROLES.includes(roleUpper) ||
+    levelUpper === "SUPER_ADMIN" ||
+    levelUpper === "EXECUTIVE"
+  );
+};
+
+export const verifyFcBodOverride = (params: {
+  userIdentifier: string | undefined | null;
+  userRole: string | undefined | null;
+  userLevel?: string | undefined | null;
+  pin: string | number | undefined | null;
+  reason: string | undefined | null;
+  gateName: string;
+}): { ok: boolean; status?: number; error?: string; reason?: string } => {
+  const cleanReason = String(params.reason || "").trim();
+  if (!cleanReason) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Override reason is required to bypass ${params.gateName}.`,
+    };
+  }
+  if (!isFcBodRole(params.userRole, params.userLevel)) {
+    return {
+      ok: false,
+      status: 403,
+      error: `Strict sequential gate (${params.gateName}): Only FC or BOD may perform an executive override.`,
+    };
+  }
+  if (!params.pin || !isValidDailyAuthKey(params.userIdentifier, params.pin)) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Valid FC/BOD Daily Auth Key (PIN) is required to override ${params.gateName}.`,
+    };
+  }
+  return { ok: true, reason: cleanReason };
+};
+
 

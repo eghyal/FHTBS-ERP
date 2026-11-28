@@ -195,7 +195,7 @@ export const WarehouseStockTable = memo(function WarehouseStockTable({
                   <TableCell>
                     {isMachine ? (
                       <div className="flex flex-col gap-1.5 items-start">
-                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200/90 uppercase tracking-wider inline-flex items-center gap-1 font-mono">
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-stone-100 text-stone-800 border border-stone-200 uppercase tracking-wider inline-flex items-center gap-1 font-mono">
                           <Cpu className="w-3 h-3" /> Machinery [MC]
                         </span>
                         <Badge
@@ -314,16 +314,6 @@ export const WarehouseStockTable = memo(function WarehouseStockTable({
                             title="Print Barcode / QR Label"
                           >
                             <QrCode className="w-4 h-4" />
-                          </Button>
-
-                          <Button
-                            size="icon"
-                            variant="secondary"
-                            disabled={!canWarehouseAction}
-                            onClick={() => onOpenAdjustModal(item)}
-                            title="Adjust Physical Stock Count (Warehouse Authority Only)"
-                          >
-                            <Sliders className="w-4 h-4" />
                           </Button>
 
                           <Button

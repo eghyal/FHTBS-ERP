@@ -56,12 +56,12 @@ export interface ErpRefItem {
 
 const FORUM_AVATAR_COLORS = [
   "forum-avatar-badge bg-stone-100 text-stone-700 border-stone-200/80",
-  "forum-avatar-badge bg-blue-50/80 text-blue-700 border-stone-200/80",
+  "forum-avatar-badge bg-stone-100 text-stone-800 border-stone-200/80",
   "forum-avatar-badge bg-amber-50/80 text-amber-700 border-stone-200/80",
   "forum-avatar-badge bg-stone-100/90 text-stone-800 border-stone-200/80",
   "forum-avatar-badge bg-rose-50/80 text-rose-700 border-stone-200/80",
-  "forum-avatar-badge bg-indigo-50/80 text-indigo-700 border-stone-200/80",
-  "forum-avatar-badge bg-sky-50/80 text-sky-700 border-stone-200/80",
+  "forum-avatar-badge bg-stone-200/80 text-stone-900 border-stone-300/80",
+  "forum-avatar-badge bg-amber-50/80 text-amber-800 border-stone-200/80",
 ];
 
 export const getColorHash = (str: string) => {

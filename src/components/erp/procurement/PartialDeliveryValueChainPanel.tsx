@@ -17,6 +17,15 @@ import { useAuth } from "@/contexts/AuthContext";
 import { canViewDocFinancials } from "@/utils/rbacFinancials";
 import { ConfidentialBadge } from "@/components/shared/ConfidentialBadge";
 import { Button } from "@/components/ui/Button";
+import { SegmentedTabs } from "@/components/ui/Tabs";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from "@/components/ui/Table";
 import { useToast } from "@/contexts/ToastContext";
 
 interface PartialDeliveryWaveRow {
@@ -295,12 +304,12 @@ export const PartialDeliveryValueChainPanel: React.FC<
   );
 
   return (
-    <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl overflow-hidden shadow-2xs space-y-0">
+    <div className="bg-white dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 rounded-2xl overflow-hidden shadow-2xs space-y-0">
       {/* Top Strategy Header */}
-      <div className="px-4 py-3.5 bg-stone-50 dark:bg-stone-900 border-b border-stone-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-3">
+      <div className="px-4 py-3.5 bg-stone-50/70 dark:bg-stone-900 border-b border-stone-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/70 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[10px] font-mono font-bold uppercase">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 border border-stone-200 dark:border-stone-700 text-[11px] font-mono font-bold uppercase">
               Large-Lot Partial Delivery Strategy
             </span>
             <h3 className="text-sm font-bold text-stone-900 dark:text-stone-100">
@@ -317,30 +326,24 @@ export const PartialDeliveryValueChainPanel: React.FC<
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Billing Strategy Mode Selector */}
-          <div className="inline-flex items-center p-0.5 rounded-lg bg-stone-200/80 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 text-xs">
-            <button
-              type="button"
-              onClick={() => setBillingModeFilter("FLEXIBLE_PER_DO")}
-              className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
-                billingModeFilter === "FLEXIBLE_PER_DO"
-                  ? "bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-2xs"
-                  : "text-stone-600 dark:text-stone-400"
-              }`}
-            >
-              Tagih per DO Parsial
-            </button>
-            <button
-              type="button"
-              onClick={() => setBillingModeFilter("CONSOLIDATED_MULTI_DO")}
-              className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
-                billingModeFilter === "CONSOLIDATED_MULTI_DO"
-                  ? "bg-indigo-600 text-white shadow-2xs"
-                  : "text-stone-600 dark:text-stone-400"
-              }`}
-            >
-              Gabung Multi-DO di Akhir ({summary.ready_for_consolidated_invoice_count})
-            </button>
-          </div>
+          <SegmentedTabs
+            size="sm"
+            activeId={billingModeFilter}
+            onChange={(val) =>
+              setBillingModeFilter(val as "FLEXIBLE_PER_DO" | "CONSOLIDATED_MULTI_DO")
+            }
+            items={[
+              {
+                id: "FLEXIBLE_PER_DO",
+                label: "Tagih per DO Parsial",
+              },
+              {
+                id: "CONSOLIDATED_MULTI_DO",
+                label: "Gabung Multi-DO di Akhir",
+                badge: summary.ready_for_consolidated_invoice_count,
+              },
+            ]}
+          />
 
           <Button
             type="button"
@@ -348,7 +351,6 @@ export const PartialDeliveryValueChainPanel: React.FC<
             variant="outline"
             onClick={fetchChainData}
             leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
-            className="text-xs"
           >
             Refresh Chain
           </Button>
@@ -387,9 +389,9 @@ export const PartialDeliveryValueChainPanel: React.FC<
         </div>
 
         <div className="px-4 py-3 space-y-1">
-          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-400">
+          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-stone-700 dark:text-stone-300">
             <span>3. Partial Delivery Orders (DO)</span>
-            <Truck className="w-3.5 h-3.5 text-indigo-600" />
+            <Truck className="w-3.5 h-3.5 text-stone-600 dark:text-stone-400" />
           </div>
           <div className="text-base font-mono font-bold tabular-nums text-stone-900 dark:text-stone-100">
             {summary.do_delivered_waves} / {summary.total_waves} Partial DOs
@@ -428,19 +430,19 @@ export const PartialDeliveryValueChainPanel: React.FC<
       {/* Consolidated Multi-DO Billing Action Bar (when Consolidated Mode or >=1 Delivered DO is ready) */}
       {(billingModeFilter === "CONSOLIDATED_MULTI_DO" ||
         selectedWavesForConsolidatedBilling.length > 1) && (
-        <div className="px-4 py-3 bg-indigo-50/80 dark:bg-indigo-950/40 border-b border-indigo-200 dark:border-indigo-900 flex flex-wrap items-center justify-between gap-3">
+        <div className="px-4 py-3 bg-stone-50 dark:bg-stone-800/50 border-b border-stone-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <FileCheck2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+            <FileCheck2 className="w-4 h-4 text-stone-700 dark:text-stone-300 shrink-0" />
             <div className="text-xs">
-              <span className="font-bold text-indigo-950 dark:text-indigo-200">
+              <span className="font-bold text-stone-900 dark:text-stone-100">
                 Consolidated Multi-DO Customer Billing:
               </span>{" "}
-              <span className="text-indigo-800 dark:text-indigo-300 font-mono">
+              <span className="text-stone-700 dark:text-stone-300 font-mono">
                 {selectedWavesForConsolidatedBilling.length} Delivered Partial
                 DO(s) selected
               </span>
               {canSeeFinancials && selectedWavesForConsolidatedBilling.length > 0 && (
-                <span className="ml-2 font-mono font-bold text-indigo-900 dark:text-indigo-100">
+                <span className="ml-2 font-mono font-bold text-stone-900 dark:text-stone-100">
                   · Est. DPP {formatIDR(consolidatedPreviewValue)} (+11% PPN)
                 </span>
               )}
@@ -461,7 +463,6 @@ export const PartialDeliveryValueChainPanel: React.FC<
                 )
               }
               leftIcon={<Sparkles className="w-3.5 h-3.5" />}
-              className="text-xs font-semibold"
             >
               Generate Consolidated Invoice (
               {selectedWavesForConsolidatedBilling.length} DO)
@@ -471,245 +472,237 @@ export const PartialDeliveryValueChainPanel: React.FC<
       )}
 
       {/* Per-Wave / Per-WOT Lot Batch End-to-End Matrix Table */}
-      <div className="overflow-x-auto">
-        <table className="w-full text-left border-collapse">
-          <thead>
-            <tr className="border-b border-stone-200 dark:border-stone-800 bg-stone-100/70 dark:bg-stone-900 text-[10.5px] font-mono uppercase tracking-wider text-stone-500 dark:text-stone-400">
-              <th className="py-2.5 px-3 w-8 text-center">
-                <input
-                  type="checkbox"
-                  checked={
-                    selectedWavesForConsolidatedBilling.length > 0 &&
-                    selectedWavesForConsolidatedBilling.length ===
-                      waves.filter((w) => w.stage === "DO_DELIVERED").length
+      <Table unbordered className="min-w-[960px]">
+        <TableHeader>
+          <TableRow hoverable={false}>
+            <TableHead className="w-8 text-center">
+              <input
+                type="checkbox"
+                checked={
+                  selectedWavesForConsolidatedBilling.length > 0 &&
+                  selectedWavesForConsolidatedBilling.length ===
+                    waves.filter((w) => w.stage === "DO_DELIVERED").length
+                }
+                onChange={(e) => {
+                  if (e.target.checked) {
+                    setSelectedDoWaveIds(
+                      waves
+                        .filter((w) => w.stage === "DO_DELIVERED" && !w.linked_ci_id)
+                        .map((w) => w.wave_id),
+                    );
+                  } else {
+                    setSelectedDoWaveIds([]);
                   }
-                  onChange={(e) => {
-                    if (e.target.checked) {
-                      setSelectedDoWaveIds(
-                        waves
-                          .filter((w) => w.stage === "DO_DELIVERED" && !w.linked_ci_id)
-                          .map((w) => w.wave_id),
-                      );
-                    } else {
-                      setSelectedDoWaveIds([]);
-                    }
-                  }}
-                  className="w-3.5 h-3.5 rounded border-stone-300 accent-indigo-600 cursor-pointer"
-                  title="Select delivered DOs for Consolidated Invoicing"
-                />
-              </th>
-              <th className="py-2.5 px-3">Wave &amp; WOT Lot Batch</th>
-              <th className="py-2.5 px-3">1. Material Wave Arrival</th>
-              <th className="py-2.5 px-3">2. WOT Final QC &amp; FG Batch</th>
-              <th className="py-2.5 px-3">3. Partial Delivery (Surat Jalan)</th>
-              <th className="py-2.5 px-3">4. Flexible Customer Invoice</th>
-              <th className="py-2.5 px-3 text-right">Next Value-Chain Action</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-stone-200/80 dark:divide-stone-800 text-xs">
-            {displayedWaves.map((w) => {
-              const isDoSelectable =
-                w.stage === "DO_DELIVERED" && !w.linked_ci_id;
-              const isChecked = selectedDoWaveIds.includes(w.wave_id);
+                }}
+                className="w-3.5 h-3.5 rounded border-stone-300 accent-stone-900 dark:accent-stone-200 cursor-pointer"
+                title="Select delivered DOs for Consolidated Invoicing"
+              />
+            </TableHead>
+            <TableHead>Wave &amp; WOT Lot Batch</TableHead>
+            <TableHead>1. Material Wave Arrival</TableHead>
+            <TableHead>2. WOT Final QC &amp; FG Batch</TableHead>
+            <TableHead>3. Partial Delivery (Surat Jalan)</TableHead>
+            <TableHead>4. Flexible Customer Invoice</TableHead>
+            <TableHead className="text-right">Next Value-Chain Action</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {displayedWaves.map((w) => {
+            const isDoSelectable =
+              w.stage === "DO_DELIVERED" && !w.linked_ci_id;
+            const isChecked = selectedDoWaveIds.includes(w.wave_id);
 
-              return (
-                <tr
-                  key={w.wave_id}
-                  className="hover:bg-stone-50/70 dark:hover:bg-stone-850/40 transition-colors"
-                >
-                  <td className="py-3 px-3 text-center">
-                    <input
-                      type="checkbox"
-                      disabled={!isDoSelectable}
-                      checked={isDoSelectable && isChecked}
-                      onChange={() => toggleSelectDoWave(w.wave_id)}
-                      className="w-3.5 h-3.5 rounded border-stone-300 accent-indigo-600 disabled:opacity-30 cursor-pointer"
-                    />
-                  </td>
+            return (
+              <TableRow key={w.wave_id}>
+                <TableCell className="text-center">
+                  <input
+                    type="checkbox"
+                    disabled={!isDoSelectable}
+                    checked={isDoSelectable && isChecked}
+                    onChange={() => toggleSelectDoWave(w.wave_id)}
+                    className="w-3.5 h-3.5 rounded border-stone-300 accent-stone-900 dark:accent-stone-200 disabled:opacity-30 cursor-pointer"
+                  />
+                </TableCell>
 
-                  {/* Wave & WOT Lot Batch */}
-                  <td className="py-3 px-3">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-xs px-2 py-0.5 rounded bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900">
-                        W{w.wave_number}
+                {/* Wave & WOT Lot Batch */}
+                <TableCell>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono font-bold text-xs px-2 py-0.5 rounded bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900">
+                      W{w.wave_number}
+                    </span>
+                    <div>
+                      <div className="font-bold text-stone-900 dark:text-stone-100">
+                        {w.wot_lot_range} · {w.target_fg_lot_qty} SET FG
+                      </div>
+                      <div className="text-[11px] text-stone-500">
+                        {w.station_focus} ({Math.round(w.wot_batch_ratio * 100)}%
+                        Contract Share)
+                      </div>
+                    </div>
+                  </div>
+                </TableCell>
+
+                {/* Stage 1: Material Wave */}
+                <TableCell className="font-mono text-[11px]">
+                  <div className="flex items-center gap-1.5">
+                    <span className="px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 font-bold text-stone-800 dark:text-stone-200 text-[11px]">
+                      {w.material_status}
+                    </span>
+                    <ArrowRight className="w-3 h-3 text-stone-400" />
+                    <span className="text-stone-700 dark:text-stone-300">
+                      Arr: {w.target_arrival_date}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-stone-500 mt-0.5">
+                    BOP Need: {w.production_need_date}
+                  </div>
+                </TableCell>
+
+                {/* Stage 2: WOT Final QC & FG Release */}
+                <TableCell className="font-mono text-[11px]">
+                  {w.fgr_number ? (
+                    <div className="space-y-0.5">
+                      <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-bold text-[11px]">
+                        <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                        <span>{w.fgr_number}</span>
+                      </div>
+                      <div className="text-[11px] text-stone-500">
+                        Released: {w.fgr_qty} SET · WAREHOUSE_FG_1
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-stone-400">
+                      <div className="flex items-center gap-1">
+                        <Calendar className="w-3 h-3" />
+                        <span>Target FG: {w.target_fg_delivery_date}</span>
+                      </div>
+                      <span className="text-[11px]">
+                        Awaiting WOT Lot QC Release
                       </span>
+                    </div>
+                  )}
+                </TableCell>
+
+                {/* Stage 3: Partial DO */}
+                <TableCell className="font-mono text-[11px]">
+                  {w.linked_dn_number ? (
+                    <div className="space-y-0.5">
+                      <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 border border-stone-300 dark:border-stone-700 font-bold text-[11px]">
+                        <Truck className="w-3 h-3 text-stone-600 dark:text-stone-300" />
+                        <span>{w.linked_dn_number}</span>
+                      </div>
+                      <div className="text-[11px] text-stone-500 flex items-center gap-1">
+                        <Building2 className="w-3 h-3" />
+                        <span className="truncate max-w-[140px]">
+                          {chainData.customer_name}
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <span className="text-stone-400 text-[11px]">
+                      Not Shipped Yet
+                    </span>
+                  )}
+                </TableCell>
+
+                {/* Stage 4: Customer Invoice */}
+                <TableCell className="font-mono text-[11px]">
+                  {w.linked_ci_number ? (
+                    <div className="space-y-0.5">
+                      <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 font-bold text-[11px]">
+                        <Receipt className="w-3 h-3 text-amber-600" />
+                        <span>{w.linked_ci_number}</span>
+                      </div>
+                      <div className="text-[11px] text-stone-600 dark:text-stone-400">
+                        {w.ci_billing_mode === "CONSOLIDATED_DO"
+                          ? "Consolidated Multi-DO"
+                          : "Single DO Invoice"}{" "}
+                        ·{" "}
+                        {canSeeFinancials
+                          ? formatIDR(
+                              w.ci_amount || w.estimated_billing_value,
+                            )
+                          : <ConfidentialBadge />}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-stone-500">
                       <div>
-                        <div className="font-bold text-stone-900 dark:text-stone-100">
-                          {w.wot_lot_range} · {w.target_fg_lot_qty} SET FG
-                        </div>
-                        <div className="text-[11px] text-stone-500">
-                          {w.station_focus} ({Math.round(w.wot_batch_ratio * 100)}%
-                          Contract Share)
-                        </div>
+                        Est. Billing:{" "}
+                        <strong className="text-stone-800 dark:text-stone-200">
+                          {canSeeFinancials ? (
+                            formatIDR(w.estimated_billing_value)
+                          ) : (
+                            <ConfidentialBadge />
+                          )}
+                        </strong>
                       </div>
-                    </div>
-                  </td>
-
-                  {/* Stage 1: Material Wave */}
-                  <td className="py-3 px-3 font-mono text-[11px] tabular-nums">
-                    <div className="flex items-center gap-1.5">
-                      <span className="px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 font-bold text-stone-800 dark:text-stone-200 text-[10px]">
-                        {w.material_status}
-                      </span>
-                      <ArrowRight className="w-3 h-3 text-stone-400" />
-                      <span className="text-stone-700 dark:text-stone-300">
-                        Arr: {w.target_arrival_date}
+                      <span className="text-[11px] text-stone-400">
+                        {w.linked_dn_id
+                          ? "Ready for Per-DO or Consolidated Invoice"
+                          : "Deliver Partial DO first"}
                       </span>
                     </div>
-                    <div className="text-[10.5px] text-stone-500 mt-0.5">
-                      BOP Need: {w.production_need_date}
-                    </div>
-                  </td>
+                  )}
+                </TableCell>
 
-                  {/* Stage 2: WOT Final QC & FG Release */}
-                  <td className="py-3 px-3 font-mono text-[11px] tabular-nums">
-                    {w.fgr_number ? (
-                      <div className="space-y-0.5">
-                        <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-bold text-[10.5px]">
-                          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                          <span>{w.fgr_number}</span>
-                        </div>
-                        <div className="text-[10.5px] text-stone-500">
-                          Released: {w.fgr_qty} SET · WAREHOUSE_FG_1
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="text-stone-400 dark:text-stone-500">
-                        <div className="flex items-center gap-1">
-                          <Calendar className="w-3 h-3" />
-                          <span>Target FG: {w.target_fg_delivery_date}</span>
-                        </div>
-                        <span className="text-[10px]">
-                          Awaiting WOT Lot QC Release
-                        </span>
-                      </div>
+                {/* Action Column */}
+                <TableCell className="text-right">
+                  <div className="inline-flex items-center justify-end gap-1.5">
+                    {w.stage === "MATERIAL_WAVE" && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        isLoading={busyActionKey === `fg-${w.wave_id}`}
+                        onClick={() => handleReleaseWotFg(w)}
+                        leftIcon={<PackageCheck className="w-3.5 h-3.5" />}
+                      >
+                        1. Release WOT Lot to FG
+                      </Button>
                     )}
-                  </td>
 
-                  {/* Stage 3: Partial DO */}
-                  <td className="py-3 px-3 font-mono text-[11px] tabular-nums">
-                    {w.linked_dn_number ? (
-                      <div className="space-y-0.5">
-                        <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-bold text-[10.5px]">
-                          <Truck className="w-3 h-3 text-indigo-600" />
-                          <span>{w.linked_dn_number}</span>
-                        </div>
-                        <div className="text-[10.5px] text-stone-500 flex items-center gap-1">
-                          <Building2 className="w-3 h-3" />
-                          <span className="truncate max-w-[140px]">
-                            {chainData.customer_name}
-                          </span>
-                        </div>
-                      </div>
-                    ) : (
-                      <span className="text-stone-400 dark:text-stone-500 text-[10.5px]">
-                        Not Shipped Yet
+                    {w.stage === "FG_RELEASED" && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="primary"
+                        isLoading={busyActionKey === `do-${w.wave_id}`}
+                        onClick={() => handleCreatePartialDo(w)}
+                        leftIcon={<Truck className="w-3.5 h-3.5" />}
+                      >
+                        2. Issue Partial DO
+                      </Button>
+                    )}
+
+                    {w.stage === "DO_DELIVERED" && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="primary"
+                        isLoading={busyActionKey === `inv-${w.wave_id}`}
+                        onClick={() =>
+                          handleCreateInvoice("SINGLE_DO", [w.wave_id])
+                        }
+                        leftIcon={<Receipt className="w-3.5 h-3.5" />}
+                      >
+                        3. Invoice This DO
+                      </Button>
+                    )}
+
+                    {w.stage === "INVOICED" && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono text-[11px] font-bold">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Completed &amp; Billed</span>
                       </span>
                     )}
-                  </td>
-
-                  {/* Stage 4: Customer Invoice */}
-                  <td className="py-3 px-3 font-mono text-[11px] tabular-nums">
-                    {w.linked_ci_number ? (
-                      <div className="space-y-0.5">
-                        <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 font-bold text-[10.5px]">
-                          <Receipt className="w-3 h-3 text-amber-600" />
-                          <span>{w.linked_ci_number}</span>
-                        </div>
-                        <div className="text-[10.5px] text-stone-600 dark:text-stone-400">
-                          {w.ci_billing_mode === "CONSOLIDATED_DO"
-                            ? "Consolidated Multi-DO"
-                            : "Single DO Invoice"}{" "}
-                          ·{" "}
-                          {canSeeFinancials
-                            ? formatIDR(
-                                w.ci_amount || w.estimated_billing_value,
-                              )
-                            : <ConfidentialBadge />}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="text-stone-500">
-                        <div>
-                          Est. Billing:{" "}
-                          <strong className="text-stone-800 dark:text-stone-200">
-                            {canSeeFinancials ? (
-                              formatIDR(w.estimated_billing_value)
-                            ) : (
-                              <ConfidentialBadge />
-                            )}
-                          </strong>
-                        </div>
-                        <span className="text-[10px] text-stone-400">
-                          {w.linked_dn_id
-                            ? "Ready for Per-DO or Consolidated Invoice"
-                            : "Deliver Partial DO first"}
-                        </span>
-                      </div>
-                    )}
-                  </td>
-
-                  {/* Action Column */}
-                  <td className="py-3 px-3 text-right">
-                    <div className="inline-flex items-center justify-end gap-1.5">
-                      {w.stage === "MATERIAL_WAVE" && (
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          isLoading={busyActionKey === `fg-${w.wave_id}`}
-                          onClick={() => handleReleaseWotFg(w)}
-                          leftIcon={<PackageCheck className="w-3.5 h-3.5" />}
-                          className="text-xs font-semibold whitespace-nowrap"
-                        >
-                          1. Release WOT Lot to FG
-                        </Button>
-                      )}
-
-                      {w.stage === "FG_RELEASED" && (
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="primary"
-                          isLoading={busyActionKey === `do-${w.wave_id}`}
-                          onClick={() => handleCreatePartialDo(w)}
-                          leftIcon={<Truck className="w-3.5 h-3.5" />}
-                          className="text-xs font-semibold whitespace-nowrap"
-                        >
-                          2. Issue Partial DO
-                        </Button>
-                      )}
-
-                      {w.stage === "DO_DELIVERED" && (
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="primary"
-                          isLoading={busyActionKey === `inv-${w.wave_id}`}
-                          onClick={() =>
-                            handleCreateInvoice("SINGLE_DO", [w.wave_id])
-                          }
-                          leftIcon={<Receipt className="w-3.5 h-3.5" />}
-                          className="text-xs font-semibold whitespace-nowrap"
-                        >
-                          3. Invoice This DO
-                        </Button>
-                      )}
-
-                      {w.stage === "INVOICED" && (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-mono text-[11px] font-bold">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>Completed &amp; Billed</span>
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+                  </div>
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
     </div>
   );
 };

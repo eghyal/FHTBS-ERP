@@ -14,7 +14,7 @@ import {
   Search,
   Filter,
   Plus,
-  History,
+  RefreshCw,
   Settings2,
   CheckCircle2,
   AlertTriangle,
@@ -34,6 +34,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { ConfirmModal } from "@/components/shared/ConfirmModal";
+import { Loader } from "@/components/shared/Loader";
 import { Input } from "@/components/ui/Input";
 import { StatCard } from "@/components/ui/StatCard";
 import { Action, hasPermission, hasGodMode } from "@/utils/pbac";
@@ -53,6 +54,7 @@ import { useInventoryLocal } from "@/hooks/useInventoryLocal";
 import { AddItemModal } from "@/components/erp/inventory/AddItemModal";
 import { EditItemModal } from "@/components/erp/inventory/EditItemModal";
 import { StockAdjustModal } from "@/components/erp/inventory/StockAdjustModal";
+import { WarehouseStoTab } from "@/components/erp/inventory/WarehouseStoTab";
 
 const ScannerModal = lazy(() =>
   import("@/components/shared/ScannerModal").then((m) => ({
@@ -73,7 +75,7 @@ const ASSET_FILTER_OPTIONS = [
 export default function Warehouse() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState<
-    "STOCK" | "HISTORY" | "TERMINAL" | "PENDING" | "RESERVATIONS"
+    "STOCK" | "HISTORY" | "TERMINAL" | "PENDING" | "RESERVATIONS" | "STO"
   >("STOCK");
   const [terminalMenu, setTerminalMenu] = useState<"CONSUMPTION" | "DISPATCH">(
     "CONSUMPTION"
@@ -85,7 +87,10 @@ export default function Warehouse() {
   const { user } = useAuth();
   const { showToast } = useToast();
   const isWarehouseFullAccess =
-    user?.role === "WAREHOUSE" || hasGodMode(user);
+    user?.role === "WAREHOUSE" ||
+    user?.role === "FINANCE" ||
+    user?.role === "FC" ||
+    hasGodMode(user);
   const isQaQcUser = user?.role === "QA_QC" && !hasGodMode(user);
   const isEngineeringRestricted =
     user?.role === "ENGINEERING" && !hasGodMode(user);
@@ -100,6 +105,8 @@ export default function Warehouse() {
       (isWarehouseFullAccess || isQaQcUser)
     ) {
       setActiveTab("PENDING");
+    } else if (tabParam === "STO" && isWarehouseFullAccess) {
+      setActiveTab("STO");
     } else if (isRestrictedStockOnly && activeTab !== "STOCK") {
       setActiveTab("STOCK");
     }
@@ -1078,10 +1085,18 @@ export default function Warehouse() {
             ? "Inventory Balances"
             : "Warehouse & Inventory"
         }
-        subtitle="Stock balances & movement ledger"
+        subtitle="Stock balances, physical opname & movement ledger"
         icon={<Package className="w-5 h-5" />}
         actions={
           <div className="flex items-center gap-2">
+            <Button
+              size="icon-sm"
+              variant="secondary"
+              onClick={fetchInventory}
+              title="Refresh Inventory"
+            >
+              <RefreshCw className={cn("w-3.5 h-3.5", isLoading && "animate-spin")} />
+            </Button>
             <Button
               size="xs"
               disabled={!user}
@@ -1101,177 +1116,189 @@ export default function Warehouse() {
         }
       />
 
-      {/* Search & Tabs */}
-      <div className="card-elegant rounded-xl sm:rounded-2xl overflow-hidden">
-        <div className="px-3 py-2.5 sm:px-4 sm:py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2 bg-white border-b border-stone-200/80">
-          <div className="flex items-center flex-nowrap gap-1 bg-stone-100 p-1 rounded-lg sm:rounded-xl border border-stone-200/70 overflow-x-auto scrollbar-hide shrink-0">
-            {[
-              { id: "STOCK", label: "Inventory Master & Balances" },
-              { id: "PENDING", label: "Material Intake" },
-              { id: "TERMINAL", label: "Terminal OPS" },
-              { id: "HISTORY", label: "Movement Logs" },
-              { id: "RESERVATIONS", label: "Project Allocations" },
-            ]
-              .filter((tab) => {
-                if (isWarehouseFullAccess) {
-                  return true;
-                }
-                return tab.id === "STOCK";
-              })
-              .map((tab) => (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id as any)}
-                  className={cn(
-                    "px-2.5 xl:px-3 py-1.5 text-[11px] font-bold transition-all rounded-lg relative tracking-wide uppercase whitespace-nowrap shrink-0",
-                    activeTab === tab.id
-                      ? "bg-white shadow-2xs text-stone-900 border border-stone-200/80"
-                      : "text-stone-500 hover:text-stone-900 border border-transparent"
-                  )}
-                >
-                  {tab.label}
-                  {tab.id === "PENDING" && pendingGrns.length > 0 && (
-                    <span className="ml-1.5 bg-emerald-600 text-white rounded-md px-1.5 py-0.5 text-[9px] font-mono tabular-nums font-bold">
-                      {pendingGrns.length}
-                    </span>
-                  )}
-                  {tab.id === "TERMINAL" && draftDeliveries.length > 0 && (
-                    <span className="ml-1.5 bg-amber-600 text-white rounded-md px-1.5 py-0.5 text-[9px] font-mono tabular-nums font-bold">
-                      {draftDeliveries.length}
-                    </span>
-                  )}
-                </button>
-              ))}
-          </div>
+      {/* Top Navigation & Contextual Stock Controls */}
+      {(() => {
+        const visibleTabs = [
+          { id: "STOCK" as const, label: "Stock Master", count: 0 },
+          { id: "STO" as const, label: "Stock Opname", count: 0 },
+          { id: "PENDING" as const, label: "Receiving", count: pendingGrns.length },
+          { id: "TERMINAL" as const, label: "Terminal", count: draftDeliveries.length },
+          { id: "HISTORY" as const, label: "Movements", count: 0 },
+          { id: "RESERVATIONS" as const, label: "Allocations", count: 0 },
+        ].filter((tab) => (isWarehouseFullAccess ? true : tab.id === "STOCK"));
 
-          <div className="flex items-center gap-1.5 sm:gap-2 relative shrink-0 justify-between sm:justify-end w-full lg:w-auto">
+        return (
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            {visibleTabs.length > 1 ? (
+              <div className="inline-flex items-center gap-1 p-1 bg-stone-100 border border-stone-200/80 rounded-xl w-fit max-w-full overflow-x-auto scrollbar-hide">
+                {visibleTabs.map((tab) => {
+                  const isActive = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setActiveTab(tab.id)}
+                      className={cn(
+                        "px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0",
+                        isActive
+                          ? "bg-white text-stone-900 shadow-2xs"
+                          : "text-stone-600 hover:text-stone-900"
+                      )}
+                    >
+                      <span>{tab.label}</span>
+                      {tab.count > 0 && (
+                        <span
+                          className={cn(
+                            "font-mono tabular-nums text-[11px]",
+                            tab.id === "PENDING"
+                              ? "text-emerald-700 font-bold"
+                              : "text-amber-700 font-bold"
+                          )}
+                        >
+                          {tab.count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="text-xs font-medium text-stone-500 font-mono tabular-nums">
+                {filteredInventory.length} of {inventory.length} SKUs shown
+              </div>
+            )}
+
             {activeTab === "STOCK" && (
-              <div className="relative shrink-0" ref={filterDropdownRef}>
-                <button
-                  type="button"
-                  onClick={() => setIsFilterDropdownOpen((prev) => !prev)}
-                  className={cn(
-                    "h-9 flex items-center gap-1.5 bg-white px-2.5 py-1.5 border rounded-lg shrink-0 shadow-2xs transition-all text-[10px] sm:text-[11px] font-bold uppercase tracking-wide cursor-pointer active:scale-95 whitespace-nowrap",
-                    isFilterDropdownOpen
-                      ? "border-stone-900 text-stone-900 ring-2 ring-stone-900/5"
-                      : "border-stone-200 hover:border-stone-300 text-stone-700"
-                  )}
-                >
-                  <Filter className="w-3.5 h-3.5 text-stone-400 shrink-0" />
-                  <span className="font-bold tracking-wide truncate max-w-[110px] sm:max-w-none">
-                    {ASSET_FILTER_OPTIONS.find(
-                      (o) => o.id === selectedTypeFilter
-                    )?.label || "All Items"}
-                  </span>
-                  <ChevronDown
+              <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
+                <div className="relative shrink-0" ref={filterDropdownRef}>
+                  <button
+                    type="button"
+                    onClick={() => setIsFilterDropdownOpen((prev) => !prev)}
                     className={cn(
-                      "w-3.5 h-3.5 text-stone-400 transition-transform duration-200 shrink-0",
-                      isFilterDropdownOpen && "rotate-180 text-stone-900"
+                      "h-8 flex items-center gap-1.5 bg-white px-3 border rounded-lg shrink-0 transition-all text-xs font-semibold cursor-pointer whitespace-nowrap",
+                      isFilterDropdownOpen
+                        ? "border-stone-900 text-stone-900 ring-2 ring-stone-900/5"
+                        : "border-stone-200 hover:border-stone-300 text-stone-700"
                     )}
-                  />
-                </button>
+                  >
+                    <Filter className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                    <span className="truncate max-w-[130px] sm:max-w-none">
+                      {ASSET_FILTER_OPTIONS.find(
+                        (o) => o.id === selectedTypeFilter
+                      )?.label || "All Items"}
+                    </span>
+                    <ChevronDown
+                      className={cn(
+                        "w-3.5 h-3.5 text-stone-400 transition-transform duration-200 shrink-0",
+                        isFilterDropdownOpen && "rotate-180 text-stone-900"
+                      )}
+                    />
+                  </button>
 
-                {isFilterDropdownOpen && (
-                  <div className="absolute left-0 sm:left-auto sm:right-0 top-full mt-1.5 w-52 bg-white border border-stone-200 rounded-xl shadow-xl py-1.5 z-50 animate-in fade-in zoom-in-95 duration-150">
-                    <div className="px-3.5 py-1.5 text-[10px] font-bold text-stone-400 uppercase tracking-widest border-b border-stone-100 mb-1">
-                      Filter Category
-                    </div>
-                    {ASSET_FILTER_OPTIONS.map((opt) => {
-                      const isSelected = selectedTypeFilter === opt.id;
-                      const Icon = opt.icon;
-                      const count =
-                        opt.id === "ALL"
-                          ? inventory.length
-                          : opt.id === "FINISH_GOOD"
-                            ? inventoryStats.fgCount
-                            : opt.id === "MACHINE"
-                              ? inventoryStats.mcCount
-                              : opt.id === "RAW"
-                                ? inventoryStats.rawCount
-                                : opt.id === "CONSUMABLE"
-                                  ? inventoryStats.consumableCount
-                                  : opt.id === "SPAREPART"
-                                    ? inventory.filter((i) => {
-                                        const code = (i.item_code || "").toUpperCase();
-                                        const cat = (i.category || "").toUpperCase();
-                                        return i.type === "SPAREPART" || cat === "SPAREPART" || code.startsWith("SP - ") || code.startsWith("SP-");
-                                      }).length
-                                    : opt.id === "TOOL"
+                  {isFilterDropdownOpen && (
+                    <div className="absolute left-0 sm:left-auto sm:right-0 top-full mt-1.5 w-52 bg-white border border-stone-200 rounded-xl shadow-xl py-1.5 z-50 animate-in fade-in zoom-in-95 duration-150">
+                      <div className="px-3.5 py-1.5 text-[10px] font-bold text-stone-400 uppercase tracking-widest border-b border-stone-100 mb-1">
+                        Category
+                      </div>
+                      {ASSET_FILTER_OPTIONS.map((opt) => {
+                        const isSelected = selectedTypeFilter === opt.id;
+                        const Icon = opt.icon;
+                        const count =
+                          opt.id === "ALL"
+                            ? inventory.length
+                            : opt.id === "FINISH_GOOD"
+                              ? inventoryStats.fgCount
+                              : opt.id === "MACHINE"
+                                ? inventoryStats.mcCount
+                                : opt.id === "RAW"
+                                  ? inventoryStats.rawCount
+                                  : opt.id === "CONSUMABLE"
+                                    ? inventoryStats.consumableCount
+                                    : opt.id === "SPAREPART"
                                       ? inventory.filter((i) => {
                                           const code = (i.item_code || "").toUpperCase();
                                           const cat = (i.category || "").toUpperCase();
-                                          return i.type === "TOOL" || cat === "TOOL" || code.startsWith("TL - ") || code.startsWith("TL-");
+                                          return i.type === "SPAREPART" || cat === "SPAREPART" || code.startsWith("SP - ") || code.startsWith("SP-");
                                         }).length
-                                      : inventory.filter((i) => i.type === opt.id)
-                                          .length;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedTypeFilter(opt.id);
-                            setIsFilterDropdownOpen(false);
-                          }}
-                          className={cn(
-                            "w-full px-3.5 py-2 text-left text-xs flex items-center justify-between transition-colors cursor-pointer",
-                            isSelected
-                              ? "bg-emerald-50 text-emerald-900 font-bold"
-                              : "text-stone-700 hover:bg-stone-100 font-medium"
-                          )}
-                        >
-                          <span className="flex items-center gap-2.5">
-                            <Icon
-                              className={cn(
-                                "w-3.5 h-3.5",
-                                isSelected ? "text-emerald-700" : "text-stone-400"
-                              )}
-                            />
-                            <span>{opt.label}</span>
-                          </span>
-                          <span className="flex items-center gap-1.5">
-                            <span
-                              className={cn(
-                                "px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums",
-                                isSelected
-                                  ? "bg-emerald-100 text-emerald-800"
-                                  : "bg-stone-100 text-stone-600"
-                              )}
-                            >
-                              {count}
-                            </span>
-                            {isSelected && (
-                              <Check className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                      : opt.id === "TOOL"
+                                        ? inventory.filter((i) => {
+                                            const code = (i.item_code || "").toUpperCase();
+                                            const cat = (i.category || "").toUpperCase();
+                                            return i.type === "TOOL" || cat === "TOOL" || code.startsWith("TL - ") || code.startsWith("TL-");
+                                          }).length
+                                        : inventory.filter((i) => i.type === opt.id)
+                                            .length;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedTypeFilter(opt.id);
+                              setIsFilterDropdownOpen(false);
+                            }}
+                            className={cn(
+                              "w-full px-3.5 py-2 text-left text-xs flex items-center justify-between transition-colors cursor-pointer",
+                              isSelected
+                                ? "bg-emerald-50 text-emerald-900 font-bold"
+                                : "text-stone-700 hover:bg-stone-100 font-medium"
                             )}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <Icon
+                                className={cn(
+                                  "w-3.5 h-3.5",
+                                  isSelected ? "text-emerald-700" : "text-stone-400"
+                                )}
+                              />
+                              <span>{opt.label}</span>
+                            </span>
+                            <span className="flex items-center gap-1.5">
+                              <span
+                                className={cn(
+                                  "px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums",
+                                  isSelected
+                                    ? "bg-emerald-100 text-emerald-800"
+                                    : "bg-stone-100 text-stone-600"
+                                )}
+                              >
+                                {count}
+                              </span>
+                              {isSelected && (
+                                <Check className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                              )}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex-1 sm:flex-initial sm:w-52 min-w-0">
+                  <Input
+                    type="text"
+                    placeholder="Search SKU or item..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    leftIcon={<Search className="w-3.5 h-3.5" />}
+                    className="h-8 text-xs"
+                  />
+                </div>
               </div>
             )}
-            <div className="flex-1 sm:flex-initial sm:w-44 xl:w-48 min-w-0">
-              <Input
-                type="text"
-                placeholder="Search SKU, item..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                leftIcon={<Search className="w-3.5 h-3.5" />}
-                className="h-9 text-xs py-1.5"
-              />
-            </div>
-            <Button
-              variant="secondary"
-              size="icon"
-              onClick={fetchInventory}
-              title="Refresh"
-            >
-              <History className="w-3.5 h-3.5" />
-            </Button>
           </div>
-        </div>
+        );
+      })()}
 
-        <div>
+      {/* Active Workspace View */}
+      {activeTab === "STO" ? (
+        <WarehouseStoTab
+          inventory={inventory}
+          user={user}
+          onRefreshInventory={fetchInventory}
+        />
+      ) : (
+        <div className="bg-white border border-stone-200 rounded-2xl overflow-hidden shadow-2xs">
           {activeTab === "STOCK" ? (
             <WarehouseStockTable
               isLoading={isLoading}
@@ -1346,7 +1373,7 @@ export default function Warehouse() {
             />
           ) : null}
         </div>
-      </div>
+      )}
 
       {/* PO Intake Labels Modal */}
       <WarehouseIntakeLabelsModal
@@ -1448,13 +1475,7 @@ export default function Warehouse() {
       />
 
       {isScannerOpen && (
-        <Suspense
-          fallback={
-            <div className="fixed inset-0 z-[100] flex items-center justify-center bg-stone-900/50">
-              <div className="w-12 h-12 border-4 border-white border-t-transparent rounded-full animate-spin"></div>
-            </div>
-          }
-        >
+        <Suspense fallback={<Loader fullScreen text="Loading Scanner..." />}>
           <ScannerModal
             isOpen={isScannerOpen}
             onScan={handleScanSuccess}

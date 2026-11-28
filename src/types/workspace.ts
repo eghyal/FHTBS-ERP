@@ -99,6 +99,7 @@ export type DocBlockType =
   | 'PROJECT_SITE_ADDRESS'
   | 'TEXT'
   | 'CALLOUT'
+  | 'TEXT_BOX'
   | 'LIST_POINTS'
   | 'CHECKLIST'
   | 'TABLE'
@@ -112,9 +113,30 @@ export type DocBlockType =
   | 'IMAGE'
   | 'CONTACT_CARD'
   | 'PAGE_BREAK'
+  | 'COLUMN_BREAK'
+  | 'TOC'
+  | 'EQUATION'
   | 'DOCUMENT_META';
 
 export type WorkspaceLayoutMode = 'PAGINATED' | 'CONTINUOUS' | 'FOCUS';
+
+export type DocRibbonTab =
+  | 'HOME'
+  | 'INSERT'
+  | 'DESIGN'
+  | 'LAYOUT'
+  | 'REFERENCES'
+  | 'REVIEW'
+  | 'VIEW';
+
+export type DocMarkupDisplayMode = 'ALL' | 'SIMPLE' | 'NONE';
+
+export type DocThemeId =
+  | 'CORPORATE_STONE'
+  | 'EXECUTIVE_SERIF'
+  | 'TECHNICAL_BLUEPRINT'
+  | 'MINIMAL_EDITORIAL'
+  | 'LEGAL_CLASSIC';
 
 export type ParagraphStylePreset =
   | 'NORMAL'
@@ -216,6 +238,21 @@ export interface DocFootnote {
   number: number;
   referenceBlockId: string;
   text: string;
+  kind?: 'FOOTNOTE' | 'ENDNOTE';
+}
+
+export interface DocBookmark {
+  id: string;
+  name: string;
+  blockId: string;
+  label: string;
+  createdAt: string;
+}
+
+export interface DocHeaderFooterColumns {
+  left: string;
+  center: string;
+  right: string;
 }
 
 export interface DocCommentReply {
@@ -259,6 +296,13 @@ export interface DocPageSetup {
   marginLeftMm: number;
   headerText: string;
   footerText: string;
+  headerColumns?: DocHeaderFooterColumns;
+  footerColumns?: DocHeaderFooterColumns;
+  columnsCount?: 1 | 2 | 3;
+  columnGapMm?: number;
+  themeId?: DocThemeId;
+  tabStopsMm?: number[];
+  pageBorder?: boolean;
   showPageNumbers: boolean;
   differentFirstPage: boolean;
   watermarkText?: string;
@@ -271,6 +315,8 @@ export interface DocumentMetaEnvelope {
   comments: DocCommentThread[];
   trackedChanges: DocTrackedChange[];
   footnotes: DocFootnote[];
+  endnotes?: DocFootnote[];
+  bookmarks?: DocBookmark[];
 }
 
 export type PreflightSeverity = 'ERROR' | 'WARNING';
@@ -435,12 +481,35 @@ export interface DocBlock {
     approvedDate?: string;
     stampUrl?: string;
   };
+  signatureSeal?: {
+    sealCode: string;
+    signerFingerprint: string;
+    signerName: string;
+    signerRole: string;
+    signerDepartment?: string;
+    contentSha256: string;
+    issuedAt: string;
+    documentVersion?: number;
+    hmacShort?: string;
+  };
   secondarySignatoryName?: string;
   secondarySignatoryTitle?: string;
   footnotes?: DocFootnote[];
+  endnotes?: DocFootnote[];
+  bookmarks?: DocBookmark[];
   comments?: DocCommentThread[];
   trackedChanges?: DocTrackedChange[];
   pageSetup?: DocPageSetup;
+  indentLeftMm?: number;
+  firstLineIndentMm?: number;
+  tocMaxLevel?: 1 | 2 | 3;
+  tocShowPageNumbers?: boolean;
+  equationLatex?: string;
+  equationLabel?: string;
+  equationNumbered?: boolean;
+  textBoxTone?: 'NEUTRAL' | 'INFO' | 'WARNING' | 'ACCENT';
+  textBoxBorderStyle?: 'SOLID' | 'DASHED' | 'DOUBLE';
+  textBoxWidthPercent?: number;
   x?: number;
   y?: number;
   width?: number | string;

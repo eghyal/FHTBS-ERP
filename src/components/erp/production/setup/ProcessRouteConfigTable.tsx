@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
 import { cn } from "@/lib/utils";
 import type { BopQcParameter } from "@/components/erp/bopTypes";
+import { SPEED_FACTOR_OPTIONS } from "@/constants/production";
 
 export interface ProcessConfigRow {
   id: string;
@@ -33,8 +34,6 @@ export interface ProcessConfigRow {
   status?: string;
 }
 
-const SPEED_FACTOR_OPTIONS = [1.0, 1.25, 1.35, 1.5, 1.6, 1.8, 2.0, 2.2, 2.5];
-
 interface ProcessRouteConfigTableProps {
   projectId: string;
   processConfigs: ProcessConfigRow[];
@@ -48,6 +47,7 @@ interface ProcessRouteConfigTableProps {
   handleUpdateQcParamCycleTime?: (stepId: string, paramId: string, cycleTimeMins: number) => void;
   handleAddMachineToProcess: (stepId: string, machineId: string) => void;
   handleRemoveMachineFromProcess: (stepId: string, machineId: string) => void;
+  isLocked?: boolean;
 }
 
 export const ProcessRouteConfigTable: React.FC<ProcessRouteConfigTableProps> = React.memo(({
@@ -63,6 +63,7 @@ export const ProcessRouteConfigTable: React.FC<ProcessRouteConfigTableProps> = R
   handleUpdateQcParamCycleTime,
   handleAddMachineToProcess,
   handleRemoveMachineFromProcess,
+  isLocked = false,
 }) => {
   const [isSectionCollapsed, setIsSectionCollapsed] = useState(false);
   const [showAllRows, setShowAllRows] = useState(false);
@@ -80,7 +81,7 @@ export const ProcessRouteConfigTable: React.FC<ProcessRouteConfigTableProps> = R
           </h3>
           <p className="text-[11px] text-stone-500 dark:text-stone-400">
             Critical Path: <span className="font-mono font-bold text-stone-800 dark:text-stone-200">{scheduleInsight.singleWotCriticalHours}h / WOT</span> · IPQC Load:{" "}
-            <span className="font-mono font-bold text-indigo-700 dark:text-indigo-400">{scheduleInsight.singleWotIpqcHours || 0}h / WOT</span> · Active Machines:{" "}
+            <span className="font-mono font-bold text-stone-800 dark:text-stone-200">{scheduleInsight.singleWotIpqcHours || 0}h / WOT</span> · Active Machines:{" "}
             <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">{activeMachines.length}</span>
           </p>
         </div>
@@ -177,7 +178,7 @@ export const ProcessRouteConfigTable: React.FC<ProcessRouteConfigTableProps> = R
                     className={cn(
                       "transition-colors align-top",
                       isQcGate
-                        ? "bg-indigo-50/35 dark:bg-indigo-950/20 hover:bg-indigo-50/60 dark:hover:bg-indigo-950/30"
+                        ? "bg-amber-50/40 dark:bg-amber-950/20 hover:bg-amber-50/70 dark:hover:bg-amber-950/30"
                         : "hover:bg-stone-50/70 dark:hover:bg-stone-800/50"
                     )}
                   >
@@ -193,18 +194,18 @@ export const ProcessRouteConfigTable: React.FC<ProcessRouteConfigTableProps> = R
                           {row.process_name}
                         </span>
                         {isQcGate && (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-mono text-[9px] font-black uppercase">
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 font-mono text-[10px] font-black uppercase">
                             <ShieldCheck className="w-2.5 h-2.5" />
                             {row.product_role === "FINISHED_GOOD" ? "FQC Gate" : "IPQC Hold Gate"}
                           </span>
                         )}
                         {!isQcGate && hasQcParams && (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-mono text-[9px] font-bold">
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-stone-700 font-mono text-[10px] font-bold">
                             +{qcParams.length} IPQC Param
                           </span>
                         )}
                         {isCritical && (
-                          <span className="px-1.5 py-0.2 rounded bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 font-mono text-[9px] font-black uppercase">
+                          <span className="px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 font-mono text-[10px] font-black uppercase">
                             Critical
                           </span>
                         )}
@@ -229,7 +230,7 @@ export const ProcessRouteConfigTable: React.FC<ProcessRouteConfigTableProps> = R
                             )}
                             {isQcGate || hasIpqcPredecessor ? (
                               <span
-                                className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[9px] font-mono font-semibold"
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-stone-700 text-[10px] font-mono font-semibold"
                                 title="Downstream process is locked until IPQC Gate passes inspection"
                               >
                                 <Lock className="w-2.5 h-2.5" />
@@ -238,7 +239,9 @@ export const ProcessRouteConfigTable: React.FC<ProcessRouteConfigTableProps> = R
                             ) : (
                               <button
                                 type="button"
+                                disabled={isLocked}
                                 onClick={() => {
+                                  if (isLocked) return;
                                   const currentMode =
                                     scheduleInsight.stepTransferModeMap[row.id] === "INTRA_STATION"
                                       ? "INTRA_STATION"
@@ -250,12 +253,17 @@ export const ProcessRouteConfigTable: React.FC<ProcessRouteConfigTableProps> = R
                                   );
                                 }}
                                 className={cn(
-                                  "px-1.5 py-0.2 rounded text-[9px] font-mono font-semibold border cursor-pointer transition-colors",
+                                  "px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold border transition-colors",
+                                  isLocked ? "opacity-65 cursor-not-allowed" : "cursor-pointer",
                                   scheduleInsight.stepTransferModeMap[row.id] === "INTRA_STATION"
                                     ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100"
-                                    : "bg-blue-50 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 border-blue-200 dark:border-blue-800 hover:bg-blue-100"
+                                    : "bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 border-stone-200 dark:border-stone-700 hover:bg-stone-200/80"
                                 )}
-                                title="Click to toggle Orchestration Handover Mode (1-Piece Intra-Station Stream vs 1-WOT Batch Transfer)"
+                                title={
+                                  isLocked
+                                    ? "Parameter locked — modify via PCO by Supervisor or above"
+                                    : "Click to toggle handover mode (1-Piece Intra-Station Stream vs 1-WOT Batch Transfer)"
+                                }
                               >
                                 {scheduleInsight.stepTransferModeMap[row.id] === "INTRA_STATION"
                                   ? "1-Pc Flow (Rule 11.1)"
@@ -295,10 +303,10 @@ export const ProcessRouteConfigTable: React.FC<ProcessRouteConfigTableProps> = R
                     {/* 4. Active Machine Assignment & Per-Parameter IPQC Cycle Time Configurator */}
                     <TableCell className="py-3 px-2.5 space-y-2">
                       {hasQcParams && (
-                        <div className="p-2 rounded-lg bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/80 space-y-1.5">
-                          <div className="flex items-center justify-between text-[10px] font-mono font-bold text-indigo-900 dark:text-indigo-200">
+                        <div className="p-2 rounded-lg bg-stone-50 dark:bg-stone-800/70 border border-stone-200 dark:border-stone-700 space-y-1.5">
+                          <div className="flex items-center justify-between text-[10px] font-mono font-bold text-stone-800 dark:text-stone-200">
                             <span className="inline-flex items-center gap-1">
-                              <ShieldCheck className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
+                              <ShieldCheck className="w-3 h-3 text-amber-600 dark:text-amber-400" />
                               IPQC Parameters ({qcParams.length})
                             </span>
                             <span>
@@ -309,13 +317,13 @@ export const ProcessRouteConfigTable: React.FC<ProcessRouteConfigTableProps> = R
                             {qcParams.map((qp, qIdx) => (
                               <div
                                 key={qp.id || qIdx}
-                                className="flex items-center justify-between gap-1.5 bg-white dark:bg-stone-900 px-2 py-1 rounded border border-indigo-100 dark:border-indigo-900 text-[10px]"
+                                className="flex items-center justify-between gap-1.5 bg-white dark:bg-stone-900 px-2 py-1 rounded border border-stone-200 dark:border-stone-700 text-[10px]"
                               >
                                 <div className="min-w-0 flex-1">
                                   <div className="font-semibold text-stone-800 dark:text-stone-200 truncate">
                                     {qIdx + 1}. {qp.parameter_name}
                                   </div>
-                                  <div className="text-[9px] text-stone-500 dark:text-stone-400 truncate font-mono">
+                                  <div className="text-[10px] text-stone-500 dark:text-stone-400 truncate font-mono">
                                     {qp.specification ? `${qp.specification} · ` : ""}
                                     {qp.measurement_method || "Gauge"}
                                   </div>
@@ -325,15 +333,20 @@ export const ProcessRouteConfigTable: React.FC<ProcessRouteConfigTableProps> = R
                                     type="number"
                                     min={0.5}
                                     step={0.5}
+                                    disabled={isLocked}
                                     value={Number(qp.cycle_time_minutes) || 5}
                                     onChange={(e) => {
+                                      if (isLocked) return;
                                       const val = Math.max(0.5, parseFloat(e.target.value) || 0.5);
                                       handleUpdateQcParamCycleTime?.(row.id, qp.id, val);
                                     }}
-                                    className="w-12 text-right bg-stone-50 dark:bg-stone-800 border border-indigo-300 dark:border-indigo-700 rounded px-1 py-0.5 text-[10px] font-mono font-bold text-indigo-950 dark:text-indigo-200 tabular-nums focus:bg-white dark:focus:bg-stone-900 focus:outline-indigo-600"
-                                    title="Inspection / testing cycle time for this QC parameter (minutes)"
+                                    className={cn(
+                                      "w-12 text-right bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded px-1 py-0.5 text-[10px] font-mono font-bold text-stone-900 dark:text-stone-100 tabular-nums focus:bg-white dark:focus:bg-stone-900 focus:outline-stone-700",
+                                      isLocked && "opacity-60 cursor-not-allowed bg-stone-100 dark:bg-stone-800/70"
+                                    )}
+                                    title={isLocked ? "Parameter locked" : "Inspection / testing cycle time for this QC parameter (minutes)"}
                                   />
-                                  <span className="text-[9px] font-mono text-stone-500">m</span>
+                                  <span className="text-[10px] font-mono text-stone-500">m</span>
                                 </div>
                               </div>
                             ))}
@@ -365,70 +378,77 @@ export const ProcessRouteConfigTable: React.FC<ProcessRouteConfigTableProps> = R
                                   Op: {m.assigned_operator}
                                 </span>
                               )}
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveMachineFromProcess(row.id, m.id)}
-                                className="text-stone-400 hover:text-rose-600 cursor-pointer ml-0.5 shrink-0"
-                                title="Remove Machine"
-                              >
-                                <X className="w-3 h-3" />
-                              </button>
+                              {!isLocked && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveMachineFromProcess(row.id, m.id)}
+                                  className="text-stone-400 hover:text-rose-600 cursor-pointer ml-0.5 shrink-0"
+                                  title="Remove Machine"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              )}
                             </div>
                           ))}
                         </div>
                       )}
 
-                      <div className="flex items-center gap-1.5">
-                        <Select
-                          value=""
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            if (!val) return;
-                            handleAddMachineToProcess(row.id, val);
-                          }}
-                          className="h-8 text-[11px] font-semibold"
-                        >
-                          <option value="">
-                            {assignedMachinesList.length === 0
-                              ? isQcGate
-                                ? "+ Assign Testing / CMM Equipment..."
-                                : "+ Assign Active Machine..."
-                              : `+ Add Machine (${assignedMachinesList.length} Active)`}
-                          </option>
-                          {assignedMachinesList.length > 0 && (
-                            <option value="GENERAL_WORKSTATION">
-                              Reset to General Workstation (No Machine)
+                      {!isLocked && (
+                        <div className="flex items-center gap-1.5">
+                          <Select
+                            value=""
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (!val) return;
+                              handleAddMachineToProcess(row.id, val);
+                            }}
+                            className="h-8 text-[11px] font-semibold"
+                          >
+                            <option value="">
+                              {assignedMachinesList.length === 0
+                                ? isQcGate
+                                  ? "+ Assign Testing / CMM Equipment..."
+                                  : "+ Assign Active Machine..."
+                                : `+ Add Machine (${assignedMachinesList.length} Active)`}
                             </option>
-                          )}
-                          {unselectedActiveMachines.map((m: any) => (
-                            <option key={m.id} value={m.id}>
-                              [{m.item_code}] {m.name} — Op: {m.assigned_operator || "Active"}
-                            </option>
-                          ))}
-                        </Select>
-                      </div>
+                            {assignedMachinesList.length > 0 && (
+                              <option value="GENERAL_WORKSTATION">
+                                Reset to General Workstation (No Machine)
+                              </option>
+                            )}
+                            {unselectedActiveMachines.map((m: any) => (
+                              <option key={m.id} value={m.id}>
+                                [{m.item_code}] {m.name} — Op: {m.assigned_operator || "Active"}
+                              </option>
+                            ))}
+                          </Select>
+                        </div>
+                      )}
                     </TableCell>
 
                     {/* 5. Process Speed Factor (Active ONLY when > 1 machine assigned, no text remarks) */}
                     <TableCell className="py-3 px-2.5 text-center space-y-1">
                       <Select
-                        disabled={!isSpeedFactorEnabled}
+                        disabled={isLocked || !isSpeedFactorEnabled}
                         value={String(isSpeedFactorEnabled ? row.machine_efficiency_multiplier : 1.0)}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          if (isLocked) return;
                           handleUpdateConfig(
                             row.id,
                             "machine_efficiency_multiplier",
                             parseFloat(e.target.value) || 1.0
-                          )
-                        }
+                          );
+                        }}
                         className={cn(
                           "h-8 text-xs font-mono font-bold tabular-nums",
-                          isSpeedFactorEnabled
+                          !isLocked && isSpeedFactorEnabled
                             ? "bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-700 text-emerald-900 dark:text-emerald-200"
                             : "bg-stone-100 dark:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-400 cursor-not-allowed"
                         )}
                         title={
-                          isSpeedFactorEnabled
+                          isLocked
+                            ? "Parameter locked — modify via PCO by Supervisor or above"
+                            : isSpeedFactorEnabled
                             ? "Process Speed Factor (Sequential compounding division per extra machine)"
                             : "Assign 2 or more active machines to enable Speed Factor"
                         }
@@ -455,12 +475,12 @@ export const ProcessRouteConfigTable: React.FC<ProcessRouteConfigTableProps> = R
                       {hasQcParams ? (
                         <div className="space-y-0.5">
                           <div
-                            className="inline-flex items-center justify-end gap-1 px-2 py-1 rounded bg-indigo-50 dark:bg-indigo-950/70 border border-indigo-200 dark:border-indigo-800 text-xs font-mono font-bold text-indigo-900 dark:text-indigo-200 tabular-nums"
+                            className="inline-flex items-center justify-end gap-1 px-2 py-1 rounded bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-xs font-mono font-bold text-stone-900 dark:text-stone-100 tabular-nums"
                             title="Automatically accumulated from individual IPQC parameter cycle times"
                           >
                             <span>Σ {row.cycle_time_minutes}m</span>
                           </div>
-                          <div className="text-[9px] font-mono text-indigo-700 dark:text-indigo-400">
+                          <div className="text-[10px] font-mono text-stone-600 dark:text-stone-400">
                             {qcParams.length} QC Param(s)
                           </div>
                         </div>
@@ -470,15 +490,20 @@ export const ProcessRouteConfigTable: React.FC<ProcessRouteConfigTableProps> = R
                             type="number"
                             min={0.5}
                             step={0.5}
+                            disabled={isLocked}
                             value={row.cycle_time_minutes}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              if (isLocked) return;
                               handleUpdateConfig(
                                 row.id,
                                 "cycle_time_minutes",
                                 Math.max(0.5, parseFloat(e.target.value) || 1)
-                              )
-                            }
-                            className="w-14 text-right bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded px-1.5 py-1 text-xs font-mono font-bold text-stone-900 dark:text-stone-100 tabular-nums focus:bg-white dark:focus:bg-stone-900 focus:outline-stone-900"
+                              );
+                            }}
+                            className={cn(
+                              "w-14 text-right bg-stone-50 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded px-1.5 py-1 text-xs font-mono font-bold text-stone-900 dark:text-stone-100 tabular-nums focus:bg-white dark:focus:bg-stone-900 focus:outline-stone-900",
+                              isLocked && "opacity-60 cursor-not-allowed bg-stone-100 dark:bg-stone-800/70"
+                            )}
                           />
                           <span className="text-[10px] font-mono text-stone-500">m</span>
                         </div>

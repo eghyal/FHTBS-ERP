@@ -96,8 +96,8 @@ export function SendEmailModal({
       maxWidth="lg"
       title={
         <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-200/60 flex items-center justify-center shrink-0">
-            <Send className="w-4 h-4 text-blue-600" />
+          <div className="w-9 h-9 rounded-xl bg-stone-100 border border-stone-200 flex items-center justify-center shrink-0">
+            <Send className="w-4 h-4 text-stone-700" />
           </div>
           <div>
             <h3 className="text-base font-bold text-stone-900 leading-tight">
@@ -127,9 +127,9 @@ export function SendEmailModal({
       <div className="p-6 space-y-6">
         
         {/* Info Box */}
-        <div className="p-4 bg-blue-50 rounded-2xl border border-blue-100 flex items-start gap-3">
-          <Info className="w-5 h-5 text-blue-500 shrink-0 mt-0.5" />
-          <div className="text-sm text-blue-900 leading-relaxed">
+        <div className="p-4 bg-stone-50 rounded-2xl border border-stone-200 flex items-start gap-3">
+          <Info className="w-5 h-5 text-stone-600 shrink-0 mt-0.5" />
+          <div className="text-sm text-stone-800 leading-relaxed">
             <span className="font-semibold block mb-1">Forward to Partner</span>
             This document has been authorized. You can share this document directly with <strong>{defaultRecipientName || (docType === "Quotation" ? "Customer" : "Supplier")}</strong>. The PDF document will be <strong>automatically downloaded</strong> for you to manually attach to your email or WhatsApp message.
           </div>
@@ -144,7 +144,7 @@ export function SendEmailModal({
             disabled={isSubmittingEmail || isSubmittingWa || isDownloadingPdf}
             className={cn(
               "flex-1 flex items-center justify-center gap-2.5 py-3 h-auto rounded-xl shadow-xs transition-all !border-0 !border-transparent",
-              hasEmail ? "bg-blue-600 hover:bg-blue-700 text-white" : "bg-blue-300 text-white cursor-not-allowed"
+              hasEmail ? "bg-stone-900 hover:bg-stone-800 text-white" : "bg-stone-300 text-white cursor-not-allowed"
             )}
           >
             {(isSubmittingEmail || isDownloadingPdf) ? (

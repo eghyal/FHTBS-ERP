@@ -449,7 +449,7 @@ export const DeliveriesModals = React.memo(function DeliveriesModals({
                       className={cn(
                         "p-3 rounded-lg border text-left transition-all",
                         !deliveryForm.is_partial
-                          ? "bg-white border-blue-600 shadow-sm ring-2 ring-blue-500/20"
+                          ? "bg-white border-stone-900 shadow-sm ring-2 ring-stone-900/15"
                           : "bg-stone-100/50 border-stone-200 opacity-60 hover:opacity-100",
                       )}
                     >
@@ -1038,7 +1038,7 @@ export const DeliveriesModals = React.memo(function DeliveriesModals({
                         ) : previewDn.signatures
                             ?.find((s: any) => s.role === "PARTY_2")
                             ?.file_url?.startsWith("/uploads") ? (
-                          <div className="text-[7px] font-bold text-blue-600 bg-blue-50 px-2 py-1 rounded w-full uppercase tracking-widest text-center mt-auto">
+                          <div className="text-[7px] font-bold text-stone-700 bg-stone-100 px-2 py-1 rounded w-full uppercase tracking-widest text-center mt-auto">
                             [EXTERNAL SIG. ON FILE]
                           </div>
                         ) : (

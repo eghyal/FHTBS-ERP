@@ -2,6 +2,13 @@ export interface PdfOptions {
   orientation?: "portrait" | "landscape";
   format?: "a4" | "a5" | [number, number];
   marginMm?: number;
+  metadata?: {
+    title?: string;
+    subject?: string;
+    author?: string;
+    keywords?: string;
+    creator?: string;
+  };
 }
 
 /**
@@ -120,6 +127,16 @@ export const generatePDF = async (
       format,
       compress: true,
     });
+
+    if (options?.metadata) {
+      pdf.setProperties({
+        title: options.metadata.title || filename,
+        subject: options.metadata.subject || "Paving Joss Official ERP Document",
+        author: options.metadata.author || "Paving Joss ERP",
+        keywords: options.metadata.keywords || "",
+        creator: options.metadata.creator || "Paving Joss Cryptographic Document Engine",
+      });
+    }
 
     const pdfWidth = pdf.internal.pageSize.getWidth();
     const pdfHeight = pdf.internal.pageSize.getHeight();

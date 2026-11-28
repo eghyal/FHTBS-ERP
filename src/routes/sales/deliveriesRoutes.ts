@@ -132,7 +132,7 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
         const linkedProject = resolvedProjectId
           ? (db
               .prepare(
-                `SELECT p.id, COALESCE(p.spk_number, s.spk_number) as spk_number
+                `SELECT p.id, p.qty, p.name, COALESCE(p.spk_number, s.spk_number) as spk_number
                  FROM projects p
                  LEFT JOIN spks s ON s.project_id = p.id
                  WHERE p.id = ? LIMIT 1`
@@ -147,6 +147,105 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
               )
               .get(resolvedProjectId) as any)
           : null;
+
+        // Validate positive quantities & cumulative over-delivery cap against FGR / Quotation
+        const requestedTotalQty = items.reduce(
+          (sum: number, it: any) => sum + Number(it.qty_delivered || it.qty || it.quantity || 0),
+          0
+        );
+        if (!Number.isFinite(requestedTotalQty) || requestedTotalQty <= 0) {
+          return res.status(400).json({ error: "Delivery items must have positive quantities." });
+        }
+
+        if (resolvedProjectId) {
+          const fgrSumRow = db
+            .prepare(
+              `SELECT COALESCE(SUM(quantity), 0) as total_fgr_qty
+               FROM finish_good_records
+               WHERE project_id = ? AND COALESCE(status, 'APPROVED') NOT IN ('VOID', 'CANCELLED', 'REJECTED')`
+            )
+            .get(resolvedProjectId) as any;
+          const approvedFgrQty = Number(fgrSumRow?.total_fgr_qty || 0);
+
+          const priorDnRow = db
+            .prepare(
+              `SELECT COALESCE(SUM(di.qty), 0) as prior_qty
+               FROM delivery_items di
+               JOIN delivery_notes dn ON di.dn_id = dn.id
+               WHERE dn.project_id = ? AND COALESCE(dn.status, '') NOT IN ('CANCELLED', 'VOID', 'REJECTED')`
+            )
+            .get(resolvedProjectId) as any;
+          const alreadyDeliveredQty = Number(priorDnRow?.prior_qty || 0);
+
+          if (approvedFgrQty > 0 && alreadyDeliveredQty + requestedTotalQty > approvedFgrQty + 1e-6) {
+            return res.status(400).json({
+              error: `Over-Delivery Blocked: Requested delivery qty (${requestedTotalQty}) plus prior deliveries (${alreadyDeliveredQty}) exceeds QC-approved FGR qty (${approvedFgrQty}) for project '${linkedProject?.name || resolvedProjectId}'.`,
+              approved_fgr_qty: approvedFgrQty,
+              already_delivered_qty: alreadyDeliveredQty,
+              remaining_deliverable_qty: Math.max(0, approvedFgrQty - alreadyDeliveredQty),
+            });
+          } else if (linkedProject && Number(linkedProject.qty) > 0 && alreadyDeliveredQty + requestedTotalQty > Number(linkedProject.qty) + 1e-6) {
+            return res.status(400).json({
+              error: `Over-Delivery Blocked: Requested delivery qty (${requestedTotalQty}) plus prior deliveries (${alreadyDeliveredQty}) exceeds ordered project qty (${linkedProject.qty}).`,
+            });
+          }
+        } else if (quotation_id) {
+          const qQtyRow = db
+            .prepare(
+              `SELECT COALESCE(SUM(qty), 0) as q_total_qty FROM quotation_items WHERE quotation_id = ?`
+            )
+            .get(quotation_id) as any;
+          const qTotalOrdered = Number(qQtyRow?.q_total_qty || 0);
+          if (qTotalOrdered > 0) {
+            const priorQDnRow = db
+              .prepare(
+                `SELECT COALESCE(SUM(di.qty), 0) as prior_qty
+                 FROM delivery_items di
+                 JOIN delivery_notes dn ON di.dn_id = dn.id
+                 WHERE dn.quotation_id = ? AND COALESCE(dn.status, '') NOT IN ('CANCELLED', 'VOID', 'REJECTED')`
+              )
+              .get(quotation_id) as any;
+            const priorQDelivered = Number(priorQDnRow?.prior_qty || 0);
+            if (priorQDelivered + requestedTotalQty > qTotalOrdered + 1e-6) {
+              return res.status(400).json({
+                error: `Over-Delivery Blocked: Cumulative delivery qty (${priorQDelivered + requestedTotalQty}) exceeds Quotation ordered qty (${qTotalOrdered}).`,
+              });
+            }
+          }
+        }
+
+        // Validate every delivery line references a registered Master SKU (no silent $0 ghost SKU creation)
+        const resolvedItems: Array<{ item_id: string; qty: number; uom: string; remarks: string | null }> = [];
+        for (const item of items) {
+          const itemQty = Number(item.qty_delivered || item.qty || item.quantity || 0);
+          if (!Number.isFinite(itemQty) || itemQty <= 0) {
+            return res.status(400).json({ error: "Each delivery item must have a quantity greater than 0." });
+          }
+          const candidateId = item.item_id || null;
+          const candidateCode = item.item_code || (resolvedProjectId ? `FG-${resolvedProjectId}` : null);
+          let matchedMaster: any = null;
+          if (candidateId) {
+            matchedMaster = db
+              .prepare("SELECT id, item_code, name, uom FROM items WHERE id = ? OR item_code = ? LIMIT 1")
+              .get(candidateId, candidateId);
+          }
+          if (!matchedMaster && candidateCode) {
+            matchedMaster = db
+              .prepare("SELECT id, item_code, name, uom FROM items WHERE item_code = ? LIMIT 1")
+              .get(candidateCode);
+          }
+          if (!matchedMaster) {
+            return res.status(400).json({
+              error: `Invalid SKU: Item '${item.item_code || item.item_name || item.item_id || "Unknown"}' is not registered in Master Inventory or Finished Goods. Release FGR or select a valid Master SKU first.`,
+            });
+          }
+          resolvedItems.push({
+            item_id: matchedMaster.id,
+            qty: itemQty,
+            uom: item.uom || matchedMaster.uom || "Unit",
+            remarks: item.remarks || null,
+          });
+        }
 
         const fgrId = req.body.fgr_id || linkedFgr?.id || null;
         const fgrNumber = req.body.fgr_number || linkedFgr?.fgr_number || null;
@@ -175,53 +274,14 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
           const insertItem = db.prepare(
             "INSERT INTO delivery_items (id, dn_id, item_id, qty, uom, remarks) VALUES (?, ?, ?, ?, ?, ?)",
           );
-          for (const item of items) {
-            let targetItemId = item.item_id;
-            const itemName = item.item_name || item.name || item.title || "Commercial Item";
-            const itemQty = Number(item.qty_delivered || item.qty || item.quantity || 1);
-            const itemUom = item.uom || "Unit";
-
-            if (!targetItemId) {
-              targetItemId = "ITM-FG-" + crypto.randomUUID().substring(0, 8);
-              db.prepare(
-                "INSERT OR IGNORE INTO items (id, item_code, name, uom, type, unit_price, selling_price) VALUES (?, ?, ?, ?, 'FINISHED', 0, 0)",
-              ).run(
-                targetItemId,
-                item.item_code || `FG-${targetItemId}`,
-                itemName,
-                itemUom,
-              );
-              db.prepare("INSERT OR IGNORE INTO inventory (item_id, physical_qty, available_qty, free_stock) VALUES (?, 0, 0, 0)").run(targetItemId);
-            } else {
-              const existingItem = db
-                .prepare("SELECT id, name FROM items WHERE id = ?")
-                .get(targetItemId) as any;
-              if (!existingItem) {
-                db.prepare(
-                  "INSERT INTO items (id, item_code, name, uom, type, unit_price, selling_price) VALUES (?, ?, ?, ?, 'FINISHED', 0, 0)",
-                ).run(
-                  targetItemId,
-                  item.item_code || `FG-${targetItemId}`,
-                  itemName,
-                  itemUom,
-                );
-                db.prepare("INSERT OR IGNORE INTO inventory (item_id, physical_qty, available_qty, free_stock) VALUES (?, 0, 0, 0)").run(targetItemId);
-              } else if (itemName && (existingItem.name === "Commercial Item" || existingItem.name !== itemName)) {
-                db.prepare("UPDATE items SET name = ?, uom = ? WHERE id = ?").run(
-                  itemName,
-                  itemUom,
-                  targetItemId,
-                );
-              }
-            }
-
+          for (const ri of resolvedItems) {
             insertItem.run(
               "DNI-" + crypto.randomUUID(),
               dnId,
-              targetItemId,
-              itemQty,
-              itemUom,
-              item.remarks || null,
+              ri.item_id,
+              ri.qty,
+              ri.uom,
+              ri.remarks,
             );
           }
 
@@ -234,7 +294,7 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
               id: dnId,
               dn_number: dnNumber,
               customer_id,
-              project_id: project_id || null,
+              project_id: resolvedProjectId,
               quotation_id: quotation_id || null,
               status: "DRAFTED",
               delivery_date: deliveryDateStr,
@@ -244,7 +304,7 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
           );
         })();
 
-        res.json({ success: true, id: dnId });
+        res.json({ success: true, id: dnId, dn_number: dnNumber });
       } catch (err) {
         console.error(err);
         res.status(500).json({ error: "Failed to create Delivery Note" });
@@ -308,7 +368,16 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
           .get(dnId) as any;
         if (!dn) return res.status(404).json({ error: "Delivery not found" });
 
-        if (quotation_id) {
+        const lockedStatuses = ["AUTHORIZED", "PENDING_DELIVERY", "IN_DELIVERY", "DELIVERED"];
+        if (lockedStatuses.includes(String(dn.status || "").toUpperCase())) {
+          return res.status(400).json({
+            error: `Cannot edit Delivery Note '${dn.dn_number}' in '${dn.status}' status. Only DRAFT or REVISION delivery notes can be edited.`,
+          });
+        }
+
+        const isPartialDn = Boolean(dn.is_partial || dn.delivery_type === "PARTIAL");
+
+        if (!isPartialDn && quotation_id) {
           const q = db
             .prepare("SELECT * FROM quotations WHERE id = ?")
             .get(quotation_id) as any;
@@ -328,11 +397,11 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
                 .map((p) => `'${p.name}' (${p.status})`)
                 .join(", ");
               return res.status(400).json({
-                error: `Cannot issue Delivery Note: Quotation '${q?.quotation_number || quotation_id}' has unfinished project(s): ${unfinishedList}. All projects in the quotation must reach FINISHED state before a Delivery Note can be issued.`,
+                error: `Cannot issue Full Delivery Note: Quotation '${q?.quotation_number || quotation_id}' has unfinished project(s): ${unfinishedList}.`,
               });
             }
           }
-        } else if (project_id) {
+        } else if (!isPartialDn && project_id) {
           const proj = db
             .prepare("SELECT * FROM projects WHERE id = ?")
             .get(project_id) as any;
@@ -342,20 +411,34 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
               proj.status === "COMPLETED" ||
               proj.status === "CLOSED";
             if (!isProjectFinished) {
-              let quoItemCount = 0;
-              if (proj.quotation_id) {
-                const qCnt = db
-                  .prepare(
-                    "SELECT COUNT(*) as cnt FROM quotation_items WHERE quotation_id = ?",
-                  )
-                  .get(proj.quotation_id) as any;
-                quoItemCount = qCnt?.cnt || 0;
-              }
               return res.status(400).json({
-                error: `Cannot issue Delivery Note: Project '${proj.name}' is currently in '${proj.status}' status. All ${quoItemCount > 0 ? quoItemCount + " items in the quotation" : "project items"} must reach FINISHED state before a Delivery Note can be issued.`,
+                error: `Cannot issue Full Delivery Note: Project '${proj.name}' is currently in '${proj.status}' status.`,
               });
             }
           }
+        }
+
+        // Validate every updated item exists in Master Inventory
+        const validatedPutItems: Array<{ item_id: string; qty: number; uom: string; remarks: string | null }> = [];
+        for (const item of items || []) {
+          const qVal = Number(item.qty || item.qty_delivered || 0);
+          if (!Number.isFinite(qVal) || qVal <= 0) {
+            return res.status(400).json({ error: "All delivery items must have a quantity greater than 0." });
+          }
+          const found = db
+            .prepare("SELECT id, uom FROM items WHERE id = ? OR item_code = ? LIMIT 1")
+            .get(item.item_id || "__NONE__", item.item_code || item.item_id || "__NONE__") as any;
+          if (!found) {
+            return res.status(400).json({
+              error: `Invalid SKU: Item '${item.item_code || item.item_id}' does not exist in Master Inventory.`,
+            });
+          }
+          validatedPutItems.push({
+            item_id: found.id,
+            qty: qVal,
+            uom: item.uom || found.uom || "Unit",
+            remarks: item.remarks || null,
+          });
         }
 
         db.transaction(() => {
@@ -380,34 +463,14 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
             "INSERT INTO delivery_items (id, dn_id, item_id, qty, uom, remarks) VALUES (?, ?, ?, ?, ?, ?)",
           );
 
-          const candidateItemIds = items.map((i: any) => i.item_id).filter(Boolean);
-          const existingItemSet = new Set<string>();
-          if (candidateItemIds.length > 0) {
-            const placeholders = candidateItemIds.map(() => "?").join(",");
-            const found = db.prepare(`SELECT id FROM items WHERE id IN (${placeholders})`).all(...candidateItemIds) as any[];
-            for (const f of found) existingItemSet.add(f.id);
-          }
-
-          for (const item of items) {
-            if (!existingItemSet.has(item.item_id)) {
-              db.prepare(
-                "INSERT INTO items (id, item_code, name, uom, category) VALUES (?, ?, ?, ?, 'FG')",
-              ).run(
-                item.item_id,
-                item.item_code || `FG-${item.item_id}`,
-                item.item_name || "Commercial Item",
-                item.uom || "Unit",
-              );
-              existingItemSet.add(item.item_id);
-            }
-
+          for (const item of validatedPutItems) {
             insertItem.run(
               "DNI-" + Math.random().toString(36).substr(2, 9),
               dnId,
               item.item_id,
               item.qty,
-              item.uom || "Unit",
-              item.remarks || null,
+              item.uom,
+              item.remarks,
             );
           }
         })();
@@ -448,10 +511,14 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
       const userRole = (req as any).userRole;
       const userLevel = (req as any).userLevel;
       const username = getActor(req);
-      const { pin } = req.body || {};
+      const { pin, auth_pin } = req.body || {};
+      const suppliedPin = String(pin || auth_pin || "").trim();
 
-      if (pin && !isValidDailyAuthKey(username, pin)) {
-        return res.status(400).json({ error: "Invalid authorization PIN" });
+      if (!suppliedPin || !isValidDailyAuthKey(username, suppliedPin)) {
+        return res.status(400).json({
+          error: "Valid Daily Internal Auth Key (PIN) is strictly required to authorize a Delivery Note.",
+          requires_pin: true,
+        });
       }
 
       const isExec = [
@@ -610,17 +677,25 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
           .prepare("SELECT * FROM delivery_notes WHERE id = ?")
           .get(req.params.id) as any;
         if (!dn) return res.status(404).json({ error: "Delivery not found" });
-        if (dn.status === "DELIVERED")
-          return res
-            .status(400)
-            .json({
-              error:
-                "Delivery note is already marked as DELIVERED.",
-            });
+
+        const dnStatusUpper = String(dn.status || "").toUpperCase();
+        if (dnStatusUpper !== "AUTHORIZED") {
+          return res.status(400).json({
+            error:
+              dnStatusUpper === "IN_DELIVERY" || dnStatusUpper === "DELIVERED"
+                ? `Delivery Note '${dn.dn_number}' has already been dispatched (status: ${dn.status}).`
+                : `Sequential Gate Blocked: Delivery Note '${dn.dn_number}' must be AUTHORIZED by Manager/SPV before Warehouse can dispatch goods (current status: ${dn.status}).`,
+          });
+        }
 
         const items = db
           .prepare("SELECT * FROM delivery_items WHERE dn_id = ?")
           .all(req.params.id) as any[];
+        if (items.length === 0) {
+          return res.status(400).json({ error: "Delivery Note has no items to dispatch." });
+        }
+
+        const isMtsDelivery = String(dn.fulfillment_mode || "").toUpperCase() === "MTS";
 
         assertAccountingPeriodOpen(db);
         db.transaction(() => {
@@ -641,18 +716,41 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
 
           for (const item of items) {
             const actualItemId = itemLookupMap.get(item.item_id) || item.item_id;
+            const qtyNeeded = Math.max(0, Number(item.qty) || 0);
 
             db.prepare(
               "INSERT OR IGNORE INTO inventory (item_id, physical_qty, reserved_qty, available_qty, free_stock, allocated_stock) VALUES (?, 0, 0, 0, 0, 0)",
             ).run(actualItemId);
 
+            const invRow = db
+              .prepare(
+                "SELECT COALESCE(physical_qty, 0) as physical_qty, COALESCE(free_stock, 0) as free_stock, COALESCE(allocated_stock, 0) as allocated_stock, COALESCE(reserved_qty, 0) as reserved_qty FROM inventory WHERE item_id = ?"
+              )
+              .get(actualItemId) as any;
+
+            const availAllocated = Math.max(0, Number(invRow?.allocated_stock || 0));
+            const availFree = Math.max(0, Number(invRow?.free_stock || 0));
+            const availPhysical = Math.max(0, Number(invRow?.physical_qty || 0));
+
+            // Fix MTS deadlock: consume pre-reserved allocated_stock first when MTS or when allocated stock covers this DN, then free_stock
+            const takeFromAllocated = isMtsDelivery ? Math.min(qtyNeeded, availAllocated) : 0;
+            const takeFromFree = Math.max(0, Number((qtyNeeded - takeFromAllocated).toFixed(4)));
+
+            if (availPhysical + 1e-6 < qtyNeeded || availFree + 1e-6 < takeFromFree) {
+              throw new Error(
+                `Insufficient Warehouse stock for item ${actualItemId}. Needed: ${qtyNeeded}, Physical: ${availPhysical}, Free: ${availFree}, Allocated: ${availAllocated}`
+              );
+            }
+
             const updateInv = db.prepare(
               `UPDATE inventory 
-               SET free_stock = free_stock - ?,
-                   available_qty = available_qty - ?,
-                   physical_qty = physical_qty - ?
-               WHERE item_id = ? AND free_stock >= ?`
-            ).run(item.qty, item.qty, item.qty, actualItemId, item.qty);
+               SET allocated_stock = MAX(0, COALESCE(allocated_stock, 0) - ?),
+                   reserved_qty = MAX(0, COALESCE(reserved_qty, 0) - ?),
+                   free_stock = MAX(0, COALESCE(free_stock, 0) - ?),
+                   available_qty = MAX(0, COALESCE(available_qty, 0) - ?),
+                   physical_qty = MAX(0, COALESCE(physical_qty, 0) - ?)
+               WHERE item_id = ? AND COALESCE(physical_qty, 0) >= ?`
+            ).run(takeFromAllocated, takeFromAllocated, takeFromFree, takeFromFree, qtyNeeded, actualItemId, qtyNeeded);
             
             if (updateInv.changes === 0) {
               throw new Error(`Insufficient stock for item ${actualItemId}`);
@@ -661,7 +759,7 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
             moveHist.run(
               "SMV-" + crypto.randomUUID(),
               actualItemId,
-              item.qty,
+              qtyNeeded,
               dn.id,
               username,
               dn.project_id || null,

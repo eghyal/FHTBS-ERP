@@ -40,8 +40,12 @@ export interface ReconciliationRow {
   product_node_name?: string | null;
   baseline_required_qty: number;
   total_allocated_qty: number;
+  moq?: number;
+  expected_min_ordered_qty?: number;
+  moq_surplus_qty?: number;
   variance_qty: number;
   is_balanced: boolean;
+  balance_reason?: string;
   wave_splits: {
     wave_number: number;
     station_focus: string;
@@ -164,7 +168,7 @@ export const MasterPrOutputPreviewModal: React.FC<MasterPrOutputPreviewModalProp
       onClose={onClose}
       title="Procurement Plan Document"
       maxWidth="6xl"
-      contentClassName="p-0 flex flex-col min-h-0 bg-stone-100"
+      contentClassName="p-0 flex flex-col min-h-0 bg-stone-100 dark:bg-stone-950"
       footer={
         <div className="w-full flex flex-wrap items-center justify-end gap-2.5">
           <Button variant="secondary" size="sm" onClick={onClose}>
@@ -182,7 +186,7 @@ export const MasterPrOutputPreviewModal: React.FC<MasterPrOutputPreviewModalProp
         </div>
       }
     >
-      <div className="flex-1 min-h-0 w-full bg-stone-100/80 p-3 sm:p-6 custom-scrollbar overflow-y-auto">
+      <div className="flex-1 min-h-0 w-full bg-stone-100/80 dark:bg-stone-950/80 p-3 sm:p-6 custom-scrollbar overflow-y-auto">
         <PdfPreviewWrapper>
           <PrintTemplate
             ref={printDocRef}
@@ -332,10 +336,10 @@ export const MasterPrOutputPreviewModal: React.FC<MasterPrOutputPreviewModalProp
                   <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 px-3 py-1.5 rounded-lg">
                     <QrCode className="w-6 h-6 text-emerald-600" />
                     <div className="text-left">
-                      <div className="text-[9px] font-black text-emerald-800 uppercase">
+                      <div className="text-[10px] font-black text-emerald-800 uppercase">
                         Validated Plan
                       </div>
-                      <div className="text-[8px] font-mono text-emerald-700">
+                      <div className="text-[10px] font-mono text-emerald-700">
                         {requesterName || user?.name || formattedDate}
                       </div>
                     </div>
@@ -358,10 +362,10 @@ export const MasterPrOutputPreviewModal: React.FC<MasterPrOutputPreviewModalProp
                     <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 px-3 py-1.5 rounded-lg">
                       <QrCode className="w-6 h-6 text-emerald-600" />
                       <div className="text-left">
-                        <div className="text-[9px] font-black text-emerald-800 uppercase">
+                        <div className="text-[10px] font-black text-emerald-800 uppercase">
                           Digitally Authorized
                         </div>
-                        <div className="text-[8px] font-mono text-emerald-700">
+                        <div className="text-[10px] font-mono text-emerald-700">
                           Validated Securely
                         </div>
                       </div>

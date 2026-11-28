@@ -147,7 +147,7 @@ export const GanttFloatingDock: React.FC<GanttFloatingDockProps> = ({
               value={searchQuery}
               onChange={(e) => onSearchQueryChange(e.target.value)}
               placeholder="Search BOM item code, material, or BOP station..."
-              className="no-base-style w-full h-7 pl-8 pr-7 text-xs bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg text-stone-900 dark:text-stone-100 placeholder:text-stone-400 outline-none focus:border-indigo-500"
+              className="no-base-style w-full h-7 pl-8 pr-7 text-xs bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg text-stone-900 dark:text-stone-100 placeholder:text-stone-400 outline-none focus:border-stone-500 dark:focus:border-stone-400"
             />
             {searchQuery && (
               <button
@@ -179,7 +179,7 @@ export const GanttFloatingDock: React.FC<GanttFloatingDockProps> = ({
             {/* Global / Selected Shift Controls */}
             {!isLocked && (
               <div className="inline-flex items-center gap-0.5 bg-stone-100 dark:bg-stone-800 p-0.5 rounded-lg border border-stone-200 dark:border-stone-700">
-                <span className="px-1.5 text-[10px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+                <span className="px-1.5 text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
                   {hasSelectedWaves
                     ? `Shift (${selectedWaveNumbers.length}):`
                     : "Shift All:"}
@@ -189,7 +189,7 @@ export const GanttFloatingDock: React.FC<GanttFloatingDockProps> = ({
                     key={d}
                     type="button"
                     onClick={() => onShiftWaves(d)}
-                    className="px-1.5 py-0.5 rounded text-[10.5px] font-mono font-bold tabular-nums text-stone-700 dark:text-stone-200 hover:bg-indigo-600 hover:text-white transition-colors cursor-pointer"
+                    className="px-1.5 py-0.5 rounded text-[11px] font-mono font-bold tabular-nums text-stone-700 dark:text-stone-200 hover:bg-stone-900 hover:text-white dark:hover:bg-stone-100 dark:hover:text-stone-900 transition-colors cursor-pointer"
                     title={`Shift ${
                       hasSelectedWaves ? "selected" : "all unlocked"
                     } waves by ${d > 0 ? `+${d}` : d} days`}
@@ -220,7 +220,7 @@ export const GanttFloatingDock: React.FC<GanttFloatingDockProps> = ({
         >
           <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-stone-100 dark:border-stone-800">
             <span className="font-sans font-bold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
-              <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-600" />
+              <SlidersHorizontal className="w-3.5 h-3.5 text-stone-600 dark:text-stone-400" />
               View &amp; Simulation
             </span>
             <button
@@ -234,62 +234,62 @@ export const GanttFloatingDock: React.FC<GanttFloatingDockProps> = ({
 
           <div className="space-y-1 font-sans">
             <label className="flex items-center justify-between py-1 px-1.5 rounded hover:bg-stone-100/70 dark:hover:bg-stone-800/70 cursor-pointer select-none">
-              <span className="text-[11.5px] font-medium text-stone-700 dark:text-stone-300">
+              <span className="text-xs font-medium text-stone-700 dark:text-stone-300">
                 Handover Vectors &amp; Gap Tag
               </span>
               <input
                 type="checkbox"
                 checked={showConnectors}
                 onChange={(e) => onShowConnectorsChange(e.target.checked)}
-                className="w-3.5 h-3.5 rounded border-stone-300 accent-indigo-600 cursor-pointer"
+                className="w-3.5 h-3.5 rounded border-stone-300 accent-stone-900 dark:accent-stone-100 cursor-pointer"
               />
             </label>
 
             <label className="flex items-center justify-between py-1 px-1.5 rounded hover:bg-stone-100/70 dark:hover:bg-stone-800/70 cursor-pointer select-none">
-              <span className="text-[11.5px] font-medium text-stone-700 dark:text-stone-300">
+              <span className="text-xs font-medium text-stone-700 dark:text-stone-300">
                 Interactive Minimap HUD
               </span>
               <input
                 type="checkbox"
                 checked={showMinimap}
                 onChange={(e) => onShowMinimapChange(e.target.checked)}
-                className="w-3.5 h-3.5 rounded border-stone-300 accent-indigo-600 cursor-pointer"
+                className="w-3.5 h-3.5 rounded border-stone-300 accent-stone-900 dark:accent-stone-100 cursor-pointer"
               />
             </label>
 
             <label className="flex items-center justify-between py-1 px-1.5 rounded hover:bg-stone-100/70 dark:hover:bg-stone-800/70 cursor-pointer select-none">
-              <span className="text-[11.5px] font-medium text-stone-700 dark:text-stone-300">
+              <span className="text-xs font-medium text-stone-700 dark:text-stone-300">
                 Expand All BOM Items
               </span>
               <input
                 type="checkbox"
                 checked={allWavesExpanded}
                 onChange={onToggleExpandAll}
-                className="w-3.5 h-3.5 rounded border-stone-300 accent-indigo-600 cursor-pointer"
+                className="w-3.5 h-3.5 rounded border-stone-300 accent-stone-900 dark:accent-stone-100 cursor-pointer"
               />
             </label>
 
             <label className="flex items-center justify-between py-1 px-1.5 rounded hover:bg-stone-100/70 dark:hover:bg-stone-800/70 cursor-pointer select-none">
-              <span className="text-[11.5px] font-medium text-stone-700 dark:text-stone-300">
+              <span className="text-xs font-medium text-stone-700 dark:text-stone-300">
                 Mouse-Wheel Focal Zoom
               </span>
               <input
                 type="checkbox"
                 checked={wheelZoomEnabled}
                 onChange={(e) => onWheelZoomEnabledChange(e.target.checked)}
-                className="w-3.5 h-3.5 rounded border-stone-300 accent-indigo-600 cursor-pointer"
+                className="w-3.5 h-3.5 rounded border-stone-300 accent-stone-900 dark:accent-stone-100 cursor-pointer"
               />
             </label>
 
             <label className="flex items-center justify-between py-1 px-1.5 rounded hover:bg-stone-100/70 dark:hover:bg-stone-800/70 cursor-pointer select-none">
-              <span className="text-[11.5px] font-medium text-stone-700 dark:text-stone-300">
+              <span className="text-xs font-medium text-stone-700 dark:text-stone-300">
                 Cashflow Outlay Strip
               </span>
               <input
                 type="checkbox"
                 checked={showCashflowStrip}
                 onChange={(e) => onShowCashflowStripChange(e.target.checked)}
-                className="w-3.5 h-3.5 rounded border-stone-300 accent-indigo-600 cursor-pointer"
+                className="w-3.5 h-3.5 rounded border-stone-300 accent-stone-900 dark:accent-stone-100 cursor-pointer"
               />
             </label>
           </div>
@@ -301,7 +301,7 @@ export const GanttFloatingDock: React.FC<GanttFloatingDockProps> = ({
                   Vendor Delay Slip Sim
                 </span>
                 {vendorSlipSimDays > 0 && (
-                  <span className="font-mono text-[10px] text-rose-600 dark:text-rose-400 font-bold tabular-nums">
+                  <span className="font-mono text-[11px] text-rose-600 dark:text-rose-400 font-bold tabular-nums">
                     +{vendorSlipSimDays}d Stress
                   </span>
                 )}
@@ -312,7 +312,7 @@ export const GanttFloatingDock: React.FC<GanttFloatingDockProps> = ({
                     key={d}
                     type="button"
                     onClick={() => onApplyVendorSlipSimulation?.(d)}
-                    className={`py-1 text-[10px] font-mono font-bold tabular-nums rounded transition-colors cursor-pointer ${
+                    className={`py-1 text-[11px] font-mono font-bold tabular-nums rounded transition-colors cursor-pointer ${
                       vendorSlipSimDays === d
                         ? "bg-rose-600 text-white shadow-xs"
                         : "bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700"
@@ -336,8 +336,8 @@ export const GanttFloatingDock: React.FC<GanttFloatingDockProps> = ({
             onClick={() => onInteractionModeChange("PAN")}
             className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
               interactionMode === "PAN"
-                ? "bg-emerald-600 text-white shadow-2xs"
-                : "text-stone-600 hover:text-stone-900"
+                ? "bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 shadow-2xs"
+                : "text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100"
             }`}
             title="Pan Mode (Drag canvas to scroll)"
           >
@@ -349,7 +349,7 @@ export const GanttFloatingDock: React.FC<GanttFloatingDockProps> = ({
             onClick={() => onInteractionModeChange("SELECT")}
             className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
               interactionMode === "SELECT"
-                ? "bg-indigo-600 text-white shadow-2xs"
+                ? "bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 shadow-2xs"
                 : "text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100"
             }`}
             title="Box Select Mode (Drag marquee box to select multiple waves)"
@@ -407,7 +407,7 @@ export const GanttFloatingDock: React.FC<GanttFloatingDockProps> = ({
         <span className="w-px h-4 bg-stone-200 dark:bg-stone-700 mx-0.5" />
 
         {/* Segment C: Time Scale Presets (Day | Week | Month) */}
-        <div className="inline-flex items-center rounded-lg bg-stone-100 dark:bg-stone-800 p-0.5 font-mono text-[10.5px]">
+        <div className="inline-flex items-center rounded-lg bg-stone-100 dark:bg-stone-800 p-0.5 font-mono text-[11px]">
           {(["DAY", "WEEK", "MONTH"] as TimeScalePreset[]).map((preset) => (
             <button
               key={preset}
@@ -440,7 +440,7 @@ export const GanttFloatingDock: React.FC<GanttFloatingDockProps> = ({
           <button
             type="button"
             onClick={onFitView}
-            className="px-1.5 py-1 rounded-lg text-[10.5px] font-mono font-bold tabular-nums text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer min-w-[40px] text-center"
+            className="px-1.5 py-1 rounded-lg text-[11px] font-mono font-bold tabular-nums text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer min-w-[40px] text-center"
             title="Reset Zoom to 100% (Fit)"
           >
             {zoomLevel}%
@@ -456,7 +456,7 @@ export const GanttFloatingDock: React.FC<GanttFloatingDockProps> = ({
           <button
             type="button"
             onClick={onCenterTimeline}
-            className="p-1.5 rounded-lg text-indigo-600 dark:text-indigo-400 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
+            className="p-1.5 rounded-lg text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
             title="Center Timeline on T0 Start / Today"
           >
             <Compass className="w-3.5 h-3.5" />
@@ -470,7 +470,11 @@ export const GanttFloatingDock: React.FC<GanttFloatingDockProps> = ({
           <button
             type="button"
             onClick={onToggleSelectAll}
-            className="p-1.5 rounded-lg text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
+            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+              hasSelectedWaves
+                ? "bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900"
+                : "text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
+            }`}
             title={
               selectedWaveNumbers.length === totalWavesCount &&
               totalWavesCount > 0
@@ -478,11 +482,7 @@ export const GanttFloatingDock: React.FC<GanttFloatingDockProps> = ({
                 : "Select All Waves"
             }
           >
-            <CheckSquare
-              className={`w-3.5 h-3.5 ${
-                hasSelectedWaves ? "text-indigo-600 dark:text-indigo-400" : ""
-              }`}
-            />
+            <CheckSquare className="w-3.5 h-3.5" />
           </button>
 
           {!isLocked && (
@@ -515,7 +515,7 @@ export const GanttFloatingDock: React.FC<GanttFloatingDockProps> = ({
               <button
                 type="button"
                 onClick={() => onShiftWaves(-1)}
-                className="px-1.5 py-1 rounded-lg text-[10.5px] font-mono font-bold tabular-nums text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
+                className="px-1.5 py-1 rounded-lg text-[11px] font-mono font-bold tabular-nums text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
                 title={`Shift ${
                   hasSelectedWaves ? "selected" : "all unlocked"
                 } waves -1 day`}
@@ -525,7 +525,7 @@ export const GanttFloatingDock: React.FC<GanttFloatingDockProps> = ({
               <button
                 type="button"
                 onClick={() => onShiftWaves(1)}
-                className="px-1.5 py-1 rounded-lg text-[10.5px] font-mono font-bold tabular-nums text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
+                className="px-1.5 py-1 rounded-lg text-[11px] font-mono font-bold tabular-nums text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
                 title={`Shift ${
                   hasSelectedWaves ? "selected" : "all unlocked"
                 } waves +1 day`}
@@ -545,7 +545,7 @@ export const GanttFloatingDock: React.FC<GanttFloatingDockProps> = ({
             onClick={onToggleSearchFilterOpen}
             className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
               isSearchFilterOpen || Boolean(searchQuery.trim())
-                ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800"
+                ? "bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 shadow-2xs"
                 : "text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
             }`}
             title="Search BOM item / BOP station & Batch Shift Drawer"
@@ -593,15 +593,15 @@ export const GanttFloatingDock: React.FC<GanttFloatingDockProps> = ({
           onClick={onToggleViewSettingsOpen}
           className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
             isViewSettingsOpen || vendorSlipSimDays > 0
-              ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800"
+              ? "bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 shadow-2xs"
               : "text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
           }`}
           title="View Settings & Vendor Delay Simulation"
         >
-          <SlidersHorizontal className="w-3.5 h-3.5 text-stone-500" />
+          <SlidersHorizontal className="w-3.5 h-3.5" />
           <span className="hidden md:inline">Settings</span>
           {vendorSlipSimDays > 0 && (
-            <span className="font-mono text-[10px] font-bold text-rose-600 dark:text-rose-400">
+            <span className="font-mono text-[11px] font-bold text-rose-500 dark:text-rose-400">
               +{vendorSlipSimDays}d
             </span>
           )}

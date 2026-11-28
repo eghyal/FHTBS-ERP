@@ -208,7 +208,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
             {!canViewPrices && (
               <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 rounded-xl text-xs text-rose-700 dark:text-rose-300 mb-2">
                 <div className="font-bold flex items-center gap-1.5 mb-1">
-                  <span className="w-2 h-2 rounded-full bg-rose-500 inline-block animate-pulse"></span>
+                  <span className="w-2 h-2 rounded-full bg-rose-500 inline-block"></span>
                   Confidential Document
                 </div>
                 <p className="text-[11px] leading-relaxed">

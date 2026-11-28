@@ -3,7 +3,6 @@ import {
   Globe,
   Save,
   RotateCcw,
-  ExternalLink,
   Plus,
   Trash2,
   Eye,
@@ -501,15 +500,6 @@ export default function PublicCmsAdmin() {
             >
               Reset Defaults
             </Button>
-            <a
-              href="/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-xs font-medium text-stone-700 transition-colors shadow-2xs"
-            >
-              <ExternalLink className="w-3.5 h-3.5 text-stone-500" />
-              <span>Open Public Website</span>
-            </a>
             <Button
               variant="primary"
               size="sm"

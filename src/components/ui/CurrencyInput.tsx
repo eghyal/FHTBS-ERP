@@ -1,13 +1,17 @@
 import React from "react";
+import { cn } from "@/lib/utils";
 
-interface CurrencyInputProps {
+export interface CurrencyInputProps {
+  id?: string;
   value: number | string;
   onChange: (val: number) => void;
   placeholder?: string;
   className?: string;
+  inputClassName?: string;
+  wrapperClassName?: string;
   prefix?: string;
   disabled?: boolean;
-  label?: string;
+  label?: React.ReactNode;
   error?: string;
   helperText?: string;
 }
@@ -25,54 +29,83 @@ export const parseThousand = (formattedStr: string): number => {
   return cleanStr ? Number(cleanStr) : 0;
 };
 
-export const CurrencyInput: React.FC<CurrencyInputProps> = ({
-  value,
-  onChange,
-  placeholder = "0",
-  className = "",
-  prefix = "Rp ",
-  disabled = false,
-  label,
-  error,
-  helperText,
-}) => {
-  const displayValue = formatThousand(value);
+export const CurrencyInput = React.memo(
+  React.forwardRef<HTMLInputElement, CurrencyInputProps>(function CurrencyInput(
+    {
+      id,
+      value,
+      onChange,
+      placeholder = "0",
+      className,
+      inputClassName,
+      wrapperClassName,
+      prefix = "Rp ",
+      disabled = false,
+      label,
+      error,
+      helperText,
+    },
+    ref,
+  ) {
+    const generatedId = React.useId();
+    const inputId = id || generatedId;
+    const displayValue = formatThousand(value);
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const rawText = e.target.value;
-    const parsedNum = parseThousand(rawText);
-    onChange(parsedNum);
-  };
+    const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+      const parsedNum = parseThousand(e.target.value);
+      onChange(parsedNum);
+    };
 
-  return (
-    <div className={`flex flex-col gap-1.5 w-full ${className}`}>
-      {label && (
-        <label className="text-[10px] font-bold uppercase tracking-wider text-stone-600 select-none">
-          {label}
-        </label>
-      )}
-      <div className="relative flex items-center w-full">
-        {prefix && (
-          <span className="absolute left-3 text-stone-400 font-mono text-[11px] font-bold pointer-events-none select-none">
-            {prefix}
-          </span>
+    return (
+      <div
+        className={cn(
+          "w-full flex flex-col justify-end space-y-1.5 text-left",
+          wrapperClassName,
+          className,
         )}
-        <input
-          type="text"
-          inputMode="numeric"
-          disabled={disabled}
-          value={displayValue}
-          onChange={handleChange}
-          placeholder={placeholder}
-          className={`input-elegant w-full h-9 ${prefix ? "!pl-9" : "px-3.5"} pr-3.5 py-1.5 bg-white border rounded-xl text-xs font-mono tabular-nums font-bold text-stone-900 outline-none transition-all disabled:opacity-50 ${
-            error
-              ? "border-rose-400 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/10"
-              : "border-stone-200 focus:bg-white focus:border-stone-500"
-          }`}
-        />
+      >
+        {label && (
+          <label
+            htmlFor={inputId}
+            className="block text-[10px] font-bold uppercase tracking-wider text-stone-600 leading-snug select-none"
+          >
+            {label}
+          </label>
+        )}
+        <div className="relative flex items-center w-full">
+          {prefix && (
+            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400 font-mono text-[11px] font-bold pointer-events-none select-none">
+              {prefix}
+            </span>
+          )}
+          <input
+            id={inputId}
+            ref={ref}
+            type="text"
+            inputMode="numeric"
+            disabled={disabled}
+            value={displayValue}
+            onChange={handleChange}
+            placeholder={placeholder}
+            className={cn(
+              "input-elegant w-full h-9 py-1.5 rounded-xl text-xs font-mono tabular-nums font-bold text-stone-900 disabled:opacity-50",
+              prefix ? "!pl-9 pr-3.5" : "px-3.5",
+              error && "border-rose-400 focus:border-rose-500 focus:ring-rose-500/10",
+              inputClassName,
+            )}
+          />
+        </div>
+        {error ? (
+          <p className="text-[10.5px] font-medium text-rose-600 tracking-tight">
+            {error}
+          </p>
+        ) : helperText ? (
+          <p className="text-[10.5px] font-medium text-stone-400 tracking-tight">
+            {helperText}
+          </p>
+        ) : null}
       </div>
-      {error && <p className="text-[10.5px] font-medium text-rose-600">{error}</p>}
-      {!error && helperText && <p className="text-[10.5px] text-stone-400 font-medium">{helperText}</p>}
-    </div>
-  );
-};
+    );
+  }),
+);
+CurrencyInput.displayName = "CurrencyInput";

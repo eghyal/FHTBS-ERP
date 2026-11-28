@@ -198,6 +198,7 @@ export interface BopEngineeringEditorProps {
   showPrintModal?: boolean;
   onPrintModalClose?: () => void;
   readOnly?: boolean;
+  onUnsavedChange?: (dirty: boolean) => void;
 }
 
 export const PRESET_TEMPLATES: Record<

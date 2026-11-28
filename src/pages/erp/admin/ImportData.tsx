@@ -5,14 +5,12 @@ import {
   FileText,
   CheckCircle2,
   AlertCircle,
-  ArrowLeft,
   FileUp,
   Download,
   Package,
   Truck,
   Users,
 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
 import { apiFetch } from "@/utils/api";
 import { useToast } from "@/contexts/ToastContext";
 import {
@@ -32,7 +30,6 @@ import {
 import Papa from "papaparse";
 
 export default function ImportData() {
-  const navigate = useNavigate();
   const { showToast } = useToast();
   const [activeTab, setActiveTab] = useState<
     "ITEMS" | "SUPPLIERS" | "CUSTOMERS"
@@ -116,15 +113,6 @@ export default function ImportData() {
         title="Master Data Import"
         subtitle="Bulk CSV import & validation"
         icon={<FileUp className="w-5 h-5" />}
-        actions={
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => navigate("/data-center")}
-          >
-            <ArrowLeft className="w-4 h-4" /> Back to Data Center
-          </Button>
-        }
       />
 
       <Tabs

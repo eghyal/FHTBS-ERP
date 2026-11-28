@@ -1,16 +1,23 @@
 import "dotenv/config";
 import express from "express";
-import cors from "cors";
 import path from "path";
 import fs from "fs";
 import cookieParser from "cookie-parser";
 import compression from "compression";
-import helmet from "helmet";
-import rateLimit from "express-rate-limit";
 import { createServer } from "http";
 import sqliteDb, { initDb } from "./src/db/database.ts";
 import { populateUserSession } from "./src/middleware/auth.ts";
 import { idempotencyMiddleware } from "./src/middleware/idempotency.ts";
+import {
+  createSecurityHeadersMiddleware,
+  createStrictCorsMiddleware,
+  csrfOriginGuardMiddleware,
+  authRateLimiter,
+  verifyRateLimiter,
+  sensitiveWriteRateLimiter,
+  generalApiRateLimiter,
+  createSecurityRouter,
+} from "./src/middleware/securityHardening.ts";
 import {
   apiGatewayAuthMiddleware,
   globalApiErrorHandler,
@@ -43,6 +50,9 @@ import { generalRequestsRouter } from "./src/routes/requests.ts";
 import { workspaceDocumentsRouter } from "./src/routes/documents.ts";
 import { integrityRouter } from "./src/routes/integrity.ts";
 import { mobileRouter } from "./src/routes/mobile.ts";
+import { teamRouter } from "./src/routes/team.ts";
+import { musicRouter } from "./src/routes/music.ts";
+import { calendarRouter } from "./src/routes/calendar.ts";
 
 process.on("unhandledRejection", (reason: any) => {
   console.warn(
@@ -67,36 +77,39 @@ const PORT = Number(process.env.PORT) || 3000;
 
 app.set("trust proxy", 1);
 app.set("etag", "weak");
+app.disable("x-powered-by");
 
-app.use(
-  helmet({
-    contentSecurityPolicy: false,
-    crossOriginEmbedderPolicy: false,
-    crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
-    crossOriginResourcePolicy: { policy: "cross-origin" },
-  }),
-);
-app.use(compression({ threshold: 512 }));
-app.use(cors());
+app.use(...createSecurityHeadersMiddleware());
+app.use(compression({ threshold: 1024, level: 6 }));
+app.use(createStrictCorsMiddleware());
+
+// Fast-path health & clock endpoints before rate-limiters and session DB checks
+app.get("/api/health", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ status: "ok", timestamp: new Date().toISOString() });
+});
+
+app.get("/api/time", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({
+    iso: new Date().toISOString(),
+    epochMs: Date.now(),
+    timezone: "Asia/Jakarta",
+  });
+});
+
 app.use(express.json({ limit: "10mb" }));
 app.use(cookieParser());
 
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 30,
-  message: {
-    error: "Too many authentication attempts. Please try again after 15 minutes.",
-  },
-  standardHeaders: true,
-  legacyHeaders: false,
-  validate: {
-    xForwardedForHeader: false,
-    forwardedHeader: false,
-    default: true,
-  },
-});
-app.use("/api/auth/login", authLimiter);
-app.use("/api/auth/register", authLimiter);
+// Tiered Rate Limiters
+app.use("/api/auth/login", authRateLimiter);
+app.use("/api/auth/register", authRateLimiter);
+app.use("/api/mobile/auth/login", authRateLimiter);
+app.use("/api/public/verify-document", verifyRateLimiter);
+app.use("/api/upload", sensitiveWriteRateLimiter);
+app.use("/api/supabase", sensitiveWriteRateLimiter);
+app.use("/api/migration", sensitiveWriteRateLimiter);
+app.use("/api", generalApiRateLimiter);
 
 app.use(
   "/uploads",
@@ -116,6 +129,136 @@ app.use(
     },
   }),
 );
+
+// Same-origin ONNX Runtime Web WASM & MediaPipe Tasks Vision WASM assets for unified MMPose + MediaPipe engine
+app.use(
+  "/onnx/wasm",
+  express.static(
+    path.join(process.cwd(), "node_modules", "onnxruntime-web", "dist"),
+    {
+      maxAge: "30d",
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith(".wasm")) {
+          res.setHeader("Content-Type", "application/wasm");
+        } else if (filePath.endsWith(".mjs") || filePath.endsWith(".js")) {
+          res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+        }
+        res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
+      },
+    },
+  ),
+);
+
+app.use(
+  "/mediapipe/wasm",
+  express.static(
+    path.join(process.cwd(), "node_modules", "@mediapipe", "tasks-vision", "wasm"),
+    {
+      maxAge: "30d",
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith(".wasm")) {
+          res.setHeader("Content-Type", "application/wasm");
+        } else if (filePath.endsWith(".mjs") || filePath.endsWith(".js")) {
+          res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+        }
+        res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
+      },
+    },
+  ),
+);
+
+// Same-origin strictly allowlisted vision models (Primary: MediaPipe .tflite, Secondary: MMPose RTMPose-S ONNX)
+const VISION_MODEL_CACHE_DIR = path.join(process.cwd(), "data", "models");
+const ALLOWED_VISION_MODELS = {
+  "selfie_segmenter_landscape.tflite": {
+    url: "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter_landscape/float16/latest/selfie_segmenter_landscape.tflite",
+    minBytes: 100_000,
+    contentType: "application/octet-stream",
+  },
+  "efficientdet_lite0.tflite": {
+    url: "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite",
+    minBytes: 1_000_000,
+    contentType: "application/octet-stream",
+  },
+  "rtmpose-s.onnx": {
+    url: "https://huggingface.co/pzoltowski/rtmpose-s-onnx/resolve/main/rtmpose-s_working.onnx",
+    minBytes: 5_000_000,
+    contentType: "application/octet-stream",
+  },
+} as const;
+
+type AllowedVisionModelKey = keyof typeof ALLOWED_VISION_MODELS;
+const visionModelDownloadPromises = new Map<AllowedVisionModelKey, Promise<string>>();
+
+// Purge any legacy YOLO11-seg model file if previously cached
+try {
+  const legacyYoloPath = path.join(VISION_MODEL_CACHE_DIR, "yolo11n-seg.onnx");
+  if (fs.existsSync(legacyYoloPath)) {
+    fs.unlinkSync(legacyYoloPath);
+  }
+} catch {
+  // Non-fatal cleanup error
+}
+
+async function ensureVisionModelCached(modelKey: AllowedVisionModelKey): Promise<string> {
+  const spec = ALLOWED_VISION_MODELS[modelKey];
+  const resolvedPath = path.resolve(VISION_MODEL_CACHE_DIR, modelKey);
+  if (!resolvedPath.startsWith(path.resolve(VISION_MODEL_CACHE_DIR) + path.sep)) {
+    throw new Error("Invalid model cache path.");
+  }
+
+  if (fs.existsSync(resolvedPath)) {
+    const stat = fs.statSync(resolvedPath);
+    if (stat.size >= spec.minBytes) {
+      return resolvedPath;
+    }
+  }
+
+  const inflight = visionModelDownloadPromises.get(modelKey);
+  if (inflight) return inflight;
+
+  const downloadPromise = (async () => {
+    fs.mkdirSync(VISION_MODEL_CACHE_DIR, { recursive: true });
+    const tmpPath = `${resolvedPath}.tmp-${Date.now()}`;
+    const resp = await fetch(spec.url, { redirect: "follow" });
+    if (!resp.ok) {
+      throw new Error(`Failed to fetch ${modelKey} (HTTP ${resp.status})`);
+    }
+    const arrayBuf = await resp.arrayBuffer();
+    const buf = Buffer.from(arrayBuf);
+    if (buf.length < spec.minBytes) {
+      throw new Error(`Downloaded ${modelKey} appears incomplete.`);
+    }
+    fs.writeFileSync(tmpPath, buf);
+    fs.renameSync(tmpPath, resolvedPath);
+    return resolvedPath;
+  })().finally(() => {
+    visionModelDownloadPromises.delete(modelKey);
+  });
+
+  visionModelDownloadPromises.set(modelKey, downloadPromise);
+  return downloadPromise;
+}
+
+app.get("/models/vision/:modelKey", async (req, res) => {
+  const modelKey = String(req.params.modelKey || "").trim();
+  if (!Object.prototype.hasOwnProperty.call(ALLOWED_VISION_MODELS, modelKey)) {
+    return res.status(404).json({ error: "Unknown vision model artifact." });
+  }
+  const typedKey = modelKey as AllowedVisionModelKey;
+  try {
+    const localPath = await ensureVisionModelCached(typedKey);
+    res.setHeader("Content-Type", ALLOWED_VISION_MODELS[typedKey].contentType);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
+    return res.sendFile(localPath);
+  } catch (err: any) {
+    console.warn(`[Vision-Cache] Fetch failed for ${typedKey}:`, err?.message || err);
+    return res.status(502).json({
+      error: `Failed to load vision model (${typedKey}).`,
+    });
+  }
+});
 
 // DB fallback for legacy /uploads/:filename URLs if container local disk was reset
 app.get("/uploads/:filename", (req, res) => {
@@ -165,8 +308,10 @@ app.get(
 );
 
 app.use(populateUserSession);
+app.use(csrfOriginGuardMiddleware);
 app.use(apiGatewayAuthMiddleware);
 app.use(idempotencyMiddleware);
+app.use(createSecurityRouter());
 
 // API Routers (Deduplicated mounts)
 app.use(uploadRouter);
@@ -195,6 +340,13 @@ app.use(generalRequestsRouter);
 app.use(workspaceDocumentsRouter);
 app.use(integrityRouter);
 app.use(mobileRouter);
+app.use(teamRouter);
+app.use(musicRouter);
+app.use(calendarRouter);
+
+app.use("/api", (_req, res) => {
+  res.status(404).json({ error: "API endpoint not found" });
+});
 
 app.use(globalApiErrorHandler);
 
@@ -264,6 +416,10 @@ async function startServer() {
       res.sendFile(path.join(distPath, "index.html"));
     });
   }
+
+  httpServer.keepAliveTimeout = 65_000;
+  httpServer.headersTimeout = 66_000;
+  httpServer.requestTimeout = 120_000;
 
   httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on http://localhost:${PORT}`);

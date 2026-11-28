@@ -87,7 +87,7 @@ export const BopMaterialAllocationSection: React.FC<BopMaterialAllocationSection
                     smartPriority.priorityTier === "CRITICAL_MAIN"
                       ? "bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800"
                       : smartPriority.priorityTier === "CORE_PROCESS"
-                      ? "bg-sky-50 dark:bg-sky-950/50 text-sky-800 dark:text-sky-300 border-sky-200 dark:border-sky-800"
+                      ? "bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
                       : "bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 border-stone-200 dark:border-stone-700";
 
                   return (
@@ -341,7 +341,7 @@ export const BopMaterialAllocationSection: React.FC<BopMaterialAllocationSection
                   smartPriority.priorityTier === "CRITICAL_MAIN"
                     ? "bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800"
                     : smartPriority.priorityTier === "CORE_PROCESS"
-                    ? "bg-sky-50 dark:bg-sky-950/50 text-sky-800 dark:text-sky-300 border-sky-200 dark:border-sky-800"
+                    ? "bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
                     : "bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 border-stone-200 dark:border-stone-700";
                 return (
                   <div

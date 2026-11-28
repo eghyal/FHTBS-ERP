@@ -185,7 +185,10 @@ export const ForumSidebar = React.memo(function ForumSidebar({
 
             const lastPreview = (() => {
               if (thread.last_message) {
-                const cleaned = stripMarkdown(thread.last_message) || "";
+                const withoutCards = thread.last_message
+                  .replace(/\[TEAM_CALL_CARD\][\s\S]*?\[\/TEAM_CALL_CARD\]\s*/g, "")
+                  .replace(/\[TEAM_MEETING_CARD\][\s\S]*?\[\/TEAM_MEETING_CARD\]\s*/g, "");
+                const cleaned = stripMarkdown(withoutCards) || "";
                 if (cleaned.includes("🔗 Shared Resource:")) {
                   return cleaned.replace("🔗 Shared Resource:", "📄 ERP Document:");
                 }

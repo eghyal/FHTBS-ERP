@@ -227,7 +227,7 @@ export const HrIsometricHero = memo(function HrIsometricHero({
           >
             <ShieldCheck
               className={`w-4 h-4 text-emerald-500 ${
-                isSyncingIntegrity ? "animate-pulse" : ""
+                isSyncingIntegrity ? "opacity-75" : ""
               }`}
             />
             <span>{isSyncingIntegrity ? "Syncing..." : "Sync HR-ERP"}</span>

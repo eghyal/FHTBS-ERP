@@ -19,6 +19,7 @@ import { ShopProduct } from "@/types/shop";
 import { formatIDR } from "@/lib/utils";
 import { getVisitorSessionId } from "@/lib/tracker";
 import { isCorporateBusinessEmail } from "@/lib/scoutIntelligence";
+import { Modal } from "@/components/ui/Modal";
 
 export interface PendingAuthAction {
   product?: ShopProduct;
@@ -40,10 +41,11 @@ export function CustomerAuthModal({
   pendingProduct,
   onSuccess,
 }: CustomerAuthModalProps) {
+  const [authMode, setAuthMode] = useState<"REGISTER" | "SIGN_IN">("REGISTER");
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Form Fields (All 4 are strictly mandatory for B2B procurement & lead scoring)
+  // Form Fields (All 4 are strictly mandatory for B2B registration & lead scoring)
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
@@ -51,13 +53,11 @@ export function CustomerAuthModal({
   const [consentTerms, setConsentTerms] = useState(true);
   const [consentProfiling, setConsentProfiling] = useState(true);
 
-  if (!isOpen) return null;
-
   const isViewDetailAction = pendingProduct?.actionType === "VIEW_DETAIL";
   const isOpenOrdersAction = pendingProduct?.actionType === "OPEN_ORDERS";
   const isOpenRfqAction = pendingProduct?.actionType === "OPEN_RFQ";
   const hasPendingProduct = Boolean(pendingProduct?.product);
-  const { isCorporate: isCorporateEmail, domain: emailDomain } = isCorporateBusinessEmail(email);
+  const { isCorporate: isCorporateEmail } = isCorporateBusinessEmail(email);
 
   // 1-Click Hybrid Google Sign-In (Firebase Auth + GIS + OAuth Chooser Bridge)
   const handleGoogleOneClick = async () => {
@@ -117,6 +117,7 @@ export function CustomerAuthModal({
         phone: googleUser.phoneNumber || phone.trim() || null,
         company: googleUser.company || company.trim() || null,
         auth_provider: "GOOGLE",
+        auth_mode: authMode,
         id_token: googleUser.idToken || null,
         access_token: googleUser.accessToken || null,
         session_id: getVisitorSessionId(),
@@ -168,7 +169,7 @@ export function CustomerAuthModal({
     }
   };
 
-  // Form Submit with Strict Validation for all required B2B fields
+  // Form Submit (Supports both Sign-In for existing accounts & Register for new accounts)
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -178,26 +179,38 @@ export function CustomerAuthModal({
     const cleanEmail = email.trim();
     const cleanCompany = company.trim();
 
-    if (!cleanName) {
-      setErrorMsg("Nama lengkap pemesan / PIC wajib diisi.");
-      return;
+    if (authMode === "SIGN_IN") {
+      if (!cleanEmail && !cleanPhone) {
+        setErrorMsg("Masukkan email bisnis atau nomor WhatsApp yang terdaftar.");
+        return;
+      }
+      if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        setErrorMsg("Format email tidak valid.");
+        return;
+      }
+    } else {
+      if (!cleanName) {
+        setErrorMsg("Nama lengkap pemesan / PIC wajib diisi.");
+        return;
+      }
+      if (!cleanPhone) {
+        setErrorMsg("Nomor WhatsApp aktif wajib diisi.");
+        return;
+      }
+      if (!cleanEmail) {
+        setErrorMsg("Email bisnis / perusahaan wajib diisi.");
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        setErrorMsg("Format email tidak valid (contoh: nama@perusahaan.com).");
+        return;
+      }
+      if (!cleanCompany || cleanCompany.length < 2) {
+        setErrorMsg("Nama perusahaan / instansi / proyek wajib diisi.");
+        return;
+      }
     }
-    if (!cleanPhone) {
-      setErrorMsg("Nomor WhatsApp aktif wajib diisi.");
-      return;
-    }
-    if (!cleanEmail) {
-      setErrorMsg("Email bisnis / perusahaan wajib diisi.");
-      return;
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setErrorMsg("Format email tidak valid (contoh: nama@perusahaan.com).");
-      return;
-    }
-    if (!cleanCompany || cleanCompany.length < 2) {
-      setErrorMsg("Nama perusahaan / instansi / proyek wajib diisi.");
-      return;
-    }
+
     if (!consentTerms) {
       setErrorMsg("Harap setujui syarat layanan dan kebijakan privasi.");
       return;
@@ -206,20 +219,24 @@ export function CustomerAuthModal({
     setLoading(true);
     try {
       const payload = {
-        customer_name: cleanName,
-        phone: cleanPhone,
-        email: cleanEmail,
-        company: cleanCompany,
+        customer_name: authMode === "SIGN_IN" ? undefined : cleanName,
+        phone: cleanPhone || undefined,
+        email: cleanEmail || undefined,
+        company: authMode === "SIGN_IN" ? undefined : cleanCompany,
         auth_provider: "FORM",
+        auth_mode: authMode,
         session_id: getVisitorSessionId(),
         consents: {
           terms: consentTerms,
           marketing: true,
           profiling: consentProfiling,
         },
-        avatar_url: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(
-          cleanName
-        )}&backgroundColor=1c1917,b02524,2563eb`,
+        avatar_url:
+          authMode === "REGISTER" && cleanName
+            ? `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(
+                cleanName
+              )}&backgroundColor=1c1917,b02524,2563eb`
+            : undefined,
         cart_items:
           pendingProduct?.product &&
           pendingProduct.actionType !== "VIEW_DETAIL" &&
@@ -242,6 +259,11 @@ export function CustomerAuthModal({
 
       const json = await res.json();
       if (!res.ok || !json.success) {
+        if (json?.code === "ACCOUNT_NOT_FOUND" && authMode === "SIGN_IN") {
+          setAuthMode("REGISTER");
+          setErrorMsg("Akun belum terdaftar. Lengkapi nama & perusahaan di bawah untuk mendaftar sekaligus masuk.");
+          return;
+        }
         throw new Error(json.error || "Gagal memproses data identitas pemesan.");
       }
 
@@ -268,15 +290,18 @@ export function CustomerAuthModal({
       : 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-stone-950/60 backdrop-blur-xs animate-in fade-in duration-150 overflow-y-auto">
-      <div
-        className="relative w-full max-w-lg max-h-[92dvh] overflow-y-auto my-auto bg-white rounded-2xl shadow-2xl border border-stone-200 text-stone-900 animate-in zoom-in-95 duration-150"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header Ribbon */}
-        <div className="h-1.5 bg-gradient-to-r from-[#b02524] via-rose-600 to-amber-500" />
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      uiTheme="erp"
+      hideCloseButton
+      className="max-w-lg rounded-2xl overflow-hidden text-stone-900"
+      contentClassName="p-0"
+    >
+      {/* Header Ribbon */}
+      <div className="h-1.5 bg-gradient-to-r from-[#b02524] via-rose-600 to-amber-500" />
 
-        <div className="p-5 sm:p-6 space-y-4">
+      <div className="p-5 sm:p-6 space-y-4">
           {/* Header */}
           <div className="flex items-start justify-between gap-3">
             <div>
@@ -379,8 +404,40 @@ export function CustomerAuthModal({
           <div className="relative flex items-center justify-center">
             <div className="border-t border-stone-200 w-full" />
             <span className="bg-white px-2 text-[10px] uppercase font-bold tracking-wider text-stone-400 absolute">
-              Atau Isi Formulir Bisnis
+              Atau Melalui Akun Bisnis
             </span>
+          </div>
+
+          {/* Register vs Sign-In Toggle */}
+          <div className="grid grid-cols-2 p-1 bg-stone-100 rounded-xl text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode("REGISTER");
+                setErrorMsg(null);
+              }}
+              className={`py-1.5 rounded-lg transition-all cursor-pointer ${
+                authMode === "REGISTER"
+                  ? "bg-white text-stone-900 shadow-2xs"
+                  : "text-stone-500 hover:text-stone-800"
+              }`}
+            >
+              Daftar Akun Baru
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode("SIGN_IN");
+                setErrorMsg(null);
+              }}
+              className={`py-1.5 rounded-lg transition-all cursor-pointer ${
+                authMode === "SIGN_IN"
+                  ? "bg-white text-stone-900 shadow-2xs"
+                  : "text-stone-500 hover:text-stone-800"
+              }`}
+            >
+              Masuk (Sudah Terdaftar)
+            </button>
           </div>
 
           {/* Error Banner */}
@@ -390,36 +447,37 @@ export function CustomerAuthModal({
             </div>
           )}
 
-          {/* Mandatory Business Form */}
+          {/* Sign-In / Registration Form */}
           <form onSubmit={handleFormSubmit} className="space-y-3">
-            {/* Nama Lengkap */}
-            <div>
-              <label className="text-[11px] font-semibold text-stone-700 block mb-1">
-                Nama Lengkap / PIC Proyek <span className="text-[#b02524]">*</span>
-              </label>
-              <div className="relative">
-                <User className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-2.5" />
-                <input
-                  type="text"
-                  required
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Nama Anda atau PIC Purchasing"
-                  className="w-full pl-8.5 pr-3 py-2 bg-stone-50 border border-stone-200 rounded-lg text-xs text-stone-900 focus:bg-white focus:border-stone-900 focus:outline-hidden font-medium placeholder:text-stone-400"
-                />
+            {authMode === "REGISTER" && (
+              <div>
+                <label className="text-[11px] font-semibold text-stone-700 block mb-1">
+                  Nama Lengkap / PIC Proyek <span className="text-[#b02524]">*</span>
+                </label>
+                <div className="relative">
+                  <User className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-2.5" />
+                  <input
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Nama Anda atau PIC Purchasing"
+                    className="w-full pl-8.5 pr-3 py-2 bg-stone-50 border border-stone-200 rounded-lg text-xs text-stone-900 focus:bg-white focus:border-stone-900 focus:outline-hidden font-medium placeholder:text-stone-400"
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
             {/* WhatsApp Phone */}
             <div>
               <label className="text-[11px] font-semibold text-stone-700 block mb-1">
-                Nomor WhatsApp Aktif <span className="text-[#b02524]">*</span>
+                Nomor WhatsApp Aktif {authMode === "REGISTER" && <span className="text-[#b02524]">*</span>}
               </label>
               <div className="relative">
                 <Phone className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-2.5" />
                 <input
                   type="tel"
-                  required
+                  required={authMode === "REGISTER"}
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder="08xxxxxxxxxx"
@@ -428,12 +486,12 @@ export function CustomerAuthModal({
               </div>
             </div>
 
-            {/* Email Bisnis & Perusahaan (Wajib) */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {/* Email Bisnis & Perusahaan */}
+            <div className={`grid grid-cols-1 ${authMode === "REGISTER" ? "sm:grid-cols-2" : ""} gap-2.5`}>
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="text-[11px] font-semibold text-stone-700">
-                    Email Bisnis <span className="text-[#b02524]">*</span>
+                    Email Bisnis {authMode === "REGISTER" && <span className="text-[#b02524]">*</span>}
                   </label>
                   {isCorporateEmail && (
                     <span className="inline-flex items-center gap-1 text-[9.5px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
@@ -445,7 +503,7 @@ export function CustomerAuthModal({
                   <Mail className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-2.5" />
                   <input
                     type="email"
-                    required
+                    required={authMode === "REGISTER"}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="nama@perusahaan.com"
@@ -454,22 +512,24 @@ export function CustomerAuthModal({
                 </div>
               </div>
 
-              <div>
-                <label className="text-[11px] font-semibold text-stone-700 block mb-1">
-                  Nama Perusahaan / Instansi <span className="text-[#b02524]">*</span>
-                </label>
-                <div className="relative">
-                  <Building2 className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-2.5" />
-                  <input
-                    type="text"
-                    required
-                    value={company}
-                    onChange={(e) => setCompany(e.target.value)}
-                    placeholder="PT / CV / Dinas / Proyek"
-                    className="w-full pl-8 pr-2.5 py-2 bg-stone-50 border border-stone-200 rounded-lg text-xs text-stone-900 focus:bg-white focus:border-stone-900 focus:outline-hidden font-medium placeholder:text-stone-400"
-                  />
+              {authMode === "REGISTER" && (
+                <div>
+                  <label className="text-[11px] font-semibold text-stone-700 block mb-1">
+                    Nama Perusahaan / Instansi <span className="text-[#b02524]">*</span>
+                  </label>
+                  <div className="relative">
+                    <Building2 className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-2.5" />
+                    <input
+                      type="text"
+                      required
+                      value={company}
+                      onChange={(e) => setCompany(e.target.value)}
+                      placeholder="PT / CV / Dinas / Proyek"
+                      className="w-full pl-8 pr-2.5 py-2 bg-stone-50 border border-stone-200 rounded-lg text-xs text-stone-900 focus:bg-white focus:border-stone-900 focus:outline-hidden font-medium placeholder:text-stone-400"
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
             {/* PDP Consent Checkboxes */}
@@ -519,15 +579,14 @@ export function CustomerAuthModal({
             </button>
           </form>
 
-          {/* Privacy Note */}
-          <div className="pt-2 text-center">
-            <span className="inline-flex items-center gap-1.5 text-[11px] text-stone-400">
-              <ShieldCheck className="w-3.5 h-3.5 text-stone-400" />
-              <span>Data aman & dilindungi UU PDP No. 27/2022</span>
-            </span>
-          </div>
+        {/* Privacy Note */}
+        <div className="pt-2 text-center">
+          <span className="inline-flex items-center gap-1.5 text-[11px] text-stone-400">
+            <ShieldCheck className="w-3.5 h-3.5 text-stone-400" />
+            <span>Data aman & dilindungi UU PDP No. 27/2022</span>
+          </span>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

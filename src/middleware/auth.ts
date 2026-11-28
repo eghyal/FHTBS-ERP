@@ -49,6 +49,39 @@ function resolveJwtSecret(): string {
 
 export const JWT_SECRET = resolveJwtSecret();
 
+function resolveDailyAuthSeed(): string {
+  const envSeed = (process.env.DAILY_AUTH_SECRET || "").trim();
+  if (envSeed.length >= 16) {
+    (globalThis as any).__fhtbs_daily_auth_secret = envSeed;
+    return envSeed;
+  }
+
+  if ((globalThis as any).__fhtbs_daily_auth_secret) {
+    return (globalThis as any).__fhtbs_daily_auth_secret;
+  }
+
+  const generated32ByteHex = crypto.randomBytes(32).toString("hex");
+  try {
+    const row = db
+      .prepare("SELECT value FROM system_settings WHERE key = 'daily_auth_seed_secret'")
+      .get() as { value?: string } | undefined;
+    const stored = (row?.value || "").trim();
+    if (stored.length >= 32) {
+      (globalThis as any).__fhtbs_daily_auth_secret = stored;
+      return stored;
+    }
+    db.prepare(
+      "INSERT OR REPLACE INTO system_settings (key, value, updated_at) VALUES ('daily_auth_seed_secret', ?, CURRENT_TIMESTAMP)"
+    ).run(generated32ByteHex);
+  } catch {
+    // system_settings table might not be initialized yet; keep generated secret in memory
+  }
+  (globalThis as any).__fhtbs_daily_auth_secret = generated32ByteHex;
+  return generated32ByteHex;
+}
+
+export const DAILY_AUTH_SEED = resolveDailyAuthSeed();
+
 export function getJwtSecurityMetadata() {
   return {
     jwtSecretStrong: JWT_SECRET.length >= 32,

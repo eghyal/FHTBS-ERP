@@ -1,4 +1,4 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import {
   CheckCircle2,
   Copy,
@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { formatIDR } from "@/lib/utils";
 import { generatePDF } from "@/lib/pdfGenerator";
+import { Modal } from "@/components/ui/Modal";
 
 // Comprehensive Indonesian-wide postal details mapping & validation helper
 interface PostalDetails {
@@ -170,28 +171,9 @@ interface OrderSuccessModalProps {
 export function OrderSuccessModal({ orderData, onClose, onTrackOrder }: OrderSuccessModalProps) {
   const receiptRef = useRef<HTMLDivElement>(null);
 
-  if (!orderData) return null;
-
-  const {
-    order_number,
-    total_amount,
-    payment_method,
-    payment_instructions,
-    is_dp = 0,
-    dp_amount = 0,
-    items = [],
-    delivery_address = "",
-    customer_name = "",
-    customer_phone = "",
-    shipping_cost = 0,
-    subtotal_amount = total_amount - shipping_cost,
-    created_at = new Date().toISOString()
-  } = orderData;
-
   const [step, setStep] = useState<"PAYMENT_CONFIRMATION" | "THANK_YOU">(
-    payment_method === "COD" ? "THANK_YOU" : "PAYMENT_CONFIRMATION"
+    orderData?.payment_method === "COD" ? "THANK_YOU" : "PAYMENT_CONFIRMATION"
   );
-
   const [copied, setCopied] = useState(false);
   const [copiedAcc, setCopiedAcc] = useState(false);
   const [paymentProofUrl, setPaymentProofUrl] = useState<string | null>(null);
@@ -201,6 +183,32 @@ export function OrderSuccessModal({ orderData, onClose, onTrackOrder }: OrderSuc
   const [proofSubmitted, setProofSubmitted] = useState<boolean>(false);
   const [senderName, setSenderName] = useState<string>("");
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+
+  useEffect(() => {
+    if (orderData) {
+      setStep(orderData.payment_method === "COD" ? "THANK_YOU" : "PAYMENT_CONFIRMATION");
+      setPaymentProofUrl(null);
+      setProofSubmitted(false);
+      setErrorMsg(null);
+      setSenderName("");
+    }
+  }, [orderData?.order_number, orderData?.payment_method]);
+
+  const {
+    order_number = "",
+    total_amount = 0,
+    payment_method = "",
+    payment_instructions,
+    is_dp = 0,
+    dp_amount = 0,
+    items = [],
+    delivery_address = "",
+    customer_name = "",
+    customer_phone = "",
+    shipping_cost = 0,
+    subtotal_amount = (orderData?.total_amount || 0) - (orderData?.shipping_cost || 0),
+    created_at = new Date().toISOString()
+  } = orderData || {};
 
   const handleCopyOrder = () => {
     navigator.clipboard.writeText(order_number);
@@ -297,7 +305,7 @@ export function OrderSuccessModal({ orderData, onClose, onTrackOrder }: OrderSuc
       await generatePDF(receiptRef.current, `Invoice-${order_number}.pdf`, { format: "a4" });
     } catch (err) {
       console.error("PDF Export failed:", err);
-      alert("Gagal mengunduh berkas PDF. Silakan coba kembali.");
+      setErrorMsg("Gagal mengunduh berkas PDF. Silakan coba kembali.");
     } finally {
       setIsExportingPdf(false);
     }
@@ -309,15 +317,10 @@ export function OrderSuccessModal({ orderData, onClose, onTrackOrder }: OrderSuc
   const waUrl = `https://wa.me/6281111113993?text=${waText}`;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 md:p-6 overflow-hidden">
-      {/* Backdrop */}
-      <div
-        className="fixed inset-0 bg-stone-900/40 backdrop-blur-xs transition-opacity duration-200"
-        onClick={onClose}
-      />
-
+    <>
       {/* Hidden high-fidelity A4 Invoice for ERP PDF Generation */}
-      <div style={{ position: "absolute", left: "-9999px", top: "-9999px" }}>
+      {orderData && (
+        <div style={{ position: "fixed", left: "-9999px", top: "-9999px" }}>
         <div
           ref={receiptRef}
           className="w-[794px] bg-white p-12 text-stone-900 font-sans"
@@ -438,16 +441,23 @@ export function OrderSuccessModal({ orderData, onClose, onTrackOrder }: OrderSuc
               <div className="w-28 pb-16 border-b border-stone-300 font-bold text-stone-800">{customer_name}</div>
             </div>
           </div>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Main Window Container */}
-      <div
-        className="relative bg-white rounded-2xl max-w-xl w-full max-h-[92dvh] overflow-y-auto shadow-2xl border border-stone-200 flex flex-col p-5 sm:p-6 z-10 animate-in zoom-in-95 duration-150"
-        onClick={(e) => e.stopPropagation()}
+      <Modal
+        isOpen={Boolean(orderData)}
+        onClose={onClose}
+        uiTheme="erp"
+        hideCloseButton
+        maxWidth="md"
+        className="rounded-t-2xl sm:rounded-2xl overflow-hidden relative"
+        contentClassName="p-0"
       >
         {/* Red elegant top line indicator */}
-        <div className="absolute top-0 left-0 right-0 h-1 bg-[#b02524]" />
+        <div className="h-1 bg-[#b02524]" />
+        <div className="p-5 sm:p-6">
 
         {step === "PAYMENT_CONFIRMATION" ? (
           /* ==============================================================
@@ -742,7 +752,8 @@ export function OrderSuccessModal({ orderData, onClose, onTrackOrder }: OrderSuc
             </div>
           </div>
         )}
-      </div>
-    </div>
+        </div>
+      </Modal>
+    </>
   );
 }

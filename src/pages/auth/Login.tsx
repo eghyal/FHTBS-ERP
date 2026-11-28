@@ -74,7 +74,7 @@ export default function Login() {
         });
 
         if (res.ok && res.data?.user) {
-          login(res.data.user, res.data.token);
+          login(res.data.user, res.data.token, res.data.dailyAuthKey);
           if (res.data.user.role === "PRODUCTION") {
             navigate("/production");
           } else {

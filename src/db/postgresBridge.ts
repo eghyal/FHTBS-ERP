@@ -40,8 +40,21 @@ export const supabaseServerClient = createClient(
       persistSession: false,
       autoRefreshToken: false,
     },
+    global: {
+      fetch: (input, init) => {
+        const timeoutSignal = AbortSignal.timeout(5000);
+        const combinedSignal = init?.signal
+          ? AbortSignal.any([init.signal, timeoutSignal])
+          : timeoutSignal;
+        return fetch(input, { ...init, signal: combinedSignal });
+      },
+    },
   },
 );
+
+export function hasCloudWriteCredentials(): boolean {
+  return Boolean(SUPABASE_SERVICE_ROLE_KEY || isDirectPgConnected());
+}
 
 let totalReplicatedRecords = 0;
 let totalSupabaseSynced = 0;
@@ -908,6 +921,9 @@ export async function pullPostgresDeltasToSqlite(): Promise<{
 export function startPostgresDeltaSyncWorker(intervalMs = 15000) {
   if (deltaWorkerTimer) return;
   deltaWorkerTimer = setInterval(() => {
+    if (!hasCloudWriteCredentials()) {
+      return;
+    }
     pullPostgresDeltasToSqlite().catch(() => {
       // non-blocking background delta poll
     });

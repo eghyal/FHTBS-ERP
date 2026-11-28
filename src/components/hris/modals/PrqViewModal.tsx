@@ -1,5 +1,15 @@
 import React from "react";
 import { Modal } from "@/components/ui/Modal";
+import { Button } from "@/components/ui/Button";
+import { Badge } from "@/components/ui/Badge";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from "@/components/ui/Table";
 import { Printer } from "lucide-react";
 import { formatRupiah } from "@/utils/format";
 import { printPrqSummaryReport } from "@/utils/hrDocuments";
@@ -32,47 +42,46 @@ export const PrqViewModal: React.FC<PrqViewModalProps> = ({
       footer={
         <div className="flex flex-wrap items-center justify-between gap-3 w-full">
           <div className="flex flex-wrap items-center gap-2">
-            <button
+            <Button
               type="button"
+              variant="secondary"
+              size="sm"
               onClick={() => printPrqSummaryReport(selectedPrqView)}
-              className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-stone-800 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
+              leftIcon={<Printer className="w-3.5 h-3.5" />}
             >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Print / Export PRq PDF</span>
-            </button>
+              Print / Export PRq PDF
+            </Button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {(selectedPrqView.status === "DRAFT" ||
               selectedPrqView.status === "SUBMITTED") && (
-              <button
+              <Button
                 type="button"
+                variant="danger_soft"
+                size="sm"
                 onClick={() => handleOpenCancelPrqModal(selectedPrqView)}
-                className="px-4 py-2 bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-xs font-bold rounded-xl transition-all cursor-pointer"
               >
                 Cancel PRq
-              </button>
+              </Button>
             )}
 
             {(selectedPrqView.status === "DRAFT" ||
               selectedPrqView.status === "CANCELLED" ||
               selectedPrqView.status === "REJECTED") && (
-              <button
+              <Button
                 type="button"
+                variant="secondary"
+                size="sm"
                 onClick={() => handleOpenDeletePrqModal(selectedPrqView)}
-                className="px-4 py-2 bg-stone-200 hover:bg-stone-300 text-stone-800 text-xs font-bold rounded-xl transition-all cursor-pointer"
               >
                 Delete Draft
-              </button>
+              </Button>
             )}
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-6 py-2 bg-stone-900 text-white text-xs font-bold rounded-xl hover:bg-stone-800 transition-all cursor-pointer shadow-xs"
-            >
+            <Button type="button" variant="primary" size="sm" onClick={onClose}>
               Close
-            </button>
+            </Button>
           </div>
         </div>
       }
@@ -100,24 +109,16 @@ export const PrqViewModal: React.FC<PrqViewModalProps> = ({
             </p>
             <div className="mt-2">
               {selectedPrqView.status === "DRAFT" && (
-                <span className="px-3 py-1 bg-amber-100 text-amber-800 text-[10px] font-black uppercase tracking-wider rounded-full">
-                  Status: DRAFT
-                </span>
+                <Badge variant="warning">Status: DRAFT</Badge>
               )}
               {selectedPrqView.status === "SUBMITTED" && (
-                <span className="px-3 py-1 bg-blue-100 text-blue-800 text-[10px] font-black uppercase tracking-wider rounded-full">
-                  Status: AWAITING FINANCE APPROVAL
-                </span>
+                <Badge variant="info">Status: AWAITING FINANCE APPROVAL</Badge>
               )}
               {selectedPrqView.status === "CONVERTED" && (
-                <span className="px-3 py-1 bg-emerald-100 text-emerald-800 text-[10px] font-black uppercase tracking-wider rounded-full">
-                  Status: APPROVED & DISBURSED BY FINANCE
-                </span>
+                <Badge variant="success">Status: APPROVED & DISBURSED BY FINANCE</Badge>
               )}
               {selectedPrqView.status === "REJECTED" && (
-                <span className="px-3 py-1 bg-rose-100 text-rose-800 text-[10px] font-black uppercase tracking-wider rounded-full">
-                  Status: REJECTED BY FINANCE
-                </span>
+                <Badge variant="danger">Status: REJECTED BY FINANCE</Badge>
               )}
             </div>
           </div>
@@ -137,52 +138,50 @@ export const PrqViewModal: React.FC<PrqViewModalProps> = ({
             Per-Employee Breakdown ({selectedPrqView.details?.length || 0}{" "}
             Staff)
           </h4>
-          <div className="overflow-x-auto border border-stone-200 rounded-2xl">
-            <table className="w-full min-w-[600px] text-left font-bold text-xs border-collapse">
-              <thead className="bg-stone-100 text-stone-500 uppercase text-[10px] tracking-widest border-b border-stone-200">
-                <tr>
-                  <th className="p-3 pl-4">Employee</th>
-                  <th className="p-3 text-right">Basic Salary</th>
-                  <th className="p-3 text-right">
-                    Overtime/Travel/Reimburse
-                  </th>
-                  <th className="p-3 text-right">Deductions</th>
-                  <th className="p-3 pr-4 text-right">Net Salary</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-stone-100 text-stone-700">
-                {(selectedPrqView.details || []).map((det: any) => (
-                  <tr key={det.id || det.employee_username}>
-                    <td className="p-3 pl-4">
-                      <div className="font-extrabold text-stone-900">
-                        {det.employee_name || det.employee_username}
-                      </div>
-                      <div className="text-[10px] text-stone-400">
-                        @{det.employee_username}
-                      </div>
-                    </td>
-                    <td className="p-3 text-right font-mono">
-                      {formatRupiah(det.basic_salary)}
-                    </td>
-                    <td className="p-3 text-right font-mono text-emerald-600">
-                      +
-                      {formatRupiah(
-                        Number(det.overtime_pay || 0) +
-                          Number(det.travel_allowance || 0) +
-                          Number(det.reimbursement_amount || 0)
-                      )}
-                    </td>
-                    <td className="p-3 text-right font-mono text-rose-600">
-                      -{formatRupiah(det.total_deductions)}
-                    </td>
-                    <td className="p-3 pr-4 text-right font-mono font-black text-stone-900">
-                      {formatRupiah(det.net_pay)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <Table className="min-w-[600px]" wrapperClassName="rounded-2xl">
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className="pl-4">Employee</TableHead>
+                <TableHead className="text-right">Basic Salary</TableHead>
+                <TableHead className="text-right">
+                  Overtime/Travel/Reimburse
+                </TableHead>
+                <TableHead className="text-right">Deductions</TableHead>
+                <TableHead className="pr-4 text-right">Net Salary</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {(selectedPrqView.details || []).map((det: any) => (
+                <TableRow key={det.id || det.employee_username}>
+                  <TableCell className="pl-4">
+                    <div className="font-extrabold text-stone-900">
+                      {det.employee_name || det.employee_username}
+                    </div>
+                    <div className="text-[10px] text-stone-400">
+                      @{det.employee_username}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-right font-mono tabular-nums">
+                    {formatRupiah(det.basic_salary)}
+                  </TableCell>
+                  <TableCell className="text-right font-mono tabular-nums text-emerald-600">
+                    +
+                    {formatRupiah(
+                      Number(det.overtime_pay || 0) +
+                        Number(det.travel_allowance || 0) +
+                        Number(det.reimbursement_amount || 0)
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right font-mono tabular-nums text-rose-600">
+                    -{formatRupiah(det.total_deductions)}
+                  </TableCell>
+                  <TableCell className="pr-4 text-right font-mono tabular-nums font-black text-stone-900">
+                    {formatRupiah(det.net_pay)}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         </div>
 
         {selectedPrqView.notes && (

@@ -137,10 +137,12 @@ export const TableEmpty = memo(function TableEmpty({
   colSpan,
   message = "No records found",
   icon,
+  action,
 }: {
   colSpan: number;
   message?: string;
   icon?: React.ReactNode;
+  action?: React.ReactNode;
 }) {
   return (
     <tr>
@@ -148,9 +150,10 @@ export const TableEmpty = memo(function TableEmpty({
         colSpan={colSpan}
         className="h-28 text-center p-6 text-stone-400 font-medium select-none"
       >
-        <div className="flex flex-col items-center justify-center gap-1.5">
+        <div className="flex flex-col items-center justify-center gap-2">
           {icon && <div className="text-stone-300 [&>svg]:w-6 [&>svg]:h-6">{icon}</div>}
           <p className="text-xs font-semibold text-stone-500">{message}</p>
+          {action && <div className="mt-1">{action}</div>}
         </div>
       </td>
     </tr>

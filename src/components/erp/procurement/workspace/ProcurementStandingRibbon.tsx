@@ -63,21 +63,21 @@ export const ProcurementStandingRibbon: React.FC<
   leadTimeBufferDays,
 }) => {
   return (
-    <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl overflow-hidden shadow-2xs">
+    <div className="bg-white dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 rounded-2xl overflow-hidden shadow-2xs">
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-stone-200 dark:divide-stone-800">
         {/* Col 1: Work Order & Master Horizon */}
-        <div className="p-3 space-y-1">
+        <div className="p-3.5 space-y-1">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
               Work Order Horizon
             </span>
             {displayedSavedPlan ? (
-              <span className="font-mono text-[10px] text-stone-600 dark:text-stone-400 inline-flex items-center gap-1">
-                <Lock className="w-2.5 h-2.5 text-stone-400" />
+              <span className="font-mono text-[11px] text-stone-600 dark:text-stone-400 inline-flex items-center gap-1">
+                <Lock className="w-3 h-3 text-stone-400" />
                 {displayedSavedPlan.plan_code}
               </span>
             ) : (
-              <span className="font-mono text-[10px] text-amber-700 dark:text-amber-400 font-semibold">
+              <span className="font-mono text-[11px] text-amber-700 dark:text-amber-400 font-semibold">
                 Active Strategy
               </span>
             )}
@@ -116,12 +116,12 @@ export const ProcurementStandingRibbon: React.FC<
         </div>
 
         {/* Col 2: Production WOT Lot & Cadence */}
-        <div className="p-3 space-y-1">
+        <div className="p-3.5 space-y-1">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
               WOT Lot Cadence
             </span>
-            <span className="font-mono text-[10px] text-stone-500 dark:text-stone-400">
+            <span className="font-mono text-[11px] text-stone-500 dark:text-stone-400">
               {formatStrategyLabel(activeStrategyMode || strategyMode)}
             </span>
           </div>
@@ -141,12 +141,12 @@ export const ProcurementStandingRibbon: React.FC<
         </div>
 
         {/* Col 3: MRP Stock Netting */}
-        <div className="p-3 space-y-1">
+        <div className="p-3.5 space-y-1">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
               MRP Stock Netting
             </span>
-            <span className="font-mono text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold">
+            <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold">
               Verified
             </span>
           </div>
@@ -183,12 +183,12 @@ export const ProcurementStandingRibbon: React.FC<
         </div>
 
         {/* Col 4: Wave Schedule & Budget */}
-        <div className="p-3 space-y-1 bg-stone-50/50 dark:bg-stone-850/50">
+        <div className="p-3.5 space-y-1 bg-stone-50/50 dark:bg-stone-850/50">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
               Wave Plan &amp; Budget
             </span>
-            <span className="font-mono text-[10px] font-bold tabular-nums text-stone-900 dark:text-stone-100">
+            <span className="font-mono text-[11px] font-bold tabular-nums text-stone-900 dark:text-stone-100">
               {computedWavesCount} Wave{computedWavesCount > 1 ? "s" : ""}
             </span>
           </div>

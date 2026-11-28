@@ -91,7 +91,7 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
           {isLocked ? (
             <Lock className="w-4 h-4 text-stone-400 shrink-0" />
           ) : (
-            <Compass className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+            <Compass className="w-4 h-4 text-stone-700 dark:text-stone-300 shrink-0" />
           )}
           <div className="flex items-center gap-2 flex-wrap min-w-0 text-xs">
             <span className="font-bold text-stone-900 dark:text-stone-100 uppercase tracking-wider whitespace-nowrap">
@@ -179,10 +179,11 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
             </Button>
           )}
 
-          <button
+          <Button
             type="button"
+            size="icon-sm"
+            variant="outline"
             onClick={onToggleFullscreen}
-            className="p-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-850 hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-700 dark:text-stone-300 transition-colors cursor-pointer"
             title={isFullscreen ? "Exit Fullscreen (Esc)" : "Fullscreen Mode"}
           >
             {isFullscreen ? (
@@ -190,7 +191,7 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
             ) : (
               <Maximize2 className="w-3.5 h-3.5" />
             )}
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -200,7 +201,7 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
           {/* Left: Strategy Select, Lots/Wave Stepper, Buffer Stepper */}
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-1.5">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400 whitespace-nowrap">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400 whitespace-nowrap">
                 Strategy:
               </span>
               <select
@@ -210,7 +211,7 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
                     e.target.value as ManufacturingStrategyMode,
                   )
                 }
-                className="no-base-style h-7 px-2.5 text-xs bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-md font-semibold text-stone-900 dark:text-stone-100 outline-none focus:border-stone-500 cursor-pointer"
+                className="no-base-style h-7 px-2.5 text-xs bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-semibold text-stone-900 dark:text-stone-100 outline-none focus:border-stone-500 cursor-pointer"
               >
                 <option value="BOP_STAGE_AND_WOT_LOT">
                   BOP Stage &amp; WOT Lot (Balanced)
@@ -227,7 +228,7 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
             <span className="text-stone-300 dark:text-stone-700">·</span>
 
             <div className="flex items-center gap-1.5">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400 whitespace-nowrap">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400 whitespace-nowrap">
                 Lots/Wave:
               </span>
               <div className="inline-flex items-stretch h-7 rounded-md border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-800 overflow-hidden shadow-2xs">
@@ -284,7 +285,7 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
                 >
                   +
                 </button>
-                <span className="inline-flex items-center px-1.5 bg-stone-100 dark:bg-stone-850 border-l border-stone-200 dark:border-stone-700 text-[10px] font-mono tabular-nums text-stone-500 dark:text-stone-400 select-none">
+                <span className="inline-flex items-center px-1.5 bg-stone-100 dark:bg-stone-850 border-l border-stone-200 dark:border-stone-700 text-[11px] font-mono tabular-nums text-stone-500 dark:text-stone-400 select-none">
                   /{totalWotLots}
                 </span>
               </div>
@@ -293,7 +294,7 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
             <span className="text-stone-300 dark:text-stone-700">·</span>
 
             <div className="flex items-center gap-1.5">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400 whitespace-nowrap">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400 whitespace-nowrap">
                 Handover Target:
               </span>
               <div className="inline-flex items-stretch h-7 rounded-md border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-800 overflow-hidden shadow-2xs">
@@ -335,7 +336,7 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
                 >
                   +
                 </button>
-                <span className="inline-flex items-center px-1.5 bg-stone-100 dark:bg-stone-850 border-l border-stone-200 dark:border-stone-700 text-[10px] font-mono text-stone-500 dark:text-stone-400 select-none">
+                <span className="inline-flex items-center px-1.5 bg-stone-100 dark:bg-stone-850 border-l border-stone-200 dark:border-stone-700 text-[11px] font-mono text-stone-500 dark:text-stone-400 select-none">
                   d
                 </span>
               </div>
@@ -343,13 +344,13 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
 
             {/* Active Filter / Row Lock Indicators */}
             {lockedWaveNumbers.length > 0 && (
-              <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-[10.5px] font-mono text-amber-800 dark:text-amber-300">
+              <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-[11px] font-mono text-amber-800 dark:text-amber-300">
                 <Lock className="w-3 h-3 shrink-0" />
                 <span>{lockedWaveNumbers.length} Locked</span>
                 <button
                   type="button"
                   onClick={onUnlockAllWaves}
-                  className="ml-1 text-[10px] font-sans font-semibold underline hover:text-amber-950 cursor-pointer"
+                  className="ml-1 text-[11px] font-sans font-semibold underline hover:text-amber-950 cursor-pointer"
                   title="Unlock all locked wave rows"
                 >
                   Unlock All
@@ -358,7 +359,7 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
             )}
 
             {onlyBottlenecks && (
-              <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-[10.5px] font-mono text-rose-800 dark:text-rose-300">
+              <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-[11px] font-mono text-rose-800 dark:text-rose-300">
                 <Filter className="w-3 h-3 shrink-0" />
                 <span>Bottlenecks Only</span>
                 <button
@@ -372,12 +373,12 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
             )}
 
             {searchQuery.trim() && (
-              <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-[10.5px] font-mono text-indigo-800 dark:text-indigo-300">
+              <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-stone-200/80 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 text-[11px] font-mono text-stone-800 dark:text-stone-200">
                 <span>Search: &ldquo;{searchQuery}&rdquo;</span>
                 <button
                   type="button"
                   onClick={onClearSearch}
-                  className="ml-0.5 hover:text-indigo-950 cursor-pointer"
+                  className="ml-0.5 hover:text-stone-950 dark:hover:text-white cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -387,34 +388,38 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
 
           {/* Right: Multi-wave selection shift buttons if selected, otherwise two-tier track legend */}
           {selectedWaveNumbers.length > 0 ? (
-            <div className="flex items-center gap-1.5 bg-indigo-50 dark:bg-indigo-950/70 border border-indigo-200 dark:border-indigo-800 px-2 py-0.5 rounded-md">
-              <span className="font-mono text-[10.5px] font-bold text-indigo-900 dark:text-indigo-200 tabular-nums">
+            <div className="flex items-center gap-1.5 bg-stone-200/70 dark:bg-stone-800 border border-stone-300 dark:border-stone-700 px-2 py-0.5 rounded-lg">
+              <span className="font-mono text-[11px] font-bold text-stone-900 dark:text-stone-100 tabular-nums">
                 {selectedWaveNumbers.length} Selected (
                 {selectedWaveNumbers.map((n) => `W${n}`).join(", ")})
               </span>
               <div className="inline-flex items-center gap-1 ml-1">
                 {[-3, -1, 1, 3].map((d) => (
-                  <button
+                  <Button
                     key={d}
                     type="button"
+                    size="xs"
+                    variant="outline"
                     onClick={() => onBatchShiftWaves(d)}
-                    className="px-1.5 py-0.5 rounded bg-white dark:bg-stone-900 border border-indigo-200 dark:border-indigo-700 text-[10px] font-mono font-bold tabular-nums text-indigo-700 dark:text-indigo-300 hover:bg-indigo-600 hover:text-white transition-colors cursor-pointer"
+                    className="h-6 px-1.5 font-mono text-[11px] tabular-nums"
                     title={`Shift selected unlocked waves by ${d > 0 ? `+${d}` : d} days`}
                   >
                     {d > 0 ? `+${d}d` : `${d}d`}
-                  </button>
+                  </Button>
                 ))}
               </div>
-              <button
+              <Button
                 type="button"
+                size="xs"
+                variant="ghost"
                 onClick={onClearSelectedWaves}
-                className="ml-1 text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                className="h-6 px-1.5 text-[11px]"
               >
                 Clear
-              </button>
+              </Button>
             </div>
           ) : (
-            <div className="flex items-center gap-3 text-[10.5px] text-stone-500 dark:text-stone-400">
+            <div className="flex items-center gap-3 text-[11px] text-stone-500 dark:text-stone-400">
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2 rounded-xs bg-emerald-600 inline-block" />
                 <span>Top: Procurement Duration</span>
@@ -424,7 +429,7 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
                 <span>Mid: Handover Gap</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2 rounded-xs bg-indigo-600 inline-block" />
+                <span className="w-2.5 h-2 rounded-xs bg-stone-800 dark:bg-stone-300 inline-block" />
                 <span>Bottom: BOP Plan</span>
               </span>
             </div>

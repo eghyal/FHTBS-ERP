@@ -1,12 +1,10 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react";
-import { Link } from "react-router-dom";
 import {
   Boxes,
   ShoppingBag,
   EyeOff,
   Search,
   RefreshCw,
-  ExternalLink,
   Check,
   Layers,
   Clock,
@@ -24,6 +22,7 @@ import {
   Sparkles,
   Receipt,
   Package,
+  ExternalLink,
 } from "lucide-react";
 import { formatIDR, cn } from "@/lib/utils";
 import { apiFetch } from "@/utils/api";
@@ -584,15 +583,6 @@ export default function ShopManagement() {
             >
               <RefreshCw className="w-3.5 h-3.5 text-stone-500" />
             </Button>
-            <a
-              href="/shop"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 h-9 px-3.5 py-2 text-xs font-bold tracking-wide rounded-xl bg-stone-900 hover:bg-stone-800 border border-stone-900 text-white shadow-xs transition-all active:scale-[0.98]"
-            >
-              <ExternalLink className="w-4 h-4 text-white/90" />
-              <span>View Storefront</span>
-            </a>
           </div>
         }
       />
@@ -1154,14 +1144,13 @@ export default function ShopManagement() {
                                 Settlement
                               </Button>
                             ) : order.ci_number || order.final_ci_number ? (
-                              <Link
-                                to="/invoices"
-                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-semibold bg-stone-50 border border-stone-200 hover:bg-stone-100 text-stone-800 transition-all whitespace-nowrap"
-                                title={`Open Invoice ${order.final_ci_number || order.ci_number} in Invoices module`}
+                              <span
+                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-semibold bg-stone-50 border border-stone-200 text-stone-700 whitespace-nowrap"
+                                title={`Invoice ${order.final_ci_number || order.ci_number}`}
                               >
-                                <Receipt className="w-3.5 h-3.5 text-stone-600" />
-                                <span>Invoice</span>
-                              </Link>
+                                <Receipt className="w-3.5 h-3.5 text-stone-500" />
+                                <span>Invoiced</span>
+                              </span>
                             ) : (
                               order.order_status !== "CANCELLED" && (
                                 <Button
@@ -1189,14 +1178,10 @@ export default function ShopManagement() {
                                 Dispatch DO
                               </Button>
                             ) : (
-                              <Link
-                                to="/deliveries"
-                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-semibold bg-stone-50 border border-stone-200 hover:bg-stone-100 text-stone-800 transition-all whitespace-nowrap"
-                                title="Open in Official ERP Deliveries module"
-                              >
-                                <Truck className="w-3.5 h-3.5 text-stone-600" />
-                                <span>Deliveries</span>
-                              </Link>
+                              <span className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11px] font-semibold bg-stone-50 border border-stone-200 text-stone-700 whitespace-nowrap">
+                                <Truck className="w-3.5 h-3.5 text-stone-500" />
+                                <span>Dispatched</span>
+                              </span>
                             )}
                           </div>
                         </TableCell>

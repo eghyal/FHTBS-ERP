@@ -1,8 +1,167 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
-import { VitePWA } from "vite-plugin-pwa";
+
+function lightweightPwaPlugin(): Plugin {
+  const manifest = {
+    id: "/",
+    name: "Paving Joss ERP & MES",
+    short_name: "PavingJoss",
+    description: "Comprehensive Operational ERP, MES & HRIS system for Paving Joss.",
+    theme_color: "#b02524",
+    background_color: "#ffffff",
+    display: "standalone",
+    start_url: "/",
+    scope: "/",
+    icons: [
+      {
+        src: "/pwa-192x192.png",
+        sizes: "192x192",
+        type: "image/png",
+        purpose: "any",
+      },
+      {
+        src: "/pwa-512x512.png",
+        sizes: "512x512",
+        type: "image/png",
+        purpose: "any",
+      },
+      {
+        src: "/pwa-maskable-512x512.png",
+        sizes: "512x512",
+        type: "image/png",
+        purpose: "maskable",
+      },
+    ],
+  };
+
+  const swSource = `const CACHE_PREFIX = 'pavingjoss-v1';
+const FONT_CACHE = CACHE_PREFIX + '-fonts';
+const API_CACHE = CACHE_PREFIX + '-api';
+const ASSET_CACHE = CACHE_PREFIX + '-assets';
+const ACTIVE_CACHES = new Set([FONT_CACHE, API_CACHE, ASSET_CACHE]);
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(self.skipWaiting());
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(
+        keys
+          .filter((key) => key.startsWith('pavingjoss-') && !ACTIVE_CACHES.has(key))
+          .map((key) => caches.delete(key))
+      )
+    ).then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+
+  let url;
+  try {
+    url = new URL(req.url);
+  } catch {
+    return;
+  }
+
+  if (url.origin === 'https://fonts.googleapis.com' || url.origin === 'https://fonts.gstatic.com') {
+    event.respondWith(
+      caches.open(FONT_CACHE).then((cache) =>
+        cache.match(req).then((cached) => {
+          if (cached) return cached;
+          return fetch(req).then((res) => {
+            if (res && (res.status === 0 || res.status === 200)) {
+              cache.put(req, res.clone());
+            }
+            return res;
+          });
+        })
+      )
+    );
+    return;
+  }
+
+  if (url.origin === self.location.origin && /^\\/api\\/(public|shop\\/products)/i.test(url.pathname)) {
+    event.respondWith(
+      caches.open(API_CACHE).then((cache) =>
+        cache.match(req).then((cached) => {
+          const networkPromise = fetch(req)
+            .then((res) => {
+              if (res && res.status === 200) {
+                cache.put(req, res.clone());
+              }
+              return res;
+            })
+            .catch(() => cached);
+          return cached || networkPromise;
+        })
+      )
+    );
+    return;
+  }
+
+  if (url.origin === self.location.origin && /\\.(?:css|png|ico|svg|woff2?)$/i.test(url.pathname)) {
+    event.respondWith(
+      caches.open(ASSET_CACHE).then((cache) =>
+        cache.match(req).then((cached) => {
+          if (cached) return cached;
+          return fetch(req).then((res) => {
+            if (res && res.status === 200) {
+              cache.put(req, res.clone());
+            }
+            return res;
+          });
+        })
+      )
+    );
+  }
+});
+`;
+
+  const registerSwSource = `if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+  });
+}
+`;
+
+  return {
+    name: "lightweight-pwa",
+    apply: "build",
+    transformIndexHtml(html) {
+      let next = html.replace(/href="\/manifest\.json"/g, 'href="/manifest.webmanifest"');
+      if (!next.includes("registerSW.js")) {
+        next = next.replace(
+          "</head>",
+          '    <script id="vite-plugin-pwa:register-sw" src="/registerSW.js"></script>\n  </head>'
+        );
+      }
+      return next;
+    },
+    generateBundle() {
+      this.emitFile({
+        type: "asset",
+        fileName: "manifest.webmanifest",
+        source: JSON.stringify(manifest, null, 2),
+      });
+      this.emitFile({
+        type: "asset",
+        fileName: "sw.js",
+        source: swSource,
+      });
+      this.emitFile({
+        type: "asset",
+        fileName: "registerSW.js",
+        source: registerSwSource,
+      });
+    },
+  };
+}
 
 export default defineConfig({
   plugins: [
@@ -23,103 +182,27 @@ export default defineConfig({
     },
     react(),
     tailwindcss(),
-    VitePWA({
-      registerType: "autoUpdate",
-      includeAssets: ["favicon.ico", "apple-touch-icon.png", "logo.png"],
-      manifest: {
-        id: "/",
-        name: "Paving Joss ERP & MES",
-        short_name: "PavingJoss",
-        description: "Comprehensive Operational ERP, MES & HRIS system for Paving Joss.",
-        theme_color: "#b02524",
-        background_color: "#ffffff",
-        display: "standalone",
-        start_url: "/",
-        scope: "/",
-        icons: [
-          {
-            src: "/pwa-192x192.png",
-            sizes: "192x192",
-            type: "image/png",
-            purpose: "any",
-          },
-          {
-            src: "/pwa-512x512.png",
-            sizes: "512x512",
-            type: "image/png",
-            purpose: "any",
-          },
-          {
-            src: "/pwa-maskable-512x512.png",
-            sizes: "512x512",
-            type: "image/png",
-            purpose: "maskable",
-          },
-        ],
-      },
-      workbox: {
-        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-        globPatterns: ["**/*.{html,css,png,ico,svg,woff,woff2}"],
-        runtimeCaching: [
-          {
-            urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-            handler: "CacheFirst",
-            options: {
-              cacheName: "google-fonts-cache",
-              expiration: {
-                maxEntries: 10,
-                maxAgeSeconds: 60 * 60 * 24 * 365,
-              },
-              cacheableResponse: {
-                statuses: [0, 200],
-              },
-            },
-          },
-          {
-            urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-            handler: "CacheFirst",
-            options: {
-              cacheName: "gstatic-fonts-cache",
-              expiration: {
-                maxEntries: 10,
-                maxAgeSeconds: 60 * 60 * 24 * 365,
-              },
-              cacheableResponse: {
-                statuses: [0, 200],
-              },
-            },
-          },
-          {
-            urlPattern: /\/api\/(public|shop\/products).*/i,
-            handler: "StaleWhileRevalidate",
-            options: {
-              cacheName: "public-catalog-api-cache",
-              expiration: {
-                maxEntries: 30,
-                maxAgeSeconds: 60 * 60 * 24,
-              },
-              cacheableResponse: {
-                statuses: [0, 200],
-              },
-            },
-          },
-        ],
-      },
-      devOptions: {
-        enabled: false,
-      },
-    }),
+    lightweightPwaPlugin(),
   ],
   server: {
     port: 3000,
     host: "0.0.0.0",
+    allowedHosts: true,
     hmr: false,
     watch: {
-      ignored: ["**/pwa/**", "**/dist/**", "**/build/**"],
+      ignored: [
+        "**/dist/**",
+        "**/build/**",
+        "**/data/**",
+        "**/uploads/**",
+        "**/logs/**",
+        "**/.git/**",
+      ],
     },
   },
   optimizeDeps: {
     entries: ["index.html"],
+    exclude: ["onnxruntime-web", "@huggingface/transformers"],
     include: [
       "react",
       "react-dom",
@@ -127,28 +210,14 @@ export default defineConfig({
       "react-router-dom",
       "lucide-react",
       "motion/react",
-      "@xyflow/react",
       "recharts",
-      "jspdf",
-      "jspdf-autotable",
-      "html-to-image",
-      "html5-qrcode",
       "qrcode",
       "qrcode.react",
-      "papaparse",
-      "react-markdown",
-      "react-joyride",
       "date-fns",
       "socket.io-client",
       "zustand",
-      "dexie",
-      "dexie-react-hooks",
-      "@supabase/supabase-js",
-      "@google/genai",
       "clsx",
       "tailwind-merge",
-      "copy-to-clipboard",
-      "idb-keyval",
     ],
   },
   resolve: {
@@ -158,8 +227,11 @@ export default defineConfig({
   },
   build: {
     target: "es2020",
-    cssMinify: true,
-    chunkSizeWarningLimit: 2500,
+    minify: "esbuild",
+    cssMinify: "esbuild",
+    sourcemap: false,
+    reportCompressedSize: false,
+    chunkSizeWarningLimit: 1500,
     rollupOptions: {
       output: {
         manualChunks(id) {
@@ -178,14 +250,57 @@ export default defineConfig({
             if (id.includes("/node_modules/motion/") || id.includes("/node_modules/framer-motion/")) {
               return "vendor-motion";
             }
-            if (id.includes("/node_modules/recharts/") || id.includes("/node_modules/d3-")) {
-              return "vendor-charts";
+            if (
+              id.includes("/node_modules/recharts/") ||
+              id.includes("/node_modules/@xyflow/") ||
+              id.includes("/node_modules/d3-")
+            ) {
+              return "vendor-viz";
             }
-            if (id.includes("/node_modules/jspdf/") || id.includes("/node_modules/jspdf-autotable/")) {
+            if (
+              id.includes("/node_modules/jspdf/") ||
+              id.includes("/node_modules/jspdf-autotable/") ||
+              id.includes("/node_modules/html-to-image/") ||
+              id.includes("/node_modules/html2canvas/")
+            ) {
               return "vendor-pdf";
+            }
+            if (
+              id.includes("/node_modules/qrcode/") ||
+              id.includes("/node_modules/qrcode.react/") ||
+              id.includes("/node_modules/html5-qrcode/")
+            ) {
+              return "vendor-qrcode";
+            }
+            if (
+              id.includes("/node_modules/@mediapipe/") ||
+              id.includes("/node_modules/onnxruntime-web/")
+            ) {
+              return "vendor-vision";
+            }
+            if (id.includes("/node_modules/@supabase/")) {
+              return "vendor-supabase";
+            }
+            if (id.includes("/node_modules/react-markdown/")) {
+              return "vendor-markdown";
             }
             if (id.includes("/node_modules/firebase/") || id.includes("/node_modules/@firebase/")) {
               return "vendor-firebase";
+            }
+            if (
+              id.includes("/node_modules/dexie/") ||
+              id.includes("/node_modules/papaparse/") ||
+              id.includes("/node_modules/zod/") ||
+              id.includes("/node_modules/zustand/") ||
+              id.includes("/node_modules/date-fns/")
+            ) {
+              return "vendor-data";
+            }
+            if (
+              id.includes("/node_modules/socket.io-client/") ||
+              id.includes("/node_modules/engine.io-client/")
+            ) {
+              return "vendor-realtime";
             }
           }
         },

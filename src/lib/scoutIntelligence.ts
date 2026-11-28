@@ -1,4 +1,19 @@
-import { GoogleGenAI } from "@google/genai";
+/**
+ * OSINT Scout Intelligence Engine (Zero-Gemini, 100% Native)
+ * Combines first-party ERP behavioral analytics with the native kaifcodec/user-scanner
+ * OSINT engine (DNS MX/SPF/DMARC verification, Gravatar, corporate website metadata,
+ * modular username validators, and cross-scan pivoting).
+ * Strictly adheres to UU PDP (Law No. 27/2022) consent gating.
+ */
+
+import {
+  isCorporateBusinessEmail,
+  PUBLIC_FREE_EMAIL_DOMAINS,
+  runUserScanner,
+  type UserScannerReport,
+} from "./userScannerEngine.ts";
+
+export { isCorporateBusinessEmail, PUBLIC_FREE_EMAIL_DOMAINS };
 
 export interface VisitorActivityRecord {
   module: "PUBLIC" | "SHOP" | "CAREERS" | string;
@@ -30,9 +45,9 @@ export interface ScoutSource {
 
 export interface LeadScoreDimensions {
   behavioral_intent: number; // 0 - 100 (weight 35%)
-  engagement: number;        // 0 - 100 (weight 20%)
-  profile_fit: number;       // 0 - 100 (weight 30%)
-  freshness: number;         // 0 - 100 (weight 15%)
+  engagement: number; // 0 - 100 (weight 20%)
+  profile_fit: number; // 0 - 100 (weight 30%)
+  freshness: number; // 0 - 100 (weight 15%)
 }
 
 export interface ScoutAnalysisResult {
@@ -56,6 +71,7 @@ export interface ScoutAnalysisResult {
   confidence_level: "HIGH" | "MEDIUM" | "LOW";
   explanation: string[];
   consent_compliant: boolean;
+  osint_report?: UserScannerReport;
   deep_osint?: {
     social_presence?: { platform: string; identifier_or_url?: string; summary: string }[];
     career_background?: { position: string; organization: string; scope_notes: string }[];
@@ -65,83 +81,6 @@ export interface ScoutAnalysisResult {
   };
 }
 
-export const PUBLIC_FREE_EMAIL_DOMAINS = new Set([
-  "gmail.com",
-  "googlemail.com",
-  "yahoo.com",
-  "yahoo.co.id",
-  "yahoo.co.uk",
-  "ymail.com",
-  "rocketmail.com",
-  "hotmail.com",
-  "hotmail.co.id",
-  "outlook.com",
-  "outlook.co.id",
-  "live.com",
-  "msn.com",
-  "icloud.com",
-  "me.com",
-  "mac.com",
-  "mail.com",
-  "email.com",
-  "aol.com",
-  "zoho.com",
-  "protonmail.com",
-  "proton.me",
-  "gmx.com",
-  "gmx.net",
-  "tutanota.com",
-  "tutamail.com",
-  "yandex.com",
-  "yandex.ru",
-]);
-
-/**
- * Checks if an email is a custom corporate/business domain
- */
-export function isCorporateBusinessEmail(emailStr?: string | null): {
-  isCorporate: boolean;
-  domain: string;
-  isFreeMail: boolean;
-} {
-  if (!emailStr || !emailStr.includes("@")) {
-    return { isCorporate: false, domain: "", isFreeMail: false };
-  }
-  const email = emailStr.toLowerCase().trim();
-  const domain = email.split("@")[1]?.trim() || "";
-  if (!domain || !domain.includes(".")) {
-    return { isCorporate: false, domain, isFreeMail: false };
-  }
-  const isFreeMail = PUBLIC_FREE_EMAIL_DOMAINS.has(domain);
-  return {
-    isCorporate: !isFreeMail && domain.length >= 4,
-    domain,
-    isFreeMail,
-  };
-}
-
-let aiClient: GoogleGenAI | null = null;
-
-function getAIClient(): GoogleGenAI | null {
-  if (!aiClient) {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (apiKey) {
-      aiClient = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: {
-            "User-Agent": "aistudio-build",
-          },
-        },
-      });
-    }
-  }
-  return aiClient;
-}
-
-/**
- * Calculate Grade from total score
- */
 export function calculateGrade(score: number): "A" | "B" | "C" | "D" {
   if (score >= 80) return "A";
   if (score >= 60) return "B";
@@ -150,8 +89,7 @@ export function calculateGrade(score: number): "A" | "B" | "C" | "D" {
 }
 
 /**
- * First-Party Rule-Based Engine (Fallback & Base Scoring)
- * Strictly analyzes internal company interactions with corporate domain acknowledgment
+ * First-Party Behavioral & Corporate Domain Scoring Baseline (100% English)
  */
 export function generateHeuristicScout(input: ScoutLeadInput): ScoutAnalysisResult {
   const email = (input.email || "").toLowerCase().trim();
@@ -161,9 +99,8 @@ export function generateHeuristicScout(input: ScoutLeadInput): ScoutAnalysisResu
   const activities = Array.isArray(input.activities) ? input.activities : [];
   const hasConsent = input.profiling_consent !== false;
 
-  const { isCorporate: hasCorporateEmail, domain } = isCorporateBusinessEmail(email);
+  const { isCorporate: hasCorporateEmail, domain, isDisposable } = isCorporateBusinessEmail(email);
 
-  // Breakdown modules
   const publicActs = activities.filter((a) => a.module === "PUBLIC");
   const shopActs = activities.filter((a) => a.module === "SHOP");
   const careerActs = activities.filter((a) => a.module === "CAREERS");
@@ -176,163 +113,167 @@ export function generateHeuristicScout(input: ScoutLeadInput): ScoutAnalysisResu
   else if (cartValue > 2000000) behavioralIntent = 60;
   else if (items.length > 0) behavioralIntent = 50;
 
-  // High spec search / commercial volume indicators
   const searchedTerms = activities
     .filter((a) => a.activity_type === "SEARCH")
-    .map((a) => a.title.replace("Pencarian: ", ""))
+    .map((a) => String(a.title || "").replace(/^Pencarian:\s*/i, "").replace(/^Search:\s*/i, ""))
+    .filter(Boolean)
     .join(", ");
 
   const hasHighSpecSearch = activities.some((a) => {
-    const text = (a.title + " " + JSON.stringify(a.details || {})).toLowerCase();
+    const text = (String(a.title || "") + " " + JSON.stringify(a.details || {})).toLowerCase();
     return (
+      text.includes("spec") ||
       text.includes("spesifikasi") ||
+      text.includes("standard") ||
       text.includes("standar") ||
+      text.includes("project") ||
       text.includes("proyek") ||
-      text.includes("infrastruktur") ||
-      text.includes("kontrak") ||
+      text.includes("infrastructure") ||
+      text.includes("contract") ||
       text.includes("distributor") ||
-      text.includes("grosir") ||
+      text.includes("wholesale") ||
       text.includes("sni") ||
       text.includes("k-") ||
       text.includes("heavy duty")
     );
   });
+
   if (hasHighSpecSearch) behavioralIntent = Math.min(100, behavioralIntent + 15);
   if (hasCorporateEmail) behavioralIntent = Math.min(100, behavioralIntent + 10);
 
   // 2. Engagement (20%)
-  let engagement = Math.min(100, activities.length * 8 + (publicActs.length > 0 ? 15 : 0) + (careerActs.length > 0 ? 10 : 0));
+  let engagement = Math.min(
+    100,
+    activities.length * 8 + (publicActs.length > 0 ? 15 : 0) + (careerActs.length > 0 ? 10 : 0),
+  );
   if (engagement === 0 && items.length > 0) engagement = 35;
 
-  // 3. Profile Fit (30%) - Higher weight to corporate business email domains
-  let profileFit = 45;
-  let persona = "Retail Homeowner";
-  let buyingPower = "Skala Retail (Renovasi Ringan)";
+  // 3. Profile Fit (30%)
+  let profileFit = isDisposable ? 15 : 45;
+  let persona = "Retail Buyer";
+  let buyingPower = "Retail Scale (Small Renovation)";
+
+  const compLower = company.toLowerCase();
+  const isEnterpriseName =
+    compLower.includes("pt ") ||
+    compLower.includes("cv ") ||
+    compLower.includes("corp") ||
+    compLower.includes("inc") ||
+    compLower.includes("ltd") ||
+    compLower.includes("konstruksi") ||
+    compLower.includes("jaya") ||
+    compLower.includes("karya") ||
+    compLower.includes("construction");
 
   if (hasCorporateEmail) {
-    // Verified Business Domain boost
-    profileFit = 92;
-    if (
-      company.toLowerCase().includes("pt ") ||
-      company.toLowerCase().includes("cv ") ||
-      company.toLowerCase().includes("konstruksi") ||
-      company.toLowerCase().includes("jaya") ||
-      company.toLowerCase().includes("karya")
-    ) {
-      persona = "Enterprise Corporate";
-      buyingPower = "Skala Korporat / Kontraktor Utama B2B";
-      profileFit = 96;
-    } else {
-      persona = "B2B Verified Partner";
-      buyingPower = "Skala Menengah - Besar (Domain Bisnis: @" + domain + ")";
-      profileFit = 90;
-    }
+    profileFit = isEnterpriseName ? 94 : 88;
+    persona = isEnterpriseName ? "Enterprise Corporate" : "B2B Verified Partner";
+    buyingPower = isEnterpriseName
+      ? "Corporate / Primary B2B Contractor Scale"
+      : `Mid-to-Large Commercial Scale (@${domain})`;
   } else if (company) {
-    if (
-      company.toLowerCase().includes("pt ") ||
-      company.toLowerCase().includes("cv ") ||
-      company.toLowerCase().includes("konstruksi") ||
-      company.toLowerCase().includes("graha") ||
-      company.toLowerCase().includes("utama") ||
-      company.toLowerCase().includes("bina") ||
-      company.toLowerCase().includes("karya")
-    ) {
-      persona = "Kontraktor Sipil";
-      buyingPower = "Skala Besar (Proyek Infrastruktur / Komersial)";
-      profileFit = 85;
+    if (isEnterpriseName) {
+      persona = "Civil Contractor";
+      buyingPower = "Large Scale (Commercial / Infrastructure Project)";
+      profileFit = 82;
     } else {
-      persona = "Developer Properti / Instansi";
-      buyingPower = "Skala Menengah (Kawasan Proyek / Instansi)";
-      profileFit = 78;
+      persona = "Property Developer / Institution";
+      buyingPower = "Mid Scale (Commercial Site / Institution)";
+      profileFit = 75;
     }
   } else if (hasHighSpecSearch || cartValue > 25000000) {
-    persona = "Kontraktor Sipil";
-    buyingPower = "Skala Besar (Proyek Komersial / Spesifikasi Berat)";
-    profileFit = 82;
+    persona = "Civil Contractor";
+    buyingPower = "Large Scale (Heavy Specification Project)";
+    profileFit = 80;
   } else if (cartValue > 10000000) {
-    persona = "Developer Properti";
-    buyingPower = "Skala Menengah (Volume 10 - 25 Juta)";
-    profileFit = 70;
+    persona = "Property Developer";
+    buyingPower = "Mid Scale (IDR 10M - 25M Volume)";
+    profileFit = 68;
   }
 
   // 4. Freshness (15%)
-  const freshness = 85; // Recent interaction
+  const freshness = 85;
 
-  // Weighted composite score
   const totalScore = Math.round(
-    behavioralIntent * 0.35 +
-    engagement * 0.20 +
-    profileFit * 0.30 +
-    freshness * 0.15
+    behavioralIntent * 0.35 + engagement * 0.2 + profileFit * 0.3 + freshness * 0.15,
   );
-
   const grade = calculateGrade(totalScore);
 
   const sourcesList: string[] = [];
-  const sourcesJson: ScoutSource[] = [];
-
   if (hasCorporateEmail) {
-    sourcesList.push(`Domain Bisnis Resmi Terverifikasi: @${domain} (+Bobot Khusus Enterprise Trust)`);
+    sourcesList.push(`Corporate Email Domain Detected: @${domain}`);
   }
   if (company) {
-    sourcesList.push(`Identitas Entitas Komersial / Instansi: ${company}`);
+    sourcesList.push(`Registered Commercial Entity: ${company}`);
   }
   if (activities.length > 0) {
-    sourcesList.push(`${activities.length} aktivitas jejak web (Public: ${publicActs.length}, Shop: ${shopActs.length}, Karir: ${careerActs.length})`);
+    sourcesList.push(
+      `${activities.length} first-party interactions (Public: ${publicActs.length}, Shop: ${shopActs.length}, Careers: ${careerActs.length})`,
+    );
   }
   if (hasHighSpecSearch && searchedTerms) {
-    sourcesList.push(`Pencarian aktif spesifikasi mutu proyek: "${searchedTerms}"`);
+    sourcesList.push(`Technical specification queries: "${searchedTerms}"`);
   }
   if (cartValue > 10000000) {
-    sourcesList.push(`Nilai keranjang material volume tinggi: Rp ${cartValue.toLocaleString("id-ID")}`);
+    sourcesList.push(`High-volume cart estimate: IDR ${cartValue.toLocaleString("en-US")}`);
   }
 
-  const inferredCompany = company || (hasCorporateEmail ? `Instansi / Entitas (@${domain})` : "Perorangan / Mandiri");
+  const inferredCompany =
+    company || (hasCorporateEmail ? `Organization (@${domain})` : "Individual / Independent Buyer");
   const inferredRole =
     hasCorporateEmail || company
-      ? "Procurement Lead / Site Manager / Owner"
+      ? "Procurement Lead / Project Manager"
       : careerActs.length > 0
-      ? "Site Engineer / Estimator Proyek"
-      : "Pemilik Rumah / Pengelola Proyek";
+        ? "Site Engineer / Project Estimator"
+        : "Project Owner / Buyer";
 
   const explanation = [
-    `Profile Fit (${profileFit}/100): ${hasCorporateEmail ? `Domain bisnis kustom (@${domain}) memberikan prioritas B2B tertinggi` : `Entitas ${inferredCompany}`}`,
-    `Behavioral Intent (${behavioralIntent}/100): ${cartValue > 0 ? `Keranjang senilai Rp ${cartValue.toLocaleString("id-ID")}` : "Penelusuran spesifikasi katalog"}`,
-    `Engagement (${engagement}/100): ${activities.length} interaksi terekam lintas modul platform`,
-    `Freshness (${freshness}/100): Sesi belanja aktif terkini`
+    `Profile Fit (${profileFit}/100): ${
+      hasCorporateEmail
+        ? `Corporate domain (@${domain}) signals verified B2B procurement intent`
+        : `Entity profile mapped as ${inferredCompany}`
+    }`,
+    `Behavioral Intent (${behavioralIntent}/100): ${
+      cartValue > 0 ? `Active cart worth IDR ${cartValue.toLocaleString("en-US")}` : "Catalog specification browsing"
+    }`,
+    `Engagement (${engagement}/100): ${activities.length} recorded touchpoints across ERP portals`,
+    `Freshness (${freshness}/100): Recent active session`,
   ];
 
   const itemNames = items.map((i) => i.name).filter(Boolean);
   const keyTalkingPoints = [
     hasCorporateEmail
-      ? `Penawaran harga invoice resmi B2B & PPN untuk ${company || `@${domain}`}`
-      : "Penawaran harga grosir pabrik dan sertifikat mutu SNI",
+      ? `Provide formal B2B quotation with VAT invoicing and net payment options for ${company || `@${domain}`}`
+      : "Present factory-direct volume pricing and official SNI quality test certificates",
     hasHighSpecSearch
-      ? `Katalog spesifikasi teknis dan jaminan mutu resmi (${searchedTerms || "Spesifikasi Mutu Industri / SNI"})`
+      ? `Share technical datasheets and compressive strength compliance (${searchedTerms || "Industrial / SNI Spec"})`
       : itemNames.length > 0
-      ? `Ketersediaan stok & jadwal muat untuk ${itemNames.slice(0, 2).join(", ")}`
-      : "Katalog produk enterprise dengan spesifikasi presisi dan jaminan standar industri",
-    "Kapasitas suplai volume besar dan opsi jadwal pengiriman bertahap langsung ke lokasi proyek"
+        ? `Confirm stock readiness and delivery scheduling for ${itemNames.slice(0, 2).join(", ")}`
+        : "Highlight batch quality control consistency and guaranteed production lead times",
+    "Offer phased direct-to-site fleet delivery scheduling for large volume commitments",
   ];
 
-  const recommendedProducts = itemNames.length > 0
-    ? itemNames.slice(0, 3)
-    : [
-        "Material & Komponen Standar Industri",
-        "Produk Kategori Prioritas Proyek",
-        "Layanan Custom Fabrikasi / Pemesanan Khusus"
-      ];
+  const recommendedProducts =
+    itemNames.length > 0
+      ? itemNames.slice(0, 3)
+      : ["Industrial Standard Material Series", "Priority Project Grade Units", "Custom Specification Fabrication"];
 
-  const riskFlags = hasConsent
-    ? [hasCorporateEmail ? "Domain resmi valid. Verifikasi kesesuaian spesifikasi produk dan jadwal droping ke site." : "Perlu verifikasi apakah pemegang kontak adalah pengambil keputusan anggaran (decision maker)"]
-    : ["Profil belum menyetujui consent profiling; data enrichment publik eksternal dinonaktifkan sesuai UU PDP"];
+  const riskFlags: string[] = [];
+  if (isDisposable) {
+    riskFlags.push("Disposable email provider detected; verify identity by phone before issuing formal quotes.");
+  }
+  if (!hasConsent) {
+    riskFlags.push("Profiling consent not granted (UU PDP); external OSINT enrichment skipped.");
+  } else if (!hasCorporateEmail) {
+    riskFlags.push("Personal webmail used; confirm budget authority and formal company entity during outreach.");
+  }
 
   return {
     potential_score: totalScore,
     lead_grade: grade,
     fit_score: profileFit,
     intent_score: behavioralIntent,
-    reachability_score: hasCorporateEmail && input.phone ? 95 : input.phone ? 85 : 60,
+    reachability_score: hasCorporateEmail && input.phone ? 95 : input.phone ? 85 : email ? 70 : 50,
     dimensions: {
       behavioral_intent: behavioralIntent,
       engagement,
@@ -343,12 +284,14 @@ export function generateHeuristicScout(input: ScoutLeadInput): ScoutAnalysisResu
     buying_power_est: buyingPower,
     scout_company: inferredCompany,
     scout_role: inferredRole,
-    scout_summary: `Prospek ${input.customer_name} dari ${inferredCompany} ${hasCorporateEmail ? `menggunakan email korporat (@${domain})` : ""} menunjukkan intensi B2B ${grade === "A" ? "tinggi (Grade A)" : "menengah (Grade B)"} dengan estimasi keranjang Rp ${cartValue.toLocaleString("id-ID")}.`,
+    scout_summary: `Prospect ${input.customer_name} (${inferredCompany}) ${
+      hasCorporateEmail ? `with corporate domain @${domain} ` : ""
+    }exhibits Grade ${grade} commercial readiness with an estimated cart value of IDR ${cartValue.toLocaleString("en-US")}.`,
     scout_sources: sourcesList,
-    sources_json: sourcesJson,
+    sources_json: [],
     scout_recommendations: hasCorporateEmail
-      ? "Prioritas Tinggi. Hubungi PIC via WhatsApp & Email resmi untuk kirim Quotation B2B / Proforma Invoice beserta brosur spesifikasi teknis."
-      : "Hubungi melalui WhatsApp bisnis. Tawarkan negosiasi volume diskon pabrik dan sertifikat uji mutu.",
+      ? "High Priority: Contact PIC via official email and WhatsApp with a B2B Quotation and technical specification brochure."
+      : "Follow up via business WhatsApp to confirm project volume, delivery timeline, and corporate billing entity.",
     key_talking_points: keyTalkingPoints,
     recommended_products: recommendedProducts,
     risk_flags: riskFlags,
@@ -356,245 +299,204 @@ export function generateHeuristicScout(input: ScoutLeadInput): ScoutAnalysisResu
     explanation,
     consent_compliant: hasConsent,
     deep_osint: {
-      social_presence: [
-        {
-          platform: "LinkedIn",
-          identifier_or_url: hasCorporateEmail ? `https://linkedin.com/company/${domain.split('.')[0]}` : undefined,
-          summary: hasCorporateEmail
-            ? `Profil bisnis terhubung dengan domain korporat @${domain}. Teridentifikasi dalam struktur organisasi ${inferredCompany}.`
-            : `Pencarian profil LinkedIn profesional untuk nama "${input.customer_name}".`,
-        },
-        {
-          platform: "X / Twitter",
-          summary: `Pencarian jejak digital publik untuk entitas ${inferredCompany}.`,
-        },
-        {
-          platform: "Direktori Bisnis / OSINT",
-          summary: `Registrasi domain ${domain || "webmail"} & aktivitas penelusuran first-party.`,
-        },
-      ],
+      social_presence: [],
       career_background: [
         {
           position: inferredRole,
           organization: inferredCompany,
-          scope_notes: `Mengelola aktivitas belanja B2B & pengadaan barang dengan estimasi anggaran Rp ${cartValue.toLocaleString("id-ID")}.`,
+          scope_notes: `First-party commercial cart volume IDR ${cartValue.toLocaleString("en-US")}`,
         },
       ],
       relations_and_affiliations: [
-        `Jaringan pengadaan material & proyek B2B ${inferredCompany}`,
-        hasCorporateEmail ? `Domain Perusahaan Terverifikasi (@${domain})` : "Aktivitas Konsumen Langsung",
+        hasCorporateEmail ? `Verified Corporate Domain (@${domain})` : "Direct Customer Inquiry",
       ],
-      digital_reputation_notes: hasCorporateEmail
-        ? "Identitas terverifikasi melalui domain korporat resmi dan riwayat aktivitas katalog."
-        : "Kontak terdaftar dengan nomor telepon aktif & aktivitas belanja terverifikasi.",
+      digital_reputation_notes: hasConsent
+        ? "Awaiting external OSINT sweep."
+        : "First-party profile only (external OSINT disabled by consent preference).",
       authority_level: hasCorporateEmail ? "DECISION_MAKER" : "BUYER",
     },
   };
 }
 
 /**
- * Scout Intelligence Pipeline powered by Gemini 3.8 Flash
- * Incorporates Google Search Grounding for public domain data
- * Strictly adheres to UU PDP (UU No. 27/2022) & Privacy-by-Design
+ * Full OSINT Scout Intelligence Pipeline powered by the native kaifcodec/user-scanner engine.
+ * Zero Gemini or third-party cloud LLM calls.
  */
 export async function runScoutIntelligence(input: ScoutLeadInput): Promise<ScoutAnalysisResult> {
-  const fallback = generateHeuristicScout(input);
+  const base = generateHeuristicScout(input);
 
-  // PRIVACY-BY-DESIGN HARD CHECK:
+  // Privacy-by-Design Hard Gate (UU PDP)
   if (input.profiling_consent === false) {
-    console.log("[ScoutIntelligence] Profiling consent is false. Returning first-party heuristic only.");
     return {
-      ...fallback,
-      risk_flags: ["Customer belum memberikan profiling consent (UU PDP). Enrichment web publik dibatasi."],
+      ...base,
+      risk_flags: [
+        "Customer has not granted profiling consent (UU PDP). External OSINT probes were skipped.",
+      ],
       consent_compliant: false,
     };
   }
 
-  const ai = getAIClient();
-  if (!ai) {
-    console.log("[ScoutIntelligence] No GEMINI_API_KEY available, using rule-based synthesis.");
-    return fallback;
-  }
-
   try {
-    const { isCorporate, domain } = isCorporateBusinessEmail(input.email);
-    const activities = Array.isArray(input.activities) ? input.activities : [];
-    const formattedActivities = activities
-      .map((a, idx) => {
-        let det = "";
-        if (a.details) {
-          try {
-            det = typeof a.details === "object" ? JSON.stringify(a.details) : String(a.details);
-          } catch {
-            det = "";
-          }
-        }
-        return `[${idx + 1}] [${a.module}] [${a.activity_type}] ${a.title} ${det ? `(Detail: ${det})` : ""} | URL: ${a.page_url || "-"} | Waktu: ${a.created_at}`;
-      })
-      .join("\n");
-
-    const prompt = `
-Anda adalah Enterprise B2B Sales & Deep OSINT Intelligence Analyst profesional untuk platform ERP & Commerce terintegrasi. Tugas Anda adalah menganalisis data prospek calon pembeli bisnis (B2B) maupun perorangan secara mendalam (DEEP RECONNAISSANCE & DIGITAL FOOTPRINT INVESTIGATION).
-
-LAKUKAN PENELUSURAN DEEP SCOUTING DI INTERNET (SOSIAL MEDIA, PEKERJAAN, RELASI, & DOSSIER BISNIS):
-1. **Jejak Digital & Sosial Media**: Lakukan pencarian publik terhadap nama "${input.customer_name}", email "${input.email || ""}", nomor kontak "${input.phone || ""}", dan perusahaan/instansi "${input.company || ""}". Identifikasi akun publik di LinkedIn, X (Twitter), Instagram, YouTube, artikel berita, siaran pers, direktori bisnis, atau portofolio publik.
-2. **Latar Belakang Pekerjaan & Karir**: Tentukan riwayat/jabatan pekerjaan, nama perusahaan, bidang industri, serta tingkat kewenangan pengadaan (DECISION_MAKER / INFLUENCER / BUYER / EVALUATOR).
-3. **Relasi & Afiliasi Bisnis**: Temukan grup induk perusahaan, kemitraan vendor, asosiasi industri, atau keterlibatan proyek publik.
-4. **Catatan Reputasi & Risiko Digital**: Evaluasi keabsahan jejak digital dan profil risiko secara obyektif.
-
-BOBOT & ACKNOWLEDGE KHUSUS DOMAIN EMAIL BISNIS KORPORAT:
-- Calon pelanggan ini mendaftar dengan email: ${input.email || "Tidak ada"} (Domain: @${domain || "N/A"}).
-- Status Domain: ${isCorporate ? "RESMI DOMAIN BISNIS / KORPORASI PERUSAHAAN (Bukan Webmail Gratis)" : "Public Webmail (Gmail/Yahoo/Outlook/dll) atau Tanpa Domain Bisnis"}
-- ATURAN SKORING PRIORITAS: Berikan bobot nilai lebih tinggi (bonus fit_score +20 hingga +30 poin, dan prioritas Lead Grade A/B) apabila calon pelanggan memiliki domain email bisnis resmi kustom perusahaan. Evaluasi domain web @${domain} dan nama instansi/perusahaan "${input.company}" untuk mengenali skala perusahaan, bidang usaha konstruksi/manufaktur/developer/instansi, dan estimasi daya beli mereka.
-
-ATURAN KERAS KEPATUHAN & PRIVASI (UU PDP No. 27 Tahun 2022 & GDPR-ALIGNED):
-1. HANYA gunakan informasi yang tersedia secara publik di internet (domain perusahaan, website korporat, direktori bisnis resmi) dan data first-party yang dicatat sistem internal.
-2. DILARANG: menebak atau mencari data pribadi sensitif (KTP/NIK, rekening bank, agama, ras, kondisi kesehatan, alamat rumah tinggal privat).
-3. Output harus berupa JSON murni tanpa pembuka/penutup markdown agar bisa di-parse langsung.
-
-DATA PROSPEK:
-- Nama Lengkap: ${input.customer_name}
-- Email Bisnis: ${input.email || "Tidak ada"}
-- No. WhatsApp / Telepon: ${input.phone || "Tidak ada"}
-- Nama Perusahaan / Instansi: ${input.company || "Tidak ada"}
-- Nilai Keranjang: Rp ${(input.cart_total_value || 0).toLocaleString("id-ID")} (${input.cart_total_items || 0} item)
-- Snapshot Keranjang: ${JSON.stringify(input.cart_snapshot || [], null, 1)}
-
-JEJAK AKTIVITAS WEBSITE FIRST-PARTY (PUBLIC, SHOP, KARIR):
-Total aktivitas: ${activities.length} aktivitas
-${formattedActivities || "Tidak ada riwayat aktivitas penelusuran selain penambahan keranjang."}
-
-STRUKTUR OUTPUT JSON YANG DIHARUSKAN:
-{
-  "fit_score": number (0-100),
-  "intent_score": number (0-100),
-  "reachability_score": number (0-100),
-  "dimensions": {
-    "behavioral_intent": number (0-100),
-    "engagement": number (0-100),
-    "profile_fit": number (0-100),
-    "freshness": number (0-100)
-  },
-  "persona_tag": "Enterprise Corporate" | "Kontraktor / Pelaksana" | "Distributor / Wholesaler" | "Instansi / Lembaga" | "Retail Buyer",
-  "buying_power_est": string,
-  "scout_company": string,
-  "scout_role": string,
-  "scout_summary": string (ringkasan eksekutif komprehensif),
-  "key_talking_points": string[],
-  "recommended_products": string[],
-  "recommended_approach": string,
-  "risk_flags": string[],
-  "sources_json": [
-    {
-      "title": string,
-      "url": string,
-      "claim": string
-    }
-  ],
-  "deep_osint": {
-    "social_presence": [
-      {
-        "platform": string (misal "LinkedIn", "X / Twitter", "Instagram", "Siaran Pers / Berita", "Portofolio Publik"),
-        "identifier_or_url": string,
-        "summary": string
-      }
-    ],
-    "career_background": [
-      {
-        "position": string,
-        "organization": string,
-        "scope_notes": string
-      }
-    ],
-    "relations_and_affiliations": string[],
-    "digital_reputation_notes": string,
-    "authority_level": "DECISION_MAKER" | "INFLUENCER" | "BUYER" | "EVALUATOR"
-  },
-  "confidence_level": "HIGH" | "MEDIUM" | "LOW",
-  "explanation": string[]
-}
-`;
-
-    // Calling Gemini 3.8 Flash with Google Search Grounding for verified public intelligence
-    const response = await ai.models.generateContent({
-      model: "gemini-3.8-flash",
-      contents: prompt,
-      config: {
-        tools: [{ googleSearch: {} }],
-      },
+    const report = await runUserScanner({
+      fullName: input.customer_name,
+      email: input.email,
+      company: input.company,
+      maxPermutations: 4,
+      enablePivot: true,
     });
 
-    const rawText = response.text?.trim() || "";
-    let jsonString = rawText;
-    if (jsonString.startsWith("```json")) {
-      jsonString = jsonString.replace(/^```json\s*/, "").replace(/\s*```$/, "");
-    } else if (jsonString.startsWith("```")) {
-      jsonString = jsonString.replace(/^```\s*/, "").replace(/\s*```$/, "");
-    }
+    const foundModules = report.results.filter((r) => r.verdict === "FOUND");
+    const emailInfra = report.emailInfra;
+    const webMeta = foundModules.find((m) => m.moduleId === "corporate_web_meta");
 
-    if (!jsonString) return fallback;
+    // Enrich profile fit & reachability using verified real OSINT signals
+    let profileFit = base.dimensions.profile_fit;
+    let reachability = base.reachability_score;
+    const riskFlags = [...base.risk_flags];
+    const extraExplanation: string[] = [];
 
-    const parsed = JSON.parse(jsonString);
-
-    const fitScore = Math.min(100, Math.max(0, Number(parsed.fit_score) || fallback.fit_score));
-    const intentScore = Math.min(100, Math.max(0, Number(parsed.intent_score) || fallback.intent_score));
-    const reachabilityScore = Math.min(100, Math.max(0, Number(parsed.reachability_score) || fallback.reachability_score));
-
-    const dimensions: LeadScoreDimensions = {
-      behavioral_intent: Math.min(100, Math.max(0, Number(parsed.dimensions?.behavioral_intent) || intentScore)),
-      engagement: Math.min(100, Math.max(0, Number(parsed.dimensions?.engagement) || fallback.dimensions.engagement)),
-      profile_fit: Math.min(100, Math.max(0, Number(parsed.dimensions?.profile_fit) || fitScore)),
-      freshness: Math.min(100, Math.max(0, Number(parsed.dimensions?.freshness) || fallback.dimensions.freshness)),
-    };
-
-    // Composite total score: 35% intent, 20% engagement, 30% fit, 15% freshness
-    const compositeScore = Math.round(
-      dimensions.behavioral_intent * 0.35 +
-      dimensions.engagement * 0.20 +
-      dimensions.profile_fit * 0.30 +
-      dimensions.freshness * 0.15
-    );
-
-    const grade = calculateGrade(compositeScore);
-
-    const sourcesJson: ScoutSource[] = Array.isArray(parsed.sources_json)
-      ? parsed.sources_json.filter((s: any) => s && s.url && s.claim)
-      : [];
-
-    const scoutSources = sourcesJson.map((s) => `${s.title || "Sumber Web"}: ${s.claim}`);
-    if (fallback.scout_sources.length > 0) {
-      // Prepend domain verification badge from fallback
-      const domainSource = fallback.scout_sources.find((s) => s.includes("Domain Bisnis"));
-      if (domainSource && !scoutSources.some((s) => s.includes("Domain Bisnis"))) {
-        scoutSources.unshift(domainSource);
+    if (emailInfra) {
+      if (emailInfra.isDisposable) {
+        profileFit = Math.max(10, profileFit - 30);
+        reachability = Math.max(15, reachability - 40);
+      } else if (!emailInfra.hasValidMx) {
+        profileFit = Math.max(20, profileFit - 15);
+        reachability = Math.max(25, reachability - 25);
+        riskFlags.push(`Email domain @${emailInfra.domain} has no active DNS MX mail server records.`);
+      } else if (emailInfra.isCorporate) {
+        const infraBonus = (emailInfra.hasSpf ? 3 : 0) + (emailInfra.hasDmarc ? 3 : 0) + 4;
+        profileFit = Math.min(100, profileFit + infraBonus);
+        reachability = Math.min(100, reachability + 5);
+        extraExplanation.push(
+          `DNS Mail Trust (${emailInfra.trustScore}/100): Verified ${emailInfra.mailProvider} (MX${emailInfra.hasSpf ? "/SPF" : ""}${emailInfra.hasDmarc ? "/DMARC" : ""})`,
+        );
       }
     }
 
+    const socialMatches = foundModules.filter(
+      (m) => m.vector === "USERNAME" || m.vector === "PIVOT" || m.moduleId === "gravatar_email" || m.moduleId === "github_email_lookup",
+    );
+    if (socialMatches.length > 0) {
+      profileFit = Math.min(100, profileFit + Math.min(8, socialMatches.length * 2));
+      extraExplanation.push(
+        `OSINT Footprint: ${socialMatches.length} verified public profile(s) discovered across ${report.summary.categoriesMatched.join(", ")}`,
+      );
+    }
+
+    const updatedDimensions: LeadScoreDimensions = {
+      ...base.dimensions,
+      profile_fit: profileFit,
+    };
+
+    const compositeScore = Math.round(
+      updatedDimensions.behavioral_intent * 0.35 +
+        updatedDimensions.engagement * 0.2 +
+        updatedDimensions.profile_fit * 0.3 +
+        updatedDimensions.freshness * 0.15,
+    );
+    const grade = calculateGrade(compositeScore);
+
+    const discoveredCompany =
+      input.company?.trim() ||
+      webMeta?.metadata?.company ||
+      report.summary.discoveredCompany ||
+      base.scout_company;
+
+    const sourcesJson: ScoutSource[] = foundModules
+      .filter((m) => m.profileUrl)
+      .slice(0, 12)
+      .map((m) => ({
+        title: `${m.platform} (${m.vector === "PIVOT" ? `Pivot: ${m.target}` : m.target})`,
+        url: m.profileUrl!,
+        claim: m.summary,
+      }));
+
+    const scoutSources = [
+      ...base.scout_sources,
+      ...(emailInfra?.hasValidMx
+        ? [`DNS/MX Verified: ${emailInfra.mailProvider} (SPF: ${emailInfra.hasSpf ? "Yes" : "No"}, DMARC: ${emailInfra.hasDmarc ? "Yes" : "No"})`]
+        : []),
+      ...foundModules
+        .filter((m) => m.moduleId !== "dns_mx_spf_dmarc")
+        .slice(0, 8)
+        .map((m) => `${m.platform}: ${m.summary}`),
+    ];
+
+    const socialPresence = foundModules
+      .filter((m) => m.moduleId !== "dns_mx_spf_dmarc")
+      .slice(0, 12)
+      .map((m) => ({
+        platform: m.platform,
+        identifier_or_url: m.profileUrl || m.target,
+        summary: m.summary,
+      }));
+
+    const summaryText = [
+      `OSINT Scan (${report.scanId}) evaluated ${report.summary.totalChecked} modules in ${(report.durationMs / 1000).toFixed(1)}s and verified ${report.summary.foundCount} public signal(s) for ${input.customer_name} (${discoveredCompany}).`,
+      emailInfra
+        ? `Mail infrastructure: ${emailInfra.mailProvider} (Trust ${emailInfra.trustScore}/100).`
+        : "",
+      webMeta?.metadata?.websiteDescription
+        ? `Corporate web summary: ${webMeta.metadata.websiteDescription}`
+        : "",
+      `Composite readiness: Grade ${grade} (${compositeScore}/100).`,
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    const confidenceLevel: "HIGH" | "MEDIUM" | "LOW" =
+      (emailInfra?.isCorporate && emailInfra.hasValidMx) || foundModules.length >= 3
+        ? "HIGH"
+        : foundModules.length >= 1
+          ? "MEDIUM"
+          : "LOW";
+
     return {
+      ...base,
       potential_score: compositeScore,
       lead_grade: grade,
-      fit_score: fitScore,
-      intent_score: intentScore,
-      reachability_score: reachabilityScore,
-      dimensions,
-      persona_tag: parsed.persona_tag || fallback.persona_tag,
-      buying_power_est: parsed.buying_power_est || fallback.buying_power_est,
-      scout_company: parsed.scout_company || fallback.scout_company,
-      scout_role: parsed.scout_role || fallback.scout_role,
-      scout_summary: parsed.scout_summary || fallback.scout_summary,
+      fit_score: profileFit,
+      reachability_score: reachability,
+      dimensions: updatedDimensions,
+      scout_company: discoveredCompany,
+      scout_summary: summaryText,
       scout_sources: scoutSources,
       sources_json: sourcesJson,
-      scout_recommendations: parsed.recommended_approach || fallback.scout_recommendations,
-      key_talking_points: Array.isArray(parsed.key_talking_points) ? parsed.key_talking_points : fallback.key_talking_points,
-      recommended_products: Array.isArray(parsed.recommended_products) ? parsed.recommended_products : fallback.recommended_products,
-      risk_flags: Array.isArray(parsed.risk_flags) ? parsed.risk_flags : fallback.risk_flags,
-      confidence_level: parsed.confidence_level || (isCorporate ? "HIGH" : sourcesJson.length > 1 ? "HIGH" : "MEDIUM"),
-      explanation: Array.isArray(parsed.explanation) ? parsed.explanation : fallback.explanation,
+      risk_flags: riskFlags,
+      confidence_level: confidenceLevel,
+      explanation: [...base.explanation, ...extraExplanation],
       consent_compliant: true,
-      deep_osint: parsed.deep_osint || fallback.deep_osint,
+      osint_report: report,
+      deep_osint: {
+        social_presence: socialPresence,
+        career_background: [
+          {
+            position: base.scout_role,
+            organization: discoveredCompany,
+            scope_notes:
+              report.summary.discoveredBio ||
+              webMeta?.metadata?.websiteDescription ||
+              `Verified via ${foundModules.length} OSINT module(s) & first-party ERP signals`,
+          },
+        ],
+        relations_and_affiliations: [
+          ...(emailInfra?.isCorporate ? [`Corporate Mail Domain: @${emailInfra.domain} (${emailInfra.mailProvider})`] : []),
+          ...(report.targets.pivotedHandles.length > 0
+            ? [`Cross-Scan Pivot Handles: ${report.targets.pivotedHandles.map((h) => `@${h}`).join(", ")}`]
+            : []),
+          ...(report.summary.discoveredLocation ? [`Public Location: ${report.summary.discoveredLocation}`] : []),
+        ],
+        digital_reputation_notes:
+          emailInfra?.isDisposable
+            ? "High risk: Disposable email domain flagged during DNS inspection."
+            : foundModules.length > 0
+              ? `Verified active digital footprint across ${foundModules.length} independent public module(s).`
+              : "Minimal public OSINT footprint detected; rely on direct phone/corporate verification.",
+        authority_level: emailInfra?.isCorporate ? "DECISION_MAKER" : "BUYER",
+      },
     };
-  } catch (err: any) {
-    console.error("[ScoutIntelligence] Gemini reasoning error, falling back to rule-based:", err);
-    return fallback;
+  } catch (err) {
+    console.error("[OSINT Scout] Native user-scanner sweep error, returning first-party baseline:", err);
+    return base;
   }
 }

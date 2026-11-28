@@ -17,11 +17,14 @@ import {
   Workflow,
   RefreshCw,
   AlertTriangle,
-  Wrench
+  Wrench,
+  Activity,
+  Flame,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 import type { BopProductRole, BopQcParameter } from "./bopTypes";
+import type { BopCpmNodeMetrics, BopValidationIssue } from "@/utils/bopGraph";
 
 export interface BopNodeData extends Record<string, unknown> {
   id: string;
@@ -77,6 +80,9 @@ export interface BopNodeData extends Record<string, unknown> {
   incomingCount: number;
   outgoingCount: number;
   isRoot: boolean;
+  highlight_cpm?: boolean;
+  cpm_metrics?: BopCpmNodeMetrics | null;
+  validation_issues?: BopValidationIssue[];
   onAddChild?: (parentId: string, type?: "PROCESS" | "PRODUCT") => void;
   onAddParallel?: (siblingId: string, type?: "PROCESS" | "PRODUCT") => void;
   onDelete?: (id: string) => void;
@@ -127,32 +133,39 @@ export const BopFlowNode = memo(({ data, selected }: { data: BopNodeData; select
   }, [menuOpen]);
 
   const productContainerClass = isWipSubAssyCard
-    ? "bg-indigo-50/25 dark:bg-indigo-950/40 border-indigo-400 dark:border-indigo-600 shadow-indigo-500/10"
+    ? "bg-stone-50/60 dark:bg-stone-900 border-stone-500 dark:border-stone-500 shadow-stone-500/10"
     : isFinishedGoodCard
       ? "bg-emerald-50/25 dark:bg-emerald-950/40 border-emerald-500 dark:border-emerald-600 shadow-emerald-500/10"
       : data.stock_status === "GREEN"
         ? "bg-amber-50/20 dark:bg-amber-950/40 border-emerald-500 dark:border-emerald-600 shadow-emerald-500/20"
         : data.stock_status === "RED"
-          ? "bg-amber-50/20 dark:bg-amber-950/40 border-red-500 dark:border-red-600 shadow-red-500/20"
+          ? "bg-amber-50/20 dark:bg-amber-950/40 border-rose-500 dark:border-rose-600 shadow-rose-500/20"
           : "bg-amber-50/20 dark:bg-amber-950/40 border-amber-400 dark:border-amber-600 shadow-amber-400/20";
 
   const productHeaderClass = isWipSubAssyCard
-    ? "bg-indigo-100/70 dark:bg-indigo-950/60 border-indigo-200/80 dark:border-indigo-800/80 rounded-t-xl"
+    ? "bg-stone-100/90 dark:bg-stone-800/80 border-stone-200 dark:border-stone-700 rounded-t-xl"
     : isFinishedGoodCard
       ? "bg-emerald-100/70 dark:bg-emerald-950/60 border-emerald-200/80 dark:border-emerald-800/80 rounded-t-xl"
       : "bg-amber-100/60 dark:bg-amber-950/60 border-amber-200/80 dark:border-amber-800/80 rounded-t-xl";
 
   const productSeqBadgeClass = isWipSubAssyCard
-    ? "bg-indigo-600 text-white"
+    ? "bg-stone-800 text-white dark:bg-stone-200 dark:text-stone-900"
     : isFinishedGoodCard
       ? "bg-emerald-600 text-white"
       : "bg-amber-600 text-white";
 
   const productHandleClass = isWipSubAssyCard
-    ? "!bg-indigo-600"
+    ? "!bg-stone-700"
     : isFinishedGoodCard
       ? "!bg-emerald-600"
       : "!bg-amber-600";
+
+  const cpm = data.cpm_metrics;
+  const showCpmHighlight = Boolean(data.highlight_cpm && cpm);
+  const isCriticalNode = Boolean(showCpmHighlight && cpm?.isCriticalPath && !isProduct);
+  const isBottleneckNode = Boolean(showCpmHighlight && cpm?.isBottleneckStep && !isProduct);
+  const nodeErrors = (data.validation_issues || []).filter((i) => i.severity === "ERROR");
+  const hasBlockingError = nodeErrors.length > 0;
 
   return (
     <div
@@ -165,7 +178,10 @@ export const BopFlowNode = memo(({ data, selected }: { data: BopNodeData; select
         selected
           ? "border-stone-900 dark:border-stone-100 ring-4 ring-stone-900/10 dark:ring-stone-100/20 shadow-lg"
           : "hover:shadow-md",
-        !isProduct && data.is_unassigned_station && "border-amber-400 ring-2 ring-amber-400/20",
+        hasBlockingError && "border-rose-500 dark:border-rose-500 ring-2 ring-rose-500/25",
+        !hasBlockingError && isBottleneckNode && "border-amber-500 dark:border-amber-500 ring-2 ring-amber-500/25",
+        !hasBlockingError && !isBottleneckNode && isCriticalNode && "border-rose-400 dark:border-rose-600 ring-2 ring-rose-500/15",
+        !hasBlockingError && !isProduct && data.is_unassigned_station && "border-amber-400 ring-2 ring-amber-400/20",
         !isProduct && isParallelStart && "border-t-4 border-t-emerald-500",
         !isProduct && isSerial && "border-t-4 border-t-stone-500",
         !isProduct && isJoinConvergence && "border-t-4 border-t-amber-500"
@@ -205,10 +221,10 @@ export const BopFlowNode = memo(({ data, selected }: { data: BopNodeData; select
                   </span>
                 </span>
               ) : isWipSubAssyCard ? (
-                <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-indigo-200 text-indigo-950 border border-indigo-400/80 flex items-center gap-1 shadow-2xs">
-                  <ShieldCheck className="w-3 h-3 text-indigo-700" />
+                <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-stone-200 dark:bg-stone-700 text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-600 flex items-center gap-1 shadow-2xs">
+                  <ShieldCheck className="w-3 h-3 text-stone-700 dark:text-stone-200" />
                   WIP / SUB-ASSY · IPQC
-                  <span className="bg-indigo-900 text-indigo-100 px-1.5 rounded-sm ml-0.5">
+                  <span className="bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 px-1.5 rounded-sm ml-0.5">
                     {qcParamsList.length} QC
                   </span>
                 </span>
@@ -263,15 +279,59 @@ export const BopFlowNode = memo(({ data, selected }: { data: BopNodeData; select
               "text-xs font-black leading-snug line-clamp-2",
               isProduct
                 ? isWipSubAssyCard
-                  ? "text-indigo-950 font-bold"
+                  ? "text-stone-900 dark:text-stone-100 font-bold"
                   : isFinishedGoodCard
-                    ? "text-emerald-950 font-bold"
-                    : "text-amber-950 font-bold"
-                : "text-stone-900"
+                    ? "text-emerald-950 dark:text-emerald-100 font-bold"
+                    : "text-amber-950 dark:text-amber-100 font-bold"
+                : "text-stone-900 dark:text-stone-100"
             )}>
-              {data.process_name || <span className="text-stone-400 italic">{isProduct ? "Untitled Product Node" : "Untitled Process"}</span>}
+              {data.process_name || <span className="text-stone-400 dark:text-stone-500 italic">{isProduct ? "Untitled Product Node" : "Untitled Process"}</span>}
             </h4>
           </div>
+
+          {/* Live CPM & Bottleneck Telemetry Strip (Process Nodes) */}
+          {!isProduct && showCpmHighlight && cpm && (
+            <div className="flex items-center justify-between gap-1.5 text-[10px] font-mono tabular-nums px-2 py-1 rounded-lg border bg-stone-50 dark:bg-stone-800/80 border-stone-200 dark:border-stone-700">
+              <div className="flex items-center gap-1.5 min-w-0">
+                {isBottleneckNode ? (
+                  <span className="inline-flex items-center gap-0.5 font-bold text-amber-700 dark:text-amber-300">
+                    <Flame className="w-3 h-3 shrink-0" />
+                    BOTTLENECK
+                  </span>
+                ) : isCriticalNode ? (
+                  <span className="inline-flex items-center gap-0.5 font-bold text-rose-700 dark:text-rose-300">
+                    <Activity className="w-3 h-3 shrink-0" />
+                    CPM
+                  </span>
+                ) : (
+                  <span className="text-stone-600 dark:text-stone-400 font-semibold">
+                    Float {cpm.totalFloat}m
+                  </span>
+                )}
+              </div>
+              <span className="text-stone-500 dark:text-stone-400 shrink-0">
+                {cpm.es}–{cpm.ef}m
+              </span>
+            </div>
+          )}
+
+          {/* Blocking Engineering Gate Error Alert */}
+          {hasBlockingError && (
+            <div className="flex items-start gap-1.5 text-[10px] text-rose-900 dark:text-rose-200 bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-800 rounded-lg px-2 py-1 font-semibold">
+              <AlertTriangle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+              <span className="line-clamp-2">
+                {nodeErrors[0].code === "MISSING_CYCLE_TIME"
+                  ? "Missing Cycle Time (> 0 min required)"
+                  : nodeErrors[0].code === "UNASSIGNED_STATION"
+                    ? "Unassigned Workstation"
+                    : nodeErrors[0].code === "DAG_CYCLE"
+                      ? "Circular Dependency Loop"
+                      : nodeErrors[0].code === "DANGLING_PRODUCT"
+                        ? "Disconnected Product Node"
+                        : nodeErrors[0].message}
+              </span>
+            </div>
+          )}
 
           {isProduct ? (
             <>
@@ -284,7 +344,7 @@ export const BopFlowNode = memo(({ data, selected }: { data: BopNodeData; select
                       {isWipSubAssyCard ? "Sub-Assy BOM Add-on:" : "Allocated Material:"}
                     </span>
                     {data.procurement_summary?.consuming_process_name && (
-                      <span className="text-[9px] font-mono font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.2 rounded">
+                      <span className="text-[9px] font-mono font-bold text-stone-700 dark:text-stone-200 bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 px-1.5 py-0.5 rounded">
                         → {data.procurement_summary.consuming_process_name}
                       </span>
                     )}
@@ -329,7 +389,7 @@ export const BopFlowNode = memo(({ data, selected }: { data: BopNodeData; select
                         : "BOM MRP Netted"}
                     </span>
                     {data.procurement_summary.po_number ? (
-                      <span className="text-blue-700 dark:text-sky-300 font-bold shrink-0">
+                      <span className="text-stone-900 dark:text-stone-100 font-bold shrink-0">
                         {data.procurement_summary.po_number}
                       </span>
                     ) : (
@@ -347,7 +407,7 @@ export const BopFlowNode = memo(({ data, selected }: { data: BopNodeData; select
                   className={cn(
                     "flex flex-col gap-1 text-[9px] rounded-lg p-1.5 px-2 border",
                     isWipSubAssyCard
-                      ? "bg-indigo-50/70 border-indigo-200/90 text-indigo-950"
+                      ? "bg-stone-50 dark:bg-stone-800/70 border-stone-200 dark:border-stone-700 text-stone-900 dark:text-stone-100"
                       : "bg-emerald-50/70 border-emerald-200/90 text-emerald-950",
                   )}
                 >
@@ -356,7 +416,7 @@ export const BopFlowNode = memo(({ data, selected }: { data: BopNodeData; select
                       <ShieldCheck
                         className={cn(
                           "w-3 h-3 shrink-0",
-                          isWipSubAssyCard ? "text-indigo-600" : "text-emerald-600",
+                          isWipSubAssyCard ? "text-stone-600 dark:text-stone-300" : "text-emerald-600",
                         )}
                       />
                       <span>
@@ -366,9 +426,9 @@ export const BopFlowNode = memo(({ data, selected }: { data: BopNodeData; select
                     {mandatoryGateCount > 0 && (
                       <span
                         className={cn(
-                          "px-1.5 py-0.2 rounded text-[8px] font-mono font-black uppercase",
+                          "px-1.5 py-0.5 rounded text-[8px] font-mono font-black uppercase",
                           isWipSubAssyCard
-                            ? "bg-indigo-900 text-indigo-100"
+                            ? "bg-stone-800 text-stone-100"
                             : "bg-emerald-900 text-emerald-100",
                         )}
                       >
@@ -417,7 +477,7 @@ export const BopFlowNode = memo(({ data, selected }: { data: BopNodeData; select
                   isMaterialInputCard
                     ? "text-amber-800 dark:text-amber-300 bg-amber-100/70 dark:bg-amber-950/60 border-amber-300/80 dark:border-amber-800/80"
                     : isWipSubAssyCard
-                      ? "text-indigo-900 dark:text-indigo-300 bg-indigo-100/70 dark:bg-indigo-950/60 border-indigo-300/80 dark:border-indigo-800/80"
+                      ? "text-stone-800 dark:text-stone-200 bg-stone-100 dark:bg-stone-800 border-stone-300 dark:border-stone-700"
                       : "text-emerald-900 dark:text-emerald-300 bg-emerald-100/70 dark:bg-emerald-950/60 border-emerald-300/80 dark:border-emerald-800/80",
                 )}
               >
@@ -434,7 +494,7 @@ export const BopFlowNode = memo(({ data, selected }: { data: BopNodeData; select
                     className={cn(
                       "font-mono font-black shrink-0 px-1.5 py-0.5 rounded border text-[9px]",
                       isWipSubAssyCard
-                        ? "bg-indigo-200 dark:bg-indigo-900 border-indigo-400 dark:border-indigo-700 text-indigo-950 dark:text-indigo-100"
+                        ? "bg-stone-200 dark:bg-stone-700 border-stone-300 dark:border-stone-600 text-stone-900 dark:text-stone-100"
                         : "bg-emerald-200 dark:bg-emerald-900 border-emerald-400 dark:border-emerald-700 text-emerald-950 dark:text-emerald-100",
                     )}
                   >
@@ -447,13 +507,13 @@ export const BopFlowNode = memo(({ data, selected }: { data: BopNodeData; select
             <div className="space-y-1.5">
               {/* Machine Assignment Badge */}
               {data.assigned_machine_id ? (
-                <div className="flex items-center justify-between gap-1 text-[10px] text-blue-900 dark:text-blue-300 bg-blue-50/80 dark:bg-blue-950/60 border border-blue-200/90 dark:border-blue-800 rounded-lg p-1 px-2 font-bold">
+                <div className="flex items-center justify-between gap-1 text-[10px] text-stone-800 dark:text-stone-200 bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg p-1 px-2 font-bold">
                   <div className="flex items-center gap-1 truncate">
-                    <Wrench className="w-3 h-3 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <Wrench className="w-3 h-3 text-stone-600 dark:text-stone-400 shrink-0" />
                     <span className="truncate">{data.machine_name || data.machine_code || "Machine Bound"}</span>
                   </div>
                   {data.cycle_time_minutes ? (
-                    <span className="font-mono text-[9px] text-blue-700 dark:text-blue-300 bg-blue-100/80 dark:bg-blue-900/60 px-1 py-0.2 rounded shrink-0">
+                    <span className="font-mono text-[9px] text-stone-700 dark:text-stone-300 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 px-1 py-0.5 rounded shrink-0">
                       {data.cycle_time_minutes}m
                     </span>
                   ) : null}
@@ -467,7 +527,7 @@ export const BopFlowNode = memo(({ data, selected }: { data: BopNodeData; select
 
               {data.is_unassigned_station ? (
                 <div className="flex items-center gap-1.5 text-[10px] text-amber-900 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 rounded-lg p-1.5 px-2 font-bold shadow-2xs">
-                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 animate-pulse" />
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
                   <span className="truncate">Unassigned Station</span>
                 </div>
               ) : data.station_name ? (
@@ -500,7 +560,7 @@ export const BopFlowNode = memo(({ data, selected }: { data: BopNodeData; select
               title="Connect node (Process or Product)"
             >
               <span className="flex items-center gap-1.5">
-                <Plus className="w-3 h-3 text-blue-600 dark:text-blue-400" />
+                <Plus className="w-3 h-3 text-stone-700 dark:text-stone-300" />
                 <span>Connect Node</span>
               </span>
               <ChevronDown className={cn("w-3 h-3 text-stone-400 transition-transform", menuOpen && "rotate-180")} />
@@ -518,9 +578,9 @@ export const BopFlowNode = memo(({ data, selected }: { data: BopNodeData; select
                     setMenuOpen(false);
                     data.onAddChild && data.onAddChild(data.id, "PROCESS");
                   }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs font-bold text-stone-800 dark:text-stone-200 hover:bg-blue-50 dark:hover:bg-blue-950/60 hover:text-blue-900 dark:hover:text-blue-300 rounded-lg transition-colors"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs font-bold text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 hover:text-stone-950 dark:hover:text-white rounded-lg transition-colors"
                 >
-                  <ArrowRight className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <ArrowRight className="w-3.5 h-3.5 text-stone-600 dark:text-stone-300 shrink-0" />
                   <span>Process</span>
                 </button>
 
@@ -530,9 +590,9 @@ export const BopFlowNode = memo(({ data, selected }: { data: BopNodeData; select
                     setMenuOpen(false);
                     data.onAddChild && data.onAddChild(data.id, "PRODUCT");
                   }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs font-bold text-stone-800 dark:text-stone-200 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 hover:text-indigo-950 dark:hover:text-indigo-300 rounded-lg transition-colors mt-0.5"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs font-bold text-stone-800 dark:text-stone-200 hover:bg-amber-50 dark:hover:bg-amber-950/60 hover:text-amber-900 dark:hover:text-amber-300 rounded-lg transition-colors mt-0.5"
                 >
-                  <ShieldCheck className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <ShieldCheck className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
                   <span>{isProduct ? "Product Node" : "Product (WIP / QC Gate)"}</span>
                 </button>
 

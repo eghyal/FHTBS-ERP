@@ -7,6 +7,14 @@ import {
   calculateFinancialBreakdown,
   type TaxScheme,
 } from "../../lib/financialEngine.ts";
+import {
+  addWorkingDaysIso,
+  workingDaysBetweenIso,
+  snapToWorkingDayIso,
+  resolveEffectiveLeadTimeDays,
+  applyMoqRounding,
+  evaluateProcurementReconciliation,
+} from "../../utils/procurementCalcEngine.ts";
 
 const PROCUREMENT_PLAN_ROLES = [
   "PURCHASING",
@@ -246,6 +254,13 @@ export function ensureProcurementPlanSchema() {
     "is_priority_manual_override INTEGER DEFAULT 0",
   );
   safeAddColumn("procurement_plan_items", "is_critical_path INTEGER DEFAULT 0");
+  safeAddColumn("procurement_plan_items", "moq REAL DEFAULT 1");
+  safeAddColumn("procurement_plan_items", "net_required_qty REAL");
+  safeAddColumn("procurement_plan_items", "moq_surplus_qty REAL DEFAULT 0");
+  safeAddColumn("suppliers", "lead_time_days INTEGER");
+  safeAddColumn("items", "moq REAL DEFAULT 1");
+  safeAddColumn("item_supplier_prices", "lead_time_days INTEGER");
+  safeAddColumn("item_supplier_prices", "moq REAL DEFAULT 1");
   safeAddColumn(
     "procurement_plan_items",
     "process_allocation_fraction REAL DEFAULT 1",
@@ -279,22 +294,11 @@ export function ensureProcurementPlanSchema() {
 }
 
 function addDaysIso(baseDateStr: string, days: number): string {
-  const base = baseDateStr ? new Date(`${baseDateStr.slice(0, 10)}T00:00:00`) : new Date();
-  if (isNaN(base.getTime())) {
-    const fallback = new Date();
-    fallback.setDate(fallback.getDate() + Math.round(days));
-    return fallback.toISOString().split("T")[0];
-  }
-  const d = new Date(base);
-  d.setDate(d.getDate() + Math.round(days));
-  return d.toISOString().split("T")[0];
+  return addWorkingDaysIso(baseDateStr, days);
 }
 
 function daysBetweenIso(startIso: string, endIso: string): number {
-  const s = new Date(`${String(startIso).slice(0, 10)}T00:00:00`);
-  const e = new Date(`${String(endIso).slice(0, 10)}T00:00:00`);
-  if (isNaN(s.getTime()) || isNaN(e.getTime())) return 14;
-  return Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24));
+  return workingDaysBetweenIso(startIso, endIso);
 }
 
 function normalizeStrategyMode(raw?: string): ManufacturingStrategyMode {
@@ -884,6 +888,7 @@ export interface RawCandidateItem {
   source_origin?: "PR_QUEUE" | "BOM_MRP";
   unit_price: number;
   lead_time_days: number;
+  moq?: number;
   bom_id: string | null;
   product_node_id?: string | null;
   product_node_name?: string | null;
@@ -944,6 +949,7 @@ function resolveProjectManufacturingContext(projectId: string): {
     project_allocated_qty: number;
     existing_pr_qty: number;
     net_shortage_qty: number;
+    bom_to_bop_allocation_pct: number;
     source_mode: "BOM_MRP" | "PR_QUEUE" | "HYBRID";
     unallocated_bom_items: UnallocatedBomGateItem[];
   };
@@ -1592,7 +1598,8 @@ function resolveProjectManufacturingContext(projectId: string): {
   const getBestSupplier = (itemId: string, fallbackPrice: number) => {
     const supRow = db
       .prepare(
-        `SELECT isp.supplier_id, isp.unit_price, s.name as supplier_name
+        `SELECT isp.supplier_id, isp.unit_price, isp.lead_time_days as isp_lead_time_days,
+                isp.moq as isp_moq, s.name as supplier_name, s.lead_time_days as supplier_lead_time_days
          FROM item_supplier_prices isp
          JOIN suppliers s ON s.id = isp.supplier_id
          WHERE isp.item_id = ? AND isp.unit_price > 0
@@ -1603,7 +1610,7 @@ function resolveProjectManufacturingContext(projectId: string): {
 
     const itemRow = db
       .prepare(
-        "SELECT unit_price, lead_time_days, category FROM items WHERE id = ?",
+        "SELECT unit_price, lead_time_days, moq, category FROM items WHERE id = ?",
       )
       .get(itemId) as any;
 
@@ -1612,11 +1619,20 @@ function resolveProjectManufacturingContext(projectId: string): {
       Number(fallbackPrice) ||
       Number(itemRow?.unit_price) ||
       15000;
-    const leadTime = Math.max(1, Number(itemRow?.lead_time_days) || 4);
+    const leadTime = resolveEffectiveLeadTimeDays(
+      supRow?.isp_lead_time_days ?? supRow?.supplier_lead_time_days,
+      itemRow?.lead_time_days,
+      4,
+    );
+    const resolvedMoq = Math.max(
+      1,
+      Number(supRow?.isp_moq) || Number(itemRow?.moq) || 1,
+    );
 
     return {
       unit_price: resolvedPrice,
       lead_time_days: leadTime,
+      moq: resolvedMoq,
       category: String(itemRow?.category || "RAW_MATERIAL"),
       supplier_id: supRow?.supplier_id || fallbackSupplier?.id || null,
       supplier_name: supRow?.supplier_name || fallbackSupplier?.name || null,
@@ -1711,50 +1727,62 @@ function resolveProjectManufacturingContext(projectId: string): {
       });
     }
 
-    const stockRow = db
-      .prepare(
-        "SELECT COALESCE(SUM(qty), 0) as total_stock FROM inventory WHERE item_id = ?",
-      )
-      .get(itemIdStr) as { total_stock: number } | undefined;
-    const totalPhysicalStock = Math.max(0, Number(stockRow?.total_stock || 0));
-
-    const thisAllocRow = db
-      .prepare(
-        `SELECT COALESCE(SUM(qty), 0) as allocated
-         FROM stock_movements
-         WHERE project_id = ? AND item_id = ? AND type IN ('ALLOCATION', 'GRN_ALLOCATION', 'GRN')`,
-      )
-      .get(actualProjectId, itemIdStr) as { allocated: number } | undefined;
-    const thisConsumedRow = db
-      .prepare(
-        `SELECT COALESCE(SUM(qty_consumed), 0) as consumed
-         FROM bom_item_consumption
-         WHERE project_id = ? AND item_id = ?`,
-      )
-      .get(actualProjectId, itemIdStr) as { consumed: number } | undefined;
-
-    const thisConsumed = Math.max(0, Number(thisConsumedRow?.consumed || 0));
-    const thisAllocatedUnconsumed = Math.max(
-      0,
-      Number(thisAllocRow?.allocated || 0) - thisConsumed,
-    );
-    const thisProjectCoveredByStock = thisConsumed + thisAllocatedUnconsumed;
-
-    const allAllocRow = db
+    // Direct SSOT sync with `inventory` balances and `inventory_reservations`
+    const invRow = db
       .prepare(
         `SELECT
-           COALESCE((SELECT SUM(qty) FROM stock_movements WHERE item_id = ? AND type IN ('ALLOCATION', 'GRN_ALLOCATION', 'GRN') AND project_id IS NOT NULL), 0) -
-           COALESCE((SELECT SUM(qty_consumed) FROM bom_item_consumption WHERE item_id = ?), 0) as net_allocated`,
+           COALESCE(SUM(physical_qty), 0) as physical_qty,
+           COALESCE(SUM(free_stock), 0) as free_stock,
+           COALESCE(SUM(allocated_stock), 0) as allocated_stock,
+           COALESCE(SUM(reserved_qty), 0) as reserved_qty
+         FROM inventory
+         WHERE item_id = ?`,
       )
-      .get(itemIdStr, itemIdStr) as { net_allocated: number } | undefined;
-    const totalReservedInWarehouse = Math.max(
+      .get(itemIdStr) as
+      | {
+          physical_qty: number;
+          free_stock: number;
+          allocated_stock: number;
+          reserved_qty: number;
+        }
+      | undefined;
+
+    const totalPhysicalStock = Math.max(0, Number(invRow?.physical_qty || 0));
+    const computedFreeFallback = Math.max(
       0,
-      Number(allAllocRow?.net_allocated || 0),
+      totalPhysicalStock -
+        Math.max(Number(invRow?.allocated_stock || 0), Number(invRow?.reserved_qty || 0)),
     );
     const warehouseFreeStock = Math.max(
       0,
-      totalPhysicalStock - totalReservedInWarehouse,
+      invRow && invRow.free_stock !== null && invRow.free_stock !== undefined
+        ? Number(invRow.free_stock)
+        : computedFreeFallback,
     );
+
+    const thisResRow = db
+      .prepare(
+        `SELECT COALESCE(SUM(qty), 0) as reserved_qty
+         FROM inventory_reservations
+         WHERE (project_id = ? OR spk_id = ?)
+           AND item_id = ?
+           AND UPPER(COALESCE(status, 'ACTIVE')) NOT IN ('CANCELLED', 'RELEASED', 'VOID')`,
+      )
+      .get(actualProjectId, spkRef, itemIdStr) as { reserved_qty: number } | undefined;
+
+    const thisConsumedRow = db
+      .prepare(
+        `SELECT COALESCE(SUM(c.qty_consumed), 0) as consumed
+         FROM bom_item_consumption c
+         JOIN boms bm ON c.bom_id = bm.id
+         WHERE (bm.project_id = ? OR bm.project_id = ?)
+           AND bm.item_id = ?`,
+      )
+      .get(actualProjectId, spkRef, itemIdStr) as { consumed: number } | undefined;
+
+    const thisConsumed = Math.max(0, Number(thisConsumedRow?.consumed || 0));
+    const thisReserved = Math.max(0, Number(thisResRow?.reserved_qty || 0));
+    const thisProjectCoveredByStock = Math.max(thisReserved, thisConsumed);
 
     const lockedOrOrderedPrRow = db
       .prepare(
@@ -1825,12 +1853,7 @@ function resolveProjectManufacturingContext(projectId: string): {
     const candidateQtyToPlan =
       uncoveredShortageAfterUnplannedPr > 0
         ? uncoveredShortageAfterUnplannedPr
-        : unplannedPrForItem === 0 &&
-            lockedOrOrderedPrQty === 0 &&
-            pendingPrRows.length === 0 &&
-            allocatedGrossBomQty > 0
-          ? Math.max(1, allocatedGrossBomQty - thisProjectCoveredByStock)
-          : 0;
+        : 0;
 
     if (candidateQtyToPlan > 0) {
       const itemMeta = db
@@ -2060,6 +2083,7 @@ function resolveProjectManufacturingContext(projectId: string): {
         source_origin: row.source_origin || "PR_QUEUE",
         unit_price: supInfo.unit_price,
         lead_time_days: supInfo.lead_time_days,
+        moq: supInfo.moq,
         bom_id: bomId,
         product_node_id: alloc.product_node_id || null,
         product_node_name: alloc.product_node_name || null,
@@ -2129,6 +2153,23 @@ function resolveProjectManufacturingContext(projectId: string): {
       net_shortage_qty: Number(
         (netShortageTotalQty || rawItems.reduce((s, i) => s + i.qty, 0)).toFixed(2),
       ),
+      bom_to_bop_allocation_pct:
+        grossBomTotalQty > 0
+          ? Math.max(
+              0,
+              Math.min(
+                100,
+                Math.round(
+                  ((grossBomTotalQty -
+                    unallocatedBomItems.reduce((s, u) => s + Number(u.unallocated_qty || 0), 0)) /
+                    grossBomTotalQty) *
+                    100,
+                ),
+              ),
+            )
+          : projectBoms.length === 0
+            ? 0
+            : 100,
       source_mode: sourceMode,
       unallocated_bom_items: unallocatedBomItems,
     },
@@ -2250,13 +2291,19 @@ function buildManufacturingWaveSimulation(params: {
     );
 
     if (existing) {
-      existing.allocated_wave_qty = Number(
-        (existing.allocated_wave_qty + cleanQty).toFixed(4),
+      const nextNetQty = Number(
+        (Number(existing.net_required_qty ?? existing.allocated_wave_qty) + cleanQty).toFixed(4),
       );
+      const moqRes = applyMoqRounding(nextNetQty, item.moq);
+      existing.net_required_qty = nextNetQty;
+      existing.moq = moqRes.moq;
+      existing.moq_surplus_qty = moqRes.surplusQty;
+      existing.allocated_wave_qty = moqRes.orderedQty;
       existing.subtotal_cost = Math.round(
         existing.allocated_wave_qty * item.unit_price,
       );
     } else {
+      const moqRes = applyMoqRounding(cleanQty, item.moq);
       bucket.items.push({
         id: `PPI-SIM-${bucket.items.length + 1}-${Math.random().toString(36).substring(2, 6)}`,
         wave_number: 1,
@@ -2274,10 +2321,13 @@ function buildManufacturingWaveSimulation(params: {
         project_allocated_qty: item.project_allocated_qty ?? 0,
         existing_pr_qty: item.existing_pr_qty ?? 0,
         net_shortage_qty: item.net_shortage_qty ?? item.qty,
+        net_required_qty: cleanQty,
+        moq: moqRes.moq,
+        moq_surplus_qty: moqRes.surplusQty,
         source_origin: item.source_origin ?? "PR_QUEUE",
-        allocated_wave_qty: cleanQty,
+        allocated_wave_qty: moqRes.orderedQty,
         unit_price: item.unit_price,
-        subtotal_cost: Math.round(cleanQty * item.unit_price),
+        subtotal_cost: Math.round(moqRes.orderedQty * item.unit_price),
         lead_time_days: item.lead_time_days,
         bom_id: item.bom_id,
         product_node_id: allocInfo.product_node_id || item.product_node_id || null,
@@ -2864,6 +2914,7 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
                COALESCE(p.lot_size, 10) as master_lot_size,
                COALESCE(p.shift_hours, 8) as shift_hours,
                COALESCE(p.factory_factor, 85) as factory_factor,
+               p.bom_status as bom_status,
                p.bop_status as bop_status,
                p.status as project_status
              FROM projects p
@@ -2890,71 +2941,153 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
         });
 
         const prCandidates: any[] = [];
+        const diagnosticErrors: Array<{ project_id: string; project_name: string; error: string }> = [];
 
         for (const row of activeProjects) {
-          const ctx = resolveProjectManufacturingContext(row.project_id);
+          const bomStatusUpper = String(row.bom_status || "DRAFT").toUpperCase();
+          const bopStatusUpper = String(row.bop_status || "DRAFT").toUpperCase();
 
-          const openPrDocs = db
-            .prepare(
-              `SELECT COUNT(DISTINCT pr.id) as pr_doc_count, GROUP_CONCAT(DISTINCT pr.pr_number) as pr_numbers
-               FROM pr_items pri
-               JOIN purchase_requests pr ON pri.pr_id = pr.id
-               WHERE COALESCE(pr.project_id, 'GENERAL') = ?
-                 AND pri.po_id IS NULL
-                 AND COALESCE(pr.archived, 0) = 0
-                 AND pr.status NOT IN ('CANCELLED', 'REVISION')`,
-            )
-            .get(row.project_id) as any;
+          try {
+            const ctx = resolveProjectManufacturingContext(row.project_id);
 
-          const totalQty = Number(
-            ctx.items.reduce((s, it) => s + Number(it.qty || 0), 0).toFixed(2),
-          );
-          const totalBudget = Math.round(
-            ctx.items.reduce(
-              (s, it) => s + Number(it.qty || 0) * Number(it.unit_price || 0),
-              0,
-            ),
-          );
+            const openPrDocs = db
+              .prepare(
+                `SELECT COUNT(DISTINCT pr.id) as pr_doc_count, GROUP_CONCAT(DISTINCT pr.pr_number) as pr_numbers
+                 FROM pr_items pri
+                 JOIN purchase_requests pr ON pri.pr_id = pr.id
+                 WHERE COALESCE(pr.project_id, 'GENERAL') = ?
+                   AND pri.po_id IS NULL
+                   AND COALESCE(pr.archived, 0) = 0
+                   AND pr.status NOT IN ('CANCELLED', 'REVISION')`,
+              )
+              .get(row.project_id) as any;
 
-          const stationNames = ctx.stationClusters
-            .map((c) => `${c.station_code} (${c.process_names[0] || c.station_name})`)
-            .filter(Boolean);
+            const totalQty = Number(
+              ctx.items.reduce((s, it) => s + Number(it.qty || 0), 0).toFixed(2),
+            );
+            const totalBudget = Math.round(
+              ctx.items.reduce(
+                (s, it) => s + Number(it.qty || 0) * Number(it.unit_price || 0),
+                0,
+              ),
+            );
 
-          prCandidates.push({
-            project_id: row.project_id,
-            project_name: row.project_name,
-            spk_number: row.spk_number || null,
-            is_master_set: Boolean(row.is_master_set),
-            bop_status: row.bop_status || null,
-            wo_start_date: ctx.masterSchedule.master_start_date || null,
-            wo_end_date: ctx.masterSchedule.master_end_date || null,
-            target_order_qty: ctx.masterSchedule.target_order_qty,
-            master_lot_size: ctx.masterSchedule.master_lot_size,
-            total_wot_lots: ctx.masterSchedule.total_wot_lots,
-            shift_hours: ctx.masterSchedule.shift_hours,
-            factory_factor: ctx.masterSchedule.factory_factor,
-            wo_bop_steps_count: ctx.bopSteps.length,
-            wo_stations_summary:
-              stationNames.length > 0
-                ? stationNames.slice(0, 3).join(" → ")
-                : null,
-            source_type: ctx.mrpSummary.source_mode,
-            mrp_summary: ctx.mrpSummary,
-            pending_item_count: ctx.items.length,
-            pr_doc_count: Number(openPrDocs?.pr_doc_count || 0),
-            pr_numbers: openPrDocs?.pr_numbers
-              ? String(openPrDocs.pr_numbers).split(",")
-              : [],
-            total_lot_qty: totalQty,
-            total_estimated_budget: totalBudget,
-            is_high_volume_recommended:
-              ctx.masterSchedule.total_wot_lots > 1 || ctx.bopSteps.length > 1,
-            existing_plan: existingPlansByProject.get(row.project_id) || null,
-          });
+            const stationNames = ctx.stationClusters
+              .map((c) => `${c.station_code} (${c.process_names[0] || c.station_name})`)
+              .filter(Boolean);
+
+            const unallocatedCount = Array.isArray(ctx.mrpSummary.unallocated_bom_items)
+              ? ctx.mrpSummary.unallocated_bom_items.length
+              : 0;
+            const readinessBlockers: string[] = [];
+            if (bomStatusUpper !== "AUTHORIZED") {
+              readinessBlockers.push(`BOM belum AUTHORIZED (${bomStatusUpper})`);
+            }
+            if (bopStatusUpper !== "AUTHORIZED") {
+              readinessBlockers.push(`BOP belum AUTHORIZED (${bopStatusUpper})`);
+            }
+            if (ctx.mrpSummary.total_bom_items === 0 && ctx.items.length === 0) {
+              readinessBlockers.push("Belum ada item BOM pada proyek ini");
+            }
+            if (unallocatedCount > 0) {
+              readinessBlockers.push(
+                `${unallocatedCount} material BOM belum dialokasikan 100% ke kartu produk BOP`,
+              );
+            }
+
+            prCandidates.push({
+              project_id: row.project_id,
+              project_name: row.project_name,
+              spk_number: row.spk_number || null,
+              project_status: row.project_status || "ACTIVE",
+              is_master_set: Boolean(row.is_master_set),
+              bom_status: bomStatusUpper,
+              bop_status: bopStatusUpper,
+              bom_to_bop_allocation_pct: ctx.mrpSummary.bom_to_bop_allocation_pct,
+              unallocated_bom_count: unallocatedCount,
+              is_ready_for_submit: readinessBlockers.length === 0,
+              readiness_blockers: readinessBlockers,
+              integration_error: null,
+              wo_start_date: ctx.masterSchedule.master_start_date || null,
+              wo_end_date: ctx.masterSchedule.master_end_date || null,
+              target_order_qty: ctx.masterSchedule.target_order_qty,
+              master_lot_size: ctx.masterSchedule.master_lot_size,
+              total_wot_lots: ctx.masterSchedule.total_wot_lots,
+              shift_hours: ctx.masterSchedule.shift_hours,
+              factory_factor: ctx.masterSchedule.factory_factor,
+              wo_bop_steps_count: ctx.bopSteps.length,
+              wo_stations_summary:
+                stationNames.length > 0
+                  ? stationNames.slice(0, 3).join(" → ")
+                  : null,
+              source_type: ctx.mrpSummary.source_mode,
+              mrp_summary: ctx.mrpSummary,
+              pending_item_count: ctx.items.length,
+              pr_doc_count: Number(openPrDocs?.pr_doc_count || 0),
+              pr_numbers: openPrDocs?.pr_numbers
+                ? String(openPrDocs.pr_numbers).split(",")
+                : [],
+              total_lot_qty: totalQty,
+              total_estimated_budget: totalBudget,
+              is_high_volume_recommended:
+                ctx.masterSchedule.total_wot_lots > 1 || ctx.bopSteps.length > 1,
+              existing_plan: existingPlansByProject.get(row.project_id) || null,
+            });
+          } catch (projErr: any) {
+            const errMsg = projErr?.message || "Unexpected MRP resolution error";
+            console.error(
+              `[ProcurementPlan] Isolated error resolving project ${row.project_id}:`,
+              projErr,
+            );
+            diagnosticErrors.push({
+              project_id: row.project_id,
+              project_name: row.project_name || row.project_id,
+              error: errMsg,
+            });
+            prCandidates.push({
+              project_id: row.project_id,
+              project_name: row.project_name || row.project_id,
+              spk_number: row.spk_number || null,
+              project_status: row.project_status || "ACTIVE",
+              is_master_set: Boolean(row.is_master_set),
+              bom_status: bomStatusUpper,
+              bop_status: bopStatusUpper,
+              bom_to_bop_allocation_pct: 0,
+              unallocated_bom_count: 0,
+              is_ready_for_submit: false,
+              readiness_blockers: [`Integrasi MRP gagal: ${errMsg}`],
+              integration_error: errMsg,
+              wo_start_date: row.wo_start_date || null,
+              wo_end_date: row.wo_end_date || null,
+              target_order_qty: Number(row.target_order_qty || 1),
+              master_lot_size: Number(row.master_lot_size || 1),
+              total_wot_lots: 1,
+              shift_hours: Number(row.shift_hours || 8),
+              factory_factor: Number(row.factory_factor || 85),
+              wo_bop_steps_count: 0,
+              wo_stations_summary: null,
+              source_type: "BOM_MRP",
+              mrp_summary: null,
+              pending_item_count: 0,
+              pr_doc_count: 0,
+              pr_numbers: [],
+              total_lot_qty: 0,
+              total_estimated_budget: 0,
+              is_high_volume_recommended: false,
+              existing_plan: existingPlansByProject.get(row.project_id) || null,
+            });
+          }
         }
 
         res.json({
           pr_candidates: prCandidates,
+          diagnostics: {
+            total_active_projects: activeProjects.length,
+            ready_projects_count: prCandidates.filter((c) => c.is_ready_for_submit).length,
+            blocked_projects_count: prCandidates.filter((c) => !c.is_ready_for_submit).length,
+            error_count: diagnosticErrors.length,
+            errors: diagnosticErrors,
+          },
         });
       } catch (error: any) {
         console.error("Failed to fetch procurement plan candidates:", error);
@@ -3731,6 +3864,60 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
           });
         }
 
+        // ISA-95 Engineering Readiness Hard-Stop: Require BOM & BOP Authorized + 100% BOM-to-BOP allocation
+        const projectRow = db
+          .prepare("SELECT id, name, bom_status, bop_status FROM projects WHERE id = ? OR spk_number = ? LIMIT 1")
+          .get(project_id, project_id) as any;
+
+        if (projectRow && !["GENERAL", "CONSUMABLE", "TRANSPORTATION", "OTHERS"].includes(String(projectRow.id).toUpperCase())) {
+          const bomSt = String(projectRow.bom_status || "DRAFT").toUpperCase();
+          const bopSt = String(projectRow.bop_status || "DRAFT").toUpperCase();
+          if (bomSt !== "AUTHORIZED" || bopSt !== "AUTHORIZED") {
+            return res.status(400).json({
+              error: `HARD STOP (ISA-95 Gate 1): Submit Procurement Plan & Master PR diblokir sebelum BOM (${bomSt}) dan BOP (${bopSt}) keduanya berstatus AUTHORIZED.`,
+              readiness_blocked: true,
+            });
+          }
+
+          const readinessCtx = resolveProjectManufacturingContext(projectRow.id);
+          const unalloc = readinessCtx.mrpSummary.unallocated_bom_items || [];
+          if (unalloc.length > 0) {
+            return res.status(400).json({
+              error: `HARD STOP (BOP Allocation Gate): ${unalloc.length} material BOM (${unalloc.slice(0, 3).map((u) => u.item_code).join(", ")}) belum dialokasikan 100% ke kartu produk BOP. Selesaikan alokasi di Engineering BOP terlebih dahulu.`,
+              readiness_blocked: true,
+              unallocated_bom_items: unalloc,
+            });
+          }
+        }
+
+        // Strict 100% BOM/PR Quantity Reconciliation & Working-Day Integrity Gate
+        for (const w of waves) {
+          const ordDate = snapToWorkingDayIso(w.target_order_date || w.target_arrival_date, "PREV");
+          const arrDate = snapToWorkingDayIso(w.target_arrival_date || ordDate, "PREV");
+          if (ordDate > arrDate) {
+            return res.status(400).json({
+              error: `Wave ${w.wave_number || "?"}: Target Order Date (${ordDate}) cannot be after Target Arrival Date (${arrDate}).`,
+            });
+          }
+          for (const it of w.items || []) {
+            if (!Number.isFinite(Number(it.allocated_wave_qty)) || Number(it.allocated_wave_qty) <= 0) {
+              return res.status(400).json({
+                error: `Wave ${w.wave_number || "?"}: Item "${it.item_name || it.item_code}" must have a positive allocated quantity (> 0).`,
+              });
+            }
+          }
+        }
+
+        const reconciliationCheck = evaluateProcurementReconciliation(waves);
+        if (!reconciliationCheck.isFullyReconciled) {
+          const firstBad = reconciliationCheck.unbalancedRows[0];
+          return res.status(400).json({
+            error: `100% BOM/PR Reconciliation Required (${reconciliationCheck.unbalancedCount} unbalanced item${reconciliationCheck.unbalancedCount > 1 ? "s" : ""}): ${firstBad.item_code} (${firstBad.item_name}) has ${firstBad.balance_reason}. Rebalance quantities to 100% before submitting.`,
+            reconciliation_failed: true,
+            unbalanced_items: reconciliationCheck.unbalancedRows,
+          });
+        }
+
         const existingActivePlan = db
           .prepare(
             "SELECT id, plan_code, master_pr_id, master_pr_number, status FROM procurement_plans WHERE project_id = ? AND status != 'ARCHIVED' ORDER BY created_at DESC LIMIT 1",
@@ -3799,8 +3986,9 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
             is_priority_manual_override, is_critical_path,
             process_allocation_fraction, station_need_date,
             preferred_supplier_id, preferred_supplier_name,
-            source_pr_id, source_pr_number, source_pr_item_id, lot_split_label
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            source_pr_id, source_pr_number, source_pr_item_id, lot_split_label,
+            moq, net_required_qty, moq_surplus_qty
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
 
         let syncedMasterPrId: string | null = existingActivePlan?.master_pr_id || null;
@@ -3981,6 +4169,9 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
                 it.source_pr_number || null,
                 it.source_pr_item_id || null,
                 it.lot_split_label || "Wave Allocation",
+                Math.max(1, Number(it.moq || 1)),
+                Number(it.net_required_qty ?? allocQty),
+                Math.max(0, Number(it.moq_surplus_qty || 0)),
               );
 
               if (it.source_pr_item_id) {
@@ -4222,7 +4413,7 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
 
         const supRow = supplier_id
           ? (db
-              .prepare("SELECT id, name FROM suppliers WHERE id = ?")
+              .prepare("SELECT id, name, lead_time_days FROM suppliers WHERE id = ?")
               .get(supplier_id) as any)
           : null;
 
@@ -4230,19 +4421,36 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
           supplier_id && planItem.item_id
             ? (db
                 .prepare(
-                  "SELECT unit_price FROM item_supplier_prices WHERE item_id = ? AND supplier_id = ? AND unit_price > 0",
+                  "SELECT unit_price, lead_time_days, moq FROM item_supplier_prices WHERE item_id = ? AND supplier_id = ?",
                 )
                 .get(planItem.item_id, supplier_id) as
-                | { unit_price: number }
+                | { unit_price?: number; lead_time_days?: number; moq?: number }
                 | undefined)
             : undefined;
 
+        const itemMasterRow = planItem.item_id
+          ? (db
+              .prepare("SELECT lead_time_days, moq FROM items WHERE id = ?")
+              .get(planItem.item_id) as { lead_time_days?: number; moq?: number } | undefined)
+          : undefined;
+
         const nextUnitPrice =
-          catalogPriceRow?.unit_price !== undefined
+          catalogPriceRow?.unit_price !== undefined && Number(catalogPriceRow.unit_price) > 0
             ? Number(catalogPriceRow.unit_price)
             : Number(planItem.unit_price || 0);
+        const nextLeadTime = resolveEffectiveLeadTimeDays(
+          catalogPriceRow?.lead_time_days ?? supRow?.lead_time_days,
+          itemMasterRow?.lead_time_days ?? planItem.lead_time_days,
+          4,
+        );
+        const nextMoq = Math.max(
+          1,
+          Number(catalogPriceRow?.moq) || Number(itemMasterRow?.moq) || Number(planItem.moq) || 1,
+        );
         const nextSubtotal =
           Number(planItem.allocated_wave_qty || 0) * nextUnitPrice;
+
+        let recalculatedWaveOrderDate: string | null = null;
 
         db.transaction(() => {
           db.prepare(
@@ -4250,13 +4458,17 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
              SET preferred_supplier_id = ?,
                  preferred_supplier_name = ?,
                  unit_price = ?,
-                 subtotal_cost = ?
+                 subtotal_cost = ?,
+                 lead_time_days = ?,
+                 moq = ?
              WHERE id = ?`,
           ).run(
             supRow?.id || null,
             supRow?.name || null,
             nextUnitPrice,
             nextSubtotal,
+            nextLeadTime,
+            nextMoq,
             itemId,
           );
 
@@ -4267,14 +4479,29 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
             );
           }
 
-          const waveSum = db
+          const waveStats = db
             .prepare(
-              "SELECT COALESCE(SUM(subtotal_cost), 0) as total FROM procurement_plan_items WHERE wave_id = ?",
+              "SELECT COALESCE(SUM(subtotal_cost), 0) as total, COALESCE(MAX(lead_time_days), 4) as max_lt FROM procurement_plan_items WHERE wave_id = ?",
             )
-            .get(planItem.wave_id) as { total: number };
-          db.prepare(
-            "UPDATE procurement_plan_waves SET estimated_cost = ? WHERE id = ?",
-          ).run(waveSum.total, planItem.wave_id);
+            .get(planItem.wave_id) as { total: number; max_lt: number };
+
+          const waveRow = db
+            .prepare("SELECT target_arrival_date, status FROM procurement_plan_waves WHERE id = ?")
+            .get(planItem.wave_id) as { target_arrival_date: string; status: string } | undefined;
+
+          if (waveRow && waveRow.target_arrival_date && !["PO_ISSUED", "GRN_RECEIVED"].includes(waveRow.status)) {
+            recalculatedWaveOrderDate = addWorkingDaysIso(
+              waveRow.target_arrival_date,
+              -Math.max(1, Number(waveStats.max_lt || 4)),
+            );
+            db.prepare(
+              "UPDATE procurement_plan_waves SET estimated_cost = ?, target_order_date = ? WHERE id = ?",
+            ).run(waveStats.total, recalculatedWaveOrderDate, planItem.wave_id);
+          } else {
+            db.prepare(
+              "UPDATE procurement_plan_waves SET estimated_cost = ? WHERE id = ?",
+            ).run(waveStats.total, planItem.wave_id);
+          }
         })();
 
         res.json({
@@ -4283,6 +4510,9 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
           preferred_supplier_name: supRow?.name || null,
           unit_price: nextUnitPrice,
           subtotal_cost: nextSubtotal,
+          lead_time_days: nextLeadTime,
+          moq: nextMoq,
+          recalculated_wave_order_date: recalculatedWaveOrderDate,
         });
       } catch (error: any) {
         console.error("Failed to update plan item supplier:", error);
@@ -4777,6 +5007,20 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
           (req.headers["x-user-email"] as string) ||
           "Manager";
 
+        const actorRole = String((req as any).userRole || (req.headers["x-user-role"] as string) || "").toUpperCase();
+        const actorLevel = String((req as any).userLevel || (req.headers["x-user-level"] as string) || "").toUpperCase();
+        const isAuthorizedRole =
+          ["ADMIN", "SUPERADMIN", "SUPER_ADMIN", "DIRECTOR", "BOD", "FC", "FINANCIAL_CONTROLLER"].includes(actorRole) ||
+          actorLevel === "MANAGER" ||
+          actorRole.includes("MANAGER") ||
+          actorRole.includes("HEAD") ||
+          actorRole.includes("LEAD");
+        if (!isAuthorizedRole) {
+          return res.status(403).json({
+            error: "Access denied. Only Manager, Head, FC, BOD, or Admin can authorize a Master PR.",
+          });
+        }
+
         const plan = db
           .prepare("SELECT * FROM procurement_plans WHERE id = ?")
           .get(planId) as any;
@@ -4786,9 +5030,27 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
 
         const waves = db
           .prepare(
-            "SELECT id, wave_number FROM procurement_plan_waves WHERE plan_id = ? ORDER BY wave_number ASC",
+            "SELECT id, wave_number, station_focus, target_arrival_date, status FROM procurement_plan_waves WHERE plan_id = ? ORDER BY wave_number ASC",
           )
-          .all(planId) as { id: string; wave_number: number }[];
+          .all(planId) as any[];
+
+        // Strict 100% BOM/PR Reconciliation Gate before Master PR Authorization
+        const planItemsAll = db
+          .prepare("SELECT * FROM procurement_plan_items WHERE plan_id = ? ORDER BY wave_number ASC")
+          .all(planId) as any[];
+        const wavesWithItems = waves.map((w) => ({
+          ...w,
+          items: planItemsAll.filter((it) => it.wave_id === w.id),
+        }));
+        const authReconcile = evaluateProcurementReconciliation(wavesWithItems);
+        if (!authReconcile.isFullyReconciled) {
+          const firstBad = authReconcile.unbalancedRows[0];
+          return res.status(400).json({
+            error: `Cannot authorize Master PR: ${authReconcile.unbalancedCount} item(s) fail 100% BOM/PR reconciliation (e.g., ${firstBad.item_code}: ${firstBad.balance_reason}). Rebalance quantities first.`,
+            reconciliation_failed: true,
+            unbalanced_items: authReconcile.unbalancedRows,
+          });
+        }
 
         const result = db.transaction(() => {
           // Ensure all waves are synced to the Single Master PR first
@@ -5077,12 +5339,19 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
 
         const plan = db
           .prepare(
-            `SELECT p.*, prj.title as project_title, prj.customer_id, prj.value as project_contract_value,
-                    c.name as customer_name, c.address as customer_address
+            `SELECT p.*,
+                    prj.name as project_title,
+                    prj.customer as project_customer_name,
+                    COALESCE(q.customer_id, c.id) as customer_id,
+                    COALESCE(q.grand_total, q.amount, 0) as project_contract_value,
+                    COALESCE(c.name, prj.customer) as customer_name,
+                    c.address as customer_address
              FROM procurement_plans p
              LEFT JOIN projects prj ON p.project_id = prj.id
-             LEFT JOIN customers c ON prj.customer_id = c.id
-             WHERE p.id = ?`,
+             LEFT JOIN quotations q ON prj.quotation_id = q.id
+             LEFT JOIN customers c ON (q.customer_id = c.id OR LOWER(TRIM(c.name)) = LOWER(TRIM(prj.customer)))
+             WHERE p.id = ?
+             LIMIT 1`,
           )
           .get(planId) as any;
 
@@ -5107,23 +5376,23 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
 
         const wotHeader = db
           .prepare(
-            `SELECT wot.id, wot.wot_number, wot.total_lots, wot.lot_size, wot.status
-             FROM work_order_travelers wot
-             WHERE wot.project_id = ?
-             ORDER BY wot.created_at DESC LIMIT 1`,
+            `SELECT wo.id, wo.wo_number as wot_number, wo.status
+             FROM work_orders wo
+             WHERE wo.project_id = ?
+             ORDER BY wo.created_at DESC LIMIT 1`,
           )
           .get(plan.project_id) as any;
 
-        const wotLots = wotHeader
-          ? (db
-              .prepare(
-                `SELECT id, lot_number, lot_code, target_qty, completed_qty, status, current_step_seq
-                 FROM wot_lots
-                 WHERE wot_id = ?
-                 ORDER BY lot_number ASC`,
-              )
-              .all(wotHeader.id) as any[])
-          : [];
+        const wotLots = db
+          .prepare(
+            `SELECT id, lot_number, ('LOT-' || lot_number) as lot_code, target_qty,
+                    CASE WHEN UPPER(COALESCE(status, '')) = 'COMPLETED' THEN target_qty ELSE 0 END as completed_qty,
+                    status, 1 as current_step_seq
+             FROM production_lots
+             WHERE project_id = ?
+             ORDER BY lot_number ASC`,
+          )
+          .all(plan.project_id) as any[];
 
         const totalWaves = Math.max(1, waves.length);
         const contractValue =
@@ -5371,10 +5640,15 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
 
         const plan = db
           .prepare(
-            `SELECT p.*, prj.customer_id, prj.title as project_title
+            `SELECT p.*,
+                    prj.name as project_title,
+                    COALESCE(q.customer_id, c.id) as customer_id
              FROM procurement_plans p
              LEFT JOIN projects prj ON p.project_id = prj.id
-             WHERE p.id = ?`,
+             LEFT JOIN quotations q ON prj.quotation_id = q.id
+             LEFT JOIN customers c ON (q.customer_id = c.id OR LOWER(TRIM(c.name)) = LOWER(TRIM(prj.customer)))
+             WHERE p.id = ?
+             LIMIT 1`,
           )
           .get(planId) as any;
         const wave = db
@@ -5431,8 +5705,8 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
         // Ensure an item exists in `items` for delivery_items foreign key
         const fgItemId = `FG-ITEM-${plan.project_id}`;
         db.prepare(
-          `INSERT OR IGNORE INTO items (id, code, name, category, stock, uom, unit_price)
-           VALUES (?, ?, ?, 'FINISH_GOOD', ?, 'SET', ?)`,
+          `INSERT OR IGNORE INTO items (id, item_code, name, category, type, stock_quantity, uom, unit_price)
+           VALUES (?, ?, ?, 'FINISH_GOOD', 'FINISHED', ?, 'SET', ?)`,
         ).run(
           fgItemId,
           `FG-${plan.project_id}`,
@@ -5551,10 +5825,16 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
 
         const plan = db
           .prepare(
-            `SELECT p.*, prj.customer_id, prj.title as project_title, prj.value as project_contract_value
+            `SELECT p.*,
+                    prj.name as project_title,
+                    COALESCE(q.customer_id, c.id) as customer_id,
+                    COALESCE(q.grand_total, q.amount, 0) as project_contract_value
              FROM procurement_plans p
              LEFT JOIN projects prj ON p.project_id = prj.id
-             WHERE p.id = ?`,
+             LEFT JOIN quotations q ON prj.quotation_id = q.id
+             LEFT JOIN customers c ON (q.customer_id = c.id OR LOWER(TRIM(c.name)) = LOWER(TRIM(prj.customer)))
+             WHERE p.id = ?
+             LIMIT 1`,
           )
           .get(planId) as any;
 

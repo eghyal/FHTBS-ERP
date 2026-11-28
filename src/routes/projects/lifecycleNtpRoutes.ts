@@ -1,6 +1,7 @@
 import { Router } from "express";
 import db from "../../db/database.ts";
-import { requireRole } from "../../middleware/auth.ts";
+import { requireRole, getActor } from "../../middleware/auth.ts";
+import { isValidDailyAuthKey } from "../../utils/auth.ts";
 import { logAudit } from "../../utils/audit.ts";
 import { syncCollectionToFirestore } from "../../db/firebaseSync.ts";
 import {
@@ -81,9 +82,24 @@ export function registerLifecycleNtpRoutes(router: Router) {
     (req, res) => {
       try {
         const projectId = req.params.id;
+        const actor = getActor(req);
+        const suppliedPin = String(req.body?.pin || req.body?.auth_pin || "").trim();
+        if (!suppliedPin || !isValidDailyAuthKey(actor, suppliedPin)) {
+          return res.status(400).json({
+            error: "Valid Daily Internal Auth Key (PIN) is required to finalize and inbound a project.",
+            requires_pin: true,
+          });
+        }
         
         const project: any = db.prepare("SELECT * FROM projects WHERE id = ?").get(projectId);
         if (!project) return res.status(404).json({ error: "Project not found" });
+
+        const projStatusUpper = String(project.status || "").toUpperCase();
+        if (["FINISHED", "COMPLETED", "CLOSED", "CANCELLED"].includes(projStatusUpper)) {
+          return res.status(400).json({
+            error: `Project '${project.name}' is already in ${project.status} state and cannot be finished twice.`,
+          });
+        }
 
         const incompleteBoP = db.prepare(`SELECT COUNT(*) as count FROM bill_of_processes WHERE project_id = ? AND status != 'COMPLETED'`).get(project.id) as any;
         if (incompleteBoP && incompleteBoP.count > 0) {
@@ -95,13 +111,30 @@ export function registerLifecycleNtpRoutes(router: Router) {
            return res.status(400).json({ error: `Cannot finish project: There are ${activeNdp.count} active downtime report(s) (NDP). Please resolve them first.` });
         }
 
+        // Account for any prior partial FGR records so FG stock and GL are never double-credited
+        let alreadyInboundedQty = 0;
+        let priorFgrCount = 0;
+        try {
+          const priorRow = db
+            .prepare(
+              `SELECT COUNT(*) as cnt, COALESCE(SUM(quantity), 0) as total_qty
+               FROM finish_good_records
+               WHERE project_id = ? AND COALESCE(status, 'APPROVED') NOT IN ('VOID', 'CANCELLED', 'REJECTED')`
+            )
+            .get(projectId) as any;
+          alreadyInboundedQty = Number(priorRow?.total_qty || 0);
+          priorFgrCount = Number(priorRow?.cnt || 0);
+        } catch (_) {}
+
         let itemId = null;
-        let totalQty = project.qty || 1;
+        const targetProjectQty = Math.max(1, Number(project.qty) || 1);
+        const totalQty = Math.max(0, Number((targetProjectQty - alreadyInboundedQty).toFixed(4)));
         const isGeneral = ["CONSUMABLE", "TRANSPORTATION", "OTHERS", "GENERAL"].includes(projectId);
         const fgCode = `FG-${project.id}`;
         const fgName = project.name;
         const firstUom = project.uom || "Unit";
-        const fgrNumber = `FGR-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${project.spk_number || project.id.slice(-6)}`;
+        const fgrSuffix = priorFgrCount > 0 ? `-L${String(priorFgrCount + 1).padStart(2, "0")}` : "";
+        const fgrNumber = `FGR-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${project.spk_number || project.id.slice(-6)}${fgrSuffix}`;
         const fgrId = `fgr_${Date.now()}`;
         const sn = `SN-${Date.now().toString().slice(-6)}`;
 
@@ -112,14 +145,14 @@ export function registerLifecycleNtpRoutes(router: Router) {
           console.warn("Project financial summary calculation note:", hppErr);
         }
         const unitHpp = hppSummary?.fullCosting?.unitHpp || hppSummary?.unitHpp || 0;
-        const userEmailStr = (req.headers["x-user-email"] as string) || "PRODUCTION_MANAGER";
+        const userEmailStr = actor || (req.headers["x-user-email"] as string) || "PRODUCTION_MANAGER";
 
         const transaction = db.transaction(() => {
           db.prepare(
             "UPDATE projects SET status = 'FINISHED', completed_at = CURRENT_TIMESTAMP, archived_at = CURRENT_TIMESTAMP WHERE id = ?",
           ).run(projectId);
 
-          if (!isGeneral) {
+          if (!isGeneral && totalQty > 0) {
             const existingItem = db.prepare("SELECT * FROM items WHERE item_code = ?").get(fgCode) as any;
             
             if (!existingItem) {
@@ -154,7 +187,7 @@ export function registerLifecycleNtpRoutes(router: Router) {
               "SMV-" + crypto.randomUUID(),
               itemId,
               totalQty,
-              project.id,
+              fgrNumber,
               project.id,
               userEmailStr
             );
@@ -180,7 +213,7 @@ export function registerLifecycleNtpRoutes(router: Router) {
               `).run();
 
               db.prepare(`
-                INSERT OR REPLACE INTO finish_good_records (
+                INSERT INTO finish_good_records (
                   id, fgr_number, project_id, item_code, item_name, serial_number,
                   quantity, uom, status, notes, inspected_by, target_warehouse
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'APPROVED', ?, ?, ?)
@@ -221,15 +254,18 @@ export function registerLifecycleNtpRoutes(router: Router) {
 
         transaction();
 
-        if (hppSummary) {
+        if (hppSummary && totalQty > 0) {
           try {
+            const lotRatio = Math.min(1, Math.max(0, totalQty / Math.max(1, targetProjectQty)));
             postProductionFinishJournal(db, {
               project_id: project.id,
               spk_number: project.spk_number || project.id,
-              total_material_cost: Number(hppSummary.totalBomCost || hppSummary.materialOnly?.totalHpp || 0),
-              total_labor_cost: Number(hppSummary.totalLaborCost || 0),
-              total_overhead_cost: Number(hppSummary.totalOverheadCost || 0),
-              user: (req.headers["x-user-email"] as string) || "PRODUCTION_QC_FINISH",
+              total_material_cost: Math.round(Number(hppSummary.totalBomCost || hppSummary.materialOnly?.totalHpp || 0) * lotRatio),
+              total_labor_cost: Math.round(Number(hppSummary.totalLaborCost || 0) * lotRatio),
+              total_overhead_cost: Math.round(Number(hppSummary.totalOverheadCost || 0) * lotRatio),
+              user: userEmailStr || "PRODUCTION_QC_FINISH",
+              reference_id: fgrId,
+              fgr_number: fgrNumber,
             });
           } catch (finishJournalErr) {
             console.error("Automated Accounting postProductionFinishJournal error:", finishJournalErr);

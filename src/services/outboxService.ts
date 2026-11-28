@@ -1,6 +1,10 @@
 import crypto from "crypto";
 import db, { registerWriteThroughWakeHandler } from "../db/database.ts";
-import { replicateToPostgres, deleteFromPostgres } from "../db/postgresBridge.ts";
+import {
+  replicateToPostgres,
+  deleteFromPostgres,
+  hasCloudWriteCredentials,
+} from "../db/postgresBridge.ts";
 
 export type OutboxOperation = "UPSERT" | "DELETE" | "CREATE" | "UPDATE" | string;
 export type OutboxDestination = "FIRESTORE" | "POSTGRES" | "BOTH" | "ALL" | string;
@@ -35,6 +39,7 @@ let lastWriteThroughAt: string | null = null;
  * to PostgreSQL Primary SSOT whenever any table mutation occurs.
  */
 export function scheduleImmediateWriteThrough() {
+  if (!hasCloudWriteCredentials()) return;
   if (immediateFlushTimer) return;
   immediateFlushTimer = setTimeout(() => {
     immediateFlushTimer = null;
@@ -350,6 +355,7 @@ export function getOutboxTelemetry() {
 export function startOutboxWorker(intervalMs = 6000) {
   if (workerInterval) return;
   workerInterval = setInterval(() => {
+    if (!hasCloudWriteCredentials()) return;
     processOutboxBatch(40).catch((e) =>
       console.error("[OutboxWorker] Background tick failed:", e),
     );

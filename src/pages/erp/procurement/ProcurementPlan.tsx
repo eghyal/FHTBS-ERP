@@ -1,29 +1,52 @@
 import React, { useEffect, useState, useCallback, useRef } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
-import { Waves } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
+import { Waves, ClipboardList, Plus } from "lucide-react";
 import { apiFetch } from "@/utils/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useToast } from "@/contexts/ToastContext";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/ui/Button";
+import { SegmentedTabs } from "@/components/ui/Tabs";
 import { ProcurementPlanWorkspace } from "@/components/erp/procurement/ProcurementPlanWorkspace";
+import { PrRegistryTab } from "@/components/erp/procurement/PrRegistryTab";
 import { PoDocumentModal } from "@/components/erp/procurement/PoDocumentModal";
 import { generatePDF } from "@/lib/pdfGenerator";
+
+type ProcurementPlanTab = "waves" | "pr-registry";
 
 export default function ProcurementPlan() {
   const { user } = useAuth();
   const { language } = useLanguage();
   const { showToast } = useToast();
-  const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const initialProjectId = searchParams.get("project_id");
+  const activeTab: ProcurementPlanTab =
+    searchParams.get("tab") === "pr-registry" ? "pr-registry" : "waves";
 
   const [suppliers, setSuppliers] = useState<any[]>([]);
+  const [prRegistryCount, setPrRegistryCount] = useState<number | null>(null);
+  const [openSupPrSignal, setOpenSupPrSignal] = useState(0);
   const [selectedPoDetails, setSelectedPoDetails] = useState<any>(null);
   const [showPoDocModal, setShowPoDocModal] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const poDocRef = useRef<HTMLDivElement>(null);
+
+  const setActiveTab = useCallback(
+    (nextTab: ProcurementPlanTab, projectId?: string | null) => {
+      const next = new URLSearchParams(searchParams);
+      if (nextTab === "waves") {
+        next.delete("tab");
+      } else {
+        next.set("tab", nextTab);
+      }
+      if (projectId) {
+        next.set("project_id", projectId);
+      }
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams],
+  );
 
   const fetchSuppliers = useCallback(async () => {
     try {
@@ -78,20 +101,69 @@ export default function ProcurementPlan() {
     }
   };
 
+  const handleTriggerNewSupplementaryPr = useCallback(() => {
+    if (activeTab !== "pr-registry") {
+      setActiveTab("pr-registry");
+    }
+    setOpenSupPrSignal((n) => n + 1);
+  }, [activeTab, setActiveTab]);
+
   return (
-    <div className="space-y-5 pb-20 animate-in fade-in duration-500">
+    <div className="space-y-5 pb-20 animate-in fade-in duration-300">
       <PageHeader
-        title="Procurement Plan"
-        subtitle="Material wave scheduling & lead-time buffers"
+        title="Procurement Plan & MRP"
+        subtitle="Material wave scheduling, live MRP netting & unified Purchase Request control"
         icon={<Waves className="w-5 h-5" />}
+        actions={
+          activeTab === "pr-registry" ? (
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={handleTriggerNewSupplementaryPr}
+              leftIcon={<Plus className="w-4 h-4" />}
+            >
+              New Supplementary PR
+            </Button>
+          ) : undefined
+        }
       />
 
-      <ProcurementPlanWorkspace
-        initialProjectId={initialProjectId}
-        suppliers={suppliers}
-        onRefreshProcurementData={fetchSuppliers}
-        onOpenPoDetails={fetchPoDetails}
-      />
+      {/* Standard ERP Segmented Workspace Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SegmentedTabs
+          activeId={activeTab}
+          onChange={(nextTab: ProcurementPlanTab) => setActiveTab(nextTab)}
+          items={[
+            {
+              id: "waves",
+              label: "MRP Wave Plans",
+              icon: <Waves />,
+            },
+            {
+              id: "pr-registry",
+              label: "PR Registry & MRP Netting",
+              icon: <ClipboardList />,
+              count: prRegistryCount !== null ? prRegistryCount : undefined,
+            },
+          ]}
+        />
+      </div>
+
+      {activeTab === "pr-registry" ? (
+        <PrRegistryTab
+          onSelectProjectPlan={(projectId) => setActiveTab("waves", projectId)}
+          openCreateModalSignal={openSupPrSignal}
+          onPrCountChange={setPrRegistryCount}
+        />
+      ) : (
+        <ProcurementPlanWorkspace
+          initialProjectId={initialProjectId}
+          suppliers={suppliers}
+          onRefreshProcurementData={fetchSuppliers}
+          onOpenPoDetails={fetchPoDetails}
+        />
+      )}
 
       <PoDocumentModal
         isOpen={showPoDocModal && selectedPoDetails !== null}

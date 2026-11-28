@@ -5,7 +5,7 @@ import crypto from "crypto";
 import QRCode from "qrcode";
 import { requireRole, getActor } from "../../middleware/auth.ts";
 import { logAudit } from "../../utils/audit.ts";
-import { isValidDailyAuthKey } from "../../utils/auth.ts";
+import { isValidDailyAuthKey, verifyFcBodOverride } from "../../utils/auth.ts";
 import { syncProjectGanttTasks } from "../../utils/ganttUtils.ts";
 import { generateSignedWotQr, verifyAndParseWotQr, signWotPayload } from "../../utils/qrCrypto.ts";
 import { recalculateProjectFinancialSummary } from "../../services/projectHppService.ts";
@@ -334,18 +334,154 @@ qcRouter.post("/api/production/travel-tags", (req, res) => {
 
 qcRouter.post(
   "/api/production/projects/:id/finish-and-inbound",
-  requireRole(["QA_QC", "PRODUCTION", "WAREHOUSE", "ENGINEERING", "FC", "ADMIN", "SUPERADMIN"]),
+  requireRole(["QA_QC", "PRODUCTION", "WAREHOUSE", "ENGINEERING", "FC", "BOD", "ADMIN", "SUPERADMIN"]),
   (req, res) => {
       try {
         const { id } = req.params;
-        const { notes, fg_location, serial_number, total_fg_qty } = req.body;
+        const {
+          notes,
+          fg_location,
+          serial_number,
+          total_fg_qty,
+          is_partial,
+          wot_ids,
+          pin,
+          auth_pin,
+          fc_bod_override,
+          override_pin,
+          override_reason,
+          close_project,
+        } = req.body || {};
+
+        const actor = getActor(req);
+        const suppliedPin = String(pin || auth_pin || override_pin || "").trim();
+        if (!suppliedPin || !isValidDailyAuthKey(actor, suppliedPin)) {
+          return res.status(400).json({
+            error: "Valid Daily Internal Auth Key (PIN) is required to authorize Finished Goods Release (FGR).",
+            requires_pin: true,
+          });
+        }
 
         const project = db.prepare(`SELECT * FROM projects WHERE id = ?`).get(id) as any;
         if (!project) {
           return res.status(404).json({ error: "Project not found" });
         }
 
+        const projStatusUpper = String(project.status || "").toUpperCase();
+        if (["COMPLETED", "FINISHED", "CLOSED", "CANCELLED"].includes(projStatusUpper)) {
+          return res.status(400).json({
+            error: `Project '${project.name}' is already in ${project.status} state and cannot be finished/inbounded again.`,
+          });
+        }
+
+        // Ensure FGR table & Partial FGR tracking columns exist
+        db.prepare(`
+          CREATE TABLE IF NOT EXISTS finish_good_records (
+            id TEXT PRIMARY KEY,
+            fgr_number TEXT UNIQUE NOT NULL,
+            project_id TEXT NOT NULL,
+            item_code TEXT NOT NULL,
+            item_name TEXT,
+            serial_number TEXT,
+            quantity REAL DEFAULT 1,
+            uom TEXT DEFAULT 'UNIT',
+            status TEXT DEFAULT 'APPROVED',
+            notes TEXT,
+            inspected_by TEXT,
+            target_warehouse TEXT DEFAULT 'WAREHOUSE_FG_1',
+            is_partial INTEGER DEFAULT 0,
+            wot_ids_json TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (project_id) REFERENCES projects(id)
+          )
+        `).run();
+        try { db.prepare(`ALTER TABLE finish_good_records ADD COLUMN is_partial INTEGER DEFAULT 0`).run(); } catch (_) {}
+        try { db.prepare(`ALTER TABLE finish_good_records ADD COLUMN wot_ids_json TEXT`).run(); } catch (_) {}
+        try { db.prepare(`ALTER TABLE work_order_tickets ADD COLUMN fgr_id TEXT`).run(); } catch (_) {}
+
+        const targetProjectQty = Math.max(1, Number(project.qty) || 1);
+        const priorFgrStats = db.prepare(`
+          SELECT COUNT(*) as fgr_count, COALESCE(SUM(quantity), 0) as total_inbounded
+          FROM finish_good_records
+          WHERE project_id = ? AND COALESCE(status, 'APPROVED') NOT IN ('VOID', 'CANCELLED', 'REJECTED')
+        `).get(id) as any;
+        const priorFgrCount = Number(priorFgrStats?.fgr_count || 0);
+        const alreadyInboundedQty = Number(priorFgrStats?.total_inbounded || 0);
+        const remainingProjectQty = Math.max(0, Number((targetProjectQty - alreadyInboundedQty).toFixed(4)));
+
+        if (remainingProjectQty <= 0) {
+          return res.status(400).json({
+            error: `All ${targetProjectQty} units of project '${project.name}' have already been released via previous FGR records (${alreadyInboundedQty}/${targetProjectQty}).`,
+          });
+        }
+
+        // Resolve selected WOTs if Partial Lot FGR specifies wot_ids
+        const requestedWotIds: string[] = Array.isArray(wot_ids)
+          ? wot_ids.map((x: any) => String(x)).filter(Boolean)
+          : [];
+        let selectedWots: any[] = [];
+        if (requestedWotIds.length > 0) {
+          const placeholders = requestedWotIds.map(() => "?").join(",");
+          selectedWots = db
+            .prepare(
+              `SELECT * FROM work_order_tickets WHERE project_id = ? AND id IN (${placeholders})`
+            )
+            .all(id, ...requestedWotIds) as any[];
+          if (selectedWots.length !== requestedWotIds.length) {
+            return res.status(400).json({ error: "One or more selected WOT lots do not belong to this project." });
+          }
+          const alreadyFgrWots = selectedWots.filter((w) => Boolean(w.fgr_id));
+          if (alreadyFgrWots.length > 0) {
+            return res.status(409).json({
+              error: `Selected WOT lot(s) already released to FGR: ${alreadyFgrWots.map((w) => w.lot_number || w.id).join(", ")}.`,
+            });
+          }
+        }
+
+        const selectedWotsQty = selectedWots.reduce(
+          (sum, w) => sum + Math.max(0, Number(w.good_units || w.qty) || 0),
+          0
+        );
+        const requestedQty =
+          total_fg_qty !== undefined && total_fg_qty !== null && String(total_fg_qty).trim() !== ""
+            ? Number(total_fg_qty)
+            : selectedWotsQty > 0
+            ? selectedWotsQty
+            : remainingProjectQty;
+
+        if (!Number.isFinite(requestedQty) || requestedQty <= 0) {
+          return res.status(400).json({ error: "FGR release quantity must be greater than 0." });
+        }
+        if (requestedQty > remainingProjectQty + 1e-6) {
+          return res.status(400).json({
+            error: `FGR quantity (${requestedQty}) exceeds remaining un-inbounded project quantity (${remainingProjectQty} of ${targetProjectQty}).`,
+          });
+        }
+
+        const releaseQty = Number(Math.min(requestedQty, remainingProjectQty).toFixed(4));
+        const cumulativeAfterRelease = Number((alreadyInboundedQty + releaseQty).toFixed(4));
+        const isFinalRelease = cumulativeAfterRelease >= targetProjectQty - 1e-6 || Boolean(close_project);
+        const isPartialRelease = Boolean(is_partial) || !isFinalRelease;
+
         // HARD INTERLOCK ON FINAL QC & FGR:
+        const fgrUserIdentifier = String(
+          req.headers["x-user-id"] || (req as any).user?.username || req.body?.inspector_id || "SYSTEM"
+        ).trim();
+        const fgrUserRole = String((req as any).userRole || (req as any).user?.role || "").trim();
+        const fgrUserLevel = String((req as any).userLevel || (req as any).user?.level || "").trim();
+
+        const runFgrOverride = (gateName: string) =>
+          fc_bod_override
+            ? verifyFcBodOverride({
+                userIdentifier: fgrUserIdentifier,
+                userRole: fgrUserRole,
+                userLevel: fgrUserLevel,
+                pin: suppliedPin,
+                reason: override_reason,
+                gateName,
+              })
+            : { ok: false, error: undefined, reason: undefined };
+
         // 1. Check for unresolved OPEN Non-Conformance Reports (NCRs)
         ensureQcProcessTables();
         const openNcrs = db.prepare(`
@@ -354,43 +490,90 @@ qcRouter.post(
           WHERE project_id = ? AND status = 'OPEN'
         `).all(id) as any[];
         if (openNcrs.length > 0) {
-          const ncrList = openNcrs
-            .map((n: any) => `${n.ncr_number} (${n.defect_category} @ ${n.station_name || "Station"})`)
-            .join(", ");
-          return res.status(409).json({
-            code: "FGR_OPEN_NCR_INTERLOCK",
-            error: `Final QC & FGR Interlock: Cannot authorize Finished Goods Release while ${openNcrs.length} Non-Conformance Report(s) remain OPEN [${ncrList}]. Resolve and verify CAPA actions first.`,
-            open_ncrs: openNcrs,
-          });
+          const overrideCheck = runFgrOverride("FGR Open NCR Interlock");
+          if (!overrideCheck.ok) {
+            const ncrList = openNcrs
+              .map((n: any) => `${n.ncr_number} (${n.defect_category} @ ${n.station_name || "Station"})`)
+              .join(", ");
+            return res.status(409).json({
+              code: "FGR_OPEN_NCR_INTERLOCK",
+              requires_fc_bod_override: true,
+              error: fc_bod_override
+                ? overrideCheck.error
+                : `Final QC & FGR Interlock: Cannot authorize Finished Goods Release while ${openNcrs.length} Non-Conformance Report(s) remain OPEN [${ncrList}]. Resolve and verify CAPA actions first or apply FC/BOD Executive Override.`,
+              open_ncrs: openNcrs,
+            });
+          }
+          logAudit(
+            fgrUserIdentifier,
+            "FGR_NCR_OVERRIDE",
+            "PROJECT",
+            id,
+            `FC/BOD Override (${fgrUserRole || "FC/BOD"}) authorized FGR with ${openNcrs.length} open NCR(s). Reason: ${overrideCheck.reason}`
+          );
         }
 
-        // 2. All Deferred Fitment items and BOM materials MUST be 100% supplied & verified before FGR!
+        // 2. SCM Material Supply Interlock (proportional for Partial FGR, 100% for Final FGR)
         const scmGateFinal = evaluateProjectScmSupplyGate(id);
-        if (scmGateFinal.open_deferred_fitments && scmGateFinal.open_deferred_fitments.length > 0) {
-          const debtNames = scmGateFinal.open_deferred_fitments
-            .map((d: any) => `${d.item_code} (${d.item_name})`)
-            .join(", ");
-          return res.status(409).json({
-            code: "FGR_DEFERRED_DEBT_INTERLOCK",
-            error: `Final QC & FGR Interlock: There are ${scmGateFinal.open_deferred_fitments.length} material(s) with 'Deferred Fitment' status not yet supplied/installed [${debtNames}]. Complete supply and verify installation before issuing FGR!`,
-            scm_gate: scmGateFinal,
-            open_deferred_fitments: scmGateFinal.open_deferred_fitments,
-          });
-        }
-        if (!scmGateFinal.fgr_gate_ready) {
-          const incompleteItems = scmGateFinal.items
-            .filter((it: any) => it.effective_supplied_qty < it.required_qty && it.deferred_status !== "INSTALLED_VERIFIED")
-            .map((it: any) => `${it.item_code} (${it.effective_supplied_qty}/${it.required_qty} ${it.uom})`)
-            .join(", ");
-          return res.status(409).json({
-            code: "FGR_MATERIAL_INCOMPLETE_INTERLOCK",
-            error: `Final QC & FGR Interlock: BOM materials are not 100% fulfilled for all finished good units [${incompleteItems}]. Complete the final supply wave or authorize material substitution before issuing FGR.`,
-            scm_gate: scmGateFinal,
-          });
+        if (!isPartialRelease && scmGateFinal.open_deferred_fitments && scmGateFinal.open_deferred_fitments.length > 0) {
+          const overrideCheck = runFgrOverride("FGR Deferred Fitment Interlock");
+          if (!overrideCheck.ok) {
+            const debtNames = scmGateFinal.open_deferred_fitments
+              .map((d: any) => `${d.item_code} (${d.item_name})`)
+              .join(", ");
+            return res.status(409).json({
+              code: "FGR_DEFERRED_DEBT_INTERLOCK",
+              requires_fc_bod_override: true,
+              error: fc_bod_override
+                ? overrideCheck.error
+                : `Final QC & FGR Interlock: There are ${scmGateFinal.open_deferred_fitments.length} material(s) with 'Deferred Fitment' status not yet supplied/installed [${debtNames}]. Complete supply and verify installation before issuing Final FGR!`,
+              scm_gate: scmGateFinal,
+              open_deferred_fitments: scmGateFinal.open_deferred_fitments,
+            });
+          }
+          logAudit(
+            fgrUserIdentifier,
+            "FGR_DEFERRED_OVERRIDE",
+            "PROJECT",
+            id,
+            `FC/BOD Override (${fgrUserRole || "FC/BOD"}) bypassed deferred fitment check on FGR. Reason: ${overrideCheck.reason}`
+          );
         }
 
-        // 1. Check or Auto-Complete remaining steps during handover
-        // Verify all BOP steps have passed First Article Inspection (FAI) before releasing FGR
+        const scmMaterialReadyForThisRelease = isPartialRelease
+          ? scmGateFinal.total_bom_items === 0 ||
+            scmGateFinal.fgr_gate_ready ||
+            Number(scmGateFinal.project_producible_ceiling || 0) >= cumulativeAfterRelease
+          : scmGateFinal.fgr_gate_ready;
+
+        if (!scmMaterialReadyForThisRelease) {
+          const overrideCheck = runFgrOverride("FGR Material Supply Interlock");
+          if (!overrideCheck.ok) {
+            const incompleteItems = scmGateFinal.items
+              .filter((it: any) => it.effective_supplied_qty < it.required_qty && it.deferred_status !== "INSTALLED_VERIFIED")
+              .map((it: any) => `${it.item_code} (${it.effective_supplied_qty}/${it.required_qty} ${it.uom})`)
+              .join(", ");
+            return res.status(409).json({
+              code: "FGR_MATERIAL_INCOMPLETE_INTERLOCK",
+              requires_fc_bod_override: true,
+              error: fc_bod_override
+                ? overrideCheck.error
+                : isPartialRelease
+                ? `Partial FGR Interlock: Supplied materials only cover ${scmGateFinal.project_producible_ceiling}/${targetProjectQty} units (requested cumulative FGR: ${cumulativeAfterRelease}). Incomplete BOM: [${incompleteItems}].`
+                : `Final QC & FGR Interlock: BOM materials are not 100% fulfilled for all finished good units [${incompleteItems}]. Complete the final supply wave or use FC/BOD Executive Override.`,
+              scm_gate: scmGateFinal,
+            });
+          }
+          logAudit(
+            fgrUserIdentifier,
+            "FGR_MATERIAL_OVERRIDE",
+            "PROJECT",
+            id,
+            `FC/BOD Override (${fgrUserRole || "FC/BOD"}) bypassed material supply check for FGR (${releaseQty} units). Reason: ${overrideCheck.reason}`
+          );
+        }
+
+        // 3. Verify all BOP steps have passed First Article Inspection (FAI) before releasing FGR
         const bopSteps = db.prepare(`
           SELECT * FROM bill_of_processes
           WHERE project_id = ? AND COALESCE(UPPER(node_type), 'PROCESS') NOT IN ('PRODUCT', 'START', 'END')
@@ -409,25 +592,41 @@ qcRouter.post(
           );
           const unverifiedFaiSteps = bopSteps.filter((st) => !passedFaiStepIds.has(st.id));
           if (unverifiedFaiSteps.length > 0) {
-            const missingNames = unverifiedFaiSteps
-              .map((st) => `Step #${st.step_sequence || 1} (${st.process_name})`)
-              .join(", ");
-            return res.status(409).json({
-              code: "FGR_FAI_INCOMPLETE_INTERLOCK",
-              error: `Final QC & FGR Interlock: Cannot release Finished Goods Record while ${unverifiedFaiSteps.length} BOP step(s) have not yet passed First Article Inspection (FAI): [${missingNames}].`,
-            });
+            const overrideCheck = runFgrOverride("FGR First Article Inspection Interlock");
+            if (!overrideCheck.ok) {
+              const missingNames = unverifiedFaiSteps
+                .map((st) => `Step #${st.step_sequence || 1} (${st.process_name})`)
+                .join(", ");
+              return res.status(409).json({
+                code: "FGR_FAI_INCOMPLETE_INTERLOCK",
+                requires_fc_bod_override: true,
+                error: fc_bod_override
+                  ? overrideCheck.error
+                  : `Final QC & FGR Interlock: Cannot release Finished Goods Record while ${unverifiedFaiSteps.length} BOP step(s) have not yet passed First Article Inspection (FAI): [${missingNames}].`,
+              });
+            }
+            logAudit(
+              fgrUserIdentifier,
+              "FGR_FAI_OVERRIDE",
+              "PROJECT",
+              id,
+              `FC/BOD Override (${fgrUserRole || "FC/BOD"}) bypassed FAI check on FGR. Reason: ${overrideCheck.reason}`
+            );
           }
         }
 
         const fgItemCode = `FG-${project.id}`;
         let createdItemId = "";
-        let fgrNumber = `FGR-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${project.spk_number || project.id.slice(-6)}`;
-        let fgrId = `fgr_${Date.now()}`;
-        const totalQty = total_fg_qty !== undefined ? Number(total_fg_qty) : (Number(project.qty) || 1);
+        const lotSeqSuffix = isPartialRelease || priorFgrCount > 0
+          ? `-L${String(priorFgrCount + 1).padStart(2, "0")}`
+          : "";
+        const fgrNumber = `FGR-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${project.spk_number || project.id.slice(-6)}${lotSeqSuffix}`;
+        const fgrId = `fgr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const totalQty = releaseQty;
         const uom = project.uom || "UNIT";
-        const sn = serial_number || `SN-${Date.now().toString().slice(-6)}`;
+        const sn = serial_number || `SN-${Date.now().toString().slice(-6)}${lotSeqSuffix}`;
 
-        // Compute Post-Completion Execution Summary & Auto-Adjusting WMA Factory Factor
+        // Compute Post-Completion Execution Summary & Auto-Adjusting WMA Factory Factor (applied on Final FGR)
         const activeNdpsAll = db.prepare(`
           SELECT * FROM notice_to_down_processes WHERE project_id = ?
         `).all(id) as any[];
@@ -438,7 +637,6 @@ qcRouter.post(
 
         const shiftHours = Number(project.shift_hours) || 8;
         const plannedFf = Number(project.factory_factor) || 85;
-        const targetProjectQty = Number(project.qty) || totalQty || 1;
 
         let totalPlannedMinutes = 0;
         let totalActualMinutes = 0;
@@ -490,11 +688,9 @@ qcRouter.post(
           Number(((totalActualMinutes / 60) + (ndpDowntimeHours * 0.35)).toFixed(2))
         );
 
-        // Achieved Factory Factor for this project: (Planned Hours / Actual Hours) * Planned FF
         const rawAchievedFf = (plannedTotalHours / Math.max(0.5, actualTotalHours)) * plannedFf;
         const achievedFf = Number(Math.min(135, Math.max(40, rawAchievedFf)).toFixed(1));
 
-        // Calculate Weighted Moving Average (WMA) across historical completed projects
         const historyRows = db.prepare(`
           SELECT achieved_ff FROM factory_factor_history ORDER BY created_at ASC LIMIT 20
         `).all() as any[];
@@ -506,7 +702,7 @@ qcRouter.post(
         let weightedSum = 0;
         let weightTotal = 0;
         series.forEach((val, i) => {
-          const weight = i + 1; // Linearly increasing weight so recent completions carry highest weight
+          const weight = i + 1;
           weightedSum += val * weight;
           weightTotal += weight;
         });
@@ -525,12 +721,15 @@ qcRouter.post(
           spk_number: project.spk_number || id,
           completed_at: new Date().toISOString(),
           target_qty: targetProjectQty,
-          actual_fg_qty: totalQty,
-          qty_inbounded: totalQty,
+          actual_fg_qty: cumulativeAfterRelease,
+          qty_inbounded: releaseQty,
+          cumulative_inbounded: cumulativeAfterRelease,
+          remaining_fg_qty: Math.max(0, Number((targetProjectQty - cumulativeAfterRelease).toFixed(4))),
+          is_partial: isPartialRelease,
           uom,
           total_reject_qty: totalRejectUnits,
           total_rework_qty: totalReworkUnits,
-          first_pass_yield_pct: Number(((Math.max(0, totalQty - totalRejectUnits) / Math.max(1, totalQty)) * 100).toFixed(1)),
+          first_pass_yield_pct: Number(((Math.max(0, cumulativeAfterRelease - totalRejectUnits) / Math.max(1, cumulativeAfterRelease)) * 100).toFixed(1)),
           planned_total_hours: plannedTotalHours,
           actual_total_hours: actualTotalHours,
           planned_duration_hours: plannedTotalHours,
@@ -559,71 +758,95 @@ qcRouter.post(
         };
 
         const runTransaction = db.transaction(() => {
-          // 1. Mark all BoP process steps for this project as COMPLETED
-          db.prepare(`
-            UPDATE bill_of_processes
-            SET status = 'COMPLETED', progress = 100, completed_qty = COALESCE(NULLIF(completed_qty, 0), ?), actual_end_date = COALESCE(actual_end_date, CURRENT_TIMESTAMP)
-            WHERE project_id = ? AND status != 'COMPLETED'
-          `).run(totalQty, id);
+          if (!isPartialRelease) {
+            // FINAL FGR: Mark remaining BoP steps, WOTs, NDPs, and Project as COMPLETED
+            db.prepare(`
+              UPDATE bill_of_processes
+              SET status = 'COMPLETED', progress = 100, completed_qty = COALESCE(NULLIF(completed_qty, 0), ?), actual_end_date = COALESCE(actual_end_date, CURRENT_TIMESTAMP)
+              WHERE project_id = ? AND status != 'COMPLETED'
+            `).run(targetProjectQty, id);
 
-          // Mark all WOTs for this project as COMPLETED
-          db.prepare(`
-            UPDATE work_order_tickets
-            SET status = 'COMPLETED', good_units = COALESCE(NULLIF(good_units, 0), qty), completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP
-            WHERE project_id = ? AND status != 'COMPLETED'
-          `).run(id);
+            db.prepare(`
+              UPDATE work_order_tickets
+              SET status = 'COMPLETED',
+                  good_units = COALESCE(NULLIF(good_units, 0), qty),
+                  fgr_id = COALESCE(fgr_id, ?),
+                  completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP),
+                  updated_at = CURRENT_TIMESTAMP
+              WHERE project_id = ? AND (status != 'COMPLETED' OR fgr_id IS NULL)
+            `).run(fgrId, id);
 
-          // Auto-resolve any active downtime notices
-          db.prepare(`
-            UPDATE notice_to_down_processes
-            SET status = 'RESOLVED', resumed_at = CURRENT_TIMESTAMP
-            WHERE project_id = ? AND status = 'ACTIVE'
-          `).run(id);
+            db.prepare(`
+              UPDATE notice_to_down_processes
+              SET status = 'RESOLVED', resumed_at = CURRENT_TIMESTAMP
+              WHERE project_id = ? AND status = 'ACTIVE'
+            `).run(id);
 
-          // 2. Update Project Status to COMPLETED + Save Execution Summary & WMA Factory Factor
-          db.prepare(`
-            UPDATE projects
-            SET status = 'COMPLETED',
-                completed_at = CURRENT_TIMESTAMP,
-                archived_at = CURRENT_TIMESTAMP,
-                planned_total_hours = ?,
-                actual_total_hours = ?,
-                project_performance_factor = ?,
-                factory_factor = ?,
-                execution_summary_json = ?
-            WHERE id = ?
-          `).run(
-            plannedTotalHours,
-            actualTotalHours,
-            achievedFf,
-            newWmaFf,
-            JSON.stringify(executionSummary),
-            id
-          );
+            db.prepare(`
+              UPDATE projects
+              SET status = 'COMPLETED',
+                  completed_at = CURRENT_TIMESTAMP,
+                  archived_at = CURRENT_TIMESTAMP,
+                  planned_total_hours = ?,
+                  actual_total_hours = ?,
+                  project_performance_factor = ?,
+                  factory_factor = ?,
+                  execution_summary_json = ?
+              WHERE id = ?
+            `).run(
+              plannedTotalHours,
+              actualTotalHours,
+              achievedFf,
+              newWmaFf,
+              JSON.stringify(executionSummary),
+              id
+            );
 
-          // Save Factory Factor WMA History & Global Setting
-          db.prepare(`
-            INSERT INTO factory_factor_history (
-              id, project_id, project_name, planned_hours, actual_hours, planned_ff, achieved_ff, new_wma_ff
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-          `).run(
-            `FFH-${Date.now()}`,
-            id,
-            project.name,
-            plannedTotalHours,
-            actualTotalHours,
-            plannedFf,
-            achievedFf,
-            newWmaFf
-          );
+            db.prepare(`
+              INSERT INTO factory_factor_history (
+                id, project_id, project_name, planned_hours, actual_hours, planned_ff, achieved_ff, new_wma_ff
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            `).run(
+              `FFH-${Date.now()}`,
+              id,
+              project.name,
+              plannedTotalHours,
+              actualTotalHours,
+              plannedFf,
+              achievedFf,
+              newWmaFf
+            );
 
-          db.prepare(`
-            INSERT INTO system_settings (key, value, updated_at)
-            VALUES ('global_factory_factor', ?, CURRENT_TIMESTAMP)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
-          `).run(String(newWmaFf));
+            db.prepare(`
+              INSERT INTO system_settings (key, value, updated_at)
+              VALUES ('global_factory_factor', ?, CURRENT_TIMESTAMP)
+              ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+            `).run(String(newWmaFf));
+          } else {
+            // PARTIAL LOT FGR: Mark ONLY the selected WOT lots as linked to this FGR (do NOT close project!)
+            if (selectedWots.length > 0) {
+              const updWot = db.prepare(`
+                UPDATE work_order_tickets
+                SET status = 'COMPLETED',
+                    fgr_id = ?,
+                    good_units = COALESCE(NULLIF(good_units, 0), qty),
+                    completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP),
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+              `);
+              for (const w of selectedWots) {
+                updWot.run(fgrId, w.id);
+              }
+            }
+            db.prepare(`
+              UPDATE projects
+              SET status = CASE WHEN status IN ('DRAFT', 'PLANNED', 'PENDING') THEN 'IN_PROGRESS' ELSE status END,
+                  execution_summary_json = ?
+              WHERE id = ?
+            `).run(JSON.stringify(executionSummary), id);
+          }
 
-          // 3. Calculate accurate Unit HPP & Check or Create Finish Good SKU in Items table
+          // 3. Calculate accurate Unit HPP & Credit FG SKU Inventory for ONLY releaseQty
           let hppSummary: any = null;
           try {
             hppSummary = recalculateProjectFinancialSummary(db, id);
@@ -634,7 +857,7 @@ qcRouter.post(
             hppSummary && Number(hppSummary.unitHpp) > 0
               ? Number(hppSummary.unitHpp)
               : Number(project.budget) > 0
-              ? Math.round(Number(project.budget) / Math.max(1, totalQty))
+              ? Math.round(Number(project.budget) / Math.max(1, targetProjectQty))
               : 0;
 
           let existingItem = db.prepare(`SELECT * FROM items WHERE item_code = ?`).get(fgItemCode) as any;
@@ -655,7 +878,6 @@ qcRouter.post(
               `Manufactured Finish Good from SPK ${project.spk_number || project.id}`
             );
 
-            // Add Initial Inventory Record
             db.prepare(`
               INSERT INTO inventory (
                 item_id, physical_qty, free_stock, allocated_stock, reserved_qty, available_qty
@@ -670,7 +892,6 @@ qcRouter.post(
             if (fgUnitCost > 0) {
               db.prepare(`UPDATE items SET unit_price = ? WHERE id = ?`).run(fgUnitCost, existingItem.id);
             }
-            // Increment Inventory Stock
             db.prepare(`
               UPDATE inventory
               SET physical_qty = physical_qty + ?,
@@ -683,77 +904,64 @@ qcRouter.post(
           // Stock movement log
           try {
             db.prepare(`
-              INSERT INTO stock_movements (id, item_id, type, qty, reference_id, project_id)
-              VALUES (?, ?, 'ADJUSTMENT', ?, ?, ?)
+              INSERT INTO stock_movements (id, item_id, type, qty, reference_id, project_id, recorded_by)
+              VALUES (?, ?, 'FINISHED_GOOD_INTAKE', ?, ?, ?, ?)
             `).run(
               `SMV-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
               createdItemId,
               totalQty,
+              fgrNumber,
               project.id,
-              project.id
+              actor
             );
           } catch (e) {}
 
-          // 4. Create Finish Good Record (FGR)
-          try {
-            db.prepare(`
-              CREATE TABLE IF NOT EXISTS finish_good_records (
-                id TEXT PRIMARY KEY,
-                fgr_number TEXT UNIQUE NOT NULL,
-                project_id TEXT NOT NULL,
-                item_code TEXT NOT NULL,
-                item_name TEXT,
-                serial_number TEXT,
-                quantity REAL DEFAULT 1,
-                uom TEXT DEFAULT 'UNIT',
-                status TEXT DEFAULT 'APPROVED',
-                notes TEXT,
-                inspected_by TEXT,
-                target_warehouse TEXT DEFAULT 'WAREHOUSE_FG_1',
-                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (project_id) REFERENCES projects(id)
-              )
-            `).run();
+          // 4. Insert Finish Good Record (FGR)
+          db.prepare(`
+            INSERT INTO finish_good_records (
+              id, fgr_number, project_id, item_code, item_name, serial_number,
+              quantity, uom, status, notes, inspected_by, target_warehouse, is_partial, wot_ids_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'APPROVED', ?, ?, ?, ?, ?)
+          `).run(
+            fgrId,
+            fgrNumber,
+            id,
+            fgItemCode,
+            `[FG] ${project.name}`,
+            sn,
+            totalQty,
+            uom,
+            notes || `${isPartialRelease ? "Partial Lot" : "Final"} Handover from Production Hub. Location: ${fg_location || "Warehouse FG-01"}`,
+            actor,
+            fg_location || "WAREHOUSE_FG_1",
+            isPartialRelease ? 1 : 0,
+            requestedWotIds.length > 0 ? JSON.stringify(requestedWotIds) : null
+          );
 
-            db.prepare(`
-              INSERT INTO finish_good_records (
-                id, fgr_number, project_id, item_code, item_name, serial_number,
-                quantity, uom, status, notes, inspected_by, target_warehouse
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'APPROVED', ?, ?, ?)
-            `).run(
-              fgrId,
-              fgrNumber,
-              id,
-              fgItemCode,
-              `[FG] ${project.name}`,
-              sn,
-              totalQty,
-              uom,
-              notes || `Handover from Production Hub. Location: ${fg_location || 'Warehouse FG-01'}`,
-              getActor(req),
-              fg_location || "WAREHOUSE_FG_1"
-            );
-          } catch (fgrErr) {
-            console.error("Error creating FGR record:", fgrErr);
-          }
-
-          // 5. Post Production Finish Accounting Journal (Dr 1103 FG Inventory / Cr 1105 WIP & Absorbed Labor/Overhead)
+          // 5. Post Proportional Production Finish Accounting Journal (Dr 1103 FG / Cr 1105 WIP & Labor/OH)
+          // Keyed by fgrId so multiple partial lots post strictly proportional shares without double-posting
           try {
             const existingFinishJe = db
               .prepare("SELECT id FROM journal_entries WHERE reference_type = 'PRODUCTION_FINISH' AND reference_id = ?")
-              .get(id) as any;
+              .get(fgrId) as any;
             if (!existingFinishJe) {
-              const matCost = Number(hppSummary?.totalBomCost) || Math.max(0, fgUnitCost * totalQty);
-              const labCost = Number(hppSummary?.totalLaborCost) || 0;
-              const ovhCost = Number(hppSummary?.totalOverheadCost) || 0;
-              if (matCost + labCost + ovhCost > 0) {
+              const lotRatio = Math.min(1, Math.max(0, totalQty / Math.max(1, targetProjectQty)));
+              const fullMatCost = Number(hppSummary?.totalBomCost) || Math.max(0, fgUnitCost * targetProjectQty);
+              const fullLabCost = Number(hppSummary?.totalLaborCost) || 0;
+              const fullOvhCost = Number(hppSummary?.totalOverheadCost) || 0;
+              const lotMatCost = Math.round(fullMatCost * lotRatio);
+              const lotLabCost = Math.round(fullLabCost * lotRatio);
+              const lotOvhCost = Math.round(fullOvhCost * lotRatio);
+              if (lotMatCost + lotLabCost + lotOvhCost > 0) {
                 postProductionFinishJournal(db, {
                   project_id: id,
                   spk_number: project.spk_number || id,
-                  total_material_cost: matCost,
-                  total_labor_cost: labCost,
-                  total_overhead_cost: ovhCost,
-                  user: getActor(req) || "QA_QC_FGR",
+                  total_material_cost: lotMatCost,
+                  total_labor_cost: lotLabCost,
+                  total_overhead_cost: lotOvhCost,
+                  user: actor || "QA_QC_FGR",
+                  reference_id: fgrId,
+                  fgr_number: fgrNumber,
                 });
               }
             }
@@ -761,24 +969,40 @@ qcRouter.post(
             if (String(jeErr?.message || "").includes("PERIOD")) throw jeErr;
             console.warn("Automated Production Finish GL journal warning:", jeErr);
           }
+
+          logAudit(
+            actor,
+            isPartialRelease ? "PARTIAL_FGR_RELEASE" : "FINAL_FGR_RELEASE",
+            "FGR",
+            fgrId,
+            `${isPartialRelease ? "Partial Lot" : "Final"} FGR ${fgrNumber} released ${totalQty}/${targetProjectQty} ${uom} (cumulative ${cumulativeAfterRelease}/${targetProjectQty}) to ${fg_location || "WAREHOUSE_FG_1"}`
+          );
         });
 
         runTransaction();
 
-        emitProductionUpdate("PROJECT_FINISHED", {
+        emitProductionUpdate(isPartialRelease ? "PARTIAL_FGR_CREATED" : "PROJECT_FINISHED", {
           project_id: id,
           fgr_number: fgrNumber,
           fg_code: fgItemCode,
+          is_partial: isPartialRelease,
+          quantity: totalQty,
+          cumulative_inbounded: cumulativeAfterRelease,
           new_wma_factory_factor: newWmaFf,
           execution_summary: executionSummary,
         });
 
         res.json({
           success: true,
-          message: `Project ${project.name} finished! SKU ${fgItemCode} transferred to Warehouse & Factory Factor updated to ${newWmaFf}%.`,
+          is_partial: isPartialRelease,
+          message: isPartialRelease
+            ? `Partial FGR ${fgrNumber} created (${totalQty} ${uom} inbounded; cumulative ${cumulativeAfterRelease}/${targetProjectQty}). Remaining ${Math.max(0, targetProjectQty - cumulativeAfterRelease)} ${uom} still active in production.`
+            : `Project ${project.name} finished! Final FGR ${fgrNumber} (${totalQty} ${uom}) transferred to Warehouse & Factory Factor updated to ${newWmaFf}%.`,
           item_id: createdItemId,
           fg_code: fgItemCode,
           fgr_number: fgrNumber,
+          cumulative_fgr_qty: cumulativeAfterRelease,
+          remaining_fg_qty: Math.max(0, Number((targetProjectQty - cumulativeAfterRelease).toFixed(4))),
           new_wma_factory_factor: newWmaFf,
           achieved_factory_factor: achievedFf,
           factory_factor_delta: ffDelta,
@@ -793,6 +1017,8 @@ qcRouter.post(
             serial_number: sn,
             quantity: totalQty,
             uom: uom,
+            is_partial: isPartialRelease ? 1 : 0,
+            wot_ids_json: requestedWotIds.length > 0 ? JSON.stringify(requestedWotIds) : null,
             target_warehouse: fg_location || "WAREHOUSE_FG_1",
             created_at: new Date().toISOString()
           }
@@ -821,18 +1047,29 @@ qcRouter.get("/api/production/projects/:id/fgr", (req, res) => {
               notes TEXT,
               inspected_by TEXT,
               target_warehouse TEXT DEFAULT 'WAREHOUSE_FG_1',
+              is_partial INTEGER DEFAULT 0,
+              wot_ids_json TEXT,
               created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
               FOREIGN KEY (project_id) REFERENCES projects(id)
             )
           `).run();
         } catch (e) {}
 
-        const fgr = db.prepare(`SELECT * FROM finish_good_records WHERE project_id = ? ORDER BY created_at DESC LIMIT 1`).get(id) as any;
+        const fgrList = db.prepare(`SELECT * FROM finish_good_records WHERE project_id = ? ORDER BY created_at DESC`).all(id) as any[];
+        const fgr = fgrList[0] || null;
         const project = db.prepare(`SELECT * FROM projects WHERE id = ?`).get(id) as any;
         const fgItem = db.prepare(`SELECT * FROM items WHERE item_code LIKE ?`).get(`FG-${id}%`) as any;
+        const targetQty = Math.max(1, Number(project?.qty) || 1);
+        const totalFgrQty = fgrList
+          .filter((r) => !["VOID", "CANCELLED", "REJECTED"].includes(String(r.status || "").toUpperCase()))
+          .reduce((s, r) => s + (Number(r.quantity) || 0), 0);
 
         res.json({
-          fgr: fgr || null,
+          fgr,
+          fgr_list: fgrList,
+          total_fgr_qty: totalFgrQty,
+          target_project_qty: targetQty,
+          remaining_fg_qty: Math.max(0, Number((targetQty - totalFgrQty).toFixed(4))),
           project: project || null,
           fg_item: fgItem || null
         });
@@ -842,7 +1079,7 @@ qcRouter.get("/api/production/projects/:id/fgr", (req, res) => {
     });
 
 
-qcRouter.put("/api/production/wots/:id/status", (req, res) => {
+qcRouter.put("/api/production/wots/:id/status", requireRole(["PRODUCTION", "PPIC", "QA_QC", "FC", "BOD", "ADMIN", "SUPERADMIN"]), (req, res) => {
       try {
         const { status, operator_name, notes, process_id } = req.body;
         const wotId = req.params.id;

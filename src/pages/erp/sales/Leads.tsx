@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
 import { UserCheck, RefreshCw, Sliders } from "lucide-react";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { ConfirmModal } from "@/components/shared/ConfirmModal";
@@ -16,7 +15,6 @@ import { LeadScoutDetailModal } from "@/components/erp/sales/LeadDetailModal";
 import { ScoutICPModal } from "@/components/erp/sales/ScoutICPModal";
 
 export default function PotentialCustomers() {
-  const navigate = useNavigate();
   const { user } = useAuth();
   const { showToast } = useToast();
 
@@ -114,7 +112,7 @@ export default function PotentialCustomers() {
     );
   }, []);
 
-  // Single Lead AI Scout
+  // Single Lead OSINT Scout
   const handleScoutLead = useCallback(
     async (leadId: string) => {
       setScoutingIds((prev) => [...prev, leadId]);
@@ -125,10 +123,14 @@ export default function PotentialCustomers() {
         }, user?.username);
 
         if (!res.ok || !res.data?.success) {
-          throw new Error(res.data?.error || "Failed to generate Scout AI dossier");
+          throw new Error(res.data?.error || "Failed to generate OSINT Scout dossier");
         }
 
-        showToast("Lead dossier generated successfully", "success");
+        const foundCount = res.data.data?.lead_score_breakdown?.osint_report?.summary?.foundCount ?? 0;
+        showToast(
+          `Scout OSINT selesai (${foundCount} sinyal publik terverifikasi, Grade ${res.data.data?.lead_grade || "-"})`,
+          "success"
+        );
 
         setLeads((prev) =>
           prev.map((lead) => (lead.id === leadId ? { ...lead, ...res.data.data } : lead))
@@ -137,16 +139,17 @@ export default function PotentialCustomers() {
         setSelectedLead((prev) =>
           prev && prev.id === leadId ? { ...prev, ...res.data.data } : prev
         );
+        fetchLeads(true);
       } catch (err: any) {
         showToast(err.message || "Scout analysis failed", "error");
       } finally {
         setScoutingIds((prev) => prev.filter((id) => id !== leadId));
       }
     },
-    [showToast, user?.username]
+    [fetchLeads, showToast, user?.username]
   );
 
-  // Bulk AI Scout
+  // Bulk Local OSINT Scout
   const handleBulkScout = useCallback(async () => {
     if (selectedIds.length === 0 || isBulkScouting) return;
     setIsBulkScouting(true);
@@ -157,14 +160,14 @@ export default function PotentialCustomers() {
       }, user?.username);
 
       if (!res.ok || !res.data?.success) {
-        throw new Error(res.data?.error || "Failed to process bulk analysis");
+        throw new Error(res.data?.error || "Failed to execute bulk Scout");
       }
 
-      showToast(`Bulk profiling completed for ${selectedIds.length} leads`, "success");
+      showToast(res.data.message || `Scout selesai untuk ${selectedIds.length} pelanggan`, "success");
       setSelectedIds([]);
       fetchLeads(true);
     } catch (err: any) {
-      showToast(err.message || "Bulk profiling failed", "error");
+      showToast(err.message || "Bulk Scout failed", "error");
     } finally {
       setIsBulkScouting(false);
     }
@@ -272,10 +275,9 @@ export default function PotentialCustomers() {
         }, user?.username);
 
         if (res.ok && res.data?.success) {
-          showToast(`Successfully converted to Quotation (${res.data.quotation_number})`, "success");
+          showToast(`Converted to Quotation (${res.data.quotation_number})`, "success");
           setSelectedLead(null);
           fetchLeads(true);
-          navigate(`/quotations`);
         } else {
           showToast(res.data?.error || res.error || "Failed to convert to Quotation", "error");
         }
@@ -283,7 +285,7 @@ export default function PotentialCustomers() {
         showToast(err.message || "Error occurred during quotation conversion", "error");
       }
     },
-    [showToast, fetchLeads, navigate, user?.username]
+    [showToast, fetchLeads, user?.username]
   );
 
   // Update Lead Status
@@ -405,7 +407,7 @@ export default function PotentialCustomers() {
       {/* Top Page Header */}
       <PageHeader
         title="Potential Customers"
-        subtitle="Sales leads & prospects"
+        subtitle="Shopfront leads · Local OSINT Scout"
         icon={<UserCheck className="w-5 h-5" />}
         actions={
           <div className="flex items-center gap-2">
@@ -431,6 +433,9 @@ export default function PotentialCustomers() {
           </div>
         }
       />
+
+      {/* Pipeline Summary KPI Row */}
+      <PotentialCustomersStats stats={stats} />
 
       {/* Filters & Actions Bar */}
       <PotentialCustomersFilters

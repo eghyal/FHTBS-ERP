@@ -10,15 +10,12 @@ let isInitialized = false;
 let lastDirectPgError: string | null = null;
 let schemaAutoInitialized = false;
 
-const DEFAULT_SUPABASE_POOLER_URL =
-  "postgresql://postgres.wxyfgfqaiqrfeofxemgu:Se8b0308lk_@aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres";
-
 export function getConfiguredPostgresUrl(): string {
   return (
     process.env.DATABASE_URL ||
     process.env.SUPABASE_DB_URL ||
     process.env.POSTGRES_URL ||
-    DEFAULT_SUPABASE_POOLER_URL
+    ""
   ).trim();
 }
 
@@ -42,7 +39,7 @@ export async function getPgDb(): Promise<{
   if (externalUrl) {
     try {
       console.log(
-        "[PostgresEngine] Connecting to direct Supabase PostgreSQL via DATABASE_URL...",
+        "[PostgresEngine] Connecting to direct PostgreSQL via environment connection string...",
       );
       pgPool = new Pool({
         connectionString: externalUrl,
@@ -52,7 +49,7 @@ export async function getPgDb(): Promise<{
             : { rejectUnauthorized: false },
         max: 10,
         idleTimeoutMillis: 30000,
-        connectionTimeoutMillis: 3500,
+        connectionTimeoutMillis: 2500,
       });
 
       pgPool.on("error", (poolErr: any) => {
@@ -71,7 +68,7 @@ export async function getPgDb(): Promise<{
       lastDirectPgError = null;
       isInitialized = true;
       console.log(
-        "[PostgresEngine] Direct Supabase PostgreSQL Pool connected (EXTERNAL_PG).",
+        "[PostgresEngine] Direct PostgreSQL Pool connected (EXTERNAL_PG).",
       );
       return { mode: currentMode, pool: pgPool };
     } catch (err: any) {

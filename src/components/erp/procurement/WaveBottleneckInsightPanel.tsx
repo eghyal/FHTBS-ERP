@@ -8,7 +8,7 @@ import {
   ShieldCheck,
   RefreshCw,
 } from "lucide-react";
-import { Button } from "@/components/ui/Button";
+import { Badge, Button } from "@/components/ui";
 
 export interface WaveBottleneckMetric {
   waveNumber: number;
@@ -89,24 +89,19 @@ export const WaveBottleneckInsightPanel: React.FC<
 
           <div className="space-y-0.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[10px] font-mono font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-stone-700">
+              <Badge variant="default" size="sm" className="font-mono">
                 Live Bottleneck Insight
-              </span>
-              <span
-                className={`text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border ${
-                  isDelayed
-                    ? "bg-rose-100 dark:bg-rose-950/80 text-rose-900 dark:text-rose-300 border-rose-300 dark:border-rose-800"
-                    : isCompressed
-                    ? "bg-amber-100 dark:bg-amber-950/80 text-amber-900 dark:text-amber-300 border-amber-300 dark:border-amber-800"
-                    : "bg-emerald-100 dark:bg-emerald-950/80 text-emerald-900 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800"
-                }`}
+              </Badge>
+              <Badge
+                variant={isDelayed ? "danger" : isCompressed ? "warning" : "success"}
+                size="sm"
               >
                 {isDelayed
                   ? `MATERIAL STARVATION RISK (+${maxDelay}d LATE)`
                   : isCompressed
                   ? "LEAD-TIME BUFFER COMPRESSED"
                   : "OPTIMAL PROCUREMENT ALIGNMENT"}
-              </span>
+              </Badge>
             </div>
             <h3 className="text-sm font-bold text-stone-900 dark:text-stone-100 tracking-tight">
               {isDelayed
@@ -123,28 +118,24 @@ export const WaveBottleneckInsightPanel: React.FC<
           {onResetDatesToBaseline && (
             <Button
               type="button"
-              size="xs"
+              size="sm"
               variant="outline"
               onClick={onResetDatesToBaseline}
-              className="h-8 px-2.5 rounded-lg text-xs font-semibold gap-1.5"
+              leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
             >
-              <RefreshCw className="w-3.5 h-3.5" />
               Reset to Baseline
             </Button>
           )}
           {onAutoRealignFeasible && (isDelayed || isCompressed) && (
             <Button
               type="button"
-              size="xs"
+              size="sm"
               variant={isDelayed ? "danger" : "primary"}
               onClick={onAutoRealignFeasible}
-              className="h-8 px-3 rounded-lg text-xs font-semibold gap-1.5"
+              rightIcon={<ArrowRight className="w-3.5 h-3.5" />}
             >
-              <span>
-                Auto-Realign Schedule
-                {earliestFeasibleStart ? ` (${earliestFeasibleStart})` : ""}
-              </span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              Auto-Realign Schedule
+              {earliestFeasibleStart ? ` (${earliestFeasibleStart})` : ""}
             </Button>
           )}
         </div>
@@ -154,7 +145,7 @@ export const WaveBottleneckInsightPanel: React.FC<
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         {/* Metric 1: Timeline Horizon Alignment */}
         <div className="p-3.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-white/80 dark:bg-stone-900/80 space-y-1">
-          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
             <span>Master Schedule Alignment</span>
             <Activity className="w-3.5 h-3.5 text-stone-400" />
           </div>
@@ -178,7 +169,7 @@ export const WaveBottleneckInsightPanel: React.FC<
 
         {/* Metric 2: Process Contention & Starvation Points */}
         <div className="p-3.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-white/80 dark:bg-stone-900/80 space-y-1">
-          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
             <span>Wave Arrival Health</span>
             <span className="font-mono text-xs font-bold text-stone-900 dark:text-stone-100">
               {optimalList.length} / {metrics.length} On Track
@@ -206,7 +197,7 @@ export const WaveBottleneckInsightPanel: React.FC<
 
         {/* Metric 3: Lead-Time Buffer Slack */}
         <div className="p-3.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-white/80 dark:bg-stone-900/80 space-y-1">
-          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
             <span>Staged Floor Buffer</span>
             <ShieldCheck className="w-3.5 h-3.5 text-stone-400" />
           </div>
@@ -241,7 +232,7 @@ export const WaveBottleneckInsightPanel: React.FC<
                 <div className="text-[11px] text-stone-600 dark:text-stone-400 truncate">
                   Station: <strong className="text-stone-800 dark:text-stone-200">{m.stationFocus}</strong>
                 </div>
-                <div className="text-[10px] font-mono text-stone-500 dark:text-stone-400 flex justify-between pt-1 border-t border-stone-100 dark:border-stone-800">
+                <div className="text-[11px] font-mono text-stone-500 dark:text-stone-400 flex justify-between pt-1 border-t border-stone-100 dark:border-stone-800">
                   <span>Feasible Deliv: {m.effectiveArrivalDate}</span>
                   <span>BOP Need: {m.bopStartDate}</span>
                 </div>

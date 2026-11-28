@@ -43,7 +43,7 @@ export const Input = React.memo(
           {label && (
             <label
               htmlFor={inputId}
-              className="block text-[10px] font-bold text-stone-600 uppercase tracking-wider leading-snug select-none"
+              className="block text-[11px] font-bold text-stone-600 dark:text-stone-400 uppercase tracking-wider leading-snug select-none"
             >
               {label}
             </label>
@@ -75,11 +75,11 @@ export const Input = React.memo(
             )}
           </div>
           {effectiveError ? (
-            <p className="text-[10.5px] font-medium text-rose-600 tracking-tight">
+            <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400 tracking-tight">
               {effectiveError}
             </p>
           ) : helperText ? (
-            <p className="text-[10.5px] font-medium text-stone-400 tracking-tight">
+            <p className="text-[11px] font-medium text-stone-500 dark:text-stone-400 tracking-tight">
               {helperText}
             </p>
           ) : null}

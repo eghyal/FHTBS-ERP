@@ -417,6 +417,8 @@ export default function IncomingMaterial() {
       grns.filter(
         (g) =>
           g.qc_status !== "REJECTED" &&
+          g.qc_status !== "PENDING_QC" &&
+          Number(g.iqc_verified ?? 1) !== 0 &&
           !g.inventory_updated_at &&
           Number(g.intake_completed || 0) === 0
       ).length,
@@ -424,9 +426,12 @@ export default function IncomingMaterial() {
   );
 
   const qcPassRate = useMemo(() => {
-    if (grns.length === 0) return 100;
-    const passed = grns.filter((g) => g.qc_status === "PASSED").length;
-    return Math.round((passed / grns.length) * 100);
+    const inspected = grns.filter(
+      (g) => g.qc_status !== "PENDING_QC" && Number(g.iqc_verified ?? 1) !== 0
+    );
+    if (inspected.length === 0) return 100;
+    const passed = inspected.filter((g) => g.qc_status === "PASSED").length;
+    return Math.round((passed / inspected.length) * 100);
   }, [grns]);
 
   const filteredPos = useMemo(() => {
@@ -459,8 +464,12 @@ export default function IncomingMaterial() {
       const isIntaken =
         Boolean(g.inventory_updated_at) ||
         Number(g.intake_completed || 0) === 1;
-      if (grnStatusFilter === "PENDING_INTAKE") {
-        if (isIntaken || g.qc_status === "REJECTED") return false;
+      const isPendingQc =
+        g.qc_status === "PENDING_QC" || Number(g.iqc_verified ?? 1) === 0;
+      if (grnStatusFilter === "PENDING_QC") {
+        if (!isPendingQc) return false;
+      } else if (grnStatusFilter === "PENDING_INTAKE") {
+        if (isIntaken || isPendingQc || g.qc_status === "REJECTED") return false;
       } else if (grnStatusFilter === "INTAKEN") {
         if (!isIntaken) return false;
       } else if (
@@ -493,7 +502,7 @@ export default function IncomingMaterial() {
             <div className="hidden sm:flex items-center gap-3 px-3 py-1.5 rounded-xl bg-white border border-stone-200/80 text-xs font-mono tabular-nums">
               <span>
                 Pending POs:{" "}
-                <strong className="text-blue-700">{actionablePosCount}</strong>
+                <strong className="text-stone-900">{actionablePosCount}</strong>
               </span>
               <span className="text-stone-300">|</span>
               <span>

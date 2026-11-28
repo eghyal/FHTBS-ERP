@@ -463,7 +463,7 @@ export default function EmployeeSelfService() {
                     Today's Attendance Status
                   </span>
                   <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                     Live Sync
                   </span>
                 </div>
@@ -506,7 +506,7 @@ export default function EmployeeSelfService() {
                   </div>
                 </div>
 
-                <div className="mt-4 p-3.5 bg-gradient-to-br from-emerald-50/80 via-teal-50/40 to-white border border-emerald-200/60 rounded-2xl flex flex-col items-center justify-center text-center">
+                <div className="mt-4 p-3.5 bg-emerald-50/70 border border-emerald-200/60 rounded-2xl flex flex-col items-center justify-center text-center">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800/70">
                     Live Time (UTC+7 / Jakarta)
                   </span>
@@ -524,7 +524,7 @@ export default function EmployeeSelfService() {
                   className={cn(
                     "w-full py-3 px-4 rounded-2xl text-xs font-extrabold uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-[0.98]",
                     !hasClockIn
-                      ? "bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-700 hover:to-teal-800 text-white shadow-md shadow-emerald-600/20 disabled:opacity-60"
+                      ? "bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-600/20 disabled:opacity-60"
                       : !hasClockOut
                         ? "bg-gradient-to-r from-amber-500 via-amber-600 to-amber-700 hover:from-amber-600 hover:to-amber-800 text-white shadow-md shadow-amber-600/20 disabled:opacity-60"
                         : "bg-stone-100 text-stone-400 cursor-not-allowed border border-stone-200",
@@ -601,14 +601,14 @@ export default function EmployeeSelfService() {
             </div>
 
             {/* Slip Gaji Terbaru */}
-            <div className="bg-white/95 backdrop-blur-md p-6 rounded-3xl border border-teal-100/90 shadow-sm hover:shadow-md hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between group relative overflow-hidden">
-              <div className="absolute -top-12 -right-12 w-36 h-36 bg-teal-400/12 dark:bg-teal-400/26 rounded-full blur-2xl pointer-events-none group-hover:scale-125 transition-transform" />
+            <div className="bg-white/95 backdrop-blur-md p-6 rounded-3xl border border-stone-200/90 shadow-sm hover:shadow-md hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between group relative overflow-hidden">
+              <div className="absolute -top-12 -right-12 w-36 h-36 bg-emerald-400/12 dark:bg-emerald-400/20 rounded-full blur-2xl pointer-events-none group-hover:scale-125 transition-transform" />
               <div className="relative z-10">
                 <div className="flex items-center justify-between mb-1">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-teal-800/80">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800/80">
                     Employee Remuneration
                   </span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-700 border border-teal-200">
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                     Encrypted
                   </span>
                 </div>
@@ -618,13 +618,13 @@ export default function EmployeeSelfService() {
 
                 {myPayslips.length > 0 ? (
                   <div className="mt-4">
-                    <span className="inline-block px-2.5 py-0.5 bg-teal-50 text-teal-700 text-[10px] font-bold rounded-full mb-2 border border-teal-200">
+                    <span className="inline-block px-2.5 py-0.5 bg-emerald-50 text-emerald-700 text-[10px] font-bold rounded-full mb-2 border border-emerald-200">
                       Period: {myPayslips[0].period_month}
                     </span>
                     <p className="text-xs font-medium text-stone-500">
                       Total Net Salary:
                     </p>
-                    <p className="text-2xl font-black bg-gradient-to-br from-teal-700 to-emerald-700 bg-clip-text text-transparent font-mono mt-0.5">
+                    <p className="text-2xl font-black text-emerald-700 font-mono mt-0.5">
                       {formatRupiah(myPayslips[0].net_salary)}
                     </p>
                   </div>
@@ -641,7 +641,7 @@ export default function EmployeeSelfService() {
                     onClick={() => {
                       setSelectedPayslip(myPayslips[0]);
                     }}
-                    className="w-full py-3 px-5 bg-gradient-to-r from-teal-600 via-emerald-600 to-teal-700 hover:from-teal-700 hover:to-emerald-800 text-white rounded-2xl text-xs font-black uppercase tracking-widest transition-all flex items-center justify-center gap-2 shadow-md shadow-teal-600/20 active:scale-[0.98] cursor-pointer"
+                    className="w-full py-3 px-5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl text-xs font-black uppercase tracking-widest transition-all flex items-center justify-center gap-2 shadow-md shadow-emerald-600/20 active:scale-[0.98] cursor-pointer"
                   >
                     <ReceiptText className="w-4 h-4" />
                     View Payslip Details
@@ -766,30 +766,30 @@ export default function EmployeeSelfService() {
                     {myAttendances.map((att) => (
                       <div
                         key={att.id}
-                        className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-2.5 text-xs"
+                        className="bg-white border border-stone-200 rounded-2xl p-4 shadow-2xs space-y-2.5 text-xs"
                       >
                         <div className="flex items-center justify-between">
-                          <span className="font-bold text-slate-900">
+                          <span className="font-bold text-stone-900">
                             {formatLocalDate(att.date)}
                           </span>
-                          <span className="px-2 py-0.5 bg-slate-100 border border-slate-200 text-slate-600 rounded text-[10px] uppercase font-bold">
+                          <span className="px-2 py-0.5 bg-stone-100 border border-stone-200 text-stone-600 rounded text-[10px] uppercase font-bold">
                             {att.clock_out ? "Completed" : "On Duty"}
                           </span>
                         </div>
-                        <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100">
+                        <div className="grid grid-cols-2 gap-2 pt-1 border-t border-stone-100">
                           <div>
-                            <span className="text-[10px] text-slate-400 uppercase font-bold block">
+                            <span className="text-[10px] text-stone-400 uppercase font-bold block">
                               Clock In
                             </span>
-                            <span className="font-mono font-bold text-emerald-600">
+                            <span className="font-mono font-bold text-emerald-600 tabular-nums">
                               {formatLocalTime(att.clock_in)}
                             </span>
                           </div>
                           <div>
-                            <span className="text-[10px] text-slate-400 uppercase font-bold block">
+                            <span className="text-[10px] text-stone-400 uppercase font-bold block">
                               Clock Out
                             </span>
-                            <span className="font-mono font-bold text-slate-700">
+                            <span className="font-mono font-bold text-stone-700 tabular-nums">
                               {att.clock_out
                                 ? formatLocalTime(att.clock_out)
                                 : "In Progress"}
@@ -851,7 +851,7 @@ export default function EmployeeSelfService() {
                                   {formatLocalTime(att.clock_out)}
                                 </span>
                               ) : (
-                                <span className="inline-block px-2 py-0.5 bg-amber-50 text-amber-700 text-[9px] uppercase font-black tracking-widest border border-amber-200 rounded animate-pulse">
+                                <span className="inline-block px-2 py-0.5 bg-amber-50 text-amber-700 text-[9px] uppercase font-black tracking-widest border border-amber-200 rounded">
                                   In Progress
                                 </span>
                               )}
@@ -1153,20 +1153,20 @@ export default function EmployeeSelfService() {
                               {leave.status || "PENDING"}
                             </span>
                           </div>
-                          <div className="grid grid-cols-2 gap-2 bg-slate-50 rounded-xl p-2.5 border border-slate-100 text-xs">
+                          <div className="grid grid-cols-2 gap-2 bg-stone-50 rounded-xl p-2.5 border border-stone-100 text-xs">
                             <div>
-                              <span className="block text-[9px] font-black uppercase tracking-wider text-slate-400">
+                              <span className="block text-[9px] font-black uppercase tracking-wider text-stone-400">
                                 Start Date
                               </span>
-                              <span className="font-bold text-slate-700">
+                              <span className="font-bold text-stone-700 tabular-nums">
                                 {formatLocalDate(leave.start_date)}
                               </span>
                             </div>
                             <div>
-                              <span className="block text-[9px] font-black uppercase tracking-wider text-slate-400">
+                              <span className="block text-[9px] font-black uppercase tracking-wider text-stone-400">
                                 End Date
                               </span>
-                              <span className="font-bold text-slate-700">
+                              <span className="font-bold text-stone-700 tabular-nums">
                                 {formatLocalDate(leave.end_date)}
                               </span>
                             </div>

@@ -650,6 +650,223 @@ export function registerSuppliersPrsRoutes(purchasingRouter: Router) {
     },
   );
 
+  // Supplementary Project PR (for Scrap Replacement, Engineering Revision, or Urgent Shortage outside initial MRP Wave)
+  // Strictly enters DRAFTED state and remains subject to ISA-95 Gate 2 Manager PIN Authorization before PO issuance.
+  purchasingRouter.post(
+    "/api/purchasing/supplementary-pr",
+    requireRole(["PPIC", "ENGINEERING", "PRODUCTION", "PURCHASING", "FC", "BOD", "ADMIN", "SUPERADMIN"]),
+    (req, res) => {
+      try {
+        const {
+          project_id,
+          reason_category = "SCRAP_REPLACEMENT",
+          remarks = "",
+          expected_delivery_date,
+          urgency = "HIGH",
+          items = [],
+        } = req.body || {};
+
+        const cleanProjectId = String(project_id || "").trim();
+        if (!cleanProjectId) {
+          return res.status(400).json({ error: "Proyek aktif wajib dipilih untuk Supplementary Project PR." });
+        }
+
+        const project = db
+          .prepare(
+            `SELECT id, name, spk_number, status
+             FROM projects
+             WHERE (id = ? OR spk_number = ?)
+               AND COALESCE(status, 'ACTIVE') NOT IN ('FINISHED', 'COMPLETED', 'CLOSED', 'CANCELLED', 'ARCHIVED', 'INTERNAL_OVERHEAD')
+               AND id NOT IN ('GENERAL', 'CONSUMABLE', 'TRANSPORTATION', 'OTHERS')
+             LIMIT 1`,
+          )
+          .get(cleanProjectId, cleanProjectId) as any;
+
+        if (!project) {
+          return res.status(404).json({
+            error: `Proyek aktif [${cleanProjectId}] tidak ditemukan atau sudah selesai/diarsipkan.`,
+          });
+        }
+
+        if (!Array.isArray(items) || items.length === 0) {
+          return res.status(400).json({
+            error: "Tambahkan minimal 1 item material dengan kuantitas > 0.",
+          });
+        }
+
+        const validItems = items
+          .map((it: any) => ({
+            item_id: String(it.item_id || "").trim(),
+            item_code: String(it.item_code || "").trim(),
+            item_name: String(it.item_name || it.name || "").trim(),
+            dimension: String(it.dimension || "").trim(),
+            spec: String(it.spec || "").trim(),
+            uom: String(it.uom || "PCS").trim(),
+            qty: Number(it.qty ?? it.qty_to_order ?? 0),
+            unit_price: Math.max(0, Number(it.unit_price || 0)),
+          }))
+          .filter((it) => Number.isFinite(it.qty) && it.qty > 0 && (it.item_id || it.item_code));
+
+        if (validItems.length === 0) {
+          return res.status(400).json({
+            error: "Setiap baris item harus memiliki item valid dan kuantitas lebih besar dari 0.",
+          });
+        }
+
+        const ALLOWED_REASONS = new Set([
+          "SCRAP_REPLACEMENT",
+          "ENGINEERING_REVISION",
+          "URGENT_SHORTAGE",
+        ]);
+        const normalizedReason = ALLOWED_REASONS.has(String(reason_category).toUpperCase())
+          ? String(reason_category).toUpperCase()
+          : "SCRAP_REPLACEMENT";
+
+        const REASON_LABEL_MAP: Record<string, string> = {
+          SCRAP_REPLACEMENT: "Scrap Replacement",
+          ENGINEERING_REVISION: "Engineering Revision",
+          URGENT_SHORTAGE: "Urgent Shortage",
+        };
+
+        const username =
+          (req as any).username ||
+          (req.headers["x-user-email"] as string) ||
+          "ppic";
+        const userRow = db
+          .prepare("SELECT name FROM users WHERE username = ?")
+          .get(username) as any;
+        const requesterName = userRow?.name || username;
+
+        let deliveryDateStr = String(expected_delivery_date || "").trim().slice(0, 10);
+        if (!deliveryDateStr) {
+          const d = new Date();
+          d.setDate(d.getDate() + 5);
+          deliveryDateStr = d.toISOString().split("T")[0];
+        }
+
+        const prId = "PR-" + Math.random().toString(36).substring(2, 11);
+        const prNumber = `PR-SUP-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
+        const title = `Supplementary PR (${REASON_LABEL_MAP[normalizedReason]}) — ${project.name || project.id}`;
+        const finalNotes = String(remarks || "").trim()
+          ? `[${REASON_LABEL_MAP[normalizedReason]}] ${String(remarks).trim()}`
+          : `Supplementary Project PR (${REASON_LABEL_MAP[normalizedReason]}) for ${project.spk_number || project.id}`;
+
+        const created = db.transaction(() => {
+          let totalEst = 0;
+          const preparedLines: any[] = [];
+
+          for (const line of validItems) {
+            const dbItem = line.item_id
+              ? (db.prepare("SELECT * FROM items WHERE id = ?").get(line.item_id) as any)
+              : (db
+                  .prepare("SELECT * FROM items WHERE LOWER(item_code) = LOWER(?)")
+                  .get(line.item_code) as any);
+
+            if (!dbItem) {
+              throw new Error(
+                `Item "${line.item_code || line.item_id}" tidak ditemukan di Master Data Item. Pilih item dari katalog resmi.`,
+              );
+            }
+
+            const catUpper = String(dbItem.category || dbItem.type || "").toUpperCase();
+            const codeUpper = String(dbItem.item_code || "").toUpperCase();
+            if (
+              catUpper === "FINISHED" ||
+              catUpper === "FINISH_GOOD" ||
+              catUpper === "FG" ||
+              codeUpper.startsWith("FG-")
+            ) {
+              throw new Error(
+                `Item "${dbItem.item_code} (${dbItem.name})" bertipe Finished Good (FG) dan tidak dapat dibeli lewat Supplementary Material PR.`,
+              );
+            }
+
+            const resolvedPrice =
+              line.unit_price > 0 ? line.unit_price : Number(dbItem.unit_price || 0);
+            totalEst += line.qty * resolvedPrice;
+            preparedLines.push({
+              item_id: dbItem.id,
+              dimension: line.dimension || dbItem.dimension || "",
+              spec: line.spec || dbItem.spec || "",
+              qty: line.qty,
+              unit_price: resolvedPrice,
+            });
+          }
+
+          db.prepare(
+            `INSERT INTO purchase_requests (
+               id, pr_number, project_id, expected_delivery_date,
+               total_estimated_cost, status, urgency, category, source_type,
+               department, title, remarks, notes,
+               requester_name, requested_by, created_by
+             ) VALUES (?, ?, ?, ?, ?, 'DRAFTED', ?, ?, 'SUPPLEMENTARY_PR', 'PPIC', ?, ?, ?, ?, ?, ?)`,
+          ).run(
+            prId,
+            prNumber,
+            project.id,
+            deliveryDateStr,
+            Math.round(totalEst),
+            String(urgency || "HIGH").toUpperCase(),
+            normalizedReason,
+            title,
+            finalNotes,
+            finalNotes,
+            requesterName,
+            username,
+            username,
+          );
+
+          const insertLine = db.prepare(
+            `INSERT INTO pr_items (
+               id, pr_id, item_id, dimension, spec, expected_delivery_date, qty, unit_price, project_id
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          );
+
+          for (const pl of preparedLines) {
+            insertLine.run(
+              "PRI-" + Math.random().toString(36).substring(2, 11),
+              prId,
+              pl.item_id,
+              pl.dimension,
+              pl.spec,
+              deliveryDateStr,
+              pl.qty,
+              pl.unit_price,
+              project.id,
+            );
+          }
+
+          return { totalEst: Math.round(totalEst), lineCount: preparedLines.length };
+        })();
+
+        logAudit(
+          username,
+          "CREATE_SUPPLEMENTARY_PR",
+          "PURCHASE_REQUEST",
+          prId,
+          `Created Supplementary Project PR ${prNumber} (${normalizedReason}) for project ${project.id} with ${created.lineCount} item(s). Pending ISA-95 Gate 2 authorization.`,
+        );
+
+        res.json({
+          success: true,
+          id: prId,
+          pr_number: prNumber,
+          project_id: project.id,
+          status: "DRAFTED",
+          source_type: "SUPPLEMENTARY_PR",
+          item_count: created.lineCount,
+          total_estimated_cost: created.totalEst,
+          message: `Supplementary PR ${prNumber} berhasil dibuat (DRAFTED). Lakukan otorisasi PIN Manager (Gate 2) sebelum penerbitan PO.`,
+        });
+      } catch (err: any) {
+        console.error("Failed to create supplementary project PR:", err);
+        res.status(400).json({
+          error: err.message || "Gagal membuat Supplementary Project PR",
+        });
+      }
+    },
+  );
+
   purchasingRouter.post(
     "/api/purchasing/generate-general-pr",
     requireRole(ALL_PR_ROLES),
@@ -693,7 +910,7 @@ export function registerSuppliersPrsRoutes(purchasingRouter: Router) {
         const requesterName = userRow?.name || username;
 
         db.prepare(
-          `INSERT OR IGNORE INTO projects (id, name, customer_name, status, qty, uom)
+          `INSERT OR IGNORE INTO projects (id, name, customer, status, qty, uom)
            VALUES ('GENERAL', 'General Departmental Operations', 'Internal Operations', 'INTERNAL_OVERHEAD', 1, 'LOT')`,
         ).run();
 
@@ -713,6 +930,12 @@ export function registerSuppliersPrsRoutes(purchasingRouter: Router) {
 
         const normDept = String(department || "PRODUCTION").toUpperCase();
         const normCat = String(category || "MAINTENANCE").toUpperCase();
+        if (["UTILITIES", "UNEXPECTED", "6104", "6105"].includes(normCat)) {
+          return res.status(400).json({
+            error:
+              "Non-procurement OPEX (Utilities 6104 & Unexpected 6105) must be submitted in HR Operational (/operational), not via Purchasing PR.",
+          });
+        }
         const finalTitle =
           (title || remarks || `General Request - ${normDept}`).trim();
 
@@ -891,7 +1114,11 @@ export function registerSuppliersPrsRoutes(purchasingRouter: Router) {
         if (scope === "GENERAL") {
           scopeFilter = `AND (
             pr.project_id IN ('GENERAL', 'CONSUMABLE', 'TRANSPORTATION', 'OTHERS')
-            OR pr.category IN ('MAINTENANCE', 'TOOLING', 'RND', 'CONSUMABLE', 'INFRASTRUCTURE', 'SPECIAL_DESIGN', 'GENERAL')
+            OR pr.category IN (
+              'MAINTENANCE', 'TOOLING', 'RND', 'CONSUMABLE', 'INFRASTRUCTURE',
+              'SPECIAL_DESIGN', 'GENERAL', 'UTILITIES', 'UNEXPECTED', 'TRANSPORTATION',
+              'OTHERS', '6102', '6103', '6104', '6105', '6106', '6107'
+            )
             OR pr.general_request_id IS NOT NULL
           )`;
         } else if (scope === "PROJECT") {

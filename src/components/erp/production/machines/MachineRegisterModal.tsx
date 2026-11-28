@@ -13,6 +13,7 @@ import {
   getNextCategorySequence,
   generateSmartSku,
 } from "@/utils/autoCoding";
+import { DEFAULT_MANPOWER_OPERATORS } from "@/constants/production";
 
 export interface MachineData {
   id?: string;
@@ -41,17 +42,6 @@ interface MachineRegisterModalProps {
   existingMachines: MachineData[];
   onSuccess: () => void;
 }
-
-const DEFAULT_MANPOWER_OPERATORS = [
-  "Bambang Sudirman",
-  "Agus Pratama",
-  "Dedi Supriyanto",
-  "Rian Hidayat",
-  "Hendra Wijaya",
-  "Fajar Nugroho",
-  "Eko Prasetyo",
-  "Wahyu Santoso",
-];
 
 export function MachineRegisterModal({
   isOpen,

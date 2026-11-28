@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/Table";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { Textarea } from "@/components/ui/Textarea";
 import { formatIDR } from "@/lib/utils";
 import { CONFIDENTIAL_PRICE_MASK } from "@/utils/rbacFinancials";
 import {
@@ -24,24 +25,17 @@ import {
 } from "../MasterPrOutputPreviewModal";
 import { PartialDeliveryValueChainPanel } from "../PartialDeliveryValueChainPanel";
 import type { ManufacturingPriorityTier } from "../ProcurementPlanWorkspace";
+import {
+  addWorkingDaysIso,
+  workingDaysBetweenIso,
+} from "@/utils/procurementCalcEngine";
 
 export function addDaysClientIso(isoDate: string, days: number): string {
-  const clean = String(isoDate || "").slice(0, 10);
-  const d = new Date(`${clean}T00:00:00Z`);
-  if (Number.isNaN(d.getTime())) {
-    const fallback = new Date();
-    fallback.setUTCDate(fallback.getUTCDate() + days);
-    return fallback.toISOString().split("T")[0];
-  }
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().split("T")[0];
+  return addWorkingDaysIso(isoDate, days);
 }
 
 export function daysBetweenClientIso(startIso: string, endIso: string): number {
-  const s = new Date(`${String(startIso || "").slice(0, 10)}T00:00:00Z`);
-  const e = new Date(`${String(endIso || "").slice(0, 10)}T00:00:00Z`);
-  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return 0;
-  return Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24));
+  return workingDaysBetweenIso(startIso, endIso);
 }
 
 export function formatStrategyLabel(mode?: string): string {
@@ -120,26 +114,26 @@ export const PrOutputScheduleTab = React.memo<PrOutputScheduleTabProps>(
                   )}
 
                   {waveStatus === "GRN_RECEIVED" ? (
-                    <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-300 font-mono text-[10px] font-bold">
+                    <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-300 font-mono text-[11px] font-bold">
                       GRN RECEIVED
                     </span>
                   ) : waveStatus === "PO_ISSUED" ? (
-                    <span className="px-2 py-0.5 rounded bg-sky-100 dark:bg-sky-950/60 text-sky-900 dark:text-sky-300 font-mono text-[10px] font-bold">
+                    <span className="px-2 py-0.5 rounded bg-stone-200 dark:bg-stone-800 text-stone-900 dark:text-stone-100 font-mono text-[11px] font-bold">
                       PO LINKED
                     </span>
                   ) : waveStatus === "PR_AUTHORIZED" ||
                     (isWaveSynced &&
                       computedMasterPrSummary.masterPrStatus ===
                         "AUTHORIZED") ? (
-                    <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-300 font-mono text-[10px] font-bold">
+                    <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-300 font-mono text-[11px] font-bold">
                       PR AUTHORIZED
                     </span>
                   ) : isWaveSynced ? (
-                    <span className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 font-mono text-[10px] font-bold">
+                    <span className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 font-mono text-[11px] font-bold">
                       DRAFT PR LINE SYNCED
                     </span>
                   ) : (
-                    <span className="px-2 py-0.5 rounded bg-stone-200 dark:bg-stone-800 text-stone-700 dark:text-stone-300 font-mono text-[10px] font-semibold">
+                    <span className="px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 font-mono text-[11px] font-semibold">
                       UNSYNCED WAVE
                     </span>
                   )}
@@ -187,7 +181,7 @@ export const PrOutputScheduleTab = React.memo<PrOutputScheduleTabProps>(
                 </div>
               </div>
 
-              <Table className="border-0 rounded-none shadow-none">
+              <Table unbordered>
                 <TableHeader>
                   <TableRow hoverable={false}>
                     <TableHead>PR Schedule Line</TableHead>
@@ -211,7 +205,7 @@ export const PrOutputScheduleTab = React.memo<PrOutputScheduleTabProps>(
                     <TableRow key={line.id || lIdx}>
                       <TableCell className="font-mono text-xs font-bold text-stone-700 dark:text-stone-300">
                         <div>{computedMasterPrSummary.masterPrNumber}</div>
-                        <div className="text-[10px] text-stone-500">
+                        <div className="text-[11px] text-stone-500">
                           Line W{line.wave_number}.
                           {String(lIdx + 1).padStart(2, "0")}
                         </div>
@@ -250,7 +244,7 @@ export const PrOutputScheduleTab = React.memo<PrOutputScheduleTabProps>(
                           {line.expected_delivery_date}
                         </div>
                         {line.production_need_date && (
-                          <div className="text-[10px] text-stone-500">
+                          <div className="text-[11px] text-stone-500">
                             BOP Need: {line.production_need_date}
                           </div>
                         )}
@@ -264,7 +258,7 @@ export const PrOutputScheduleTab = React.memo<PrOutputScheduleTabProps>(
                         {line.baseline_required_qty &&
                           line.baseline_required_qty >
                             line.allocated_wave_qty && (
-                            <div className="text-[10px] text-stone-500">
+                            <div className="text-[11px] text-stone-500">
                               of{" "}
                               {line.baseline_required_qty.toLocaleString(
                                 "en-US",
@@ -282,7 +276,7 @@ export const PrOutputScheduleTab = React.memo<PrOutputScheduleTabProps>(
 
                       <TableCell className="text-right font-mono text-[11px]">
                         {line.line_status === "PO_LINKED" ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded bg-sky-100 dark:bg-sky-950/60 text-sky-900 dark:text-sky-300 font-bold">
+                          <span className="inline-flex items-center px-2 py-0.5 rounded bg-stone-200 dark:bg-stone-800 text-stone-900 dark:text-stone-100 font-bold">
                             {line.po_number || "PO LINKED"}
                           </span>
                         ) : line.line_status === "GRN_RECEIVED" ? (
@@ -359,7 +353,7 @@ export const ReconciliationMatrixTab = React.memo<ReconciliationMatrixTabProps>(
           </Button>
         </div>
 
-        <Table className="border-0 rounded-none shadow-none">
+        <Table unbordered>
           <TableHeader>
             <TableRow hoverable={false}>
               <TableHead>Material Code &amp; Name</TableHead>
@@ -374,95 +368,118 @@ export const ReconciliationMatrixTab = React.memo<ReconciliationMatrixTabProps>(
             </TableRow>
           </TableHeader>
           <TableBody>
-            {computedReconciliationMatrix.map((row) => (
-              <TableRow key={row.item_code}>
-                <TableCell>
-                  <div className="font-mono font-bold text-stone-900 dark:text-stone-100 text-xs">
-                    {row.item_code}
-                  </div>
-                  <div className="text-xs text-stone-600 dark:text-stone-400">
-                    {row.item_name}
-                  </div>
-                </TableCell>
+            {computedReconciliationMatrix.map((row) => {
+              const hasMoq = Number(row.moq || 1) > 1;
+              const moqSurplus = Number(row.moq_surplus_qty || 0);
+              return (
+                <TableRow key={row.item_code}>
+                  <TableCell>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono font-bold text-stone-900 dark:text-stone-100 text-xs">
+                        {row.item_code}
+                      </span>
+                      {hasMoq && (
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 font-mono tabular-nums text-[11px] font-bold text-stone-700 dark:text-stone-300">
+                          MOQ {row.moq}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-stone-600 dark:text-stone-400">
+                      {row.item_name}
+                    </div>
+                  </TableCell>
 
-                <TableCell>
-                  {row.product_node_name ? (
-                    <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-950 dark:text-amber-200 font-mono text-[11px] font-bold">
-                      Card {row.product_node_name}
-                    </span>
-                  ) : (
-                    <span className="text-xs text-stone-500">BOP Direct</span>
-                  )}
-                </TableCell>
+                  <TableCell>
+                    {row.product_node_name ? (
+                      <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-950 dark:text-amber-200 font-mono text-[11px] font-bold">
+                        Card {row.product_node_name}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-stone-500">BOP Direct</span>
+                    )}
+                  </TableCell>
 
-                <TableCell className="text-right font-mono tabular-nums text-xs font-bold text-stone-900 dark:text-stone-100">
-                  {row.baseline_required_qty.toLocaleString("en-US")}{" "}
-                  <span className="font-normal text-stone-500">{row.uom}</span>
-                </TableCell>
+                  <TableCell className="text-right font-mono tabular-nums text-xs font-bold text-stone-900 dark:text-stone-100">
+                    {row.baseline_required_qty.toLocaleString("en-US")}{" "}
+                    <span className="font-normal text-stone-500">{row.uom}</span>
+                  </TableCell>
 
-                <TableCell>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {row.wave_splits.map((ws, idx) => (
-                      <span
-                        key={`${row.item_code}-w${ws.wave_number}-${idx}`}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 font-mono text-[11px] text-stone-800 dark:text-stone-200"
-                      >
-                        <strong className="text-stone-900 dark:text-stone-100">
-                          W{ws.wave_number}:
-                        </strong>{" "}
-                        {ws.allocated_qty.toLocaleString("en-US")} {row.uom}
-                        <span className="text-[10px] text-stone-500">
-                          ({ws.target_arrival_date})
+                  <TableCell>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {row.wave_splits.map((ws, idx) => (
+                        <span
+                          key={`${row.item_code}-w${ws.wave_number}-${idx}`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 font-mono text-[11px] text-stone-800 dark:text-stone-200"
+                        >
+                          <strong className="text-stone-900 dark:text-stone-100">
+                            W{ws.wave_number}:
+                          </strong>{" "}
+                          {ws.allocated_qty.toLocaleString("en-US")} {row.uom}
+                          <span className="text-[11px] text-stone-500">
+                            ({ws.target_arrival_date})
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  </TableCell>
+
+                  <TableCell className="text-right font-mono tabular-nums text-xs font-bold text-stone-900 dark:text-stone-100">
+                    {row.total_allocated_qty.toLocaleString("en-US")}{" "}
+                    <span className="font-normal text-stone-500">{row.uom}</span>
+                  </TableCell>
+
+                  <TableCell className="text-right font-mono tabular-nums text-xs font-bold">
+                    {row.is_balanced && moqSurplus > 0 ? (
+                      <span className="text-stone-800 dark:text-stone-200">
+                        +{moqSurplus.toLocaleString("en-US")} {row.uom}
+                        <span className="block text-[11px] font-normal text-stone-500 dark:text-stone-400">
+                          MOQ buffer
                         </span>
                       </span>
-                    ))}
-                  </div>
-                </TableCell>
+                    ) : row.is_balanced ? (
+                      <span className="text-emerald-700 dark:text-emerald-400">
+                        0 {row.uom}
+                      </span>
+                    ) : (
+                      <span
+                        className={
+                          row.variance_qty < 0
+                            ? "text-rose-700 dark:text-rose-400"
+                            : "text-amber-700 dark:text-amber-400"
+                        }
+                      >
+                        {row.variance_qty > 0
+                          ? `+${row.variance_qty}`
+                          : row.variance_qty}{" "}
+                        {row.uom}
+                      </span>
+                    )}
+                  </TableCell>
 
-                <TableCell className="text-right font-mono tabular-nums text-xs font-bold text-stone-900 dark:text-stone-100">
-                  {row.total_allocated_qty.toLocaleString("en-US")}{" "}
-                  <span className="font-normal text-stone-500">{row.uom}</span>
-                </TableCell>
-
-                <TableCell className="text-right font-mono tabular-nums text-xs font-bold">
-                  {row.is_balanced ? (
-                    <span className="text-emerald-700 dark:text-emerald-400">
-                      0 {row.uom}
-                    </span>
-                  ) : (
-                    <span
-                      className={
-                        row.variance_qty < 0
-                          ? "text-rose-700 dark:text-rose-400"
-                          : "text-amber-700 dark:text-amber-400"
-                      }
-                    >
-                      {row.variance_qty > 0
-                        ? `+${row.variance_qty}`
-                        : row.variance_qty}{" "}
-                      {row.uom}
-                    </span>
-                  )}
-                </TableCell>
-
-                <TableCell className="text-right font-mono text-[11px]">
-                  {row.is_balanced ? (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-bold">
-                      <CheckCircle2 className="w-3 h-3" />
-                      BALANCED
-                    </span>
-                  ) : row.variance_qty < 0 ? (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-50 dark:bg-rose-950/50 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800 font-bold">
-                      UNDER-ALLOCATED
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 font-bold">
-                      OVER-ALLOCATED
-                    </span>
-                  )}
-                </TableCell>
-              </TableRow>
-            ))}
+                  <TableCell className="text-right font-mono text-[11px]">
+                    {row.is_balanced && moqSurplus > 0 ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 border border-stone-200 dark:border-stone-700 font-bold">
+                        <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                        MOQ ROUNDED
+                      </span>
+                    ) : row.is_balanced ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-bold">
+                        <CheckCircle2 className="w-3 h-3" />
+                        BALANCED
+                      </span>
+                    ) : row.variance_qty < 0 ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-50 dark:bg-rose-950/50 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800 font-bold">
+                        UNDER-ALLOCATED
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 font-bold">
+                        OVER-ALLOCATED
+                      </span>
+                    )}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
           </TableBody>
         </Table>
       </div>
@@ -538,14 +555,21 @@ export const WaveItemEditorTab = React.memo<WaveItemEditorTabProps>(
                   )}
                 </div>
 
-                <div className="flex items-center gap-3 font-mono text-xs">
+                <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums text-xs">
+                  <span className="text-stone-600 dark:text-stone-400">
+                    Order:{" "}
+                    <strong className="text-stone-900 dark:text-stone-100">
+                      {wave.target_order_date}
+                    </strong>
+                  </span>
+                  <span className="text-stone-300 dark:text-stone-700">·</span>
                   <span>
                     Delivery:{" "}
                     <strong className="text-emerald-800 dark:text-emerald-400">
                       {wave.target_arrival_date}
                     </strong>
                   </span>
-                  <span>·</span>
+                  <span className="text-stone-300 dark:text-stone-700">·</span>
                   <span>
                     Cost:{" "}
                     <strong className="text-stone-900 dark:text-stone-100">
@@ -573,7 +597,7 @@ export const WaveItemEditorTab = React.memo<WaveItemEditorTabProps>(
                 </div>
               </div>
 
-              <Table className="border-0 rounded-none shadow-none">
+              <Table unbordered>
                 <TableHeader>
                   <TableRow hoverable={false}>
                     <TableHead>Item Code &amp; Name</TableHead>
@@ -599,8 +623,15 @@ export const WaveItemEditorTab = React.memo<WaveItemEditorTabProps>(
                     return (
                       <TableRow key={it.id || `${wave.wave_number}-${idx}`}>
                         <TableCell>
-                          <div className="font-mono font-bold text-stone-900 dark:text-stone-100 text-xs">
-                            {it.item_code} — {it.item_name}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono font-bold text-stone-900 dark:text-stone-100 text-xs">
+                              {it.item_code} — {it.item_name}
+                            </span>
+                            {Number(it.moq || 1) > 1 && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 font-mono tabular-nums text-[11px] font-bold text-stone-700 dark:text-stone-300">
+                                MOQ {it.moq}
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] text-stone-500 dark:text-stone-400">
                             {[it.source_pr_number, it.dimension, it.spec]
@@ -628,7 +659,7 @@ export const WaveItemEditorTab = React.memo<WaveItemEditorTabProps>(
                                 ? "bg-amber-50/60 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800"
                                 : priorityVal === "SUPPORTING"
                                   ? "bg-stone-100/60 dark:bg-stone-800 text-stone-600 dark:text-stone-300 border-stone-200 dark:border-stone-700"
-                                  : "bg-sky-50/60 dark:bg-sky-950/40 text-sky-800 dark:text-sky-300 border-sky-200 dark:border-sky-800"
+                                  : "bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 border-stone-300 dark:border-stone-700"
                             }`}
                           >
                             {formatPriorityLabel(priorityVal)}
@@ -650,7 +681,7 @@ export const WaveItemEditorTab = React.memo<WaveItemEditorTabProps>(
                                 e.target.value,
                               )
                             }
-                            className="no-base-style h-7 px-2 text-xs bg-white dark:bg-stone-850 border border-stone-300 dark:border-stone-700 rounded text-stone-800 dark:text-stone-200 max-w-[170px]"
+                            className="no-base-style h-7 px-2 text-xs bg-white dark:bg-stone-850 border border-stone-300 dark:border-stone-700 rounded-lg text-stone-800 dark:text-stone-200 max-w-[170px]"
                           >
                             {suppliers.length === 0 && (
                               <option value="">Default Supplier</option>
@@ -663,8 +694,8 @@ export const WaveItemEditorTab = React.memo<WaveItemEditorTabProps>(
                           </select>
                         </TableCell>
 
-                        <TableCell className="text-right font-mono tabular-nums text-xs text-stone-500 dark:text-stone-400">
-                          {Number(it.lead_time_days || 4)}d
+                        <TableCell className="text-right font-mono tabular-nums text-xs text-stone-600 dark:text-stone-300">
+                          {Number(it.lead_time_days || 4)}wd
                         </TableCell>
 
                         <TableCell className="text-right font-mono tabular-nums text-xs">
@@ -675,8 +706,8 @@ export const WaveItemEditorTab = React.memo<WaveItemEditorTabProps>(
 
                         <TableCell className="text-right font-mono tabular-nums font-bold text-stone-900 dark:text-stone-100">
                           {!displayedSavedPlan ? (
-                            <div className="inline-flex items-center justify-end">
-                              <div className="flex h-7 rounded border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-850 overflow-hidden focus-within:border-stone-500">
+                            <div className="inline-flex flex-col items-end gap-0.5">
+                              <div className="flex h-7 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-850 overflow-hidden focus-within:border-stone-500">
                                 <input
                                   type="number"
                                   min={0.01}
@@ -691,18 +722,30 @@ export const WaveItemEditorTab = React.memo<WaveItemEditorTabProps>(
                                   }
                                   className="no-base-style w-16 px-2 text-right font-mono text-xs bg-transparent text-stone-900 dark:text-stone-100 outline-none border-0 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                                 />
-                                <span className="inline-flex items-center px-1.5 bg-stone-100 dark:bg-stone-800 border-l border-stone-200 dark:border-stone-700 text-[10px] font-mono text-stone-500 dark:text-stone-400">
+                                <span className="inline-flex items-center px-1.5 bg-stone-100 dark:bg-stone-800 border-l border-stone-200 dark:border-stone-700 text-[11px] font-mono text-stone-500 dark:text-stone-400">
                                   {it.uom}
                                 </span>
                               </div>
+                              {Number(it.moq_surplus_qty || 0) > 0 && (
+                                <span className="text-[11px] font-normal text-stone-600 dark:text-stone-400">
+                                  +{Number(it.moq_surplus_qty).toLocaleString("en-US")} MOQ buf
+                                </span>
+                              )}
                             </div>
                           ) : (
-                            <span className="text-xs">
-                              {Number(it.allocated_wave_qty).toLocaleString(
-                                "en-US",
-                              )}{" "}
-                              {it.uom}
-                            </span>
+                            <div className="inline-flex flex-col items-end">
+                              <span className="text-xs">
+                                {Number(it.allocated_wave_qty).toLocaleString(
+                                  "en-US",
+                                )}{" "}
+                                {it.uom}
+                              </span>
+                              {Number(it.moq_surplus_qty || 0) > 0 && (
+                                <span className="text-[11px] font-normal text-stone-600 dark:text-stone-400">
+                                  +{Number(it.moq_surplus_qty).toLocaleString("en-US")} MOQ buf
+                                </span>
+                              )}
+                            </div>
                           )}
                         </TableCell>
 
@@ -753,8 +796,8 @@ export const PartialDeliveryChainTab =
               onDataUpdated={onDataUpdated}
             />
           ) : (
-            <div className="bg-stone-50 dark:bg-stone-850 border border-stone-200 dark:border-stone-800 rounded-xl p-6 text-center space-y-3">
-              <Truck className="w-7 h-7 text-indigo-600 dark:text-indigo-400 mx-auto" />
+            <div className="bg-stone-50 dark:bg-stone-850 border border-stone-200 dark:border-stone-800 rounded-2xl p-6 text-center space-y-3">
+              <Truck className="w-7 h-7 text-stone-700 dark:text-stone-300 mx-auto" />
               <div className="text-xs font-bold text-stone-900 dark:text-stone-100">
                 Submit Strategy to Activate End-to-End WOT Partial Delivery
                 &amp; Flexible Customer Invoicing
@@ -831,18 +874,13 @@ export const ProcurementRevisionReturnModal =
               Procurement Wave Plan as <strong>REVISION</strong> so the planner
               can adjust wave schedules or quantities and resubmit.
             </p>
-            <div className="space-y-1.5">
-              <label className="block text-[10px] font-bold uppercase tracking-wider text-stone-600 dark:text-stone-400">
-                Revision Note / Instructions
-              </label>
-              <textarea
-                rows={3}
-                value={revisionNoteInput}
-                onChange={(e) => onChangeRevisionNote(e.target.value)}
-                placeholder="e.g., Please split Wave 1 into 2 smaller waves to reduce initial cash outlay..."
-                className="input-elegant w-full p-2.5 text-xs rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-850 text-stone-900 dark:text-stone-100 outline-none focus:border-stone-500"
-              />
-            </div>
+            <Textarea
+              label="Revision Note / Instructions"
+              rows={3}
+              value={revisionNoteInput}
+              onChange={(e) => onChangeRevisionNote(e.target.value)}
+              placeholder="e.g., Please split Wave 1 into 2 smaller waves to reduce initial cash outlay..."
+            />
           </div>
         </Modal>
       );

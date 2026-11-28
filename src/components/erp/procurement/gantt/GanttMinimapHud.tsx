@@ -38,7 +38,7 @@ export const GanttMinimapHud: React.FC<GanttMinimapHudProps> = ({
       className="absolute bottom-4 right-4 z-30 pointer-events-auto w-44 sm:w-52 bg-white/95 dark:bg-stone-900/95 backdrop-blur-md border border-stone-300 dark:border-stone-700 rounded-xl p-2 shadow-lg cursor-pointer select-none"
       title="Interactive Minimap — Click anywhere to jump timeline viewport"
     >
-      <div className="flex items-center justify-between text-[9px] font-mono tabular-nums text-stone-500 dark:text-stone-400 mb-1">
+      <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-stone-500 dark:text-stone-400 mb-1">
         <span className="font-bold uppercase tracking-wider">
           Minimap Overview
         </span>
@@ -65,9 +65,9 @@ export const GanttMinimapHud: React.FC<GanttMinimapHudProps> = ({
                   width: `${wPct}%`,
                   top: `${topPct}%`,
                 }}
-                className={`absolute h-1.5 rounded-full ${
+                className={`absolute h-1.5 rounded-xs ${
                   isSel
-                    ? "bg-indigo-600"
+                    ? "bg-stone-900 dark:bg-stone-100"
                     : metric?.severity === "CRITICAL"
                       ? "bg-rose-500"
                       : metric?.severity === "WARNING"
@@ -81,7 +81,7 @@ export const GanttMinimapHud: React.FC<GanttMinimapHudProps> = ({
                   left: `${bopStartPct}%`,
                   top: `${topPct}%`,
                 }}
-                className="absolute w-1 h-1.5 rounded-full bg-indigo-500/80"
+                className="absolute w-1 h-1.5 rounded-xs bg-stone-700 dark:bg-stone-300"
               />
             </React.Fragment>
           );
@@ -93,7 +93,7 @@ export const GanttMinimapHud: React.FC<GanttMinimapHudProps> = ({
             left: `${viewportThumb.leftPct}%`,
             width: `${viewportThumb.widthPct}%`,
           }}
-          className="absolute top-0 bottom-0 border-2 border-indigo-500 bg-indigo-500/10 rounded pointer-events-none"
+          className="absolute top-0 bottom-0 border-2 border-stone-800 dark:border-stone-200 bg-stone-800/10 dark:bg-stone-200/10 rounded pointer-events-none"
         />
       </div>
     </div>

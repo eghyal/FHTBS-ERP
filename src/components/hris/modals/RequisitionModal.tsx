@@ -1,6 +1,15 @@
 import React from "react";
 import { Modal } from "@/components/ui/Modal";
 import { CurrencyInput } from "@/components/ui/CurrencyInput";
+import { Button } from "@/components/ui/Button";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from "@/components/ui/Table";
 import {
   DollarSign,
   TrendingDown,
@@ -70,32 +79,30 @@ export const PayrollRequisitionModal: React.FC<PayrollRequisitionModalProps> = (
           </span>
 
           <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto justify-end">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-5 py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-black uppercase tracking-widest rounded-xl transition-all cursor-pointer"
-            >
+            <Button type="button" variant="secondary" size="sm" onClick={onClose}>
               Cancel
-            </button>
+            </Button>
 
-            <button
+            <Button
               type="button"
+              variant="warning"
+              size="sm"
               disabled={isSavingPrq || prqDetails.length === 0}
               onClick={() => handleSavePayrollRequisition(false)}
-              className="px-5 py-2.5 bg-amber-500 hover:bg-amber-600 text-white text-xs font-black uppercase tracking-widest rounded-xl shadow-sm transition-all disabled:opacity-50 cursor-pointer flex items-center gap-2"
             >
-              <span>Save Draft</span>
-            </button>
+              Save Draft
+            </Button>
 
-            <button
+            <Button
               type="button"
+              variant="primary"
+              size="sm"
               disabled={isSavingPrq || prqDetails.length === 0}
               onClick={handleRequestSubmitPrq}
-              className="px-6 py-2.5 bg-stone-900 hover:bg-stone-800 text-white text-xs font-black uppercase tracking-widest rounded-xl shadow-sm transition-all disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
+              leftIcon={<Send className="w-3.5 h-3.5" />}
             >
-              <Send className="w-4 h-4" />
-              <span>{isSavingPrq ? "Submitting..." : "Submit Requisition to Finance"}</span>
-            </button>
+              {isSavingPrq ? "Submitting..." : "Submit Requisition to Finance"}
+            </Button>
           </div>
         </div>
       }
@@ -169,23 +176,22 @@ export const PayrollRequisitionModal: React.FC<PayrollRequisitionModalProps> = (
               </span>
             </div>
 
-            <div className="overflow-x-auto custom-scrollbar">
-              <table className="w-full min-w-[1080px] text-left font-bold text-xs border-collapse">
-                <thead className="sticky top-0 bg-stone-50 text-stone-500 uppercase text-[10px] tracking-widest border-b border-stone-200 z-10 shadow-xs">
-                  <tr>
-                    <th className="p-3.5 pl-6 min-w-[180px]">Staff Member</th>
-                    <th className="p-3.5 min-w-[130px]">Base Salary</th>
-                    <th className="p-3.5 min-w-[140px]">Attendance Days</th>
-                    <th className="p-3.5 min-w-[130px]">Overtime Pay</th>
-                    <th className="p-3.5 min-w-[130px]">Travel Allowance</th>
-                    <th className="p-3.5 min-w-[130px]">Reimbursement</th>
-                    <th className="p-3.5 min-w-[130px]">Insurance & Tax</th>
-                    <th className="p-3.5 pr-6 text-right min-w-[150px]">
-                      Net Take-Home Pay
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-stone-100 text-stone-800">
+            <Table unbordered className="min-w-[1080px]">
+              <TableHeader className="sticky top-0 z-10 shadow-xs">
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="pl-6 min-w-[180px]">Staff Member</TableHead>
+                  <TableHead className="min-w-[130px]">Base Salary</TableHead>
+                  <TableHead className="min-w-[140px]">Attendance Days</TableHead>
+                  <TableHead className="min-w-[130px]">Overtime Pay</TableHead>
+                  <TableHead className="min-w-[130px]">Travel Allowance</TableHead>
+                  <TableHead className="min-w-[130px]">Reimbursement</TableHead>
+                  <TableHead className="min-w-[130px]">Insurance & Tax</TableHead>
+                  <TableHead className="pr-6 text-right min-w-[150px]">
+                    Net Take-Home Pay
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                   {(Array.isArray(prqDetails) ? prqDetails : []).map(
                     (item: any, idx: number) => {
                       const gross = Number(item.gross_pay || 0);
@@ -210,11 +216,8 @@ export const PayrollRequisitionModal: React.FC<PayrollRequisitionModalProps> = (
                         "Staff";
 
                       return (
-                        <tr
-                          key={empUsername || idx}
-                          className="hover:bg-stone-50/80 transition-colors"
-                        >
-                          <td className="p-3.5 pl-6">
+                        <TableRow key={empUsername || idx}>
+                          <TableCell className="pl-6">
                             <div className="flex items-center gap-3">
                               <div className="w-8 h-8 rounded-full bg-stone-100 text-stone-800 font-black text-xs flex items-center justify-center border border-stone-200 uppercase shrink-0">
                                 {empName.slice(0, 2)}
@@ -237,20 +240,20 @@ export const PayrollRequisitionModal: React.FC<PayrollRequisitionModalProps> = (
                                 </div>
                               </div>
                             </div>
-                          </td>
+                          </TableCell>
 
                           {/* Base Salary */}
-                          <td className="p-3.5">
-                            <div className="font-mono font-black text-stone-900 text-xs">
+                          <TableCell>
+                            <div className="font-mono tabular-nums font-black text-stone-900 text-xs">
                               {formatRupiah(item.basic_salary)}
                             </div>
                             <span className="text-[9px] font-extrabold text-stone-500 bg-stone-100 px-2 py-0.5 rounded-full inline-block mt-1 uppercase tracking-wider">
                               Master Rate
                             </span>
-                          </td>
+                          </TableCell>
 
                           {/* Attendance Days */}
-                          <td className="p-3.5">
+                          <TableCell>
                             <div className="text-[11px] font-mono tabular-nums font-extrabold text-stone-700 bg-stone-100 border border-stone-200 px-2.5 py-1.5 rounded-xl inline-flex items-center gap-1.5 shadow-2xs">
                               <CalendarDays className="w-3.5 h-3.5 text-stone-700" />
                               <span>
@@ -273,10 +276,10 @@ export const PayrollRequisitionModal: React.FC<PayrollRequisitionModalProps> = (
                                 )}
                               </div>
                             )}
-                          </td>
+                          </TableCell>
 
                           {/* Overtime */}
-                          <td className="p-3.5">
+                          <TableCell>
                             <div className="text-[10px] font-bold text-stone-500 mb-1 flex items-center gap-1 font-mono tabular-nums">
                               <Clock className="w-3 h-3 text-stone-400" />
                               <span>{item.overtime_hours || 0} Hours</span>
@@ -289,10 +292,10 @@ export const PayrollRequisitionModal: React.FC<PayrollRequisitionModalProps> = (
                               }
                               prefix="Rp "
                             />
-                          </td>
+                          </TableCell>
 
                           {/* Travel */}
-                          <td className="p-3.5">
+                          <TableCell>
                             <div className="text-[10px] font-bold text-stone-500 mb-1 flex items-center gap-1 font-mono tabular-nums">
                               <MapPin className="w-3 h-3 text-stone-400" />
                               <span>{item.travel_days || 0} Days</span>
@@ -309,10 +312,10 @@ export const PayrollRequisitionModal: React.FC<PayrollRequisitionModalProps> = (
                               }
                               prefix="Rp "
                             />
-                          </td>
+                          </TableCell>
 
                           {/* Reimbursement */}
-                          <td className="p-3.5">
+                          <TableCell>
                             <div className="text-[10px] font-bold text-stone-400 mb-1">
                               Expense Claim
                             </div>
@@ -328,10 +331,10 @@ export const PayrollRequisitionModal: React.FC<PayrollRequisitionModalProps> = (
                               }
                               prefix="Rp "
                             />
-                          </td>
+                          </TableCell>
 
                           {/* Deductions */}
-                          <td className="p-3.5 text-[10px]">
+                          <TableCell className="text-[10px]">
                             <div className="text-stone-600 font-mono tabular-nums font-bold">
                               Social/Health Ins: {formatRupiah(item.bpjs_deduction)}
                             </div>
@@ -343,24 +346,23 @@ export const PayrollRequisitionModal: React.FC<PayrollRequisitionModalProps> = (
                                 Unpaid Leave: -{formatRupiah(item.absence_deduction)}
                               </div>
                             )}
-                          </td>
+                          </TableCell>
 
                           {/* Take Home Pay */}
-                          <td className="p-3.5 pr-6 text-right">
-                            <div className="text-sm font-mono font-black text-stone-900 bg-stone-50 px-2.5 py-1 rounded-xl inline-block border border-stone-200">
+                          <TableCell className="pr-6 text-right">
+                            <div className="text-sm font-mono tabular-nums font-black text-stone-900 bg-stone-50 px-2.5 py-1 rounded-xl inline-block border border-stone-200">
                               {formatRupiah(net)}
                             </div>
-                            <div className="text-[9px] text-stone-400 font-mono mt-1">
+                            <div className="text-[9px] text-stone-400 font-mono tabular-nums mt-1">
                               Gross: {formatRupiah(gross)}
                             </div>
-                          </td>
-                        </tr>
+                          </TableCell>
+                        </TableRow>
                       );
                     }
                   )}
-                </tbody>
-              </table>
-            </div>
+                </TableBody>
+              </Table>
           </div>
         )}
 

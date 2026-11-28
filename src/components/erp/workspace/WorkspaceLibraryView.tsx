@@ -1,5 +1,16 @@
 import React, { memo } from "react";
-import { Button, Input, Select, Tabs } from "@/components/ui";
+import {
+  Button,
+  Input,
+  Select,
+  Tabs,
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from "@/components/ui";
 import { cn } from "@/lib/utils";
 import {
   FileText,
@@ -732,88 +743,86 @@ export const WorkspaceLibrarySection = memo(function WorkspaceLibrarySection({
           })}
         </div>
       ) : (
-        <div className="overflow-x-auto border border-stone-200 rounded-xl">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="bg-stone-50 border-b border-stone-200 text-stone-500 font-bold uppercase tracking-wider text-[10px]">
-                <th className="p-3 pl-4">Code & Title</th>
-                <th className="p-3">Routing Target</th>
-                <th className="p-3">Author</th>
-                <th className="p-3 text-center">Status</th>
-                <th className="p-3 pr-4 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-stone-100">
-              {filteredDocs.map((doc) => {
-                const targetDept = normalizeDepartmentToRole(doc.authorization_department) as TargetDepartment;
-                const deptConfig = DEPARTMENT_ROUTING_CONFIG[targetDept] || DEPARTMENT_ROUTING_CONFIG.FC;
-                const owner = isDocOwner(doc);
-                const userHasApproveRight = canApproveDoc(doc);
-                return (
-                  <tr
-                    key={doc.id}
-                    onClick={() => onOpenPreview(doc)}
-                    className="hover:bg-stone-50/70 transition-colors cursor-pointer"
-                  >
-                    <td className="p-3 pl-4">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono tabular-nums font-bold text-stone-900 text-xs">
-                          {doc.document_code}
-                        </span>
-                        <span className="text-[10px] text-stone-400 font-mono">
-                          {doc.layout_preset}
-                        </span>
+        <Table className="min-w-[760px]">
+          <TableHeader>
+            <TableRow hoverable={false}>
+              <TableHead className="pl-4">Code &amp; Title</TableHead>
+              <TableHead>Routing Target</TableHead>
+              <TableHead>Author</TableHead>
+              <TableHead className="text-center">Status</TableHead>
+              <TableHead className="pr-4 text-right">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {filteredDocs.map((doc) => {
+              const targetDept = normalizeDepartmentToRole(doc.authorization_department) as TargetDepartment;
+              const deptConfig = DEPARTMENT_ROUTING_CONFIG[targetDept] || DEPARTMENT_ROUTING_CONFIG.FC;
+              const owner = isDocOwner(doc);
+              const userHasApproveRight = canApproveDoc(doc);
+              return (
+                <TableRow
+                  key={doc.id}
+                  onClick={() => onOpenPreview(doc)}
+                  className="cursor-pointer"
+                >
+                  <TableCell className="pl-4">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono tabular-nums font-bold text-stone-900 text-xs">
+                        {doc.document_code}
+                      </span>
+                      <span className="text-[10px] text-stone-400 font-mono">
+                        {doc.layout_preset}
+                      </span>
+                    </div>
+                    <div className="font-bold text-stone-800 text-xs mt-0.5 line-clamp-1">
+                      {doc.title}
+                    </div>
+                    {doc.revision_note && (
+                      <div className="text-[10.5px] text-rose-700 italic mt-0.5 truncate max-w-sm">
+                        "{doc.revision_note}"
                       </div>
-                      <div className="font-bold text-stone-800 text-xs mt-0.5 line-clamp-1">
-                        {doc.title}
-                      </div>
-                      {doc.revision_note && (
-                        <div className="text-[10.5px] text-rose-700 italic mt-0.5 truncate max-w-sm">
-                          "{doc.revision_note}"
-                        </div>
-                      )}
-                    </td>
-                    <td className="p-3">
-                      <div className="font-semibold text-stone-800 flex items-center gap-1.5">
-                        <ShieldCheck className="w-3.5 h-3.5 text-stone-500 shrink-0" />
-                        <span>{deptConfig.deptNameId}</span>
-                      </div>
-                      <div className="text-[10px] text-stone-400 mt-0.5 font-mono">{doc.authorization_role}</div>
-                    </td>
-                    <td className="p-3">
-                      <div className="font-semibold text-stone-800">{doc.created_by_name}</div>
-                      <div className="text-[10px] text-stone-400 tabular-nums">
-                        {relativeTime(doc.updated_at, isId)} · {doc.department}
-                      </div>
-                    </td>
-                    <td className="p-3 text-center">
-                      <WorkspaceStatusBadge status={doc.status} isId={isId} />
-                    </td>
-                    <td className="p-3 pr-4" onClick={(e) => e.stopPropagation()}>
-                      <div className="flex justify-end">
-                        <WorkspaceDocActions
-                          doc={doc}
-                          isId={isId}
-                          owner={owner}
-                          userHasApproveRight={userHasApproveRight}
-                          exportingPdfDocId={exportingPdfDocId}
-                          onOpenPreview={onOpenPreview}
-                          onAuthorize={onAuthorize}
-                          onRevise={onRevise}
-                          onClone={onClone}
-                          onEdit={onEdit}
-                          onDownloadPdf={onDownloadPdf}
-                          onOpenHistory={onOpenHistory}
-                          onDelete={onDelete}
-                        />
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <div className="font-semibold text-stone-800 flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-stone-500 shrink-0" />
+                      <span>{deptConfig.deptNameId}</span>
+                    </div>
+                    <div className="text-[10px] text-stone-400 mt-0.5 font-mono">{doc.authorization_role}</div>
+                  </TableCell>
+                  <TableCell>
+                    <div className="font-semibold text-stone-800">{doc.created_by_name}</div>
+                    <div className="text-[10px] text-stone-400 tabular-nums">
+                      {relativeTime(doc.updated_at, isId)} · {doc.department}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-center">
+                    <WorkspaceStatusBadge status={doc.status} isId={isId} />
+                  </TableCell>
+                  <TableCell className="pr-4" onClick={(e) => e.stopPropagation()}>
+                    <div className="flex justify-end">
+                      <WorkspaceDocActions
+                        doc={doc}
+                        isId={isId}
+                        owner={owner}
+                        userHasApproveRight={userHasApproveRight}
+                        exportingPdfDocId={exportingPdfDocId}
+                        onOpenPreview={onOpenPreview}
+                        onAuthorize={onAuthorize}
+                        onRevise={onRevise}
+                        onClone={onClone}
+                        onEdit={onEdit}
+                        onDownloadPdf={onDownloadPdf}
+                        onOpenHistory={onOpenHistory}
+                        onDelete={onDelete}
+                      />
+                    </div>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
       )}
     </div>
   );

@@ -399,7 +399,7 @@ export const ShopFloorScmModals: React.FC<ShopFloorScmModalsProps> = React.memo(
                           Total Required: {item.required_qty} {item.uom}
                         </div>
                         {isSubstituted && item.substitute_item_code && (
-                          <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-800 text-[10px] font-mono font-bold">
+                          <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-stone-100 border border-stone-200 text-stone-800 text-[10px] font-mono font-bold">
                             Substitute: [{item.substitute_item_code}] +
                             {item.substitute_qty_supplied} {item.uom}
                           </div>
@@ -451,7 +451,7 @@ export const ShopFloorScmModals: React.FC<ShopFloorScmModalsProps> = React.memo(
                                 : isDeferredOpen
                                 ? "bg-amber-500"
                                 : (item.wave_coverage_pct ?? 0) > 0
-                                ? "bg-blue-600"
+                                ? "bg-stone-800"
                                 : "bg-rose-500"
                             )}
                             style={{

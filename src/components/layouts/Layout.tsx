@@ -13,7 +13,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import {
   ChevronLeft,
   ChevronRight,
-  MessageSquare,
+  Users,
   ChevronDown,
   Globe,
   Smartphone,
@@ -72,7 +72,7 @@ function playNotificationSound() {
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
-  const { user, logout } = useAuth();
+  const { user, token, isAuthChecking, logout } = useAuth();
   const { t } = useLanguage();
   const { appLogo } = useTheme();
   const {
@@ -447,15 +447,17 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   }, [location.pathname, checkScroll]);
 
   const sendHeartbeat = useCallback(() => {
-    if (!user) return;
+    if (!user || isAuthChecking) return;
     const isMobile = window.innerWidth < 768;
     const isTablet = window.innerWidth >= 768 && window.innerWidth < 1024;
     const deviceType = isMobile ? "Mobile" : isTablet ? "Tablet" : "Desktop";
 
     fetch("/api/users/heartbeat", {
       method: "PUT",
+      credentials: "same-origin",
       headers: {
         "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         "remote-user": user.username,
         "x-user-email": user.username,
       },
@@ -463,30 +465,38 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         device_type: deviceType,
         username: user.username,
       }),
-    }).catch((e) => {
-      if (e.message !== "Failed to fetch" && e.name !== "AbortError") {
-        console.error("Heartbeat failed", e);
-      }
-    });
-  }, [user]);
+    })
+      .then((res) => {
+        if (res.status === 401) {
+          window.dispatchEvent(new CustomEvent("api:unauthorized"));
+        }
+      })
+      .catch((e) => {
+        if (e.message !== "Failed to fetch" && e.name !== "AbortError") {
+          console.error("Heartbeat failed", e);
+        }
+      });
+  }, [user, token, isAuthChecking]);
 
   useEffect(() => {
     sendHeartbeat();
   }, [sendHeartbeat]);
 
-  useInterval(sendHeartbeat, user ? 20000 : null);
+  useInterval(sendHeartbeat, user && !isAuthChecking ? 20000 : null);
 
   const fetchUnreadCount = useCallback(async () => {
-    if (!user) return;
+    if (!user || isAuthChecking) return;
     try {
       const res = await fetch("/api/chat/unread", {
+        credentials: "same-origin",
         headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
           "x-user-email": user.username,
           "remote-user": user.username,
         },
       });
-      if (res.ok) {
-        const response = await safeFetchJson(res);
+      const response = await safeFetchJson(res, { sentToken: token });
+      if (response.ok) {
         const data = response.data;
         const unread = data?.unread_count ?? data?.count ?? 0;
         setUnreadCount(unread);
@@ -509,7 +519,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               "CHAT",
               `New Message: ${data.latest_message.sender_username}`,
               data.latest_message.content || "Sent an attachment",
-              "/forum",
+              "/team",
             );
 
             if (hideNotifTimeoutRef.current)
@@ -526,7 +536,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     } catch {
       // Ignore transient network errors
     }
-  }, [user, addNotification]);
+  }, [user, token, isAuthChecking, addNotification]);
 
   useEffect(() => {
     fetchUnreadCount();
@@ -541,7 +551,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       window.removeEventListener("chat:unread_update", handleChatUpdate);
   }, [fetchUnreadCount]);
 
-  useInterval(fetchUnreadCount, user ? 4000 : null);
+  useInterval(fetchUnreadCount, user && !isAuthChecking ? 4000 : null);
 
   const filteredNavGroups = useMemo(
     () => computeFilteredNavGroups(user, t),
@@ -622,7 +632,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   }
 
   const isDashboardActive = location.pathname === "/erp";
-  const isMessagesActive = location.pathname === "/forum";
+  const isTeamActive =
+    location.pathname === "/team" ||
+    location.pathname.startsWith("/team/") ||
+    location.pathname === "/forum";
   const isGeneralActive = ["/general-requests", "/document-workspace"].includes(
     location.pathname,
   );
@@ -739,19 +752,19 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                   <span className="relative z-10">Dashboard</span>
                 </Link>
 
-                {/* Prepend Messages Link */}
+                {/* Prepend Team Link (Unified Messages, Meetings, Schedule & Tasks) */}
                 <Link
-                  to="/forum"
-                  data-nav-active={isMessagesActive ? "true" : undefined}
+                  to="/team"
+                  data-nav-active={isTeamActive ? "true" : undefined}
                   onClick={handleMainClick}
                   className={cn(
                     "relative h-8 text-[10px] uppercase tracking-[0.08em] transition-colors px-2.5 xl:px-3 rounded-lg font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 group border",
-                    isMessagesActive
+                    isTeamActive
                       ? "text-stone-900 border-transparent"
                       : "text-stone-500 border-transparent hover:text-stone-900 hover:bg-stone-50/80",
                   )}
                 >
-                  {isMessagesActive && (
+                  {isTeamActive && (
                     <motion.span
                       layoutId="erp-nav-active-pill"
                       transition={{
@@ -764,8 +777,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                     />
                   )}
                   <span className="relative z-10 inline-flex items-center gap-1.5">
-                    <MessageSquare className="w-3.5 h-3.5 text-stone-400 group-hover:text-stone-900 transition-colors" />
-                    Messages
+                    <Users className="w-3.5 h-3.5 text-stone-400 group-hover:text-stone-900 transition-colors" />
+                    Team
                     {unreadCount > 0 && (
                       <span className="ml-1 bg-stone-900 text-white rounded-md px-1.5 py-0.5 text-[8px] font-bold leading-none tracking-normal shadow-2xs">
                         {unreadCount > 99 ? "99+" : unreadCount}
@@ -1041,7 +1054,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                               className={cn(
                                 "px-4 py-2.5 text-[11px] font-bold uppercase tracking-wider transition-colors flex items-center justify-between gap-2.5",
                                 isItemActive
-                                  ? "text-stone-900 bg-stone-100/80 font-bold border-l-2 border-stone-800 pl-3.5"
+                                  ? "text-stone-900 bg-stone-100 font-bold"
                                   : "text-stone-500 hover:text-stone-900 hover:bg-stone-50/80",
                               )}
                             >
@@ -1079,7 +1092,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
             <div className="flex items-center gap-2 text-[11px] text-stone-500 font-medium hidden lg:flex">
               <div className="flex items-center gap-1.5 bg-stone-50 px-3 py-1.5 rounded-full border border-stone-100 shadow-inner">
-                <div className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.5)]" />
+                <div className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.5)]" />
                 <HeaderClock />
               </div>
             </div>

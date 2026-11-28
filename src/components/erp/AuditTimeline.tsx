@@ -70,7 +70,7 @@ export function AuditTimeline({
   if (loading) {
     return (
       <div className="flex justify-center items-center h-32 text-stone-400">
-        <Activity className="w-5 h-5 animate-pulse" />
+        <Activity className="w-5 h-5" />
       </div>
     );
   }
@@ -150,7 +150,7 @@ export function AuditTimeline({
         <div className="space-y-3">
           <div
             className={cn(
-              "relative border-l-2 border-stone-100 ml-3.5 space-y-5 pl-5",
+              "relative border-l border-stone-200 ml-3.5 space-y-5 pl-5",
               isExpandedAll && logs.length > 8 && "max-h-[420px] overflow-y-auto pr-2 custom-scrollbar",
             )}
           >

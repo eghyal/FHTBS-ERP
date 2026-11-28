@@ -1,5 +1,5 @@
 import React from "react";
-import { Layers, ArrowRight } from "lucide-react";
+import { Layers } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { formatIDR } from "@/lib/utils";
 
@@ -14,7 +14,6 @@ export interface HighVolumeProjectIndication {
 interface ProcurementTopBannersProps {
   highVolumeProjectIndications: HighVolumeProjectIndication[];
   pendingWorkspaceDocs: any[];
-  onNavigateProcurementPlan: (projectId: string) => void;
   onApproveWorkspaceDoc: (docId: string) => void;
   onReviseWorkspaceDoc: (docId: string) => void;
 }
@@ -22,80 +21,68 @@ interface ProcurementTopBannersProps {
 export const ProcurementTopBanners = React.memo(function ProcurementTopBanners({
   highVolumeProjectIndications,
   pendingWorkspaceDocs,
-  onNavigateProcurementPlan,
   onApproveWorkspaceDoc,
   onReviseWorkspaceDoc,
 }: ProcurementTopBannersProps) {
   return (
     <>
       {highVolumeProjectIndications.length > 0 && (
-        <div className="bg-white border border-stone-200 p-3.5 rounded-xl flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs text-stone-700">
-            <Layers className="w-4 h-4 text-amber-600 shrink-0" />
+        <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 p-3.5 rounded-xl flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs text-stone-700 dark:text-stone-300">
+            <Layers className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
             <span>
-              <strong className="text-stone-900">
-                Manufacturing Procurement Wave ({highVolumeProjectIndications.length})
+              <strong className="text-stone-900 dark:text-stone-100">
+                Active Procurement Waves ({highVolumeProjectIndications.length})
               </strong>{" "}
-              — Schedule staged material arrivals aligned with Setup Master stations, PR/BOM quantities, and BOP priority.
+              — High-volume projects with staged material arrivals.
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             {highVolumeProjectIndications.slice(0, 3).map((ind) => (
-              <button
+              <span
                 key={ind.project_id}
-                type="button"
-                onClick={() => onNavigateProcurementPlan(ind.project_id)}
-                className="px-3 py-1.5 rounded-lg bg-white dark:bg-stone-800 hover:bg-stone-100 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-stone-300 dark:border-stone-700 text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-xs text-stone-700 dark:text-stone-200"
               >
-                <span className="truncate max-w-[180px]">
-                  Plan: {ind.project_name}
+                <span className="font-semibold truncate max-w-[160px]">
+                  {ind.project_name}
                 </span>
-                <span className="font-mono text-[11px] text-stone-300 tabular-nums">
-                  ({ind.item_count} items ·{" "}
-                  {ind.total_qty.toLocaleString("en-US")} u)
+                <span className="font-mono text-[11px] text-stone-500 dark:text-stone-400 tabular-nums">
+                  {ind.item_count} items · {ind.total_qty.toLocaleString("en-US")} u
                 </span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+              </span>
             ))}
           </div>
         </div>
       )}
 
       {pendingWorkspaceDocs.length > 0 && (
-        <div className="bg-white border border-stone-200/80 p-4 rounded-xl shadow-2xs space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 font-bold text-stone-900 text-xs uppercase tracking-wider">
+        <div className="bg-white dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 p-4 rounded-xl shadow-2xs space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold text-stone-900 dark:text-stone-100 text-xs uppercase tracking-wider">
               <span>
-                Action Required: Workspace Document Approvals (
-                {pendingWorkspaceDocs.length})
+                Pending Workspace Approvals ({pendingWorkspaceDocs.length})
               </span>
             </div>
-            <a
-              href="/document-workspace"
-              className="text-xs font-bold text-stone-700 hover:underline"
-            >
-              Open Document Workspace &rarr;
-            </a>
           </div>
 
-          <div className="divide-y divide-stone-100">
+          <div className="divide-y divide-stone-100 dark:divide-stone-800">
             {pendingWorkspaceDocs.map((doc) => (
               <div
                 key={doc.id}
                 className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
               >
                 <div>
-                  <div className="font-mono font-bold text-stone-900">
+                  <div className="font-mono font-bold text-stone-900 dark:text-stone-100">
                     {doc.document_code} - {doc.title}
                   </div>
-                  <div className="text-[10px] text-stone-500">
-                    Created by: {doc.created_by_name} ({doc.department}) • Type:{" "}
+                  <div className="text-[11px] text-stone-500 dark:text-stone-400">
+                    Created by: {doc.created_by_name} ({doc.department}) · Type:{" "}
                     {doc.document_type}
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   <Button
                     size="xs"
                     variant="success_soft"
@@ -108,7 +95,7 @@ export const ProcurementTopBanners = React.memo(function ProcurementTopBanners({
                     variant="secondary"
                     onClick={() => onReviseWorkspaceDoc(doc.id)}
                   >
-                    Add Revision Note
+                    Revision Note
                   </Button>
                 </div>
               </div>

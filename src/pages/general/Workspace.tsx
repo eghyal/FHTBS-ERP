@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, lazy, Suspense } from "react";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/ui";
 import { apiFetch } from "@/utils/api";
@@ -12,14 +12,18 @@ import {
   Upload,
 } from "lucide-react";
 import {
-  CanvaStudioEditor,
   DEPARTMENT_ROUTING_CONFIG,
   OFFICIAL_KOP_SURAT_BLOCK,
-} from "@/components/erp/workspace/StudioEditor";
-import { getPaperDimensions } from "@/components/erp/workspace/studio/config";
+  getPaperDimensions,
+} from "@/components/erp/workspace/studio/config";
 import { DocumentSheetRenderer } from "@/components/erp/workspace/BlockRenderer";
-import { generatePDF } from "@/lib/pdfGenerator";
-import { parseDocxPackageToBlocks } from "@/services/docxEngine";
+import { Loader } from "@/components/shared/Loader";
+
+const LazyCanvaStudioEditor = lazy(() =>
+  import("@/components/erp/workspace/StudioEditor").then((m) => ({
+    default: m.CanvaStudioEditor,
+  })),
+);
 import {
   DocBlock,
   LayoutPreset,
@@ -74,6 +78,7 @@ export function DocumentWorkspace() {
   const [studioInitialCustomHeightMm, setStudioInitialCustomHeightMm] = useState<number>(297);
   const [studioInitialVersions, setStudioInitialVersions] = useState<WorkspaceDocumentVersion[]>([]);
   const [studioInitialStatus, setStudioInitialStatus] = useState<string>("DRAFT");
+  const [studioInitialVersion, setStudioInitialVersion] = useState<number>(1);
   const [isSaving, setIsSaving] = useState(false);
   const docxImportInputRef = React.useRef<HTMLInputElement | null>(null);
 
@@ -349,6 +354,7 @@ export function DocumentWorkspace() {
     setStudioInitialCustomHeightMm(297);
     setStudioInitialVersions([]);
     setStudioInitialStatus("DRAFT");
+    setStudioInitialVersion(1);
     setStudioSessionKey((k) => k + 1);
     setIsStudioOpen(true);
   };
@@ -360,6 +366,7 @@ export function DocumentWorkspace() {
     if (!file) return;
     try {
       const arrayBuf = await file.arrayBuffer();
+      const { parseDocxPackageToBlocks } = await import("@/services/docxEngine");
       const parsed = parseDocxPackageToBlocks(new Uint8Array(arrayBuf));
       if (!parsed.blocks || parsed.blocks.length === 0) {
         showToast(
@@ -442,6 +449,7 @@ export function DocumentWorkspace() {
       ]);
       setStudioInitialLayoutPreset("A4_PORTRAIT");
       setStudioInitialStatus("DRAFT");
+      setStudioInitialVersion(1);
       setStudioSessionKey((k) => k + 1);
       setIsStudioOpen(true);
       showToast(
@@ -521,6 +529,7 @@ export function DocumentWorkspace() {
     setStudioInitialCustomHeightMm(Number(targetDoc.custom_height_mm) || 297);
     setStudioInitialVersions(Array.isArray((targetDoc as any).versions) ? (targetDoc as any).versions : []);
     setStudioInitialStatus(targetDoc.status || "DRAFT");
+    setStudioInitialVersion(Number(targetDoc.current_version) || 1);
     setStudioSessionKey((k) => k + 1);
     setIsStudioOpen(true);
   };
@@ -539,9 +548,10 @@ export function DocumentWorkspace() {
       authorization_department: string;
       authorization_user_name: string;
       submitForApproval: boolean;
+      expected_version?: number;
     },
     opts?: { closeAfter?: boolean }
-  ) => {
+  ): Promise<{ ok: boolean; version?: number; conflict?: boolean; currentVersion?: number; error?: string }> => {
     const closeAfter = opts?.closeAfter !== false;
     setIsSaving(true);
     try {
@@ -557,6 +567,7 @@ export function DocumentWorkspace() {
         authorization_department: docData.authorization_department,
         authorization_user_name: docData.authorization_user_name,
         submitForApproval: docData.submitForApproval,
+        expected_version: docData.expected_version,
       };
 
       let res;
@@ -594,9 +605,27 @@ export function DocumentWorkspace() {
         );
       }
 
+      if (res.status === 409) {
+        const conflictData = (res.data as any) || {};
+        showToast(
+          res.error ||
+            (isId
+              ? "Konflik versi dokumen: versi lebih baru ditemukan di server."
+              : "Version conflict: a newer revision exists on the server."),
+          "error"
+        );
+        return {
+          ok: false,
+          conflict: true,
+          currentVersion: Number(conflictData.current_version) || undefined,
+          error: res.error || "VERSION_CONFLICT",
+        };
+      }
+
       const savedDoc = (res.data as any)?.data || res.data;
 
       if (res.ok && savedDoc?.id) {
+        const nextVer = Number(savedDoc.current_version) || 1;
         // Bind the document ID to the active Studio session so subsequent Save Draft or Close & Resume works seamlessly
         setEditingDocId(savedDoc.id);
         setStudioInitialTitle(docData.title);
@@ -612,6 +641,7 @@ export function DocumentWorkspace() {
         setStudioInitialStatus(
           docData.submitForApproval ? "PENDING_APPROVAL" : savedDoc.status || "DRAFT"
         );
+        setStudioInitialVersion(nextVer);
 
         // Immediately upsert into local docs state so even before fetchDocs finishes, the draft is visible and resumable
         setDocs((prev) => {
@@ -634,15 +664,16 @@ export function DocumentWorkspace() {
         );
         if (closeAfter) setIsStudioOpen(false);
         await fetchDocs();
+        return { ok: true, version: nextVer };
       } else {
         showToast(res.error || (isId ? "Gagal menyimpan dokumen" : "Failed to save document"), "error");
-        throw new Error(res.error || "save_failed");
+        return { ok: false, error: res.error || "save_failed" };
       }
     } catch (err: any) {
       if (err?.message !== "save_failed" && !String(err?.message).length) {
         showToast(err.message || "A system error occurred", "error");
       }
-      throw err;
+      return { ok: false, error: err?.message || "save_failed" };
     } finally {
       setIsSaving(false);
     }
@@ -987,14 +1018,30 @@ export function DocumentWorkspace() {
     const preset = doc.layout_preset || "A4_PORTRAIT";
     const paperDims = getPaperDimensions(preset, doc.custom_width_mm, doc.custom_height_mm);
 
+    const activeSeal = (doc.content || []).find((b: any) => b?.signatureSeal)?.signatureSeal;
+    const pdfMetadata = activeSeal
+      ? {
+          title: doc.title || filename,
+          subject: `ERP_SEAL:${activeSeal.sealCode}`,
+          author: activeSeal.signerName || doc.approved_by || doc.department,
+          keywords: `ERP_SEAL=${activeSeal.sealCode};FP=${activeSeal.signerFingerprint};SHA256=${activeSeal.contentSha256}`,
+        }
+      : {
+          title: doc.title || filename,
+          subject: `ERP_DOCUMENT:${safeCode}`,
+          author: doc.department,
+        };
+
     if (previewSheetRef.current && previewDoc?.id === doc.id) {
       try {
         setIsExportingPreviewPdf(true);
         setExportingPdfDocId(doc.id);
+        const { generatePDF } = await import("@/lib/pdfGenerator");
         await generatePDF(previewSheetRef.current, filename, {
           orientation: paperDims.orientation,
           format: [paperDims.widthMm, paperDims.heightMm],
           marginMm: 0,
+          metadata: pdfMetadata,
         });
         showToast(
           isId ? `PDF Presisi (${filename}) berhasil diunduh.` : `Precision PDF (${filename}) downloaded.`,
@@ -1019,10 +1066,12 @@ export function DocumentWorkspace() {
       await new Promise((r) => setTimeout(r, 340));
 
       if (offscreenExportRef.current) {
+        const { generatePDF } = await import("@/lib/pdfGenerator");
         await generatePDF(offscreenExportRef.current, filename, {
           orientation: paperDims.orientation,
           format: [paperDims.widthMm, paperDims.heightMm],
           marginMm: 0,
+          metadata: pdfMetadata,
         });
         showToast(
           isId ? `PDF Presisi (${filename}) berhasil diunduh.` : `Precision PDF (${filename}) downloaded.`,
@@ -1180,37 +1229,40 @@ export function DocumentWorkspace() {
       {/* 5. UNIFIED DOCUMENT STUDIO (CANVA + DOCX ENGINE)         */}
       {/* ======================================================== */}
       {isStudioOpen && (
-        <CanvaStudioEditor
-          key={`studio-session-${studioSessionKey}`}
-          documentId={editingDocId}
-          initialDocumentCode={editingDocCode}
-          initialTitle={studioInitialTitle}
-          initialDocType={studioInitialDocType}
-          initialDepartment={studioInitialDepartment}
-          initialAuthRole={studioInitialAuthRole}
-          initialAuthDepartment={studioInitialAuthDept}
-          initialAuthName={studioInitialAuthName}
-          initialBlocks={studioInitialBlocks}
-          initialLayoutPreset={studioInitialLayoutPreset}
-          initialCustomWidthMm={studioInitialCustomWidthMm}
-          initialCustomHeightMm={studioInitialCustomHeightMm}
-          initialStatus={studioInitialStatus}
-          versions={studioInitialVersions}
-          onClone={() => {
-            const currentDoc = docs.find((d) => d.id === editingDocId);
-            if (currentDoc && isDocOwner(currentDoc)) {
+        <Suspense fallback={<Loader fullScreen text="Loading Document Studio..." />}>
+          <LazyCanvaStudioEditor
+            key={`studio-session-${studioSessionKey}`}
+            documentId={editingDocId}
+            initialDocumentCode={editingDocCode}
+            initialTitle={studioInitialTitle}
+            initialDocType={studioInitialDocType}
+            initialDepartment={studioInitialDepartment}
+            initialAuthRole={studioInitialAuthRole}
+            initialAuthDepartment={studioInitialAuthDept}
+            initialAuthName={studioInitialAuthName}
+            initialBlocks={studioInitialBlocks}
+            initialLayoutPreset={studioInitialLayoutPreset}
+            initialCustomWidthMm={studioInitialCustomWidthMm}
+            initialCustomHeightMm={studioInitialCustomHeightMm}
+            initialStatus={studioInitialStatus}
+            initialVersion={studioInitialVersion}
+            versions={studioInitialVersions}
+            onClone={() => {
+              const currentDoc = docs.find((d) => d.id === editingDocId);
+              if (currentDoc && isDocOwner(currentDoc)) {
+                setIsStudioOpen(false);
+                handleCloneDocument(currentDoc);
+              }
+            }}
+            onSave={handleSaveFromStudio}
+            onClose={() => {
               setIsStudioOpen(false);
-              handleCloneDocument(currentDoc);
-            }
-          }}
-          onSave={handleSaveFromStudio}
-          onClose={() => {
-            setIsStudioOpen(false);
-            fetchDocs();
-          }}
-          isSaving={isSaving}
-          isId={isId}
-        />
+              fetchDocs();
+            }}
+            isSaving={isSaving}
+            isId={isId}
+          />
+        </Suspense>
       )}
 
       <WorkspaceModals

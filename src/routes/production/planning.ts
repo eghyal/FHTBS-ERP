@@ -5,9 +5,11 @@ import crypto from "crypto";
 import QRCode from "qrcode";
 import { requireRole } from "../../middleware/auth.ts";
 import { logAudit } from "../../utils/audit.ts";
-import { isValidDailyAuthKey } from "../../utils/auth.ts";
+import { isValidDailyAuthKey, verifyFcBodOverride } from "../../utils/auth.ts";
 import { syncProjectGanttTasks } from "../../utils/ganttUtils.ts";
 import { generateSignedWotQr, verifyAndParseWotQr, signWotPayload } from "../../utils/qrCrypto.ts";
+import { addWorkingHoursToDate, normalizeFactoryFactor } from "../../utils/scheduleEngine.ts";
+import { DEFAULT_FACTORY_HOLIDAYS } from "../../utils/calendarEngine.ts";
 
 import {
   emitProductionUpdate,
@@ -162,6 +164,31 @@ planningRouter.get("/api/planning/schedule", (req, res) => {
         });
 
         const now = new Date();
+        // Pull active approved overtime schedules per project to reflect live shift capacity
+        const overtimeByProject: Record<string, { extraDailyHours: number; workOnSaturday: boolean }> = {};
+        try {
+          const otRows = db.prepare(`
+            SELECT project_id, date, SUM(COALESCE(overtime_hours, 0)) as day_ot
+            FROM project_overtime_schedules
+            WHERE status IN ('APPROVED', 'ACTIVE') AND date >= date('now', '-7 days')
+            GROUP BY project_id, date
+          `).all() as any[];
+          for (const row of otRows) {
+            const pid = String(row.project_id);
+            if (!overtimeByProject[pid]) {
+              overtimeByProject[pid] = { extraDailyHours: 0, workOnSaturday: false };
+            }
+            const dObj = new Date(`${row.date}T00:00:00Z`);
+            if (!Number.isNaN(dObj.getTime()) && dObj.getUTCDay() === 6) {
+              overtimeByProject[pid].workOnSaturday = true;
+            }
+            overtimeByProject[pid].extraDailyHours = Math.max(
+              overtimeByProject[pid].extraDailyHours,
+              Math.min(6, Number(row.day_ot) || 0),
+            );
+          }
+        } catch (_) {}
+
         const machineLoadTimeline: Record<string, Date> = {};
         const projectStepTimeline: Record<string, Date> = {};
         const machineUtilization: Record<string, any> = {};
@@ -169,8 +196,9 @@ planningRouter.get("/api/planning/schedule", (req, res) => {
         const fullGanttData = allProcesses.map((p, idx) => {
           const machineId = p.assigned_machine_id || p.machine_id || `manual_station_${idx}`;
           const machineName = p.machine_name || 'Manual Station';
-          const totalQty = Number(p.proj_qty) || 100;
-          const factoryFactor = Number(p.proj_ff) || 0.85;
+          const totalQty = Math.max(1, Number(p.proj_qty) || 1);
+          // Normalize factory_factor whether stored as 85 (%) or 0.85 (ratio) — fixes 100x duration shrinkage
+          const factoryFactor = normalizeFactoryFactor(p.proj_ff, 0.85);
 
           // Check machine availability
           let machineFreeTime = machineLoadTimeline[machineId] || new Date(now.getTime());
@@ -192,22 +220,39 @@ planningRouter.get("/api/planning/schedule", (req, res) => {
             : new Date(Math.max(now.getTime(), machineFreeTime.getTime(), projectReadyTime.getTime()));
 
           // Cycle Time & Dynamic Production Hub Capacity calculation
-          const cycleTimeMinutes = Number(p.cycle_time_minutes) || 25;
-          const setupMins = Number(p.setup_time_minutes) || 15;
-          const teardownMins = Number(p.teardown_time_minutes) || 10;
+          const cycleTimeMinutes = Math.max(0.1, Number(p.cycle_time_minutes) || 25);
+          const setupMins = Math.max(0, Number(p.setup_time_minutes) || 15);
+          const teardownMins = Math.max(0, Number(p.teardown_time_minutes) || 10);
+          const manpowerCount = Math.max(1, Number(p.manpower_allocated) || 1);
 
-          // Process duration driven by standard cycle time, lot quantity, and factory efficiency factor
-          const effectiveCtMinutes = cycleTimeMinutes / Math.max(0.2, factoryFactor);
+          // Process duration driven by standard cycle time, lot quantity, manpower, and normalized factory factor
+          const effectiveCtMinutes = cycleTimeMinutes / (manpowerCount * factoryFactor);
           const totalDurationHours = Math.max(0.5, ((effectiveCtMinutes * totalQty) + setupMins + teardownMins) / 60);
           const calculatedCapacityPerHour = Math.max(1, Math.round(60 / Math.max(0.1, effectiveCtMinutes)));
 
-          const endDate = new Date(earliestStart.getTime() + (totalDurationHours * 3600000));
+          const projOt = overtimeByProject[String(p.project_id)] || { extraDailyHours: 0, workOnSaturday: false };
+          const shiftCfg = {
+            hoursPerDay: 8 + projOt.extraDailyHours,
+            shiftStartHour: 8,
+            shiftEndHour: 17 + Math.round(projOt.extraDailyHours),
+            lunchStartHour: 12,
+            lunchEndHour: 13,
+            workOnSaturday: projOt.workOnSaturday,
+            holidays: DEFAULT_FACTORY_HOLIDAYS,
+          };
+
+          const endDate = addWorkingHoursToDate(earliestStart, totalDurationHours, shiftCfg);
 
           // Update timelines
           if (!canBypass) {
             machineLoadTimeline[machineId] = new Date(endDate.getTime());
           } else {
-            machineLoadTimeline[machineId] = new Date(Math.max(machineFreeTime.getTime(), earliestStart.getTime() + (totalDurationHours * 0.4 * 3600000)));
+            machineLoadTimeline[machineId] = new Date(
+              Math.max(
+                machineFreeTime.getTime(),
+                addWorkingHoursToDate(earliestStart, totalDurationHours * 0.4, shiftCfg).getTime(),
+              ),
+            );
           }
           projectStepTimeline[p.project_id] = new Date(endDate.getTime());
 
@@ -280,7 +325,10 @@ planningRouter.get("/api/planning/schedule", (req, res) => {
         let sumUtilizationPercent = 0;
         let maxLoadedMachine: any = null;
         Object.values(machineUtilization).forEach((m: any) => {
-          const pct = Math.min(150, Math.round((m.total_hours / 160) * 100));
+          // True uncapped utilization % over standard 20-working-day horizon (160h) so >100% bottlenecks surface clearly
+          const pct = Math.round((m.total_hours / 160) * 100);
+          m.load_percent = pct;
+          m.is_overloaded = pct > 100;
           sumUtilizationPercent += pct;
           if (!maxLoadedMachine || pct > maxLoadedMachine.pct) {
             maxLoadedMachine = { ...m, pct };
@@ -349,13 +397,46 @@ planningRouter.get("/api/planning/calculate-load", handleCalculateLoad);
 
 planningRouter.post("/api/planning/calculate-load", handleCalculateLoad);
 
-planningRouter.post("/api/planning/generate-wots", (req, res) => {
+planningRouter.post(
+  "/api/planning/generate-wots",
+  requireRole(["PPIC", "PRODUCTION", "ENGINEERING", "FC", "BOD", "DIRECTOR", "ADMIN", "SUPERADMIN"]),
+  (req, res) => {
       try {
-        const { project_id, target_shift_hours = 8, custom_lot_size } = req.body;
+        const { project_id, target_shift_hours = 8, custom_lot_size, override_reason, pin, auth_pin } = req.body;
         if (!project_id) return res.status(400).json({ error: "project_id is required" });
 
         const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(project_id) as any;
         if (!project) return res.status(404).json({ error: "Project not found" });
+
+        if (project.status === "FINISHED" || project.status === "CLOSED") {
+          return res.status(400).json({ error: `Cannot generate WOTs for ${project.status} project.` });
+        }
+
+        // Strict sequential gate: require Authorized BOM & BOP before generating WOTs (FC/BOD override allowed)
+        const missingGates: string[] = [];
+        if (project.bom_status !== "AUTHORIZED") missingGates.push("Authorized BOM");
+        if (project.bop_status !== "AUTHORIZED") missingGates.push("Authorized BOP");
+        if (missingGates.length > 0) {
+          if (!override_reason) {
+            return res.status(400).json({
+              error: `Strict sequential gate: Cannot generate WOTs without ${missingGates.join(" and ")}.`,
+              requires_fc_bod_override: true,
+            });
+          }
+          const userIdentifier = (req.headers["x-user-email"] as string) || (req as any).username || "USER";
+          const ov = verifyFcBodOverride({
+            userIdentifier,
+            userRole: (req as any).userRole,
+            userLevel: (req as any).userLevel,
+            pin: pin || auth_pin,
+            reason: override_reason,
+            gateName: `WOT Generation (${missingGates.join(", ")})`,
+          });
+          if (!ov.ok) {
+            return res.status(ov.status || 403).json({ error: ov.error });
+          }
+          logAudit(userIdentifier, "FC_BOD_GATE_OVERRIDE", "PROJECT", project_id, `Overrode ${missingGates.join(" & ")} for WOT generation. Reason: ${ov.reason}`);
+        }
 
         const processes = db.prepare(`
           SELECT * FROM bill_of_processes 
@@ -377,16 +458,28 @@ planningRouter.post("/api/planning/generate-wots", (req, res) => {
         // 2. Optimal WOT Size formula: (Shift hours * 60) / Bottleneck CT
         const shiftMinutes = Number(target_shift_hours) * 60;
         const calculatedOptimalLot = Math.max(1, Math.min(project.qty || 100, Math.round(shiftMinutes / maxCtMinutes)));
-        const finalLotSize = custom_lot_size ? Number(custom_lot_size) : calculatedOptimalLot;
+        const finalLotSize = custom_lot_size ? Math.max(1, Number(custom_lot_size)) : calculatedOptimalLot;
 
         // Save lot_size to project
         db.prepare("UPDATE projects SET lot_size = ? WHERE id = ?").run(finalLotSize, project_id);
 
-        // 3. Clear existing planned WOTs if not yet started
+        // 3. Clear existing planned WOTs if not yet started, and account for already active/completed WOT units
         db.prepare("DELETE FROM work_order_tickets WHERE project_id = ? AND status = 'PLANNED'").run(project_id);
+        const committedRow = db.prepare(`
+          SELECT COALESCE(SUM(qty), 0) as committed_qty, COUNT(*) as committed_count
+          FROM work_order_tickets
+          WHERE project_id = ? AND status != 'CANCELLED'
+        `).get(project_id) as any;
+        const committedUnits = Number(committedRow?.committed_qty) || 0;
+        const startSeqOffset = Number(committedRow?.committed_count) || 0;
 
-        // 4. Generate WOT entities
-        const totalUnits = Number(project.qty) || 100;
+        // 4. Generate WOT entities strictly capped to remaining project.qty
+        const totalUnits = Math.max(0, (Number(project.qty) || 1) - committedUnits);
+        if (totalUnits <= 0) {
+          return res.status(400).json({
+            error: `All ${project.qty} project units are already assigned to active/completed WOTs (${committedUnits} units).`,
+          });
+        }
         const wotCount = Math.ceil(totalUnits / finalLotSize);
         const firstProcess = processes[0];
         const firstStation = db.prepare("SELECT * FROM stations WHERE id = ? OR project_id = ? ORDER BY station_sequence ASC LIMIT 1").get(firstProcess.station_id || '', project_id) as any;
@@ -395,7 +488,8 @@ planningRouter.post("/api/planning/generate-wots", (req, res) => {
         let remainingQty = totalUnits;
 
         for (let i = 1; i <= wotCount; i++) {
-          const wotId = `WOT-${project.spk_number || project.id.slice(0, 8)}-${String(i).padStart(3, '0')}`;
+          const wotSeq = startSeqOffset + i;
+          const wotId = `WOT-${project.spk_number || project.id.slice(0, 8)}-${String(wotSeq).padStart(3, '0')}`;
           const currentQty = Math.min(remainingQty, finalLotSize);
           remainingQty -= currentQty;
 
@@ -454,7 +548,10 @@ planningRouter.post("/api/planning/generate-wots", (req, res) => {
       }
     });
 
-planningRouter.post("/api/planning/apply-ndp-impact", (req, res) => {
+planningRouter.post(
+  "/api/planning/apply-ndp-impact",
+  requireRole(["PPIC", "PRODUCTION", "ENGINEERING", "FC", "BOD", "DIRECTOR", "ADMIN", "SUPERADMIN"]),
+  (req, res) => {
       try {
         const { ndp_id, auto_reallocate = true, use_alternative_machine = true } = req.body;
         
@@ -463,8 +560,10 @@ planningRouter.post("/api/planning/apply-ndp-impact", (req, res) => {
           const ndp = db.prepare("SELECT * FROM notice_to_down_processes WHERE id = ?").get(ndp_id) as any;
           if (ndp) targetNdps.push(ndp);
           else {
-            const ndp2 = db.prepare("SELECT * FROM ndps WHERE id = ?").get(ndp_id) as any;
-            if (ndp2) targetNdps.push(ndp2);
+            try {
+              const ndp2 = db.prepare("SELECT * FROM ndps WHERE id = ?").get(ndp_id) as any;
+              if (ndp2) targetNdps.push(ndp2);
+            } catch (_) {}
           }
         } else if (auto_reallocate) {
           targetNdps = db.prepare(`
@@ -473,15 +572,32 @@ planningRouter.post("/api/planning/apply-ndp-impact", (req, res) => {
           `).all() as any[];
         }
 
+        // Collect all machines currently under active NDP so we never re-route onto another down machine
+        const downMachineIds = new Set<string>();
+        const activeNdpMachines = db.prepare(`
+          SELECT machine_id, affected_machine_id
+          FROM notice_to_down_processes
+          WHERE status IN ('ACTIVE', 'BLOCKED_PENDING_PROCUREMENT')
+        `).all() as any[];
+        for (const r of activeNdpMachines) {
+          if (r.machine_id) downMachineIds.add(String(r.machine_id));
+          if (r.affected_machine_id) downMachineIds.add(String(r.affected_machine_id));
+        }
+
         const reallocated: any[] = [];
+        const unreroutableBottlenecks: any[] = [];
         const affectedProjects = new Set<string>();
 
         for (const ndp of targetNdps) {
           const brokenMachineId = ndp.machine_id || ndp.affected_machine_id;
           if (brokenMachineId && use_alternative_machine) {
-            // Find processes assigned to this broken machine that have alternative machines available
+            const brokenMachine = db.prepare(`
+              SELECT id, name, item_code, machine_category, alternative_machine_ids
+              FROM items WHERE id = ?
+            `).get(brokenMachineId) as any;
+
             const affectedBops = db.prepare(`
-              SELECT id, process_name, project_id, alternative_machine_ids
+              SELECT id, process_name, project_id, alternative_machine_ids, step_sequence
               FROM bill_of_processes
               WHERE (assigned_machine_id = ? OR machine_id = ?)
                 AND status NOT IN ('COMPLETED', 'CANCELLED')
@@ -489,65 +605,121 @@ planningRouter.post("/api/planning/apply-ndp-impact", (req, res) => {
 
             for (const bop of affectedBops) {
               affectedProjects.add(bop.project_id);
+              let altMachine: any = null;
+              let routingStrategy = "CONFIGURED_ALTERNATIVE";
+
+              // 1. Try explicit alternative_machine_ids on BOP or Machine Master
               try {
-                const altIds = Array.isArray(bop.alternative_machine_ids)
+                const bopAlts = Array.isArray(bop.alternative_machine_ids)
                   ? bop.alternative_machine_ids
                   : JSON.parse(bop.alternative_machine_ids || "[]");
+                const itemAlts = brokenMachine?.alternative_machine_ids
+                  ? (Array.isArray(brokenMachine.alternative_machine_ids)
+                      ? brokenMachine.alternative_machine_ids
+                      : JSON.parse(brokenMachine.alternative_machine_ids || "[]"))
+                  : [];
+                const candidateIds = [...new Set([...bopAlts, ...itemAlts])].filter(
+                  (cid) => cid && String(cid) !== String(brokenMachineId) && !downMachineIds.has(String(cid)),
+                );
 
-                if (altIds.length > 0) {
-                  const placeholders = altIds.map(() => "?").join(",");
-                  const altMachine = db.prepare(`
-                    SELECT id, name, item_code, operational_status, machine_status
+                if (candidateIds.length > 0) {
+                  const placeholders = candidateIds.map(() => "?").join(",");
+                  altMachine = db.prepare(`
+                    SELECT id, name, item_code, operational_status, machine_status, machine_category
                     FROM items 
                     WHERE id IN (${placeholders}) 
-                      AND (operational_status IS NULL OR operational_status != 'BROKEN')
-                      AND (machine_status IS NULL OR machine_status != 'BROKEN')
+                      AND deleted_at IS NULL
+                      AND COALESCE(operational_status, 'AVAILABLE') NOT IN ('BROKEN', 'MAINTENANCE')
+                      AND COALESCE(machine_status, 'OPERATIONAL') NOT IN ('BROKEN', 'MAINTENANCE')
                     LIMIT 1
-                  `).get(...altIds) as any;
-
-                  if (altMachine) {
-                    db.prepare(`
-                      UPDATE bill_of_processes
-                      SET assigned_machine_id = ?, machine_id = ?
-                      WHERE id = ?
-                    `).run(altMachine.id, altMachine.id, bop.id);
-
-                    // Also reassign blocked WOTs
-                    db.prepare(`
-                      UPDATE work_order_tickets
-                      SET machine_id = ?, status = 'QUEUED'
-                      WHERE current_process_id = ? AND status = 'BLOCKED_NDP'
-                    `).run(altMachine.id, bop.id);
-
-                    reallocated.push({
-                      bop_id: bop.id,
-                      process_name: bop.process_name,
-                      project_id: bop.project_id,
-                      previous_machine: brokenMachineId,
-                      reallocated_machine_id: altMachine.id,
-                      reallocated_machine_name: altMachine.name
-                    });
-                  }
+                  `).get(...candidateIds) as any;
                 }
-              } catch (e) {}
+              } catch (_) {}
+
+              // 2. Same-Category Healthy Machine Fallback (lowest active BOP load first)
+              if (!altMachine && brokenMachine?.machine_category) {
+                routingStrategy = "SAME_CATEGORY_FALLBACK";
+                const categoryCandidates = db.prepare(`
+                  SELECT i.id, i.name, i.item_code, i.machine_category,
+                    (SELECT COUNT(*) FROM bill_of_processes b2 WHERE (b2.assigned_machine_id = i.id OR b2.machine_id = i.id) AND b2.status NOT IN ('COMPLETED', 'CANCELLED')) as active_load
+                  FROM items i
+                  WHERE (i.type = 'MACHINE' OR i.item_type = 'MACHINE')
+                    AND i.deleted_at IS NULL
+                    AND i.id != ?
+                    AND LOWER(COALESCE(i.machine_category, '')) = LOWER(?)
+                    AND COALESCE(i.operational_status, 'AVAILABLE') NOT IN ('BROKEN', 'MAINTENANCE')
+                    AND COALESCE(i.machine_status, 'OPERATIONAL') NOT IN ('BROKEN', 'MAINTENANCE')
+                  ORDER BY active_load ASC, i.item_code ASC
+                `).all(brokenMachineId, brokenMachine.machine_category) as any[];
+
+                altMachine = categoryCandidates.find((c) => !downMachineIds.has(String(c.id))) || null;
+              }
+
+              if (altMachine) {
+                db.prepare(`
+                  UPDATE bill_of_processes
+                  SET assigned_machine_id = ?, machine_id = ?
+                  WHERE id = ?
+                `).run(altMachine.id, altMachine.id, bop.id);
+
+                // Reassign blocked or queued WOTs on this process to the healthy alternate machine
+                db.prepare(`
+                  UPDATE work_order_tickets
+                  SET machine_id = ?, status = CASE WHEN status = 'BLOCKED_NDP' THEN 'QUEUED' ELSE status END
+                  WHERE current_process_id = ? AND status IN ('BLOCKED_NDP', 'QUEUED', 'PLANNED')
+                `).run(altMachine.id, bop.id);
+
+                reallocated.push({
+                  bop_id: bop.id,
+                  process_name: bop.process_name,
+                  project_id: bop.project_id,
+                  previous_machine: brokenMachine?.name || brokenMachineId,
+                  reallocated_machine_id: altMachine.id,
+                  reallocated_machine_name: altMachine.name,
+                  reallocated_machine_code: altMachine.item_code,
+                  strategy: routingStrategy,
+                });
+              } else {
+                unreroutableBottlenecks.push({
+                  bop_id: bop.id,
+                  process_name: bop.process_name,
+                  project_id: bop.project_id,
+                  broken_machine: brokenMachine?.name || brokenMachineId,
+                  machine_category: brokenMachine?.machine_category || "Uncategorized",
+                  estimated_down_hours: Number(ndp.estimated_down_hours) || 48,
+                  reason: "No healthy alternative or same-category machine available — schedule shifted by NDP downtime.",
+                });
+              }
             }
           }
 
           // Mark reschedule_required as resolved
           if (ndp.id) {
-            try { db.prepare("UPDATE notice_to_down_processes SET reschedule_required = 0 WHERE id = ?").run(ndp.id); } catch (e) {}
-            try { db.prepare("UPDATE ndps SET reschedule_required = 0 WHERE id = ?").run(ndp.id); } catch (e) {}
+            try { db.prepare("UPDATE notice_to_down_processes SET reschedule_required = 0 WHERE id = ?").run(ndp.id); } catch (_) {}
+            try { db.prepare("UPDATE ndps SET reschedule_required = 0 WHERE id = ?").run(ndp.id); } catch (_) {}
           }
         }
 
-        emitProductionUpdate("PLANNING_RESCHEDULED", { reallocated, affected_projects: Array.from(affectedProjects) });
+        // Recalculate and sync project Gantt timelines for all affected projects
+        for (const pid of affectedProjects) {
+          try { syncProjectGanttTasks(pid); } catch (_) {}
+        }
+        invalidatePlanningCache();
+        emitProductionUpdate("PLANNING_RESCHEDULED", {
+          reallocated,
+          unreroutable_bottlenecks: unreroutableBottlenecks,
+          affected_projects: Array.from(affectedProjects),
+        });
 
         res.json({
           success: true,
           message: reallocated.length > 0 
-            ? `NDP schedule impact applied. Reallocated ${reallocated.length} process(es) to alternative machines.`
-            : "No processes required reallocation or no alternative machines were defined.",
+            ? `NDP schedule impact applied. Reallocated ${reallocated.length} process(es) to healthy alternate machines${unreroutableBottlenecks.length > 0 ? ` (${unreroutableBottlenecks.length} non-reroutable bottleneck(s) flagged)` : ""}.`
+            : unreroutableBottlenecks.length > 0
+            ? `${unreroutableBottlenecks.length} impacted process(es) have no healthy same-category alternative machine; schedule shifted by downtime.`
+            : "No active processes required machine reallocation.",
           reallocated,
+          unreroutable_bottlenecks: unreroutableBottlenecks,
           affected_projects: Array.from(affectedProjects)
         });
       } catch (err: any) {
@@ -704,6 +876,22 @@ planningRouter.post("/api/setup-master/processes/:processId/assign-machine", (re
           return res.status(404).json({ error: "Process not found" });
         }
 
+        const parentProject = db
+          .prepare("SELECT id, is_master_set, master_status FROM projects WHERE id = ?")
+          .get(process.project_id) as any;
+        const parentMasterStatus = String(parentProject?.master_status || "").toUpperCase();
+        if (Number(parentProject?.is_master_set) === 1 || parentMasterStatus === "AUTHORIZED") {
+          return res.status(403).json({
+            error: "Setup & Master sudah diotorisasi dan terkunci. Perubahan mesin wajib melalui Planning Change Order (PCO) oleh SPV Up.",
+            require_pco: true,
+          });
+        }
+        if (parentMasterStatus === "PENDING") {
+          return res.status(403).json({
+            error: "Setup & Master sedang menunggu otorisasi SPV Up (PENDING) dan tidak dapat diubah.",
+          });
+        }
+
         if (!machine_id) {
           // Unassigning machine
           db.prepare(`
@@ -829,6 +1017,22 @@ planningRouter.delete("/api/setup-master/processes/:processId/unassign-machine",
         const { processId } = req.params;
         const process = db.prepare("SELECT * FROM bill_of_processes WHERE id = ?").get(processId) as any;
         if (!process) return res.status(404).json({ error: "Process not found" });
+
+        const parentProject = db
+          .prepare("SELECT id, is_master_set, master_status FROM projects WHERE id = ?")
+          .get(process.project_id) as any;
+        const parentMasterStatus = String(parentProject?.master_status || "").toUpperCase();
+        if (Number(parentProject?.is_master_set) === 1 || parentMasterStatus === "AUTHORIZED") {
+          return res.status(403).json({
+            error: "Setup & Master sudah diotorisasi dan terkunci. Pelepasan mesin wajib melalui Planning Change Order (PCO) oleh SPV Up.",
+            require_pco: true,
+          });
+        }
+        if (parentMasterStatus === "PENDING") {
+          return res.status(403).json({
+            error: "Setup & Master sedang menunggu otorisasi SPV Up (PENDING) dan tidak dapat diubah.",
+          });
+        }
 
         const machineId = process.assigned_machine_id;
         db.prepare("UPDATE bill_of_processes SET assigned_machine_id = NULL WHERE id = ?").run(processId);

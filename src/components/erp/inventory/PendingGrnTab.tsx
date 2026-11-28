@@ -87,9 +87,15 @@ export const WarehousePendingGrnTab: React.FC<WarehousePendingGrnTabProps> = mem
                     <div className="text-xs font-bold text-stone-900">
                       {grn.qc_user || grn.engineering_user || "QA/QC Inspector"}
                     </div>
-                    <div className="text-[11px] text-emerald-700 font-semibold flex items-center gap-1 mt-0.5">
-                      <ShieldCheck className="w-3 h-3" /> Incoming GRN Verified
-                    </div>
+                    {grn.qc_status === "PENDING_QC" || Number(grn.iqc_verified ?? 1) === 0 ? (
+                      <div className="text-[11px] text-amber-700 font-semibold flex items-center gap-1 mt-0.5">
+                        <ShieldCheck className="w-3 h-3" /> Awaiting QA/QC Inspection
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-emerald-700 font-semibold flex items-center gap-1 mt-0.5">
+                        <ShieldCheck className="w-3 h-3" /> Incoming GRN Verified
+                      </div>
+                    )}
                   </TableCell>
                   <TableCell className="text-center">
                     <span
@@ -97,16 +103,23 @@ export const WarehousePendingGrnTab: React.FC<WarehousePendingGrnTabProps> = mem
                         "inline-flex items-center px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider border",
                         grn.qc_status === "PASSED"
                           ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                          : grn.qc_status === "CONDITIONAL"
+                          : grn.qc_status === "CONDITIONAL" || grn.qc_status === "PENDING_QC"
                             ? "bg-amber-50 text-amber-800 border-amber-200"
                             : "bg-rose-50 text-rose-800 border-rose-200"
                       )}
                     >
-                      {grn.qc_status || "PASSED"}
+                      {grn.qc_status === "PENDING_QC" ? "PENDING IQC" : grn.qc_status || "PASSED"}
                     </span>
                   </TableCell>
                   <TableCell className="text-right">
-                    {grn.qc_status === "REJECTED" ? (
+                    {grn.qc_status === "PENDING_QC" || Number(grn.iqc_verified ?? 1) === 0 ? (
+                      <span
+                        title="ISA-95 Gate 3: Material is quarantined until QA/QC inspects and releases this GRN"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200"
+                      >
+                        Locked (IQC Quarantine)
+                      </span>
+                    ) : grn.qc_status === "REJECTED" ? (
                       <Button
                         size="xs"
                         variant="danger_soft"

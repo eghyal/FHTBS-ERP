@@ -75,6 +75,7 @@ export const IssuedGrnLedgerPane = memo(function IssuedGrnLedgerPane({
               onChange={(e) => setGrnStatusFilter(e.target.value)}
               options={[
                 { value: "ALL", label: "All Issued GRNs" },
+                { value: "PENDING_QC", label: "Pending IQC Quarantine" },
                 {
                   value: "PENDING_INTAKE",
                   label: "Awaiting Warehouse Intake",
@@ -195,19 +196,26 @@ export const IssuedGrnLedgerPane = memo(function IssuedGrnLedgerPane({
                     {!isIntaken && canCreateGrn ? (
                       <Select
                         value={grn.qc_status || "PASSED"}
-                        onChange={(e) =>
-                          onUpdateGrnQcStatus(grn.id, e.target.value)
-                        }
-                        wrapperClassName="w-32 mx-auto"
+                        onChange={(e) => {
+                          if (e.target.value !== "PENDING_QC") {
+                            onUpdateGrnQcStatus(grn.id, e.target.value);
+                          }
+                        }}
+                        wrapperClassName="w-36 mx-auto"
                         className={cn(
                           "h-7 text-[10px] font-bold uppercase tracking-wider",
                           grn.qc_status === "PASSED"
                             ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                            : grn.qc_status === "CONDITIONAL"
-                              ? "bg-amber-50 text-amber-800 border-amber-200"
-                              : "bg-rose-50 text-rose-800 border-rose-200"
+                            : grn.qc_status === "PENDING_QC"
+                              ? "bg-amber-50 text-amber-900 border-amber-300"
+                              : grn.qc_status === "CONDITIONAL"
+                                ? "bg-amber-50 text-amber-800 border-amber-200"
+                                : "bg-rose-50 text-rose-800 border-rose-200"
                         )}
                       >
+                        {grn.qc_status === "PENDING_QC" && (
+                          <option value="PENDING_QC">PENDING IQC</option>
+                        )}
                         <option value="PASSED">PASSED</option>
                         <option value="CONDITIONAL">CONDITIONAL</option>
                         <option value="REJECTED">REJECTED</option>
@@ -217,18 +225,26 @@ export const IssuedGrnLedgerPane = memo(function IssuedGrnLedgerPane({
                         variant={
                           grn.qc_status === "PASSED"
                             ? "success"
-                            : grn.qc_status === "CONDITIONAL"
+                            : grn.qc_status === "CONDITIONAL" ||
+                                grn.qc_status === "PENDING_QC"
                               ? "warning"
                               : "danger"
                         }
                       >
-                        {grn.qc_status || "PASSED"}
+                        {grn.qc_status === "PENDING_QC"
+                          ? "PENDING IQC"
+                          : grn.qc_status || "PASSED"}
                       </Badge>
                     )}
                   </TableCell>
 
                   <TableCell className="text-center">
-                    {grn.qc_status === "REJECTED" ? (
+                    {grn.qc_status === "PENDING_QC" ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-900 border border-amber-300">
+                        <Clock className="w-3 h-3" />
+                        Quarantined (IQC Gate)
+                      </span>
+                    ) : grn.qc_status === "REJECTED" ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
                         <Ban className="w-3 h-3" />
                         {isIntaken ? "Returned to Vendor" : "Blocked (Rejected)"}

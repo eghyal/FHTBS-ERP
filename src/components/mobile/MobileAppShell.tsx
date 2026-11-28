@@ -97,7 +97,8 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
   const profile = getRoleMonitoringProfile(role);
 
   const searchParams = new URLSearchParams(location.search);
-  const isForumActive = location.pathname.startsWith("/forum");
+  const isForumActive =
+    location.pathname.startsWith("/team") || location.pathname.startsWith("/forum");
   const isEssActive = location.pathname.startsWith("/ess");
 
   // Map legacy table routes directly to touch-optimized MobileMonitorHub categories (zero horizontal tables)
@@ -126,7 +127,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
   const getScreenTitle = () => {
     if (isHubTabActive) return profile.hubLabelEn;
     if (isHomeTabActive) return "Paving Joss Mobile";
-    if (isForumActive) return "Messages";
+    if (isForumActive) return "Team";
     if (isEssActive) return "HR Portal";
     return "ERP Mobile";
   };
@@ -159,10 +160,10 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
       show: true,
     },
     {
-      name: "Team Messages",
-      desc: "Channels & Chat",
-      path: "/forum",
-      icon: MessageSquare,
+      name: "Team Workspace",
+      desc: "Chat, Meetings & Tasks",
+      path: "/team",
+      icon: Users,
       show: true,
     },
     {
@@ -421,9 +422,9 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
             </span>
           </Link>
 
-          {/* Tab 3: Messages / Forum */}
+          {/* Tab 3: Team Hub */}
           <Link
-            to="/forum"
+            to="/team"
             onClick={() => setIsLauncherOpen(false)}
             className={cn(
               "relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors",
@@ -440,7 +441,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
                   : "",
               )}
             >
-              <MessageSquare className="w-4 h-4" />
+              <Users className="w-4 h-4" />
               {unreadForumCount > 0 && (
                 <span className="absolute -top-0.5 right-1 min-w-[14px] h-3.5 px-1 rounded-full bg-stone-900 text-white text-[8px] font-mono font-bold flex items-center justify-center">
                   {unreadForumCount > 9 ? "9+" : unreadForumCount}
@@ -448,7 +449,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
               )}
             </div>
             <span className="text-[10px] tracking-tight leading-none">
-              Messages
+              Team
             </span>
           </Link>
 

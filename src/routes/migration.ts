@@ -26,8 +26,13 @@ import {
   getSqliteWalTelemetry,
   runSqliteWalCheckpoint,
 } from "../db/database.ts";
+import { requireRole } from "../middleware/auth.ts";
 
 const router = express.Router();
+router.use(
+  ["/migration", "/postgres", "/supabase", "/sqlite"],
+  requireRole(["FC", "ADMIN", "SUPERADMIN"]),
+);
 
 const mapInternalModeToUi = (mode: DbMode): string => {
   if (mode === "FIRESTORE_FIRST") return "FIRESTORE_PRIMARY";

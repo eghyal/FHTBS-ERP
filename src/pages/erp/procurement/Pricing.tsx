@@ -555,7 +555,7 @@ export default function Pricing() {
             <DatabaseZap
               className={cn(
                 "w-3.5 h-3.5 text-emerald-600",
-                isSyncingAllBOMs && "animate-pulse",
+                isSyncingAllBOMs && "opacity-75",
               )}
             />
             <span className="hidden md:inline font-bold">Sync BOMs</span>
@@ -741,7 +741,7 @@ export default function Pricing() {
                             <DatabaseZap
                               className={cn(
                                 "w-3.5 h-3.5",
-                                isSyncingBOM === item.id && "animate-pulse",
+                                isSyncingBOM === item.id && "opacity-75",
                               )}
                             />
                           </Button>

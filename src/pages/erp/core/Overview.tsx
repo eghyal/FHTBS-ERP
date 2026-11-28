@@ -58,6 +58,7 @@ import {
   OverviewProjectMonitorGrid,
   OverviewActionRequiredPanel,
 } from "@/components/erp/dashboard/OverviewSubComponents";
+import { OverviewTopHub } from "@/components/erp/dashboard/OverviewTopHub";
 
 
 interface WorkCenter {
@@ -244,7 +245,7 @@ export default function Overview() {
     },
   };
 
-  const { user } = useAuth();
+  const { user, isAuthChecking } = useAuth();
   const { showToast } = useToast();
   const { shareToForum } = useShare();
 
@@ -301,9 +302,10 @@ export default function Overview() {
   };
 
   const refreshUserStatuses = useCallback(async () => {
+    if (!user?.username || isAuthChecking) return;
     setIsRefreshingStatus(true);
     try {
-      const email = user?.username || "";
+      const email = user.username;
       const usersRes = await apiFetch(
         "/api/users/status",
         { method: "GET" },
@@ -322,12 +324,13 @@ export default function Overview() {
     } finally {
       setIsRefreshingStatus(false);
     }
-  }, [user?.username]);
+  }, [user?.username, isAuthChecking]);
 
   const fetchData = useCallback(async () => {
+    if (!user?.username || isAuthChecking) return;
     setIsLoading(true);
     try {
-      const email = user?.username || "";
+      const email = user.username;
 
       // Execute in parallel for speed
       const [
@@ -414,27 +417,32 @@ export default function Overview() {
         }
       }
 
-      // Individual error check for critical data
-      const isAccessDenied = (err: string | null) =>
-        err?.includes("Access denied") ||
-        err?.includes("Insufficient permissions");
+      // Individual error check for critical data (ignore 401/403 as auth/RBAC handles redirect)
+      const isSuppressedAuthOrPerm = (res: {
+        error: string | null;
+        status?: number;
+      }) =>
+        res.status === 401 ||
+        res.status === 403 ||
+        res.error?.includes("Access denied") ||
+        res.error?.includes("Insufficient permissions");
 
-      if (!projectsRes.ok && !isAccessDenied(projectsRes.error)) {
+      if (!projectsRes.ok && !isSuppressedAuthOrPerm(projectsRes)) {
         console.error("Dashboard Projects Error:", projectsRes);
         showToast(projectsRes.error || "Failed to load projects", "error");
       }
-      if (!usersRes.ok && !isAccessDenied(usersRes.error)) {
+      if (!usersRes.ok && !isSuppressedAuthOrPerm(usersRes)) {
         console.error("Dashboard Users Status Error:", usersRes);
         showToast(usersRes.error || "Failed to fetch user's status", "error");
       }
-      if (!inventoryRes.ok && !isAccessDenied(inventoryRes.error)) {
+      if (!inventoryRes.ok && !isSuppressedAuthOrPerm(inventoryRes)) {
         console.error("Dashboard Inventory Error:", inventoryRes);
         showToast(
           inventoryRes.error || "Failed to load inventory summary",
           "error",
         );
       }
-      if (!actionsRes.ok && !isAccessDenied(actionsRes.error)) {
+      if (!actionsRes.ok && !isSuppressedAuthOrPerm(actionsRes)) {
         console.error("Dashboard Actions Error:", actionsRes);
         showToast(
           actionsRes.error || "Failed to load pending actions",
@@ -450,7 +458,7 @@ export default function Overview() {
     } finally {
       setIsLoading(false);
     }
-  }, [user, selectedCenterId, showToast]);
+  }, [user, isAuthChecking, selectedCenterId, showToast]);
 
   useEffect(() => {
     fetchData();
@@ -897,12 +905,17 @@ export default function Overview() {
         />
 
         <div className="space-y-4 sm:space-y-6 md:space-y-8">
-          {/* User's Status - Compact Widget */}
-          <OverviewTeamStatusStrip
-            sortedUsers={sortedUserStatuses}
-            isRefreshingStatus={isRefreshingStatus}
-            onRefresh={refreshUserStatuses}
-          />
+          <div>
+            {/* Scroll-Revealed Side-by-Side Music Hub & Daily Notes Calendar */}
+            <OverviewTopHub />
+
+            {/* User's Status - Compact Widget */}
+            <OverviewTeamStatusStrip
+              sortedUsers={sortedUserStatuses}
+              isRefreshingStatus={isRefreshingStatus}
+              onRefresh={refreshUserStatuses}
+            />
+          </div>
 
           {/* Active Projects Monitor Widget */}
           <HasRole
@@ -942,7 +955,7 @@ export default function Overview() {
                 {isFullscreenGantt && (
                   <div className="p-3.5 sm:p-5 border-b border-stone-100 flex flex-col lg:flex-row gap-3 justify-between items-center bg-white shrink-0">
                     <div className="flex items-center gap-2.5">
-                      <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                      <div className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
                       <h3 className="text-xs sm:text-sm font-bold tracking-widest uppercase text-stone-900">
                         Master Gantt Timeline
                       </h3>
@@ -1234,7 +1247,7 @@ export default function Overview() {
                         })}
 
                         <div
-                          className="absolute top-0 bottom-0 border-l-2 border-stone-400/40 pointer-events-none z-0"
+                          className="absolute top-0 bottom-0 border-l border-stone-400/50 pointer-events-none z-0"
                           style={{
                             left: getPositionStyle(
                               new Date().toISOString(),
@@ -1299,7 +1312,7 @@ export default function Overview() {
                                           ? (task.status === "COMPLETED"
                                               ? "bg-emerald-600 border-emerald-700 text-white"
                                               : task.status === "REJECTED"
-                                                ? "bg-rose-600 border-rose-700 text-white animate-pulse"
+                                                ? "bg-rose-600 border-rose-700 text-white"
                                                 : task.status === "IN_PROGRESS" || task.status === "RUNNING"
                                                   ? "bg-amber-500 border-amber-600 text-stone-900"
                                                   : "bg-amber-600 border-amber-700 text-white")
@@ -1308,7 +1321,7 @@ export default function Overview() {
                                               : task.status === "RUNNING" || task.status === "IN_PROGRESS"
                                                 ? "bg-stone-700 border-stone-800 text-white"
                                                 : task.status === "PAUSED"
-                                                  ? "bg-amber-500 border-amber-600 text-stone-900 animate-pulse"
+                                                  ? "bg-amber-500 border-amber-600 text-stone-900"
                                                   : "bg-stone-400 border-stone-500 text-white"),
                                       )}
                                       style={{

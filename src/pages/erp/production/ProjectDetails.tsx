@@ -314,7 +314,7 @@ export default function ProjectDetails() {
                   project.status === "COMPLETED" || project.status === "FINISHED"
                     ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                     : project.status === "IN_PROGRESS" || project.status === "RUNNING"
-                    ? "bg-blue-50 text-blue-700 border-blue-200"
+                    ? "bg-stone-100 text-stone-800 border-stone-300"
                     : "bg-amber-50 text-amber-700 border-amber-200"
                 )}
               >
@@ -376,7 +376,7 @@ export default function ProjectDetails() {
         <div className="bg-rose-50 border-2 border-rose-300 p-4 rounded-2xl flex items-start justify-between gap-4 shadow-xs">
           <div className="flex items-start gap-3">
             <div className="w-9 h-9 rounded-xl bg-rose-100 border border-rose-300 text-rose-700 flex items-center justify-center shrink-0 mt-0.5">
-              <AlertOctagon className="w-5 h-5 animate-pulse" />
+              <AlertOctagon className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2">
@@ -517,11 +517,11 @@ export default function ProjectDetails() {
                 onClick={() => toggleSectionCollapse("wots")}
                 className="text-xs text-stone-500 tracking-wider flex items-center gap-2 font-semibold uppercase hover:text-stone-900 transition-colors cursor-pointer"
               >
-                <span className="w-2 h-2 bg-blue-600 rounded-full"></span>
+                <span className="w-2 h-2 bg-stone-800 rounded-full"></span>
                 <span>WORK ORDER TICKETS (WOT FLOW TOKENS)</span>
               </button>
               <div className="flex items-center gap-2">
-                <span className="text-[10px] font-mono font-bold bg-blue-50 text-blue-700 px-2.5 py-1 rounded-md border border-blue-200 tabular-nums">
+                <span className="text-[10px] font-mono font-bold bg-stone-100 text-stone-700 px-2.5 py-1 rounded-md border border-stone-200 tabular-nums">
                   {wots.filter(w => w.status === 'COMPLETED' || w.status === 'DONE_ROOT').length} / {wots.length || 0} COMPLETED
                 </span>
                 <button
@@ -569,9 +569,9 @@ export default function ProjectDetails() {
                                   wot.status === "COMPLETED" || wot.status === "DONE_ROOT"
                                     ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                                     : wot.status === "RUNNING"
-                                    ? "bg-blue-50 text-blue-700 border-blue-200"
+                                    ? "bg-stone-100 text-stone-800 border-stone-300"
                                     : wot.status === "BLOCKED_NDP"
-                                    ? "bg-rose-50 text-rose-700 border-rose-200 animate-pulse"
+                                    ? "bg-rose-50 text-rose-700 border-rose-200"
                                     : "bg-stone-100 text-stone-600 border-stone-200"
                                 )}>
                                   {wot.status}
@@ -590,7 +590,7 @@ export default function ProjectDetails() {
                               </div>
                               <div className="h-1.5 w-full bg-stone-100 rounded-full overflow-hidden">
                                 <div
-                                  className="h-full bg-blue-600 transition-all duration-300"
+                                  className="h-full bg-stone-800 transition-all duration-300"
                                   style={{ width: `${wot.qty > 0 ? Math.min(100, ((wot.completed_units || 0) / wot.qty) * 100) : 0}%` }}
                                 />
                               </div>
@@ -754,14 +754,14 @@ export default function ProjectDetails() {
 
                             let barBg = "bg-stone-400";
                             if (isPrTask) {
-                              if (task.status === "COMPLETED") barBg = "bg-blue-600";
+                              if (task.status === "COMPLETED") barBg = "bg-emerald-600";
                               else if (task.status === "REJECTED") barBg = "bg-rose-600";
                               else if (task.status === "IN_PROGRESS" || task.status === "RUNNING") barBg = "bg-amber-500";
                               else barBg = "bg-stone-500";
                             } else {
                               if (task.status === "COMPLETED") barBg = "bg-emerald-600";
-                              else if (task.status === "PAUSED") barBg = "bg-amber-500 animate-pulse";
-                              else if (task.status === "RUNNING") barBg = "bg-blue-600";
+                              else if (task.status === "PAUSED") barBg = "bg-amber-500";
+                              else if (task.status === "RUNNING") barBg = "bg-stone-800";
                               else barBg = "bg-stone-400";
                             }
 
@@ -770,7 +770,7 @@ export default function ProjectDetails() {
                                 <div className="w-56 px-3 text-[11px] font-semibold text-stone-800 truncate shrink-0 border-r border-stone-100 flex items-center justify-between gap-1">
                                   <span className="truncate">{task.task_name || "Task"}</span>
                                   {isPrTask && (
-                                    <span className="text-[8px] font-black uppercase px-1.5 py-0.2 rounded bg-blue-50 text-blue-800 border border-blue-200 shrink-0">
+                                    <span className="text-[8px] font-black uppercase px-1.5 py-0.2 rounded bg-stone-100 text-stone-700 border border-stone-200 shrink-0">
                                       PR
                                     </span>
                                   )}
@@ -894,7 +894,7 @@ export default function ProjectDetails() {
                                       <CheckCircle2 className="w-3.5 h-3.5" />
                                     </span>
                                   ) : step.status === "RUNNING" ? (
-                                    <span className="w-6 h-6 rounded-full bg-blue-100 border border-blue-200 flex items-center justify-center text-blue-700 shrink-0">
+                                    <span className="w-6 h-6 rounded-full bg-stone-100 border border-stone-300 flex items-center justify-center text-stone-800 shrink-0">
                                       <Clock className="w-3.5 h-3.5 animate-spin" />
                                     </span>
                                   ) : step.status === "PAUSED" ? (
@@ -927,7 +927,7 @@ export default function ProjectDetails() {
                                       <span className={cn(
                                         "text-[9px] font-extrabold px-2 py-0.5 rounded-md uppercase tracking-wider border",
                                         step.node_type === 'PRODUCT'
-                                          ? "bg-blue-50 text-blue-800 border-blue-200"
+                                          ? "bg-stone-100 text-stone-800 border-stone-300"
                                           : "bg-stone-100 text-stone-600 border-stone-200/50"
                                       )}>
                                         {step.node_type}
@@ -939,9 +939,9 @@ export default function ProjectDetails() {
                                         step.status === "COMPLETED" || step.lifecycle_status === "Available" || step.lifecycle_status === "Produced"
                                           ? "bg-emerald-50 text-emerald-800 border-emerald-200"
                                           : step.lifecycle_status === "In Transit"
-                                          ? "bg-blue-50 text-blue-800 border-blue-200"
+                                          ? "bg-amber-50 text-amber-800 border-amber-200"
                                           : step.lifecycle_status === "PO Issued"
-                                          ? "bg-blue-50 text-blue-800 border-blue-200"
+                                          ? "bg-stone-100 text-stone-800 border-stone-300"
                                           : step.lifecycle_status === "PR Approved"
                                           ? "bg-amber-50 text-amber-800 border-amber-200"
                                           : step.lifecycle_status === "PR Pending"
@@ -972,7 +972,7 @@ export default function ProjectDetails() {
                                     {step.lot_size && (
                                       <>
                                         <span className="text-stone-300">|</span>
-                                        <span className="text-blue-600 font-mono font-bold">Lot: {step.lot_size} pcs</span>
+                                        <span className="text-stone-700 font-mono font-bold">Lot: {step.lot_size} pcs</span>
                                       </>
                                     )}
                                     {step.transfer_mode && (
@@ -1001,7 +1001,7 @@ export default function ProjectDetails() {
                                         step.status === "COMPLETED"
                                           ? "bg-emerald-500"
                                           : step.status === "RUNNING"
-                                          ? "bg-blue-500"
+                                          ? "bg-stone-800"
                                           : step.status === "PAUSED"
                                           ? "bg-amber-500"
                                           : "bg-stone-400"
@@ -1179,7 +1179,7 @@ export default function ProjectDetails() {
                 onClick={() => toggleSectionCollapse("prs")}
                 className="text-xs text-stone-500 tracking-wider flex items-center gap-2 font-semibold uppercase hover:text-stone-900 transition-colors cursor-pointer"
               >
-                <span className="w-2 h-2 bg-blue-500 rounded-full"></span>
+                <span className="w-2 h-2 bg-stone-800 rounded-full"></span>
                 <span>PURCHASE REQUESTS</span>
                 <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-stone-100 text-stone-700 border border-stone-200 tabular-nums">
                   {prs.length}
@@ -1219,8 +1219,8 @@ export default function ProjectDetails() {
                           className="p-3.5 flex items-center justify-between gap-3"
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="w-7 h-7 rounded-lg bg-blue-50 flex items-center justify-center shrink-0">
-                              <FileText className="w-3.5 h-3.5 text-blue-600" />
+                            <div className="w-7 h-7 rounded-lg bg-stone-100 flex items-center justify-center shrink-0">
+                              <FileText className="w-3.5 h-3.5 text-stone-600" />
                             </div>
                             <div className="min-w-0">
                               <div className="text-xs font-mono font-bold text-stone-900">
@@ -1247,7 +1247,7 @@ export default function ProjectDetails() {
                               {pr.status}
                             </span>
                             {pr.has_po && (
-                              <span className="text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200">
+                              <span className="text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-md bg-stone-100 text-stone-800 border border-stone-300">
                                 PO CREATED
                               </span>
                             )}
@@ -1290,7 +1290,7 @@ export default function ProjectDetails() {
                 onClick={() => toggleSectionCollapse("logs")}
                 className="text-xs text-stone-500 tracking-wider flex items-center gap-2 font-semibold uppercase hover:text-stone-900 transition-colors cursor-pointer"
               >
-                <span className="w-2 h-2 bg-emerald-600 rounded-full animate-ping"></span>
+                <span className="w-2 h-2 bg-emerald-600 rounded-full"></span>
                 <span>RECENT PRODUCTION LOGS</span>
                 <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-stone-100 text-stone-700 border border-stone-200 tabular-nums">
                   {recentLogs.length}
@@ -1326,7 +1326,7 @@ export default function ProjectDetails() {
                     >
                       {(expandedLists.logs ? recentLogs : recentLogs.slice(0, 4)).map((log) => {
                         let badgeColor = "bg-stone-100 text-stone-700 border-stone-200";
-                        if (log.log_type === "QR_SCAN") badgeColor = "bg-blue-50 text-blue-700 border-blue-200";
+                        if (log.log_type === "QR_SCAN") badgeColor = "bg-stone-100 text-stone-800 border-stone-300";
                         else if (log.log_type === "WOT_COMPLETE") badgeColor = "bg-emerald-50 text-emerald-700 border-emerald-200";
                         else if (log.log_type?.includes("NDP")) badgeColor = "bg-rose-50 text-rose-700 border-rose-200";
                         else if (log.log_type?.includes("FLOOR_REQUEST")) badgeColor = "bg-amber-50 text-amber-700 border-amber-200";

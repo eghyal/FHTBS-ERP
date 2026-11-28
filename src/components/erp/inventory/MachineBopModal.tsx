@@ -201,7 +201,7 @@ export function MachineBopModal({
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <h4 className="text-xs font-black uppercase tracking-wider text-stone-700 dark:text-stone-300 flex items-center gap-2">
-              <Workflow className="w-4 h-4 text-blue-600" />
+              <Workflow className="w-4 h-4 text-stone-700" />
               Active BOP Process Assignments ({assignments.length})
             </h4>
             <Button
@@ -234,7 +234,7 @@ export function MachineBopModal({
                     </div>
 
                     <div className="flex items-center gap-2 text-xs text-stone-600 dark:text-stone-400">
-                      <GitFork className="w-3.5 h-3.5 text-blue-600" />
+                      <GitFork className="w-3.5 h-3.5 text-stone-700" />
                       <span className="font-bold text-stone-900 dark:text-stone-200">
                         Step {item.step_sequence}: {item.process_name}
                       </span>

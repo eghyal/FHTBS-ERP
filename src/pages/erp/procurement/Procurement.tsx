@@ -5,11 +5,10 @@ import React, {
   useMemo,
   useCallback,
 } from "react";
-import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/Button";
 import { apiFetch } from "@/utils/api";
 import { useEscapeKey, formatIDR } from "@/lib/utils";
-import { FileText, ShoppingCart, Layers, ArrowRight } from "lucide-react";
+import { FileText, ShoppingCart } from "lucide-react";
 import { generatePDF } from "@/lib/pdfGenerator";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -101,7 +100,6 @@ export default function Procurement() {
 
   const [validSuppliers, setValidSuppliers] = useState<any[]>([]);
   const [isFetchingSuppliers, setIsFetchingSuppliers] = useState(false);
-  const navigate = useNavigate();
 
   const highVolumeProjectIndications = useMemo(() => {
     const grouped = new Map<
@@ -1217,13 +1215,6 @@ export default function Procurement() {
     [fetchPoDetailsForGrn]
   );
 
-  const handleNavigateProcurementPlan = useCallback(
-    (projectId: string) => {
-      navigate(`/procurement-plan?project_id=${encodeURIComponent(projectId)}`);
-    },
-    [navigate]
-  );
-
   return (
     <div className="space-y-5 pb-20 animate-in fade-in duration-500">
       <PageHeader
@@ -1257,7 +1248,6 @@ export default function Procurement() {
       <ProcurementTopBanners
         highVolumeProjectIndications={highVolumeProjectIndications}
         pendingWorkspaceDocs={pendingWorkspaceDocs}
-        onNavigateProcurementPlan={handleNavigateProcurementPlan}
         onApproveWorkspaceDoc={handleApproveWorkspaceDoc}
         onReviseWorkspaceDoc={handleReviseWorkspaceDoc}
       />

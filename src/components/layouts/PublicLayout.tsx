@@ -479,6 +479,10 @@ export function PublicHeader({
   const activeSurfaceTint = harmonized.surfaceTint;
   const activeBadgeText = harmonized.badgeText;
 
+  useEffect(() => {
+    setIsMobileMenuOpen(false);
+  }, [location.pathname]);
+
   const handleMouseEnter = () => {
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
     setIsOpOpen(true);
@@ -494,8 +498,16 @@ export function PublicHeader({
     <>
       <PublicTopExperience cmsOverride={cmsOverride} />
 
+      {isMobileMenuOpen && (
+        <div
+          className="md:hidden fixed inset-0 bg-stone-900/15 backdrop-blur-[1px] z-40"
+          onClick={() => setIsMobileMenuOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
       <header
-        className="backdrop-blur-xl border-b border-stone-200/40 sticky top-0 z-50 flex-none h-[72px] relative transition-colors duration-300"
+        className="backdrop-blur-xl border-b border-stone-200/40 sticky top-0 z-50 flex-none h-[72px] transition-colors duration-300"
         style={{
           background:
             eventActive && cms.event_ornament_url
@@ -631,6 +643,7 @@ export function PublicHeader({
             onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
             className="md:hidden inline-flex items-center justify-center p-2 text-stone-600 hover:text-[#b02524] hover:bg-stone-100 rounded-lg transition-colors"
             aria-label="Buka menu navigasi"
+            aria-expanded={isMobileMenuOpen}
           >
             {isMobileMenuOpen ? (
               <X className="w-6 h-6" />
@@ -653,65 +666,65 @@ export function PublicHeader({
           }}
           aria-hidden="true"
         />
-      </header>
 
-      {/* Mobile Menu Dropdown */}
-      {isMobileMenuOpen && (
-        <div className="md:hidden fixed top-[72px] left-0 w-full bg-white border-b border-stone-200 z-40 shadow-lg animate-in slide-in-from-top-2">
-          <nav className="flex flex-col p-4 gap-3">
-            <Link
-              to="/"
-              onClick={() => setIsMobileMenuOpen(false)}
-              className={`px-4 py-3 rounded-lg text-sm font-bold transition-colors ${location.pathname === "/" ? "bg-rose-50 text-[#b02524]" : "text-stone-600 hover:bg-stone-50"}`}
-            >
-              Beranda
-            </Link>
-            <Link
-              to="/careers"
-              onClick={() => setIsMobileMenuOpen(false)}
-              className={`px-4 py-3 rounded-lg text-sm font-bold transition-colors ${location.pathname === "/careers" ? "bg-rose-50 text-[#b02524]" : "text-stone-600 hover:bg-stone-50"}`}
-            >
-              Karir
-            </Link>
-            <Link
-              to="/shop"
-              onClick={() => setIsMobileMenuOpen(false)}
-              className={`px-4 py-3 rounded-lg text-sm font-bold transition-colors flex items-center gap-2 ${location.pathname === "/shop" ? "bg-rose-50 text-[#b02524]" : "text-stone-600 hover:bg-stone-50"}`}
-            >
-              <ShoppingBag className="w-4 h-4 text-[#b02524]" />
-              <span>Toko Pabrik</span>
-            </Link>
+        {/* Mobile Menu Dropdown (Anchored cleanly below sticky header) */}
+        {isMobileMenuOpen && (
+          <div className="md:hidden absolute top-full inset-x-0 z-50 px-3 pt-2">
+            <nav className="bg-white/95 backdrop-blur-xl border border-stone-200/80 rounded-2xl shadow-[0_18px_40px_rgba(0,0,0,0.1)] p-3 flex flex-col gap-1">
+              <Link
+                to="/"
+                onClick={() => setIsMobileMenuOpen(false)}
+                className={`px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors flex items-center justify-between ${location.pathname === "/" ? "bg-rose-50 text-[#b02524] font-bold" : "text-stone-600 hover:bg-stone-50"}`}
+              >
+                <span>Beranda</span>
+              </Link>
+              <Link
+                to="/careers"
+                onClick={() => setIsMobileMenuOpen(false)}
+                className={`px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors flex items-center justify-between ${location.pathname === "/careers" ? "bg-rose-50 text-[#b02524] font-bold" : "text-stone-600 hover:bg-stone-50"}`}
+              >
+                <span>Karir</span>
+              </Link>
+              <Link
+                to="/shop"
+                onClick={() => setIsMobileMenuOpen(false)}
+                className={`px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors flex items-center gap-2.5 ${location.pathname === "/shop" ? "bg-rose-50 text-[#b02524] font-bold" : "text-stone-600 hover:bg-stone-50"}`}
+              >
+                <ShoppingBag className="w-4 h-4 text-[#b02524] shrink-0" />
+                <span>Toko Pabrik</span>
+              </Link>
 
-            <div className="mt-2 pt-4 border-t border-stone-100">
-              <span className="text-[10px] font-bold text-stone-400 uppercase tracking-widest px-4 mb-2 block">
-                Portal Operasional Internal
-              </span>
-              <div className="grid grid-cols-2 gap-2">
-                <Link
-                  to="/login"
-                  onClick={() => setIsMobileMenuOpen(false)}
-                  className="px-4 py-3 flex flex-col items-center gap-1.5 bg-[#b02524] hover:bg-[#8e1d1c] text-white rounded-lg transition-colors"
-                >
-                  <Database className="w-4 h-4 opacity-90" />
-                  <span className="text-[11px] font-bold uppercase tracking-wider">
-                    Portal ERP
-                  </span>
-                </Link>
-                <Link
-                  to="/hr-login"
-                  onClick={() => setIsMobileMenuOpen(false)}
-                  className="px-4 py-3 flex flex-col items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition-colors"
-                >
-                  <Users className="w-4 h-4 opacity-90" />
-                  <span className="text-[11px] font-bold uppercase tracking-wider">
-                    Portal SDM
-                  </span>
-                </Link>
+              <div className="mt-2 pt-2.5 border-t border-stone-100">
+                <span className="text-[10px] font-bold text-stone-400 uppercase tracking-widest px-1.5 mb-2 block">
+                  Portal Operasional Internal
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <Link
+                    to="/login"
+                    onClick={() => setIsMobileMenuOpen(false)}
+                    className="px-3 py-2.5 flex items-center justify-center gap-2 bg-[#b02524] hover:bg-[#8e1d1c] text-white rounded-xl transition-colors"
+                  >
+                    <Database className="w-4 h-4 opacity-90 shrink-0" />
+                    <span className="text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
+                      Portal ERP
+                    </span>
+                  </Link>
+                  <Link
+                    to="/hr-login"
+                    onClick={() => setIsMobileMenuOpen(false)}
+                    className="px-3 py-2.5 flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl transition-colors"
+                  >
+                    <Users className="w-4 h-4 opacity-90 shrink-0" />
+                    <span className="text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
+                      Portal SDM
+                    </span>
+                  </Link>
+                </div>
               </div>
-            </div>
-          </nav>
-        </div>
-      )}
+            </nav>
+          </div>
+        )}
+      </header>
     </>
   );
 }

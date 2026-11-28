@@ -1,8 +1,10 @@
 import type {
   DocBlock,
+  DocBookmark,
   DocCommentThread,
   DocFootnote,
   DocPageSetup,
+  DocThemeId,
   DocTrackedChange,
   DocumentMetaEnvelope,
   DocumentPreflightIssue,
@@ -14,6 +16,13 @@ import type {
   WordDiffSegment,
 } from "@/types/workspace";
 import { evaluateTableFormula, formatCellValue } from "./docxEngine.ts";
+import {
+  getNormalizedFooterColumns,
+  getNormalizedHeaderColumns,
+  getWordcraftTheme,
+  latexToPlainUnicode,
+  resolveDynamicHeaderFooterText,
+} from "./wordcraftThemes.ts";
 
 export const DOC_META_BLOCK_ID = "__doc_meta__";
 
@@ -24,6 +33,13 @@ export const DEFAULT_PAGE_SETUP: DocPageSetup = {
   marginLeftMm: 18,
   headerText: "",
   footerText: "",
+  headerColumns: { left: "", center: "", right: "" },
+  footerColumns: { left: "", center: "", right: "Page {PAGE} of {NUMPAGES}" },
+  columnsCount: 1,
+  columnGapMm: 8,
+  themeId: "CORPORATE_STONE",
+  tabStopsMm: [25, 50, 75, 100],
+  pageBorder: false,
   showPageNumbers: true,
   differentFirstPage: false,
   watermarkText: "DRAFT",
@@ -45,15 +61,57 @@ export function stripMetaBlocks(blocks: DocBlock[] = []): DocBlock[] {
 export function extractDocumentMeta(blocks: DocBlock[] = []): DocumentMetaEnvelope {
   const metaBlock = (blocks || []).find((b) => isMetaBlock(b));
   const rawSetup = metaBlock?.pageSetup;
+  const legacyHeader = typeof rawSetup?.headerText === "string" ? rawSetup.headerText : DEFAULT_PAGE_SETUP.headerText;
+  const legacyFooter = typeof rawSetup?.footerText === "string" ? rawSetup.footerText : DEFAULT_PAGE_SETUP.footerText;
+  const showPageNumbers =
+    typeof rawSetup?.showPageNumbers === "boolean" ? rawSetup.showPageNumbers : DEFAULT_PAGE_SETUP.showPageNumbers;
+
+  const headerColumns = rawSetup?.headerColumns
+    ? {
+        left: String(rawSetup.headerColumns.left || ""),
+        center: String(rawSetup.headerColumns.center || ""),
+        right: String(rawSetup.headerColumns.right || ""),
+      }
+    : {
+        left: "",
+        center: legacyHeader,
+        right: "",
+      };
+
+  const footerColumns = rawSetup?.footerColumns
+    ? {
+        left: String(rawSetup.footerColumns.left || ""),
+        center: String(rawSetup.footerColumns.center || ""),
+        right: String(rawSetup.footerColumns.right || ""),
+      }
+    : {
+        left: legacyFooter,
+        center: "",
+        right: showPageNumbers ? "Page {PAGE} of {NUMPAGES}" : "",
+      };
+
+  const rawCols = Number(rawSetup?.columnsCount);
+  const columnsCount: 1 | 2 | 3 = rawCols === 2 ? 2 : rawCols === 3 ? 3 : 1;
+
   const pageSetup: DocPageSetup = {
     marginTopMm: clampMargin(rawSetup?.marginTopMm, DEFAULT_PAGE_SETUP.marginTopMm),
     marginRightMm: clampMargin(rawSetup?.marginRightMm, DEFAULT_PAGE_SETUP.marginRightMm),
     marginBottomMm: clampMargin(rawSetup?.marginBottomMm, DEFAULT_PAGE_SETUP.marginBottomMm),
     marginLeftMm: clampMargin(rawSetup?.marginLeftMm, DEFAULT_PAGE_SETUP.marginLeftMm),
-    headerText: typeof rawSetup?.headerText === "string" ? rawSetup.headerText : DEFAULT_PAGE_SETUP.headerText,
-    footerText: typeof rawSetup?.footerText === "string" ? rawSetup.footerText : DEFAULT_PAGE_SETUP.footerText,
-    showPageNumbers:
-      typeof rawSetup?.showPageNumbers === "boolean" ? rawSetup.showPageNumbers : DEFAULT_PAGE_SETUP.showPageNumbers,
+    headerText: legacyHeader,
+    footerText: legacyFooter,
+    headerColumns,
+    footerColumns,
+    columnsCount,
+    columnGapMm: Number.isFinite(Number(rawSetup?.columnGapMm))
+      ? Math.max(4, Math.min(20, Math.round(Number(rawSetup?.columnGapMm))))
+      : 8,
+    themeId: (rawSetup?.themeId as DocThemeId) || DEFAULT_PAGE_SETUP.themeId,
+    tabStopsMm: Array.isArray(rawSetup?.tabStopsMm)
+      ? rawSetup!.tabStopsMm.map((n) => Math.max(5, Math.min(250, Math.round(Number(n) || 0)))).filter(Boolean)
+      : [...(DEFAULT_PAGE_SETUP.tabStopsMm || [])],
+    pageBorder: typeof rawSetup?.pageBorder === "boolean" ? rawSetup.pageBorder : false,
+    showPageNumbers,
     differentFirstPage:
       typeof rawSetup?.differentFirstPage === "boolean"
         ? rawSetup.differentFirstPage
@@ -69,6 +127,8 @@ export function extractDocumentMeta(blocks: DocBlock[] = []): DocumentMetaEnvelo
     comments: Array.isArray(metaBlock?.comments) ? metaBlock!.comments : [],
     trackedChanges: Array.isArray(metaBlock?.trackedChanges) ? metaBlock!.trackedChanges : [],
     footnotes: Array.isArray(metaBlock?.footnotes) ? metaBlock!.footnotes : [],
+    endnotes: Array.isArray(metaBlock?.endnotes) ? metaBlock!.endnotes : [],
+    bookmarks: Array.isArray(metaBlock?.bookmarks) ? (metaBlock!.bookmarks as DocBookmark[]) : [],
   };
 }
 
@@ -89,6 +149,8 @@ export function mergeDocumentMeta(
     comments: meta.comments ?? existingMeta.comments,
     trackedChanges: meta.trackedChanges ?? existingMeta.trackedChanges,
     footnotes: meta.footnotes ?? existingMeta.footnotes,
+    endnotes: meta.endnotes ?? existingMeta.endnotes ?? [],
+    bookmarks: meta.bookmarks ?? existingMeta.bookmarks ?? [],
   };
   const metaBlock: DocBlock = {
     id: DOC_META_BLOCK_ID,
@@ -99,6 +161,8 @@ export function mergeDocumentMeta(
     comments: nextMeta.comments,
     trackedChanges: nextMeta.trackedChanges,
     footnotes: nextMeta.footnotes,
+    endnotes: nextMeta.endnotes,
+    bookmarks: nextMeta.bookmarks,
   };
   return [...clean, metaBlock];
 }
@@ -110,7 +174,12 @@ export function mergeDocumentMeta(
 export function blockToPlainText(block: DocBlock): string {
   if (!block || isMetaBlock(block)) return "";
   if (block.type === "PAGE_BREAK") return "[Page Break]";
+  if (block.type === "COLUMN_BREAK") return "[Column Break]";
   if (block.type === "DIVIDER") return "---";
+  if (block.type === "TOC") return block.title || "Table of Contents";
+  if (block.type === "EQUATION") {
+    return `${block.title ? `${block.title}: ` : ""}${latexToPlainUnicode(block.equationLatex || block.content || "")}`.trim();
+  }
 
   const parts: string[] = [];
   if (block.title) parts.push(block.title);
@@ -243,6 +312,17 @@ export function estimateBlockHeightPx(block: DocBlock, printableWidthPx: number)
       return 24;
     case "PAGE_BREAK":
       return 0;
+    case "COLUMN_BREAK":
+      return 18;
+    case "TOC":
+      return 140;
+    case "EQUATION":
+      return 84;
+    case "TEXT_BOX": {
+      const txt = block.content || "";
+      const lines = Math.max(2, Math.ceil(txt.length / Math.max(28, charsPerLine * 0.75)));
+      return 48 + lines * 20;
+    }
     case "METADATA_GRID": {
       const rows = Array.isArray(block.metaData)
         ? block.metaData.length
@@ -386,6 +466,54 @@ export interface OutlineNode {
   level: 1 | 2 | 3;
 }
 
+export interface AutoTocEntry {
+  blockId: string;
+  title: string;
+  level: 1 | 2 | 3;
+  pageNumber: number;
+}
+
+export function buildAutoTocEntries(
+  paginatedPages: PaginatedPage[],
+  maxLevel: 1 | 2 | 3 = 3
+): AutoTocEntry[] {
+  const entries: AutoTocEntry[] = [];
+  for (const page of paginatedPages) {
+    for (const block of page.blocks) {
+      if (block.type === "TOC" || block.type === "OFFICIAL_LETTERHEAD" || block.type === "FOOTER" || block.type === "FOOTER_BLOCK") {
+        continue;
+      }
+      let level: 1 | 2 | 3 | null = null;
+      let title = "";
+      if (block.type === "HEADER") {
+        level = block.headingLevel || 1;
+        title = (block.title || block.content || "").trim();
+      } else if (block.stylePreset === "TITLE" || block.stylePreset === "HEADING_1") {
+        level = 1;
+        title = (block.title || blockToPlainText(block).split("\n")[0] || "").trim();
+      } else if (block.stylePreset === "HEADING_2") {
+        level = 2;
+        title = (block.title || blockToPlainText(block).split("\n")[0] || "").trim();
+      } else if (block.stylePreset === "HEADING_3") {
+        level = 3;
+        title = (block.title || blockToPlainText(block).split("\n")[0] || "").trim();
+      } else if (block.headingLevel && (block.title || block.content)) {
+        level = block.headingLevel;
+        title = (block.title || blockToPlainText(block).split("\n")[0] || "").trim();
+      }
+      if (level && level <= maxLevel && title) {
+        entries.push({
+          blockId: block.id,
+          title: title.slice(0, 96),
+          level,
+          pageNumber: page.pageNumber,
+        });
+      }
+    }
+  }
+  return entries;
+}
+
 export function buildDocumentOutline(blocks: DocBlock[]): OutlineNode[] {
   const clean = stripMetaBlocks(blocks);
   const nodes: OutlineNode[] = [];
@@ -396,6 +524,14 @@ export function buildDocumentOutline(blocks: DocBlock[]): OutlineNode[] {
         blockId: block.id,
         title: block.title || "Official Letterhead",
         type: "LETTERHEAD",
+        level: 1,
+      });
+    } else if (block.type === "TOC") {
+      nodes.push({
+        id: `out-${block.id}`,
+        blockId: block.id,
+        title: block.title || "Table of Contents",
+        type: "TOC",
         level: 1,
       });
     } else if (block.type === "HEADER") {
@@ -1104,11 +1240,26 @@ function escHtml(s: string): string {
 export function exportBlocksToHtml(
   blocks: DocBlock[],
   meta: DocumentMetaEnvelope,
-  opts: { title: string; documentCode?: string; department?: string; status?: string }
+  opts: { title: string; documentCode?: string; department?: string; status?: string; version?: number }
 ): string {
   const clean = stripMetaBlocks(blocks);
+  const ps = meta.pageSetup;
+  const theme = getWordcraftTheme(ps.themeId);
+  const hdrCols = getNormalizedHeaderColumns(ps);
+  const ftrCols = getNormalizedFooterColumns(ps);
+  const colCount = ps.columnsCount || 1;
+  const colGapMm = ps.columnGapMm ?? 8;
+
+  // Build simple pagination for TOC page numbers
+  const pages = paginateDocumentBlocks(
+    clean,
+    { widthPx: 800, heightPx: 1130, widthMm: 210, heightMm: 297 },
+    ps
+  );
+
   const parts: string[] = [];
   const footerParts: string[] = [];
+  let eqCounter = 0;
 
   for (const b of clean) {
     if (b.type === "FOOTER" || b.type === "FOOTER_BLOCK") {
@@ -1116,31 +1267,91 @@ export function exportBlocksToHtml(
       const rightTxt = b.footerRightText || b.content || "OFFICIAL ERP DOCUMENT";
       const rightSub = b.subtitle || "OFFICIAL WORKSPACE DOCUMENT";
       footerParts.push(
-        `<div style="border-top:2px solid #000000;padding-top:10px;display:flex;justify-content:space-between;align-items:flex-end;gap:16px;">
-          <div style="max-width:70%;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#000000;line-height:1.35;">${escHtml(leftTxt)}</div>
+        `<div style="border-top:2px solid ${theme.headingColor};padding-top:10px;display:flex;justify-content:space-between;align-items:flex-end;gap:16px;">
+          <div style="max-width:70%;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:${theme.headingColor};line-height:1.35;">${escHtml(leftTxt)}</div>
           <div style="text-align:right;max-width:30%;">
-            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#000000;">${escHtml(rightTxt)}</div>
-            <div style="font-size:9px;text-transform:uppercase;color:#78716c;">${escHtml(rightSub)}</div>
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:${theme.headingColor};">${escHtml(rightTxt)}</div>
+            <div style="font-size:9px;text-transform:uppercase;color:${theme.mutedColor};">${escHtml(rightSub)}</div>
           </div>
         </div>`
       );
       continue;
     }
     if (b.type === "PAGE_BREAK") {
-      parts.push(`<div style="page-break-after:always;border-top:1px dashed #d6d3d1;margin:24px 0;"></div>`);
+      parts.push(`<div style="column-span:all;page-break-after:always;border-top:1px dashed #d6d3d1;margin:24px 0;"></div>`);
+      continue;
+    }
+    if (b.type === "COLUMN_BREAK") {
+      parts.push(`<div style="break-after:column;page-break-after:auto;height:0;"></div>`);
       continue;
     }
     if (b.type === "DIVIDER") {
-      parts.push(`<hr style="border:none;border-top:1px solid #d6d3d1;margin:16px 0;" />`);
+      parts.push(`<hr style="column-span:all;border:none;border-top:1px solid ${theme.borderColor};margin:16px 0;" />`);
+      continue;
+    }
+    if (b.type === "TOC") {
+      const entries = buildAutoTocEntries(pages, b.tocMaxLevel || 3);
+      parts.push(
+        `<nav style="column-span:all;border:1px solid ${theme.borderColor};background:${theme.accentSoftBg};border-radius:8px;padding:14px 16px;margin:14px 0;">
+          <div style="font-family:${theme.headingFont};font-size:13px;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:${theme.headingColor};margin-bottom:8px;">${escHtml(b.title || "Table of Contents")}</div>
+          ${
+            entries.length === 0
+              ? `<div style="font-size:11px;color:${theme.mutedColor};font-style:italic;">No section headings detected.</div>`
+              : entries
+                  .map(
+                    (e) =>
+                      `<div style="display:flex;align-items:baseline;gap:8px;padding:2px 0;padding-left:${(e.level - 1) * 16}px;font-size:${e.level === 1 ? 12 : 11}px;font-weight:${e.level === 1 ? 700 : 500};">
+                        <span>${escHtml(e.title)}</span>
+                        <span style="flex:1;border-bottom:1px dotted ${theme.borderColor};margin:0 4px;"></span>
+                        ${b.tocShowPageNumbers !== false ? `<span style="font-family:${theme.monoFont};font-size:10px;color:${theme.mutedColor};">${e.pageNumber}</span>` : ""}
+                      </div>`
+                  )
+                  .join("")
+          }
+        </nav>`
+      );
+      continue;
+    }
+    if (b.type === "EQUATION") {
+      eqCounter += 1;
+      const unicodeMath = latexToPlainUnicode(b.equationLatex || b.content || "");
+      parts.push(
+        `<div style="display:flex;align-items:center;justify-content:space-between;gap:16px;background:${theme.accentSoftBg};border:1px solid ${theme.borderColor};border-radius:8px;padding:12px 16px;margin:12px 0;">
+          <div style="flex:1;text-align:center;font-family:Georgia,'Times New Roman',serif;font-size:16px;color:${theme.headingColor};">${escHtml(unicodeMath || b.equationLatex || "")}</div>
+          ${b.equationNumbered !== false ? `<span style="font-family:${theme.monoFont};font-size:11px;color:${theme.mutedColor};">(${eqCounter})</span>` : ""}
+        </div>`
+      );
+      continue;
+    }
+    if (b.type === "TEXT_BOX") {
+      const toneMap: Record<string, { bg: string; border: string }> = {
+        NEUTRAL: { bg: "#fafaf9", border: theme.borderColor },
+        INFO: { bg: "#eff6ff", border: "#93c5fd" },
+        WARNING: { bg: "#fffbeb", border: "#fcd34d" },
+        ACCENT: { bg: theme.accentSoftBg, border: theme.accentColor },
+      };
+      const tStyle = toneMap[b.textBoxTone || "ACCENT"] || toneMap.ACCENT;
+      const bStyle =
+        b.textBoxBorderStyle === "DASHED"
+          ? "dashed"
+          : b.textBoxBorderStyle === "DOUBLE"
+          ? "double"
+          : "solid";
+      parts.push(
+        `<aside style="background:${tStyle.bg};border:${bStyle === "double" ? "3px" : "1.5px"} ${bStyle} ${tStyle.border};border-radius:8px;padding:12px 14px;margin:12px 0;width:${b.textBoxWidthPercent || 100}%;">
+          ${b.title ? `<div style="font-family:${theme.headingFont};font-size:12px;font-weight:700;color:${theme.headingColor};margin-bottom:4px;">${escHtml(b.title)}</div>` : ""}
+          <div style="font-size:12.5px;line-height:1.6;color:${theme.inkColor};">${escHtml(b.content || "").replace(/\n/g, "<br/>")}</div>
+        </aside>`
+      );
       continue;
     }
     if (b.type === "OFFICIAL_LETTERHEAD") {
       const a = b.addressData || {};
       parts.push(
-        `<header style="border-bottom:3px solid #1c1917;padding-bottom:14px;margin-bottom:20px;text-align:center;">
-          <h1 style="margin:0;font-size:20px;letter-spacing:0.04em;color:#1c1917;">${escHtml(b.title || a.companyName || "CV. BATU EMAS GROUP")}</h1>
-          <p style="margin:4px 0 0;font-size:11px;font-weight:700;color:#57534e;text-transform:uppercase;">${escHtml(b.subtitle || "")}</p>
-          <p style="margin:4px 0 0;font-size:11px;color:#57534e;">${escHtml(a.streetAddress || "")} · Tel: ${escHtml(a.phone || "")} · ${escHtml(a.email || "")}</p>
+        `<header style="column-span:all;border-bottom:3px solid ${theme.headingColor};padding-bottom:14px;margin-bottom:20px;text-align:center;">
+          <h1 style="margin:0;font-family:${theme.headingFont};font-size:20px;letter-spacing:0.04em;color:${theme.headingColor};">${escHtml(b.title || a.companyName || "CV. BATU EMAS GROUP")}</h1>
+          <p style="margin:4px 0 0;font-size:11px;font-weight:700;color:${theme.mutedColor};text-transform:uppercase;">${escHtml(b.subtitle || "")}</p>
+          <p style="margin:4px 0 0;font-size:11px;color:${theme.mutedColor};">${escHtml(a.streetAddress || "")} · Tel: ${escHtml(a.phone || "")} · ${escHtml(a.email || "")}</p>
         </header>`
       );
       continue;
@@ -1148,9 +1359,9 @@ export function exportBlocksToHtml(
     if (b.type === "HEADER") {
       const align = String(b.alignment || b.align || "center").toLowerCase();
       parts.push(
-        `<div style="text-align:${align};margin:14px 0;">
-          <h2 style="margin:0;font-size:16px;color:#1c1917;">${escHtml(b.title || "")}</h2>
-          ${b.content ? `<p style="margin:4px 0 0;font-size:12px;color:#57534e;">${escHtml(b.content)}</p>` : ""}
+        `<div style="column-span:all;text-align:${align};margin:14px 0;">
+          <h2 style="margin:0;font-family:${theme.headingFont};font-size:16px;color:${theme.headingColor};">${escHtml(b.title || "")}</h2>
+          ${b.content ? `<p style="margin:4px 0 0;font-size:12px;color:${theme.mutedColor};">${escHtml(b.content)}</p>` : ""}
         </div>`
       );
       continue;
@@ -1169,16 +1380,18 @@ export function exportBlocksToHtml(
             })
             .join("")
         : escHtml(b.content || "").replace(/\n/g, "<br/>");
+      const indentStyle = `${b.indentLeftMm ? `padding-left:${b.indentLeftMm}mm;` : ""}${b.firstLineIndentMm ? `text-indent:${b.firstLineIndentMm}mm;` : ""}`;
       if (b.type === "CALLOUT") {
         parts.push(
-          `<aside style="background:#f5f5f4;border:1px solid #d6d3d1;border-radius:6px;padding:12px 14px;margin:12px 0;text-align:${align};">
-            ${b.title ? `<strong style="display:block;font-size:12px;margin-bottom:4px;">${escHtml(b.title)}</strong>` : ""}
+          `<aside style="background:${theme.accentSoftBg};border:1px solid ${theme.borderColor};border-radius:6px;padding:12px 14px;margin:12px 0;text-align:${align};">
+            ${b.title ? `<strong style="display:block;font-size:12px;margin-bottom:4px;color:${theme.headingColor};">${escHtml(b.title)}</strong>` : ""}
             <div style="font-size:13px;line-height:1.6;">${body}</div>
           </aside>`
         );
       } else {
+        const isHeadingPreset = b.stylePreset === "HEADING_1" || b.stylePreset === "HEADING_2" || b.stylePreset === "HEADING_3" || b.stylePreset === "TITLE";
         parts.push(
-          `<p style="font-size:${Number(b.fontSize) || 13}px;line-height:${Number(b.lineHeight) || 1.6};text-align:${align};margin:10px 0;color:#1c1917;">${body}</p>`
+          `<p style="font-family:${isHeadingPreset ? theme.headingFont : theme.bodyFont};font-size:${Number(b.fontSize) || 13}px;font-weight:${b.isBold ? 700 : 400};font-style:${b.isItalic ? "italic" : "normal"};line-height:${Number(b.lineHeight) || 1.6};text-align:${align};margin:10px 0;color:${b.textColor || (isHeadingPreset ? theme.headingColor : theme.inkColor)};${indentStyle}">${body}</p>`
         );
       }
       continue;
@@ -1190,7 +1403,7 @@ export function exportBlocksToHtml(
           : b.listItems || [];
       parts.push(
         `<div style="margin:12px 0;">
-          ${b.title ? `<h3 style="font-size:13px;margin:0 0 6px;">${escHtml(b.title)}</h3>` : ""}
+          ${b.title ? `<h3 style="font-family:${theme.headingFont};font-size:13px;margin:0 0 6px;color:${theme.headingColor};">${escHtml(b.title)}</h3>` : ""}
           <ul style="margin:0;padding-left:20px;font-size:13px;line-height:1.6;">
             ${items.map((item) => `<li>${escHtml(item)}</li>`).join("")}
           </ul>
@@ -1204,36 +1417,36 @@ export function exportBlocksToHtml(
       const ths = (td.headers || [])
         .map((h, hIdx) => {
           const align = colAligns[hIdx] || "left";
-          return `<th style="border:1px solid #d6d3d1;background:#f5f5f4;padding:6px 8px;text-align:${align};font-size:11px;">${escHtml(h)}</th>`;
+          return `<th style="border:1px solid ${theme.borderColor};background:${theme.tableHeaderBg};color:${theme.tableHeaderText};padding:6px 8px;text-align:${align};font-size:11px;">${escHtml(h)}</th>`;
         })
         .join("");
       const trs = (td.rows || [])
         .map(
           (row, rIdx) =>
-            `<tr style="${td.zebraStriping && rIdx % 2 === 1 ? "background:#fafaf9;" : ""}">${row
+            `<tr style="${td.zebraStriping && rIdx % 2 === 1 ? `background:${theme.accentSoftBg};` : ""}">${row
               .map((c, cIdx) => {
                 const key = `${rIdx}-${cIdx}`;
-                const meta = td.cellMeta?.[key];
-                if (meta?.hidden) return "";
+                const cMeta = td.cellMeta?.[key];
+                if (cMeta?.hidden) return "";
                 const fmt = td.cellFormats?.[key];
                 const raw = String(c || "");
                 const v = raw.startsWith("=")
                   ? evaluateTableFormula(raw, rIdx, cIdx, td)
                   : formatCellValue(raw, fmt);
-                const align = meta?.textAlign || colAligns[cIdx] || "left";
-                const bg = meta?.backgroundColor ? `background:${meta.backgroundColor};` : "";
-                const fw = meta?.bold || raw.startsWith("=") ? "font-weight:700;" : "";
-                const fs = meta?.italic ? "font-style:italic;" : "";
-                const rs = meta?.rowSpan && meta.rowSpan > 1 ? ` rowspan="${meta.rowSpan}"` : "";
-                const cs = meta?.colSpan && meta.colSpan > 1 ? ` colspan="${meta.colSpan}"` : "";
-                return `<td${rs}${cs} style="border:1px solid #e7e5e4;padding:6px 8px;font-size:12px;text-align:${align};${bg}${fw}${fs}">${escHtml(v)}</td>`;
+                const align = cMeta?.textAlign || colAligns[cIdx] || "left";
+                const bg = cMeta?.backgroundColor ? `background:${cMeta.backgroundColor};` : "";
+                const fw = cMeta?.bold || raw.startsWith("=") ? "font-weight:700;" : "";
+                const fs = cMeta?.italic ? "font-style:italic;" : "";
+                const rs = cMeta?.rowSpan && cMeta.rowSpan > 1 ? ` rowspan="${cMeta.rowSpan}"` : "";
+                const cs = cMeta?.colSpan && cMeta.colSpan > 1 ? ` colspan="${cMeta.colSpan}"` : "";
+                return `<td${rs}${cs} style="border:1px solid ${theme.borderColor};padding:6px 8px;font-size:12px;text-align:${align};${bg}${fw}${fs}">${escHtml(v)}</td>`;
               })
               .join("")}</tr>`
         )
         .join("");
       parts.push(
-        `<div style="margin:14px 0;">
-          ${b.title ? `<div style="font-size:12px;font-weight:700;margin-bottom:6px;">${escHtml(b.title)}</div>` : ""}
+        `<div style="column-span:all;margin:14px 0;">
+          ${b.title ? `<div style="font-size:12px;font-weight:700;margin-bottom:6px;color:${theme.headingColor};">${escHtml(b.title)}</div>` : ""}
           <table style="width:100%;border-collapse:collapse;"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>
         </div>`
       );
@@ -1242,11 +1455,11 @@ export function exportBlocksToHtml(
     if (b.type === "METADATA_GRID") {
       const rows = Array.isArray(b.metaData) ? b.metaData : b.metadataRows || [];
       parts.push(
-        `<dl style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;background:#fafaf9;border:1px solid #e7e5e4;padding:10px;border-radius:6px;margin:12px 0;">
+        `<dl style="column-span:all;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;background:${theme.accentSoftBg};border:1px solid ${theme.borderColor};padding:10px;border-radius:6px;margin:12px 0;">
           ${rows
             .map(
               (m: any) =>
-                `<div><dt style="font-size:10px;color:#78716c;text-transform:uppercase;">${escHtml(m.key || m.label || "")}</dt><dd style="margin:2px 0 0;font-size:12px;font-weight:600;">${escHtml(m.value || "")}</dd></div>`
+                `<div><dt style="font-size:10px;color:${theme.mutedColor};text-transform:uppercase;">${escHtml(m.key || m.label || "")}</dt><dd style="margin:2px 0 0;font-size:12px;font-weight:600;">${escHtml(m.value || "")}</dd></div>`
             )
             .join("")}
         </dl>`
@@ -1269,8 +1482,8 @@ export function exportBlocksToHtml(
         [a.phone, a.email].filter(Boolean).join(" · "),
       ].filter(Boolean);
       parts.push(
-        `<div style="border:1px solid #e7e5e4;border-radius:6px;padding:10px 12px;margin:10px 0;font-size:12px;line-height:1.5;">
-          ${b.title ? `<div style="font-size:10px;font-weight:700;color:#78716c;text-transform:uppercase;margin-bottom:4px;">${escHtml(b.title)}</div>` : ""}
+        `<div style="border:1px solid ${theme.borderColor};border-radius:6px;padding:10px 12px;margin:10px 0;font-size:12px;line-height:1.5;">
+          ${b.title ? `<div style="font-size:10px;font-weight:700;color:${theme.mutedColor};text-transform:uppercase;margin-bottom:4px;">${escHtml(b.title)}</div>` : ""}
           ${lines.map((l) => `<div>${escHtml(String(l))}</div>`).join("")}
         </div>`
       );
@@ -1282,11 +1495,11 @@ export function exportBlocksToHtml(
       b.type === "DUAL_SIGNATURE"
     ) {
       parts.push(
-        `<div style="margin:24px 0 12px;display:flex;justify-content:flex-end;">
+        `<div style="column-span:all;margin:24px 0 12px;display:flex;justify-content:flex-end;">
           <div style="text-align:center;min-width:200px;">
-            <div style="font-size:11px;color:#57534e;">${escHtml(b.signatoryTitle || b.targetRole || "Authorized Official")}</div>
+            <div style="font-size:11px;color:${theme.mutedColor};">${escHtml(b.signatoryTitle || b.targetRole || "Authorized Official")}</div>
             <div style="height:48px;"></div>
-            <div style="border-top:1px solid #1c1917;padding-top:4px;font-size:12px;font-weight:700;">${escHtml(b.signatoryName || "( Authorized Signatory )")}</div>
+            <div style="border-top:1px solid ${theme.headingColor};padding-top:4px;font-size:12px;font-weight:700;">${escHtml(b.signatoryName || "( Authorized Signatory )")}</div>
           </div>
         </div>`
       );
@@ -1296,7 +1509,52 @@ export function exportBlocksToHtml(
     if (plain) parts.push(`<p style="font-size:12px;margin:8px 0;">${escHtml(plain)}</p>`);
   }
 
-  const ps = meta.pageSetup;
+  const footnotesHtml =
+    (meta.footnotes || []).length > 0
+      ? `<section style="margin-top:20px;padding-top:10px;border-top:1px solid ${theme.borderColor};font-size:10.5px;color:${theme.mutedColor};">
+          <div style="font-weight:700;text-transform:uppercase;font-size:9.5px;margin-bottom:4px;">Footnotes</div>
+          ${(meta.footnotes || [])
+            .map((fn) => `<div style="margin:2px 0;"><sup>[${fn.number}]</sup> ${escHtml(fn.text)}</div>`)
+            .join("")}
+        </section>`
+      : "";
+
+  const endnotesHtml =
+    (meta.endnotes || []).length > 0
+      ? `<section style="margin-top:16px;padding-top:10px;border-top:1px solid ${theme.borderColor};font-size:11px;color:${theme.inkColor};">
+          <div style="font-family:${theme.headingFont};font-weight:700;font-size:12px;margin-bottom:6px;">Endnotes</div>
+          ${(meta.endnotes || [])
+            .map((en) => `<div style="margin:3px 0;"><span style="font-family:${theme.monoFont};font-weight:700;">[${en.number}]</span> ${escHtml(en.text)}</div>`)
+            .join("")}
+        </section>`
+      : "";
+
+  const tokenCtx = {
+    pageNumber: 1,
+    totalPages: Math.max(1, pages.length),
+    docCode: opts.documentCode,
+    docTitle: opts.title,
+    department: opts.department,
+    version: opts.version || 1,
+  };
+  const hasRunningHeader = Boolean(hdrCols.left || hdrCols.center || hdrCols.right);
+  const runningHeaderHtml = hasRunningHeader
+    ? `<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;padding-bottom:10px;margin-bottom:14px;border-bottom:1px solid ${theme.borderColor};font-size:10px;color:${theme.mutedColor};">
+        <div style="text-align:left;">${escHtml(resolveDynamicHeaderFooterText(hdrCols.left, tokenCtx))}</div>
+        <div style="text-align:center;">${escHtml(resolveDynamicHeaderFooterText(hdrCols.center, tokenCtx))}</div>
+        <div style="text-align:right;">${escHtml(resolveDynamicHeaderFooterText(hdrCols.right, tokenCtx))}</div>
+      </div>`
+    : "";
+
+  const runningFooterHtml =
+    ftrCols.left || ftrCols.center || ftrCols.right || ps.showPageNumbers
+      ? `<footer class="page-foot" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;padding-top:10px;margin-top:14px;border-top:1px solid ${theme.borderColor};font-size:9.5px;font-family:${theme.monoFont};color:${theme.mutedColor};">
+          <div style="text-align:left;">${escHtml(resolveDynamicHeaderFooterText(ftrCols.left, tokenCtx))}</div>
+          <div style="text-align:center;">${escHtml(resolveDynamicHeaderFooterText(ftrCols.center, tokenCtx))}</div>
+          <div style="text-align:right;">${escHtml(resolveDynamicHeaderFooterText(ftrCols.right || (ps.showPageNumbers ? "Page {PAGE} of {NUMPAGES}" : ""), tokenCtx))}</div>
+        </footer>`
+      : "";
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1304,20 +1562,23 @@ export function exportBlocksToHtml(
   <title>${escHtml(opts.title || "ERP Document")}</title>
   <style>
     @page { margin: ${ps.marginTopMm}mm ${ps.marginRightMm}mm ${ps.marginBottomMm}mm ${ps.marginLeftMm}mm; }
-    body { font-family: 'Plus Jakarta Sans', 'Segoe UI', Arial, sans-serif; color: #1c1917; background: #fafaf9; margin: 0; padding: 32px 16px; }
-    .sheet { max-width: 800px; min-height: 260mm; margin: 0 auto; background: #ffffff; border: 1px solid #e7e5e4; padding: ${ps.marginTopMm}mm ${ps.marginRightMm}mm ${ps.marginBottomMm}mm ${ps.marginLeftMm}mm; display: flex; flex-direction: column; box-sizing: border-box; }
-    .sheet-body { flex: 1; }
-    .sheet-footers { margin-top: auto; padding-top: 16px; ${ps.showPageNumbers ? "padding-bottom: 4px;" : ""} display: flex; flex-direction: column; gap: 10px; }
-    .page-foot { font-size: 9.5px; font-family: monospace; color: #78716c; display: flex; justify-content: flex-end; margin-top: ${footerParts.length > 0 ? "8px" : "12px"}; }
+    body { font-family: ${theme.bodyFont}; color: ${theme.inkColor}; background: #fafaf9; margin: 0; padding: 32px 16px; }
+    .sheet { max-width: 800px; min-height: 260mm; margin: 0 auto; background: #ffffff; border: ${ps.pageBorder ? `2px solid ${theme.headingColor}` : `1px solid ${theme.borderColor}`}; padding: ${ps.marginTopMm}mm ${ps.marginRightMm}mm ${ps.marginBottomMm}mm ${ps.marginLeftMm}mm; display: flex; flex-direction: column; box-sizing: border-box; }
+    .sheet-body { flex: 1; ${colCount > 1 ? `column-count: ${colCount}; column-gap: ${colGapMm}mm; column-rule: 1px solid ${theme.borderColor};` : ""} }
+    .sheet-footers { margin-top: auto; padding-top: 16px; display: flex; flex-direction: column; gap: 10px; }
+    @media print { body { background: #ffffff; padding: 0; } .sheet { border: none; max-width: none; margin: 0; padding: 0; } }
   </style>
 </head>
 <body>
   <article class="sheet">
+    ${runningHeaderHtml}
     <div class="sheet-body">
       ${parts.join("\n")}
     </div>
+    ${footnotesHtml}
+    ${endnotesHtml}
     ${footerParts.length > 0 ? `<div class="sheet-footers">${footerParts.join("\n")}</div>` : ""}
-    ${ps.showPageNumbers ? `<footer class="page-foot"><span>Page 1 of 1</span></footer>` : ""}
+    ${runningFooterHtml}
   </article>
 </body>
 </html>`;
@@ -1330,10 +1591,38 @@ export function exportBlocksToMarkdown(
 ): string {
   const clean = stripMetaBlocks(blocks);
   const out: string[] = [`# ${title || "Official ERP Document"}`, ""];
+  const pages = paginateDocumentBlocks(
+    clean,
+    { widthPx: 800, heightPx: 1130, widthMm: 210, heightMm: 297 },
+    meta.pageSetup
+  );
 
   for (const b of clean) {
     if (b.type === "PAGE_BREAK" || b.type === "DIVIDER") {
       out.push("---", "");
+      continue;
+    }
+    if (b.type === "COLUMN_BREAK") {
+      out.push("<!-- column-break -->", "");
+      continue;
+    }
+    if (b.type === "TOC") {
+      out.push(`## ${b.title || "Table of Contents"}`, "");
+      const entries = buildAutoTocEntries(pages, b.tocMaxLevel || 3);
+      for (const e of entries) {
+        out.push(`${"  ".repeat(e.level - 1)}- ${e.title} (p. ${e.pageNumber})`);
+      }
+      out.push("");
+      continue;
+    }
+    if (b.type === "EQUATION") {
+      if (b.title) out.push(`**${b.title}**`);
+      out.push("$$", b.equationLatex || b.content || "", "$$", "");
+      continue;
+    }
+    if (b.type === "TEXT_BOX") {
+      if (b.title) out.push(`> **${b.title}**`);
+      out.push(`> ${b.content || ""}`, "");
       continue;
     }
     if (b.type === "OFFICIAL_LETTERHEAD") {
@@ -1352,7 +1641,11 @@ export function exportBlocksToMarkdown(
     }
     if (b.type === "TEXT") {
       const text = Array.isArray(b.runs) && b.runs.length ? b.runs.map((r) => r.text).join("") : b.content || "";
-      out.push(text, "");
+      if (b.stylePreset === "HEADING_1") out.push(`# ${text}`, "");
+      else if (b.stylePreset === "HEADING_2") out.push(`## ${text}`, "");
+      else if (b.stylePreset === "HEADING_3") out.push(`### ${text}`, "");
+      else if (b.stylePreset === "QUOTE") out.push(`> ${text}`, "");
+      else out.push(text, "");
       continue;
     }
     if (b.type === "CALLOUT") {
@@ -1390,12 +1683,28 @@ export function exportBlocksToMarkdown(
     if (plain) out.push(plain, "");
   }
 
+  if ((meta.footnotes || []).length > 0) {
+    out.push("---", "### Footnotes", "");
+    for (const fn of meta.footnotes || []) {
+      out.push(`[^${fn.number}]: ${fn.text}`);
+    }
+    out.push("");
+  }
+
+  if ((meta.endnotes || []).length > 0) {
+    out.push("### Endnotes", "");
+    for (const en of meta.endnotes || []) {
+      out.push(`${en.number}. ${en.text}`);
+    }
+    out.push("");
+  }
+
   return out.join("\n");
 }
 
 export function exportBlocksToPlainText(
   blocks: DocBlock[],
-  _meta: DocumentMetaEnvelope,
+  meta: DocumentMetaEnvelope,
   title: string
 ): string {
   const clean = stripMetaBlocks(blocks);
@@ -1403,6 +1712,20 @@ export function exportBlocksToPlainText(
   for (const b of clean) {
     const plain = blockToPlainText(b);
     if (plain) out.push(plain, "");
+  }
+  if ((meta.footnotes || []).length > 0) {
+    out.push("FOOTNOTES", "---------");
+    for (const fn of meta.footnotes || []) {
+      out.push(`[${fn.number}] ${fn.text}`);
+    }
+    out.push("");
+  }
+  if ((meta.endnotes || []).length > 0) {
+    out.push("ENDNOTES", "--------");
+    for (const en of meta.endnotes || []) {
+      out.push(`[${en.number}] ${en.text}`);
+    }
+    out.push("");
   }
   return out.join("\n");
 }

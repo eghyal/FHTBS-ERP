@@ -29,14 +29,12 @@ import {
   ShieldCheck,
   ShoppingCart,
   Sliders,
-  Sparkles,
   TrendingUp,
   Truck,
   UserCheck,
   Users,
   Wallet,
   X,
-  Zap,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { useAuth, Role } from "@/contexts/AuthContext";
@@ -398,7 +396,7 @@ export const MobileMonitorHub: React.FC<MobileMonitorHubProps> = ({
     if (isManager) {
       cats.push({
         id: "APPROVALS",
-        label: "Pending Approvals",
+        label: "Approval",
         count: totalPendingApprovalsCount,
         icon: <ShieldCheck className="w-3.5 h-3.5" />,
       });
@@ -1511,41 +1509,6 @@ export const MobileMonitorHub: React.FC<MobileMonitorHubProps> = ({
 
   return (
     <div className="space-y-4 pb-8">
-      {/* Segmented Mode Switcher: Home Overview vs Role Action Hub */}
-      <div className="bg-stone-200/80 p-1 rounded-2xl grid grid-cols-2 gap-1">
-        <button
-          type="button"
-          onClick={() => setActiveMode("HOME")}
-          className={cn(
-            "min-h-[40px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer",
-            activeMode === "HOME"
-              ? "bg-white text-stone-900 shadow-xs"
-              : "text-stone-600 hover:text-stone-900",
-          )}
-        >
-          <Sparkles className="w-3.5 h-3.5 text-stone-700" />
-          <span>Overview</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveMode("ROLE_HUB")}
-          className={cn(
-            "min-h-[40px] rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer",
-            activeMode === "ROLE_HUB"
-              ? "bg-white text-stone-900 shadow-xs"
-              : "text-stone-600 hover:text-stone-900",
-          )}
-        >
-          <Zap className="w-3.5 h-3.5 text-emerald-600" />
-          <span>{profile.hubLabelEn}</span>
-          {isManager && totalPendingApprovalsCount > 0 && (
-            <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-mono font-extrabold leading-none">
-              {totalPendingApprovalsCount}
-            </span>
-          )}
-        </button>
-      </div>
-
       {activeMode === "HOME" ? (
         <MobileHomeDashboard
           role={role}

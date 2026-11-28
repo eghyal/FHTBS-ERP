@@ -123,9 +123,9 @@ export const PrShortagePreviewModal = React.memo<PrShortagePreviewModalProps>(fu
                       onChange={(e) => setUrgency(e.target.value as any)}
                       className={cn(
                         "px-3 py-1.5 rounded text-[10px] font-bold uppercase tracking-widest border border-stone-200 outline-none cursor-pointer transition-all shadow-sm h-auto",
-                        urgency === "NORMAL" && "bg-blue-50 text-blue-600",
+                        urgency === "NORMAL" && "bg-stone-100 text-stone-700",
                         urgency === "URGENT" && "bg-orange-50 text-orange-600",
-                        urgency === "CRITICAL" && "bg-rose-50 text-rose-600 animate-pulse",
+                        urgency === "CRITICAL" && "bg-rose-50 text-rose-600",
                       )}
                     >
                       <option value="NORMAL">Normal</option>

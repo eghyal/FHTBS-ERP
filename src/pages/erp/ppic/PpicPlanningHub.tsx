@@ -1,17 +1,11 @@
-import React, { useEffect, useState, useMemo } from "react";
-import { useNavigate } from "react-router-dom";
+import React, { useEffect, useState, useMemo, useCallback } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   CalendarRange,
-  Search,
-  Calendar,
-  CheckCircle2,
   Sliders,
   RefreshCw,
-  ExternalLink,
-  X,
   Lock,
   Unlock,
-  ArrowRight,
   ShieldCheck,
   ChevronDown,
   ChevronRight,
@@ -25,12 +19,15 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { apiFetch } from "@/utils/api";
+import { isNonMfgProject } from "@/utils/projectHelpers";
 import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
-import { Select } from "@/components/ui/Select";
 import { Badge } from "@/components/ui/Badge";
 import { StatCard } from "@/components/ui/StatCard";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { SegmentedTabs } from "@/components/ui/Tabs";
+import { SectionCard } from "@/components/ui/SectionCard";
+import { FilterToolbar } from "@/components/ui/FilterToolbar";
+import { DataPagination } from "@/components/ui/DataPagination";
 import {
   Table,
   TableHeader,
@@ -41,7 +38,11 @@ import {
   TableEmpty,
 } from "@/components/ui/Table";
 import { PageHeader } from "@/components/shared/PageHeader";
+import { PpicAllocationsTab } from "@/components/erp/ppic/PpicAllocationsTab";
+import { Isa95GateHealthTab } from "@/components/erp/ppic/Isa95GateHealthTab";
 import { cn } from "@/lib/utils";
+
+type PpicHubTab = "schedule" | "allocations" | "isa95";
 
 interface ActiveProjectItem {
   id: string;
@@ -101,6 +102,8 @@ interface MaterialReadinessStationCell {
   wave_eta: string;
   station_start: string;
   delay_days: number;
+  warehouse_readiness_pct?: number;
+  is_warehouse_short?: boolean;
   readiness_status: "READY" | "PO_DELAY_RISK" | "STAGED_ON_TIME";
 }
 
@@ -147,6 +150,7 @@ interface StationLoadItem {
   stationId: string;
   stationName: string;
   loadPercentage: number;
+  isOverloaded?: boolean;
   queuedProjectsCount: number;
 }
 
@@ -165,8 +169,26 @@ interface CommandCenterData {
 
 export function PpicPlanningHub() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const { showToast } = useToast();
+
+  const rawTab = searchParams.get("tab");
+  const activeTab: PpicHubTab =
+    rawTab === "allocations" || rawTab === "isa95" ? rawTab : "schedule";
+
+  const setActiveTab = useCallback(
+    (nextTab: PpicHubTab) => {
+      const next = new URLSearchParams(searchParams);
+      if (nextTab === "schedule") {
+        next.delete("tab");
+      } else {
+        next.set("tab", nextTab);
+      }
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams],
+  );
 
   const [data, setData] = useState<CommandCenterData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -181,11 +203,17 @@ export function PpicPlanningHub() {
     Record<string, boolean>
   >({});
 
-  // MPS Table Filters
+  // MPS Table Filters & Pagination
   const [searchNtpQuery, setSearchNtpQuery] = useState("");
   const [readinessFilter, setReadinessFilter] = useState<string>("ALL");
+  const [mpsPage, setMpsPage] = useState<number>(1);
+  const [mpsPageSize, setMpsPageSize] = useState<number>(10);
 
-  const fetchPlanningData = async () => {
+  useEffect(() => {
+    setMpsPage(1);
+  }, [searchNtpQuery, readinessFilter, mpsPageSize]);
+
+  const fetchPlanningData = useCallback(async () => {
     setIsLoading(true);
     try {
       const res = await apiFetch(
@@ -197,13 +225,12 @@ export function PpicPlanningHub() {
         const payload = res.data.data || res.data;
         setData(payload);
         // Auto-expand the first project in the Gantt chart for immediate clarity
-        if (
-          payload?.gantt_pipeline?.length > 0 &&
-          Object.keys(expandedGanttProjects).length === 0
-        ) {
-          setExpandedGanttProjects({
-            [payload.gantt_pipeline[0].project_id]: true,
-          });
+        if (payload?.gantt_pipeline?.length > 0) {
+          setExpandedGanttProjects((prev) =>
+            Object.keys(prev).length === 0
+              ? { [payload.gantt_pipeline[0].project_id]: true }
+              : prev
+          );
         }
       }
     } catch (err) {
@@ -212,29 +239,17 @@ export function PpicPlanningHub() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [user?.username, showToast]);
 
   useEffect(() => {
     fetchPlanningData();
     const interval = setInterval(fetchPlanningData, 25000);
     return () => clearInterval(interval);
-  }, []);
+  }, [fetchPlanningData]);
 
   const mfgProjects = useMemo(() => {
     if (!data?.active_projects) return [];
-    const nonMfgIds = ["CONSUMABLE", "TRANSPORTATION", "OTHERS", "GENERAL"];
-    return data.active_projects.filter((p) => {
-      const upperId = String(p.id || "").toUpperCase();
-      const upperName = String(p.name || "").toUpperCase();
-      return !(
-        nonMfgIds.includes(upperId) ||
-        upperName.includes("CONSUMABLE") ||
-        upperName.includes("TRANSPORTATION") ||
-        upperName.includes("OTHER PROCUREMENT") ||
-        upperName.includes("OTHERS PROCUREMENT") ||
-        upperName.includes("GENERAL PROCUREMENT")
-      );
-    });
+    return data.active_projects.filter((p) => !isNonMfgProject(p));
   }, [data?.active_projects]);
 
   const filteredNtpProjects = useMemo(() => {
@@ -278,6 +293,11 @@ export function PpicPlanningHub() {
       return true;
     });
   }, [mfgProjects, readinessFilter, searchNtpQuery]);
+
+  const paginatedNtpProjects = useMemo(() => {
+    const start = (mpsPage - 1) * mpsPageSize;
+    return filteredNtpProjects.slice(start, start + mpsPageSize);
+  }, [filteredNtpProjects, mpsPage, mpsPageSize]);
 
   // Compute Gantt Date Window & Columns (including Vendor Delay Impact Simulation)
   const ganttTimeline = useMemo(() => {
@@ -449,770 +469,809 @@ export function PpicPlanningHub() {
   };
 
   return (
-    <div className="space-y-5 pb-20">
+    <div className="space-y-5 pb-20 animate-in fade-in duration-300">
       <PageHeader
         title="PPIC Planning Hub"
-        subtitle="Master production schedule & WOT planning"
+        subtitle="Master production schedule, material allocations & ISA-95 stage-gate governance"
         icon={<CalendarRange className="w-5 h-5" />}
         actions={
-          <div className="flex items-center gap-2">
+          activeTab === "schedule" ? (
             <Button
               type="button"
               variant="secondary"
-              size="icon-sm"
+              size="sm"
               onClick={fetchPlanningData}
               disabled={isLoading}
-              title="Refresh PPIC Planning Hub"
+              leftIcon={
+                <RefreshCw
+                  className={cn("w-3.5 h-3.5", isLoading && "animate-spin")}
+                />
+              }
             >
-              <RefreshCw
-                className={cn("w-3.5 h-3.5", isLoading && "animate-spin")}
-              />
+              Refresh Hub
             </Button>
-          </div>
+          ) : undefined
         }
       />
 
-      {/* 1. ERP Planning Telemetry Stat Cards Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
-        <StatCard
-          title="MPS Active Orders"
-          value={authorizedCount}
-          subtitle="Authorized manufacturing orders"
-          icon={<CalendarRange />}
-          variant="amber"
-        />
-        <StatCard
-          title="Draft Setup Queue"
-          value={needsSetupCount}
-          subtitle="Awaiting WOT lot setup"
-          icon={<Unlock />}
-          variant="warning"
-        />
-        <StatCard
-          title="Committed to Floor"
-          value={committedCount}
-          subtitle="Released to active shop floor"
-          icon={<Lock />}
-          variant="success"
-        />
-        <StatCard
-          title="Pending Tech BOP"
-          value={awaitingBopCount}
-          subtitle="Pending engineering signoff"
-          icon={<ShieldCheck />}
-          variant="blue"
-        />
-        <StatCard
-          title="Schedule Confidence"
-          value={`${data?.kpi?.overall_confidence_score ?? 88}%`}
-          subtitle="CPM active & calibrated"
-          icon={<Activity />}
-          variant="emerald"
+      {/* Unified ERP Segmented Workspace Switcher (Matches Procurement Plan) */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SegmentedTabs
+          activeId={activeTab}
+          mobileColumns={3}
+          onChange={(nextTab: PpicHubTab) => setActiveTab(nextTab)}
+          items={[
+            {
+              id: "schedule",
+              label: "Master Schedule & Gantt",
+              icon: <CalendarRange />,
+              count: authorizedCount,
+            },
+            {
+              id: "allocations",
+              label: "Material Allocations",
+              icon: <Layers />,
+            },
+            {
+              id: "isa95",
+              label: "ISA-95 Gate Health",
+              icon: <ShieldCheck />,
+            },
+          ]}
         />
       </div>
 
-      {/* 2. Comprehensive Dual-Track Master Gantt Chart: Production Plan & Procurement Plan Pipeline */}
-      <div className="bg-white border border-stone-200/90 rounded-2xl shadow-2xs overflow-hidden">
-        {/* Main Gantt Header */}
-        <div className="p-4 sm:p-5 border-b border-stone-200/80 bg-white flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2.5">
-              <h2 className="text-sm sm:text-base font-bold text-stone-900 tracking-tight">
-                Master Gantt Pipeline
-              </h2>
+      {activeTab === "allocations" ? (
+        <PpicAllocationsTab />
+      ) : activeTab === "isa95" ? (
+        <Isa95GateHealthTab />
+      ) : (
+        <>
+          {/* 1. ERP Planning Telemetry Stat Cards Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+            <StatCard
+              title="MPS Active Orders"
+              value={authorizedCount}
+              subtitle="Authorized manufacturing orders"
+              icon={<CalendarRange />}
+              variant="default"
+            />
+            <StatCard
+              title="Draft Setup Queue"
+              value={needsSetupCount}
+              subtitle="Awaiting WOT lot setup"
+              icon={<Unlock />}
+              variant="warning"
+            />
+            <StatCard
+              title="Committed to Floor"
+              value={committedCount}
+              subtitle="Released to active shop floor"
+              icon={<Lock />}
+              variant="success"
+            />
+            <StatCard
+              title="Pending Tech BOP"
+              value={awaitingBopCount}
+              subtitle="Pending engineering signoff"
+              icon={<ShieldCheck />}
+              variant={awaitingBopCount > 0 ? "warning" : "default"}
+            />
+            <StatCard
+              title="Schedule Confidence"
+              value={`${data?.kpi?.overall_confidence_score ?? 88}%`}
+              subtitle="CPM active & calibrated"
+              icon={<Activity />}
+              variant="success"
+              className="sm:col-span-2 lg:col-span-1"
+            />
+          </div>
+
+          {/* 2. Dual-Track Master Gantt Chart: Production Plan & Procurement Plan Pipeline */}
+          <SectionCard
+            flush
+            title="Master Gantt Pipeline"
+            subtitle="Synchronize production schedules (WOT lot releases & BOP workstation stages) with procurement delivery waves."
+            badge={
               <Badge variant="neutral" size="sm">
                 {ganttTimeline.items.length} Active Pipelines
               </Badge>
-            </div>
-            <p className="text-xs text-stone-500 max-w-2xl leading-relaxed">
-              Synchronize production schedules (WOT lot releases &amp; BOP workstation stages) directly with procurement delivery waves (PR / PO / GRN arrivals).
-            </p>
-          </div>
+            }
+            actions={
+              <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+                <SegmentedTabs
+                  size="sm"
+                  mobileColumns={3}
+                  activeId={ganttTrackFilter}
+                  onChange={(val: "ALL" | "PROCUREMENT" | "PRODUCTION") =>
+                    setGanttTrackFilter(val)
+                  }
+                  items={[
+                    { id: "ALL", label: "Dual Track" },
+                    { id: "PROCUREMENT", label: "Procurement" },
+                    { id: "PRODUCTION", label: "Production" },
+                  ]}
+                />
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            {/* Track Selector Tabs */}
-            <div className="inline-flex p-1 rounded-xl bg-stone-100 border border-stone-200/80 shadow-2xs">
-              {(
-                [
-                  { id: "ALL", label: "Dual Track" },
-                  { id: "PROCUREMENT", label: "Procurement" },
-                  { id: "PRODUCTION", label: "Production" },
-                ] as const
-              ).map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setGanttTrackFilter(t.id)}
-                  className={cn(
-                    "px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer",
-                    ganttTrackFilter === t.id
-                      ? "bg-white text-stone-900 shadow-2xs"
-                      : "text-stone-500 hover:text-stone-900"
-                  )}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Vendor Delay Impact Simulator */}
-            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-stone-100 dark:bg-stone-800 border border-stone-200/80 dark:border-stone-700 shadow-2xs">
-              <span className="px-2 text-[10px] font-mono font-bold uppercase text-stone-600 dark:text-stone-300">
-                Vendor Slip Sim:
-              </span>
-              {[0, 2, 5, 7, 10].map((simDays) => (
-                <button
-                  key={simDays}
-                  type="button"
-                  onClick={() => setVendorDelaySimDays(simDays)}
-                  className={cn(
-                    "px-2 py-1 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer",
-                    vendorDelaySimDays === simDays
-                      ? simDays > 0
-                        ? "bg-amber-600 text-white shadow-2xs"
-                        : "bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-2xs"
-                      : "text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100"
-                  )}
-                  title={`Simulate +${simDays} days vendor delivery delay across procurement waves`}
-                >
-                  {simDays === 0 ? "0D" : `+${simDays}D`}
-                </button>
-              ))}
-            </div>
-
-            {/* Horizon Selector */}
-            <div className="inline-flex p-1 rounded-xl bg-stone-100 dark:bg-stone-800 border border-stone-200/80 dark:border-stone-700 shadow-2xs">
-              {[14, 21, 30].map((days) => (
-                <button
-                  key={days}
-                  type="button"
-                  onClick={() => setGanttHorizonDays(days)}
-                  className={cn(
-                    "px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer",
-                    ganttHorizonDays === days
-                      ? "bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-2xs"
-                      : "text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100"
-                  )}
-                >
-                  {days}D
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Gantt Secondary Legend & Timeline Helper Bar */}
-        <div className="px-4 py-2.5 bg-stone-50/70 dark:bg-stone-900/60 border-b border-stone-200/80 dark:border-stone-800 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2 text-stone-500 dark:text-stone-400 font-medium text-[11px]">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-            <span>
-              {vendorDelaySimDays > 0
-                ? `Simulating +${vendorDelaySimDays}d vendor delivery slip: cascading PO delays onto BOP stations & IPQC gates.`
-                : "Interactive timeline: click bars to inspect procurement waves, IPQC gates, or lot setup."}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-stone-600 dark:text-stone-300">
-            <span className="inline-flex items-center gap-1.5 bg-white dark:bg-stone-800 px-2 py-0.5 rounded-md border border-stone-200/80 dark:border-stone-700 shadow-2xs">
-              <span className="w-2.5 h-2.5 rounded-xs bg-blue-600 inline-block shrink-0" />
-              <span>Procurement Wave (PR / PO)</span>
-            </span>
-            <span className="inline-flex items-center gap-1.5 bg-white dark:bg-stone-800 px-2 py-0.5 rounded-md border border-stone-200/80 dark:border-stone-700 shadow-2xs">
-              <span className="w-2.5 h-2.5 rounded-xs bg-emerald-600 inline-block shrink-0" />
-              <span>Production Schedule (WOT / BOP)</span>
-            </span>
-            <span className="inline-flex items-center gap-1.5 bg-white dark:bg-stone-800 px-2 py-0.5 rounded-md border border-stone-200/80 dark:border-stone-700 shadow-2xs">
-              <span className="w-2.5 h-2.5 rounded-xs bg-indigo-600 inline-block shrink-0" />
-              <span>IPQC / FQC Gate</span>
-            </span>
-            <span className="inline-flex items-center gap-1.5 bg-white dark:bg-stone-800 px-2 py-0.5 rounded-md border border-stone-200/80 dark:border-stone-700 shadow-2xs">
-              <Flag className="w-3 h-3 text-rose-600 shrink-0" />
-              <span>NTP Target Deadline</span>
-            </span>
-          </div>
-        </div>
-
-        {/* Gantt Matrix Body */}
-        {ganttTimeline.items.length === 0 ? (
-          <div className="p-10">
-            <EmptyState
-              icon={<CalendarRange className="w-6 h-6 text-stone-400" />}
-              title="No Active Manufacturing Pipelines"
-              description="Authorized manufacturing projects will appear here with synchronized procurement delivery waves and production timelines."
-            />
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <div className="min-w-[980px]">
-              {/* Calendar Header Row */}
-              <div className="grid grid-cols-12 border-b border-stone-200 bg-stone-100/70 text-[10px] font-mono font-bold text-stone-500">
-                <div className="col-span-4 px-4 py-2.5 border-r border-stone-200 flex items-center justify-between uppercase tracking-wider">
-                  <span>Project / Pipeline Track</span>
-                  <span>Lot / Status</span>
-                </div>
-                <div className="col-span-8 relative grid" style={{ gridTemplateColumns: `repeat(${ganttTimeline.days.length}, minmax(0, 1fr))` }}>
-                  {ganttTimeline.days.map((d) => (
-                    <div
-                      key={d.dateStr}
-                      className={cn(
-                        "py-1.5 text-center border-r border-stone-200/60 last:border-r-0 select-none",
-                        d.isToday
-                          ? "bg-amber-100/80 text-amber-900 font-black"
-                          : d.isWeekend
-                          ? "bg-stone-200/40 text-stone-400"
-                          : "text-stone-600"
-                      )}
+                <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-stone-100/90 dark:bg-stone-800/90 border border-stone-200/80 dark:border-stone-700/80">
+                  <span className="px-2 text-[11px] font-mono font-semibold text-stone-600 dark:text-stone-300 whitespace-nowrap">
+                    Slip Sim
+                  </span>
+                  {[0, 2, 5, 7, 10].map((simDays) => (
+                    <Button
+                      key={simDays}
+                      type="button"
+                      size="xs"
+                      variant={
+                        vendorDelaySimDays === simDays
+                          ? simDays > 0
+                            ? "warning"
+                            : "secondary"
+                          : "ghost"
+                      }
+                      onClick={() => setVendorDelaySimDays(simDays)}
+                      className="font-mono tabular-nums px-2"
+                      title={`Simulate +${simDays} days vendor delivery delay across procurement waves`}
                     >
-                      <div className="text-[9px] uppercase leading-tight">{d.label}</div>
-                      <div className="text-[11px] leading-tight">{d.dayNum}</div>
-                    </div>
+                      {simDays === 0 ? "0D" : `+${simDays}D`}
+                    </Button>
                   ))}
                 </div>
+
+                <SegmentedTabs
+                  size="sm"
+                  mobileColumns={3}
+                  activeId={String(ganttHorizonDays)}
+                  onChange={(val: string) => setGanttHorizonDays(Number(val))}
+                  items={[
+                    { id: "14", label: "14D" },
+                    { id: "21", label: "21D" },
+                    { id: "30", label: "30D" },
+                  ]}
+                />
+              </div>
+            }
+          >
+            {/* Gantt Secondary Legend & Timeline Helper Bar */}
+            <div className="px-4 py-2.5 sm:px-5 bg-stone-50/70 dark:bg-stone-900/60 border-b border-stone-200/80 dark:border-stone-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="text-stone-600 dark:text-stone-400 font-medium text-[11px] sm:text-xs">
+                {vendorDelaySimDays > 0 ? (
+                  <span className="text-amber-800 dark:text-amber-300 font-semibold">
+                    Simulating +{vendorDelaySimDays}d vendor delivery slip: cascading PO delays onto BOP stations &amp; IPQC gates.
+                  </span>
+                ) : (
+                  <span>
+                    Interactive timeline — click bars to inspect procurement waves, IPQC gates, or lot setup.
+                  </span>
+                )}
               </div>
 
-              {/* Project Pipeline Rows */}
-              <div className="divide-y divide-stone-200">
-                {ganttTimeline.items.map((item) => {
-                  const isExpanded = Boolean(expandedGanttProjects[item.project_id]);
-                  const prodBarStyle = ganttTimeline.toBarStyle(
-                    item.production_start,
-                    item.production_end
-                  );
-                  const deadlinePct = ganttTimeline.toPct(item.due_date);
+              <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium text-stone-600 dark:text-stone-300">
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="w-2.5 h-2.5 rounded-xs bg-amber-600 inline-block shrink-0" />
+                  <span>Procurement Wave</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="w-2.5 h-2.5 rounded-xs bg-emerald-600 inline-block shrink-0" />
+                  <span>Production Schedule</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="w-2.5 h-2.5 rounded-xs bg-stone-800 dark:bg-stone-300 inline-block shrink-0" />
+                  <span>IPQC / FQC Gate</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <Flag className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                  <span>NTP Deadline</span>
+                </span>
+              </div>
+            </div>
 
-                  return (
-                    <div key={item.project_id} className="group bg-white">
-                      {/* Parent Project Summary Row */}
-                      <div className="grid grid-cols-12 hover:bg-stone-50/70 transition-colors">
-                        {/* Left Column: Project Info */}
-                        <div className="col-span-4 px-4 py-3 border-r border-stone-200 flex items-center justify-between gap-2">
-                          <div className="flex items-start gap-2 min-w-0">
-                            <button
-                              type="button"
-                              onClick={() => toggleExpandProject(item.project_id)}
-                              className="mt-0.5 p-1 rounded hover:bg-stone-200/70 text-stone-500 hover:text-stone-900 cursor-pointer shrink-0"
-                              title="Toggle BOP Stages & Procurement Waves"
-                            >
-                              {isExpanded ? (
-                                <ChevronDown className="w-3.5 h-3.5" />
-                              ) : (
-                                <ChevronRight className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span className="font-mono text-[11px] font-bold text-stone-900">
-                                  {item.spk_number}
-                                </span>
-                                <span
-                                  className={cn(
-                                    "px-1.5 py-0.5 rounded text-[9px] font-bold uppercase",
-                                    item.is_master_set
-                                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                      : "bg-amber-50 text-amber-700 border border-amber-200"
-                                  )}
+            {/* Gantt Matrix Body */}
+            {ganttTimeline.items.length === 0 ? (
+              <div className="p-8 sm:p-10">
+                <EmptyState
+                  icon={<CalendarRange className="w-6 h-6 text-stone-400" />}
+                  title="No Active Manufacturing Pipelines"
+                  description="Authorized manufacturing projects will appear here with synchronized procurement delivery waves and production timelines."
+                />
+              </div>
+            ) : (
+              <div className="overflow-x-auto custom-scrollbar">
+                <div className="min-w-[960px]">
+                  {/* Calendar Header Row */}
+                  <div className="grid grid-cols-12 border-b border-stone-200 dark:border-stone-800 bg-stone-50/90 dark:bg-stone-900 text-[11px] font-mono font-bold text-stone-500 dark:text-stone-400">
+                    <div className="col-span-4 px-4 py-2.5 border-r border-stone-200 dark:border-stone-800 flex items-center justify-between uppercase tracking-wider">
+                      <span>Project / Pipeline Track</span>
+                      <span>Lot / Status</span>
+                    </div>
+                    <div
+                      className="col-span-8 relative grid"
+                      style={{
+                        gridTemplateColumns: `repeat(${ganttTimeline.days.length}, minmax(0, 1fr))`,
+                      }}
+                    >
+                      {ganttTimeline.days.map((d) => (
+                        <div
+                          key={d.dateStr}
+                          className={cn(
+                            "py-1.5 text-center border-r border-stone-200/60 dark:border-stone-800 last:border-r-0 select-none tabular-nums",
+                            d.isToday
+                              ? "bg-amber-100/80 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 font-bold"
+                              : d.isWeekend
+                              ? "bg-stone-200/40 dark:bg-stone-800/50 text-stone-400"
+                              : "text-stone-600 dark:text-stone-300",
+                          )}
+                        >
+                          <div className="text-[10.5px] uppercase leading-tight">{d.label}</div>
+                          <div className="text-[11px] leading-tight">{d.dayNum}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Project Pipeline Rows */}
+                  <div className="divide-y divide-stone-200 dark:divide-stone-800">
+                    {ganttTimeline.items.map((item) => {
+                      const isExpanded = Boolean(expandedGanttProjects[item.project_id]);
+                      const prodBarStyle = ganttTimeline.toBarStyle(
+                        item.production_start,
+                        item.production_end,
+                      );
+                      const deadlinePct = ganttTimeline.toPct(item.due_date);
+
+                      return (
+                        <div key={item.project_id} className="group bg-white dark:bg-stone-900">
+                          {/* Parent Project Summary Row */}
+                          <div className="grid grid-cols-12 hover:bg-stone-50/70 dark:hover:bg-stone-800/40 transition-colors">
+                            {/* Left Column: Project Info */}
+                            <div className="col-span-4 px-4 py-3 border-r border-stone-200 dark:border-stone-800 flex items-center justify-between gap-2">
+                              <div className="flex items-start gap-2 min-w-0">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-xs"
+                                  onClick={() => toggleExpandProject(item.project_id)}
+                                  className="mt-0.5 shrink-0"
+                                  title="Toggle BOP Stages & Procurement Waves"
+                                  aria-label="Toggle project stages"
                                 >
-                                  {item.is_master_set ? "Committed" : "Draft Setup"}
-                                </span>
+                                  {isExpanded ? (
+                                    <ChevronDown className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <ChevronRight className="w-3.5 h-3.5" />
+                                  )}
+                                </Button>
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-mono text-xs font-bold text-stone-900 dark:text-stone-100 tabular-nums">
+                                      {item.spk_number}
+                                    </span>
+                                    <Badge
+                                      variant={item.is_master_set ? "success" : "warning"}
+                                      size="sm"
+                                    >
+                                      {item.is_master_set ? "Committed" : "Draft Setup"}
+                                    </Badge>
+                                  </div>
+                                  <div
+                                    onClick={() => navigate(`/ppic/projects/${item.project_id}`)}
+                                    className="text-xs font-semibold text-stone-800 dark:text-stone-200 hover:underline truncate cursor-pointer mt-0.5"
+                                  >
+                                    {item.project_name}
+                                  </div>
+                                  <div className="text-[11px] text-stone-500 dark:text-stone-400 truncate font-mono tabular-nums">
+                                    <span className="font-sans">{item.customer_name}</span>
+                                    <span aria-hidden="true"> · </span>
+                                    <span>
+                                      {Number(item.qty || 0).toLocaleString()} {item.uom}
+                                    </span>
+                                  </div>
+                                </div>
                               </div>
-                              <div
+
+                              <Button
+                                size="xs"
+                                variant="secondary"
                                 onClick={() => navigate(`/ppic/projects/${item.project_id}`)}
-                                className="text-xs font-bold text-stone-800 hover:underline truncate cursor-pointer mt-0.5"
+                                className="shrink-0"
                               >
-                                {item.project_name}
+                                Setup
+                              </Button>
+                            </div>
+
+                            {/* Right Column: Dual-Track Timeline Bars */}
+                            <div className="col-span-8 relative py-2.5 px-0 flex flex-col justify-center gap-2">
+                              {/* Background Grid Lines */}
+                              <div
+                                className="absolute inset-0 grid pointer-events-none"
+                                style={{
+                                  gridTemplateColumns: `repeat(${ganttTimeline.days.length}, minmax(0, 1fr))`,
+                                }}
+                              >
+                                {ganttTimeline.days.map((d) => (
+                                  <div
+                                    key={d.dateStr}
+                                    className={cn(
+                                      "border-r border-stone-100 dark:border-stone-800/70 last:border-r-0 h-full",
+                                      d.isWeekend && "bg-stone-50/70 dark:bg-stone-800/30",
+                                    )}
+                                  />
+                                ))}
                               </div>
-                              <div className="text-[10px] text-stone-500 truncate">
-                                {item.customer_name} · {item.qty} {item.uom}
+
+                              {/* Live TODAY Vertical Line */}
+                              <div
+                                className="absolute top-0 bottom-0 w-0.5 bg-amber-500/80 z-10 pointer-events-none"
+                                style={{ left: `${ganttTimeline.todayPct}%` }}
+                              />
+
+                              {/* Deadline Marker */}
+                              <div
+                                className="absolute top-1 bottom-1 w-0.5 bg-rose-500/70 z-10 pointer-events-none"
+                                style={{ left: `${deadlinePct}%` }}
+                                title={`Target NTP Deadline: ${item.due_date}`}
+                              >
+                                <Flag className="w-3.5 h-3.5 text-rose-600 -ml-0.5 -mt-0.5" />
                               </div>
+
+                              {/* Track 1: Procurement Plan Summary Bar */}
+                              {(ganttTrackFilter === "ALL" ||
+                                ganttTrackFilter === "PROCUREMENT") &&
+                                item.procurement_bars.length > 0 && (
+                                  <div className="relative h-6 w-full">
+                                    {item.procurement_bars.map((pBar) => {
+                                      const st = ganttTimeline.toBarStyle(
+                                        pBar.start_date,
+                                        pBar.end_date,
+                                      );
+                                      return (
+                                        <div
+                                          key={pBar.id}
+                                          style={st}
+                                          title={`Procurement: ${pBar.label} (${pBar.start_date} to ${pBar.end_date})`}
+                                          className="absolute top-0 h-6 rounded-md bg-amber-600 text-white px-2 flex items-center justify-between text-[11px] font-medium shadow-2xs overflow-hidden whitespace-nowrap z-20"
+                                        >
+                                          <span className="inline-flex items-center gap-1.5 truncate">
+                                            <ShoppingCart className="w-3.5 h-3.5 shrink-0" />
+                                            <span className="font-mono font-bold">
+                                              {pBar.doc_ref}
+                                            </span>
+                                            <span className="opacity-90 truncate">
+                                              · {pBar.label}
+                                            </span>
+                                          </span>
+                                          <span className="font-mono text-[10.5px] bg-black/15 px-1.5 rounded ml-1 shrink-0 tabular-nums">
+                                            {pBar.status}
+                                          </span>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+
+                              {/* Track 2: Production Plan Summary Bar */}
+                              {(ganttTrackFilter === "ALL" ||
+                                ganttTrackFilter === "PRODUCTION") && (
+                                <div className="relative h-6 w-full">
+                                  <div
+                                    onClick={() =>
+                                      navigate(`/ppic/projects/${item.project_id}`)
+                                    }
+                                    style={prodBarStyle}
+                                    title={`Production Plan: ${item.production_start} to ${item.production_end} (${item.overall_progress}% Complete)`}
+                                    className={cn(
+                                      "absolute top-0 h-6 rounded-md text-white px-2 flex items-center justify-between text-[11px] font-medium shadow-2xs cursor-pointer overflow-hidden whitespace-nowrap z-20 transition-colors",
+                                      item.risk_level === "CRITICAL_DELAY"
+                                        ? "bg-rose-600 hover:bg-rose-700"
+                                        : item.is_master_set
+                                        ? "bg-emerald-600 hover:bg-emerald-700"
+                                        : "bg-stone-700 hover:bg-stone-800",
+                                    )}
+                                  >
+                                    <span className="inline-flex items-center gap-1.5 truncate">
+                                      <Factory className="w-3.5 h-3.5 shrink-0" />
+                                      <span className="font-semibold">
+                                        Production ({item.wot_count || 1} WOT · Lot{" "}
+                                        {item.lot_size})
+                                      </span>
+                                    </span>
+                                    <span className="font-mono text-[10.5px] bg-black/15 px-1.5 rounded ml-1 shrink-0 tabular-nums">
+                                      {item.overall_progress}%
+                                    </span>
+                                  </div>
+                                </div>
+                              )}
                             </div>
                           </div>
 
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            onClick={() => navigate(`/ppic/projects/${item.project_id}`)}
-                            className="shrink-0 h-7 px-2 text-[10px]"
-                          >
-                            Setup
-                          </Button>
-                        </div>
-
-                        {/* Right Column: Dual-Track Timeline Bars */}
-                        <div className="col-span-8 relative py-2.5 px-0 flex flex-col justify-center gap-2">
-                          {/* Background Grid Lines */}
-                          <div
-                            className="absolute inset-0 grid pointer-events-none"
-                            style={{
-                              gridTemplateColumns: `repeat(${ganttTimeline.days.length}, minmax(0, 1fr))`,
-                            }}
-                          >
-                            {ganttTimeline.days.map((d) => (
-                              <div
-                                key={d.dateStr}
-                                className={cn(
-                                  "border-r border-stone-100 last:border-r-0 h-full",
-                                  d.isWeekend && "bg-stone-50/70"
-                                )}
-                              />
-                            ))}
-                          </div>
-
-                          {/* Live TODAY Vertical Line */}
-                          <div
-                            className="absolute top-0 bottom-0 w-0.5 bg-amber-500/80 z-10 pointer-events-none"
-                            style={{ left: `${ganttTimeline.todayPct}%` }}
-                          />
-
-                          {/* Deadline Marker */}
-                          <div
-                            className="absolute top-1 bottom-1 w-0.5 bg-rose-500/70 z-10 pointer-events-none"
-                            style={{ left: `${deadlinePct}%` }}
-                            title={`Target NTP Deadline: ${item.due_date}`}
-                          >
-                            <Flag className="w-3 h-3 text-rose-600 -ml-0.5 -mt-0.5" />
-                          </div>
-
-                          {/* Track 1: Procurement Plan Summary Bar */}
-                          {(ganttTrackFilter === "ALL" ||
-                            ganttTrackFilter === "PROCUREMENT") &&
-                            item.procurement_bars.length > 0 && (
-                              <div className="relative h-5 w-full">
-                                {item.procurement_bars.map((pBar) => {
+                          {/* Expanded Sub-Tracks: Detailed Procurement Waves & BOP Station Bars */}
+                          {isExpanded && (
+                            <div className="bg-stone-50/70 dark:bg-stone-900/50 border-t border-stone-200/70 dark:border-stone-800 divide-y divide-stone-200/50 dark:divide-stone-800/70">
+                              {/* Procurement Wave Sub-Rows */}
+                              {(ganttTrackFilter === "ALL" ||
+                                ganttTrackFilter === "PROCUREMENT") &&
+                                item.procurement_bars.map((pBar) => {
                                   const st = ganttTimeline.toBarStyle(
                                     pBar.start_date,
-                                    pBar.end_date
+                                    pBar.end_date,
                                   );
                                   return (
                                     <div
-                                      key={pBar.id}
-                                      onClick={() =>
-                                        navigate(
-                                          `/procurement-plan?project_id=${encodeURIComponent(
-                                            item.project_id
-                                          )}`
-                                        )
-                                      }
-                                      style={st}
-                                      title={`Procurement: ${pBar.label} (${pBar.start_date} to ${pBar.end_date})`}
-                                      className="absolute top-0 h-5 rounded-md bg-blue-600/90 hover:bg-blue-700 text-white px-2 flex items-center justify-between text-[10px] font-medium shadow-2xs cursor-pointer overflow-hidden whitespace-nowrap z-20"
+                                      key={`sub-proc-${pBar.id}`}
+                                      className="grid grid-cols-12 text-xs"
                                     >
-                                      <span className="inline-flex items-center gap-1 truncate">
-                                        <ShoppingCart className="w-2.5 h-2.5 shrink-0" />
-                                        <span className="font-mono font-bold">
-                                          {pBar.doc_ref}
+                                      <div className="col-span-4 pl-10 pr-4 py-2 border-r border-stone-200 dark:border-stone-800 flex items-center justify-between gap-2 text-stone-800 dark:text-stone-200">
+                                        <span className="truncate flex items-center gap-1.5">
+                                          <ShoppingCart className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                          <span className="truncate font-medium">{pBar.label}</span>
                                         </span>
-                                        <span className="opacity-90 truncate">
-                                          · {pBar.label}
+                                        <span className="font-mono text-[11px] text-amber-800 dark:text-amber-300 shrink-0 tabular-nums">
+                                          {pBar.wot_lot_range}
                                         </span>
-                                      </span>
-                                      <span className="font-mono text-[9px] bg-white/20 px-1 rounded ml-1 shrink-0">
-                                        {pBar.status}
-                                      </span>
+                                      </div>
+                                      <div className="col-span-8 relative py-2">
+                                        <div
+                                          style={st}
+                                          className="relative h-5 rounded bg-amber-50 dark:bg-amber-950/50 border border-amber-300/90 dark:border-amber-800 text-amber-900 dark:text-amber-200 px-2 flex items-center justify-between text-[11px] font-mono tabular-nums overflow-hidden whitespace-nowrap"
+                                        >
+                                          <span>
+                                            Order: {pBar.start_date} → ETA: {pBar.end_date}
+                                          </span>
+                                          <span className="font-bold">{pBar.doc_ref}</span>
+                                        </div>
+                                      </div>
                                     </div>
                                   );
                                 })}
-                              </div>
-                            )}
 
-                          {/* Track 2: Production Plan Summary Bar */}
-                          {(ganttTrackFilter === "ALL" ||
-                            ganttTrackFilter === "PRODUCTION") && (
-                            <div className="relative h-5 w-full">
-                              <div
-                                onClick={() =>
-                                  navigate(`/ppic/projects/${item.project_id}`)
-                                }
-                                style={prodBarStyle}
-                                title={`Production Plan: ${item.production_start} to ${item.production_end} (${item.overall_progress}% Complete)`}
-                                className={cn(
-                                  "absolute top-0 h-5 rounded-md text-white px-2 flex items-center justify-between text-[10px] font-medium shadow-2xs cursor-pointer overflow-hidden whitespace-nowrap z-20",
-                                  item.risk_level === "CRITICAL_DELAY"
-                                    ? "bg-rose-600 hover:bg-rose-700"
-                                    : item.is_master_set
-                                    ? "bg-emerald-600 hover:bg-emerald-700"
-                                    : "bg-teal-600 hover:bg-teal-700"
-                                )}
-                              >
-                                <span className="inline-flex items-center gap-1 truncate">
-                                  <Factory className="w-2.5 h-2.5 shrink-0" />
-                                  <span className="font-bold">
-                                    Production ({item.wot_count || 1} WOT · Lot{" "}
-                                    {item.lot_size})
+                              {/* BOP Station & IPQC Gate Stage Sub-Rows */}
+                              {(ganttTrackFilter === "ALL" ||
+                                ganttTrackFilter === "PRODUCTION") &&
+                                item.bop_bars.map((bBar) => {
+                                  const st = ganttTimeline.toBarStyle(
+                                    bBar.start_date,
+                                    bBar.end_date,
+                                  );
+                                  const isQcGate = Boolean(bBar.is_qc_gate);
+                                  return (
+                                    <div
+                                      key={`sub-bop-${bBar.id}`}
+                                      className={cn(
+                                        "grid grid-cols-12 text-xs",
+                                        isQcGate && "bg-stone-100/70 dark:bg-stone-800/40",
+                                      )}
+                                    >
+                                      <div className="col-span-4 pl-10 pr-4 py-2 border-r border-stone-200 dark:border-stone-800 flex items-center justify-between gap-2 text-stone-700 dark:text-stone-300">
+                                        <span className="truncate flex items-center gap-1.5">
+                                          {isQcGate ? (
+                                            <ShieldCheck className="w-3.5 h-3.5 text-stone-800 dark:text-stone-200 shrink-0" />
+                                          ) : (
+                                            <Layers className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                          )}
+                                          <span className="font-mono text-[11px] font-bold tabular-nums">
+                                            #{bBar.step_sequence}
+                                          </span>
+                                          <span className="truncate font-medium">
+                                            {bBar.process_name}
+                                          </span>
+                                          {isQcGate && (
+                                            <span className="font-mono text-[11px] font-semibold text-stone-600 dark:text-stone-300 shrink-0 tabular-nums">
+                                              · IPQC {bBar.cycle_time_minutes || 6}m
+                                            </span>
+                                          )}
+                                        </span>
+                                        <span className="font-mono text-[11px] text-stone-500 dark:text-stone-400 shrink-0">
+                                          {bBar.station_name}
+                                        </span>
+                                      </div>
+                                      <div className="col-span-8 relative py-2">
+                                        <div
+                                          style={st}
+                                          className={cn(
+                                            "relative h-5 rounded px-2 flex items-center justify-between text-[11px] font-mono tabular-nums overflow-hidden whitespace-nowrap border",
+                                            bBar.status === "COMPLETED"
+                                              ? "bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200"
+                                              : isQcGate
+                                              ? "bg-stone-900 dark:bg-stone-200 border-stone-900 dark:border-stone-300 text-white dark:text-stone-900"
+                                              : "bg-stone-100 dark:bg-stone-800 border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200",
+                                          )}
+                                        >
+                                          <span>
+                                            {bBar.start_date} → {bBar.end_date}
+                                          </span>
+                                          <span className="font-bold">
+                                            {isQcGate ? `QC GATE (${bBar.status})` : bBar.status}
+                                          </span>
+                                        </div>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+
+                              {/* Material-to-Process Readiness Matrix & IPQC Workload Bar */}
+                              <div className="px-4 py-2.5 bg-white dark:bg-stone-900 border-t border-stone-200/80 dark:border-stone-800 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 text-xs">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-[11px] font-semibold text-stone-500 dark:text-stone-400">
+                                    Station Material Readiness:
                                   </span>
-                                </span>
-                                <span className="font-mono text-[9px] bg-white/20 px-1 rounded ml-1 shrink-0">
-                                  {item.overall_progress}%
-                                </span>
+                                  {(item.material_readiness_matrix || []).map((cell, cIdx) => (
+                                    <span
+                                      key={`${item.project_id}-mat-${cIdx}`}
+                                      className={cn(
+                                        "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-mono text-[11px] tabular-nums",
+                                        cell.readiness_status === "PO_DELAY_RISK"
+                                          ? "bg-rose-50 dark:bg-rose-950/50 text-rose-800 dark:text-rose-300 border-rose-200 dark:border-rose-800"
+                                          : cell.readiness_status === "READY"
+                                          ? "bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
+                                          : "bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 border-stone-200 dark:border-stone-700",
+                                      )}
+                                      title={`Wave ${cell.wave_ref} ETA: ${cell.wave_eta} vs Station Start: ${cell.station_start}`}
+                                    >
+                                      <strong className="font-sans">{cell.station_name}</strong>
+                                      <span aria-hidden="true">·</span>
+                                      <span>{cell.wave_ref}</span>
+                                      {typeof cell.warehouse_readiness_pct === "number" && (
+                                        <span
+                                          className={cn(
+                                            "font-bold",
+                                            cell.warehouse_readiness_pct >= 100
+                                              ? "text-emerald-700 dark:text-emerald-400"
+                                              : "text-amber-700 dark:text-amber-400",
+                                          )}
+                                        >
+                                          · WH {Math.round(cell.warehouse_readiness_pct)}%
+                                        </span>
+                                      )}
+                                      {cell.readiness_status === "PO_DELAY_RISK" ? (
+                                        <span className="font-bold text-rose-700 dark:text-rose-400">
+                                          · +{cell.delay_days}d Late
+                                        </span>
+                                      ) : cell.readiness_status === "READY" ? (
+                                        <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                                          · GRN Ready
+                                        </span>
+                                      ) : (
+                                        <span className="text-emerald-700 dark:text-emerald-400">
+                                          · On Time
+                                        </span>
+                                      )}
+                                    </span>
+                                  ))}
+                                </div>
+
+                                {item.qc_load_summary && (
+                                  <div className="flex flex-wrap items-center gap-2 shrink-0 font-mono text-[11px] tabular-nums text-stone-700 dark:text-stone-300">
+                                    <span className="inline-flex items-center gap-1.5">
+                                      <ShieldCheck className="w-3.5 h-3.5 text-stone-700 dark:text-stone-300 shrink-0" />
+                                      <span>
+                                        IPQC Load:{" "}
+                                        <strong>{item.qc_load_summary.wot_qc_hours}h/WOT</strong>
+                                        {" · "}
+                                        <strong>{item.qc_load_summary.order_qc_hours}h Total</strong>{" "}
+                                        ({item.qc_load_summary.qc_share_pct}% CPM)
+                                      </span>
+                                    </span>
+                                    {item.qc_load_summary.is_qc_bottleneck && (
+                                      <Badge
+                                        variant="warning"
+                                        size="sm"
+                                        icon={<AlertTriangle className="w-3.5 h-3.5" />}
+                                      >
+                                        QC Bottleneck
+                                      </Badge>
+                                    )}
+                                  </div>
+                                )}
                               </div>
                             </div>
                           )}
                         </div>
-                      </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+          </SectionCard>
 
-                      {/* Expanded Sub-Tracks: Detailed Procurement Waves & BOP Station Bars */}
-                      {isExpanded && (
-                        <div className="bg-stone-50/70 border-t border-stone-200/70 divide-y divide-stone-200/50">
-                          {/* Procurement Wave Sub-Rows */}
-                          {(ganttTrackFilter === "ALL" ||
-                            ganttTrackFilter === "PROCUREMENT") &&
-                            item.procurement_bars.map((pBar) => {
-                              const st = ganttTimeline.toBarStyle(
-                                pBar.start_date,
-                                pBar.end_date
-                              );
-                              return (
-                                <div
-                                  key={`sub-proc-${pBar.id}`}
-                                  className="grid grid-cols-12 text-[11px]"
-                                >
-                                  <div className="col-span-4 pl-10 pr-4 py-1.5 border-r border-stone-200 flex items-center justify-between text-blue-900">
-                                    <span className="truncate flex items-center gap-1.5">
-                                      <ShoppingCart className="w-3 h-3 text-blue-600 shrink-0" />
-                                      <span className="truncate">{pBar.label}</span>
-                                    </span>
-                                    <span className="font-mono text-[10px] text-blue-700 shrink-0">
-                                      {pBar.wot_lot_range}
-                                    </span>
-                                  </div>
-                                  <div className="col-span-8 relative py-1.5">
-                                    <div
-                                      style={st}
-                                      className="relative h-4 rounded bg-blue-100 border border-blue-300 text-blue-900 px-2 flex items-center justify-between text-[9px] font-mono overflow-hidden whitespace-nowrap"
-                                    >
-                                      <span>
-                                        Order: {pBar.start_date} → ETA: {pBar.end_date}
-                                      </span>
-                                      <span className="font-bold">{pBar.doc_ref}</span>
-                                    </div>
-                                  </div>
-                                </div>
-                              );
-                            })}
+          {/* 3. Split Lower Workspace: MPS Setup Ledger (Left 8 Cols) + Workstation Capacity Load (Right 4 Cols) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <SectionCard
+              flush
+              className="lg:col-span-8"
+              title="Master Production Schedule & Project Setup Queue"
+              subtitle="Configure WOT lot sizing and commit project plans to release orders to Shop Floor Execution."
+              actions={
+                <FilterToolbar
+                  searchValue={searchNtpQuery}
+                  onSearchChange={setSearchNtpQuery}
+                  searchPlaceholder="Search WO, project, customer..."
+                  selects={[
+                    {
+                      id: "readiness-filter",
+                      value: readinessFilter,
+                      onChange: setReadinessFilter,
+                      ariaLabel: "Filter by plan readiness",
+                      options: [
+                        { value: "ALL", label: "All Authorized" },
+                        { value: "NEEDS_SETUP", label: "Needs PPIC Setup" },
+                        { value: "COMMITTED", label: "Committed to Floor" },
+                        { value: "AWAITING_BOP", label: "Awaiting Tech BOP" },
+                      ],
+                    },
+                  ]}
+                  hasActiveFilters={Boolean(searchNtpQuery || readinessFilter !== "ALL")}
+                  onReset={() => {
+                    setSearchNtpQuery("");
+                    setReadinessFilter("ALL");
+                  }}
+                />
+              }
+              footer={
+                filteredNtpProjects.length > 0 ? (
+                  <DataPagination
+                    currentPage={mpsPage}
+                    totalItems={filteredNtpProjects.length}
+                    pageSize={mpsPageSize}
+                    onPageChange={setMpsPage}
+                    onPageSizeChange={setMpsPageSize}
+                    itemLabel="manufacturing orders"
+                  />
+                ) : undefined
+              }
+            >
+              <Table unbordered>
+                <TableHeader>
+                  <TableRow hoverable={false}>
+                    <TableHead>WO / NTP &amp; Project</TableHead>
+                    <TableHead className="text-right">Target &amp; WOT Lot</TableHead>
+                    <TableHead>Deadline</TableHead>
+                    <TableHead className="text-center">Plan Status</TableHead>
+                    <TableHead className="text-right">Planning Action</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {paginatedNtpProjects.length === 0 ? (
+                    <TableEmpty
+                      colSpan={5}
+                      message="No manufacturing projects match the current filter."
+                    />
+                  ) : (
+                    paginatedNtpProjects.map((proj) => (
+                      <TableRow
+                        key={proj.id}
+                        onClick={() => navigate(`/ppic/projects/${proj.id}`)}
+                        className="cursor-pointer"
+                      >
+                        <TableCell>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs font-bold text-stone-900 dark:text-stone-100 tabular-nums">
+                              {proj.spk_number || proj.id}
+                            </span>
+                            {proj.urgency === "HIGH" || proj.urgency === "CRITICAL" ? (
+                              <Badge variant="danger">{proj.urgency}</Badge>
+                            ) : null}
+                          </div>
+                          <div className="text-xs font-semibold text-stone-800 dark:text-stone-200 mt-0.5">
+                            {proj.name}
+                          </div>
+                          <div className="text-[11px] text-stone-500 dark:text-stone-400">
+                            {proj.customer_name}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="font-mono text-xs font-bold text-stone-900 dark:text-stone-100 tabular-nums">
+                            {Number(proj.qty || 1).toLocaleString()} {proj.uom || "PCS"}
+                          </div>
+                          <div className="text-[11px] font-mono text-stone-500 dark:text-stone-400 tabular-nums">
+                            {proj.is_master_set
+                              ? `Lot ${proj.lot_size} (${proj.wot_count} WOT)`
+                              : "Unconfigured Lot"}
+                          </div>
+                        </TableCell>
+                        <TableCell className="font-mono text-xs text-stone-700 dark:text-stone-300 tabular-nums whitespace-nowrap">
+                          {proj.due_date && proj.due_date !== "2099-12-31"
+                            ? new Date(proj.due_date).toLocaleDateString("en-GB", {
+                                day: "2-digit",
+                                month: "short",
+                                year: "numeric",
+                              })
+                            : "-"}
+                        </TableCell>
+                        <TableCell className="text-center">
+                          {proj.bop_status !== "AUTHORIZED" ? (
+                            <Badge variant="warning">BOP Pending</Badge>
+                          ) : proj.is_master_set ? (
+                            <Badge variant="success">Committed</Badge>
+                          ) : (
+                            <Badge variant="warning">Draft Setup</Badge>
+                          )}
+                        </TableCell>
+                        <TableCell
+                          className="text-right"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <Button
+                            size="xs"
+                            variant={proj.is_master_set ? "secondary" : "primary"}
+                            onClick={() => navigate(`/ppic/projects/${proj.id}`)}
+                            leftIcon={<Sliders className="w-3.5 h-3.5" />}
+                          >
+                            {proj.is_master_set ? "Review Plan" : "Setup & Commit"}
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </SectionCard>
 
-                          {/* BOP Station & IPQC Gate Stage Sub-Rows */}
-                          {(ganttTrackFilter === "ALL" ||
-                            ganttTrackFilter === "PRODUCTION") &&
-                            item.bop_bars.map((bBar) => {
-                              const st = ganttTimeline.toBarStyle(
-                                bBar.start_date,
-                                bBar.end_date
-                              );
-                              const isQcGate = Boolean(bBar.is_qc_gate);
-                              return (
-                                <div
-                                  key={`sub-bop-${bBar.id}`}
-                                  className={cn(
-                                    "grid grid-cols-12 text-[11px]",
-                                    isQcGate && "bg-indigo-50/40 dark:bg-indigo-950/20"
-                                  )}
-                                >
-                                  <div className="col-span-4 pl-10 pr-4 py-1.5 border-r border-stone-200 dark:border-stone-800 flex items-center justify-between text-stone-700 dark:text-stone-300">
-                                    <span className="truncate flex items-center gap-1.5">
-                                      {isQcGate ? (
-                                        <ShieldCheck className="w-3 h-3 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                                      ) : (
-                                        <Layers className="w-3 h-3 text-emerald-600 shrink-0" />
-                                      )}
-                                      <span className="font-mono text-[10px] font-bold">
-                                        #{bBar.step_sequence}
-                                      </span>
-                                      <span className="truncate font-medium">
-                                        {bBar.process_name}
-                                      </span>
-                                      {isQcGate && (
-                                        <span className="px-1 py-0.2 rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-mono text-[9px] font-bold shrink-0">
-                                          IPQC · {bBar.cycle_time_minutes || 6}m
-                                        </span>
-                                      )}
-                                    </span>
-                                    <span className="font-mono text-[10px] text-stone-500 dark:text-stone-400 shrink-0">
-                                      {bBar.station_name}
-                                    </span>
-                                  </div>
-                                  <div className="col-span-8 relative py-1.5">
-                                    <div
-                                      style={st}
-                                      className={cn(
-                                        "relative h-4 rounded px-2 flex items-center justify-between text-[9px] font-mono overflow-hidden whitespace-nowrap border",
-                                        bBar.status === "COMPLETED"
-                                          ? "bg-emerald-100 dark:bg-emerald-950 border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200"
-                                          : isQcGate
-                                          ? "bg-indigo-100 dark:bg-indigo-950/80 border-indigo-300 dark:border-indigo-800 text-indigo-900 dark:text-indigo-200"
-                                          : "bg-stone-200/80 dark:bg-stone-800 border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200"
-                                      )}
-                                    >
-                                      <span>
-                                        {bBar.start_date} → {bBar.end_date}
-                                      </span>
-                                      <span className="font-bold">
-                                        {isQcGate ? `QC GATE (${bBar.status})` : bBar.status}
-                                      </span>
-                                    </div>
-                                  </div>
-                                </div>
-                              );
-                            })}
-
-                          {/* Material-to-Process Readiness Matrix & IPQC Workload Bar */}
-                          <div className="px-4 py-2.5 bg-white dark:bg-stone-900 border-t border-stone-200/80 dark:border-stone-800 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 text-xs">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                                Station Material Readiness:
-                              </span>
-                              {(item.material_readiness_matrix || []).map((cell, cIdx) => (
-                                <span
-                                  key={`${item.project_id}-mat-${cIdx}`}
-                                  onClick={() =>
-                                    navigate(
-                                      `/procurement-plan?project_id=${encodeURIComponent(
-                                        item.project_id
-                                      )}`
-                                    )
-                                  }
-                                  className={cn(
-                                    "inline-flex items-center gap-1.5 px-2 py-0.5 rounded border font-mono text-[10px] cursor-pointer transition-colors",
-                                    cell.readiness_status === "PO_DELAY_RISK"
-                                      ? "bg-rose-50 dark:bg-rose-950/50 text-rose-800 dark:text-rose-300 border-rose-200 dark:border-rose-800"
-                                      : cell.readiness_status === "READY"
-                                      ? "bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
-                                      : "bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 border-stone-200 dark:border-stone-700"
-                                  )}
-                                  title={`Wave ${cell.wave_ref} ETA: ${cell.wave_eta} vs Station Start: ${cell.station_start}`}
-                                >
-                                  <strong>{cell.station_name}</strong>
-                                  <span>·</span>
-                                  <span>{cell.wave_ref}</span>
-                                  {cell.readiness_status === "PO_DELAY_RISK" ? (
-                                    <span className="font-bold text-rose-700 dark:text-rose-400">
-                                      +{cell.delay_days}d Late
-                                    </span>
-                                  ) : cell.readiness_status === "READY" ? (
-                                    <span className="font-bold text-emerald-700 dark:text-emerald-400">
-                                      GRN Ready
-                                    </span>
-                                  ) : (
-                                    <span className="text-emerald-700 dark:text-emerald-400">
-                                      On Time
-                                    </span>
-                                  )}
-                                </span>
-                              ))}
-                            </div>
-
-                            {item.qc_load_summary && (
-                              <div className="flex flex-wrap items-center gap-2 shrink-0 font-mono text-[11px]">
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-900 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800">
-                                  <ShieldCheck className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
-                                  <span>
-                                    IPQC Load: <strong>{item.qc_load_summary.wot_qc_hours}h/WOT</strong> ·{" "}
-                                    <strong>{item.qc_load_summary.order_qc_hours}h Total</strong> (
-                                    {item.qc_load_summary.qc_share_pct}% CPM)
-                                  </span>
-                                </span>
-                                {item.qc_load_summary.is_qc_bottleneck && (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-800 font-bold text-[10px]">
-                                    <AlertTriangle className="w-3 h-3 text-amber-600" />
-                                    QC Bottleneck
-                                  </span>
-                                )}
-                              </div>
-                            )}
+            {/* Right 4 Cols: Workstation Capacity Load Sidebar */}
+            <SectionCard
+              className="lg:col-span-4"
+              title="Workstation Capacity Load"
+              subtitle="Cross-project shift utilization across factory stations."
+            >
+              {!data?.station_loads || data.station_loads.length === 0 ? (
+                <div className="py-6 text-center text-xs text-stone-500 dark:text-stone-400">
+                  No station load telemetry recorded yet.
+                </div>
+              ) : (
+                <div className="divide-y divide-stone-100 dark:divide-stone-800 -my-2">
+                  {data.station_loads.map((st) => {
+                    const rawPct = Math.round(st.loadPercentage || 0);
+                    const barPct = Math.min(100, rawPct);
+                    const isOver100 = Boolean(st.isOverloaded) || rawPct > 100;
+                    const isHighLoad = rawPct > 85;
+                    return (
+                      <div key={st.stationId} className="py-3 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate">
+                            {st.stationName}
+                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {isOver100 && <Badge variant="danger">Overloaded</Badge>}
+                            <span
+                              className={cn(
+                                "font-mono text-xs font-bold tabular-nums",
+                                isOver100
+                                  ? "text-rose-700 dark:text-rose-400"
+                                  : isHighLoad
+                                  ? "text-amber-700 dark:text-amber-400"
+                                  : "text-emerald-700 dark:text-emerald-400",
+                              )}
+                            >
+                              {rawPct}%
+                            </span>
                           </div>
                         </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* 3. Split Lower Workspace: Master Production Schedule Table (Left 8 Cols) + Workstation Capacity Sidebar (Right 4 Cols) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left 8 Cols: Master Production Schedule (MPS) Setup Ledger */}
-        <div className="lg:col-span-8 bg-white border border-stone-200 rounded-2xl shadow-2xs overflow-hidden">
-          <div className="p-4 border-b border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h3 className="text-xs font-bold text-stone-900 uppercase tracking-wider">
-                Master Production Schedule (MPS) &amp; Project Setup Queue
-              </h3>
-              <p className="text-[11px] text-stone-500 mt-0.5">
-                Configure WOT lot sizing and commit project plans to release orders to Shop Floor Execution.
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <div className="w-44">
-                <Input
-                  type="text"
-                  placeholder="Search WO, project..."
-                  value={searchNtpQuery}
-                  onChange={(e) => setSearchNtpQuery(e.target.value)}
-                  leftIcon={<Search className="w-3.5 h-3.5" />}
-                />
-              </div>
-              <div className="w-44">
-                <Select
-                  value={readinessFilter}
-                  onChange={(e) => setReadinessFilter(e.target.value)}
-                  options={[
-                    { value: "ALL", label: "All Authorized" },
-                    { value: "NEEDS_SETUP", label: "Needs PPIC Setup" },
-                    { value: "COMMITTED", label: "Committed to Floor" },
-                    { value: "AWAITING_BOP", label: "Awaiting Tech BOP" },
-                  ]}
-                />
-              </div>
-            </div>
-          </div>
-
-          <Table>
-            <TableHeader>
-              <TableRow hoverable={false}>
-                <TableHead>WO / NTP &amp; Project</TableHead>
-                <TableHead>Target &amp; WOT Lot</TableHead>
-                <TableHead>Deadline</TableHead>
-                <TableHead className="text-center">Plan Status</TableHead>
-                <TableHead className="text-right">Planning Action</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filteredNtpProjects.length === 0 ? (
-                <TableEmpty
-                  colSpan={5}
-                  message="No manufacturing projects match the current filter."
-                />
-              ) : (
-                filteredNtpProjects.map((proj) => (
-                  <TableRow
-                    key={proj.id}
-                    onClick={() => navigate(`/ppic/projects/${proj.id}`)}
-                    className="cursor-pointer"
-                  >
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs font-bold text-stone-900">
-                          {proj.spk_number || proj.id}
-                        </span>
-                        {proj.urgency === "HIGH" || proj.urgency === "CRITICAL" ? (
-                          <Badge variant="danger">{proj.urgency}</Badge>
-                        ) : null}
+                        <div className="w-full h-1.5 bg-stone-200 dark:bg-stone-800 rounded-sm overflow-hidden">
+                          <div
+                            className={cn(
+                              "h-full transition-all",
+                              isOver100
+                                ? "bg-rose-600"
+                                : isHighLoad
+                                ? "bg-amber-500"
+                                : "bg-emerald-600",
+                            )}
+                            style={{ width: `${barPct}%` }}
+                          />
+                        </div>
+                        <div className="text-[11px] font-mono tabular-nums text-stone-500 dark:text-stone-400 flex items-center justify-between">
+                          <span>{st.stationId}</span>
+                          <span>{st.queuedProjectsCount} Queued Orders</span>
+                        </div>
                       </div>
-                      <div className="text-xs font-semibold text-stone-800 mt-0.5">
-                        {proj.name}
-                      </div>
-                      <div className="text-[11px] text-stone-500">
-                        {proj.customer_name}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="font-mono text-xs font-bold text-stone-900 tabular-nums">
-                        {Number(proj.qty || 1).toLocaleString()} {proj.uom || "PCS"}
-                      </div>
-                      <div className="text-[11px] font-mono text-stone-500">
-                        {proj.is_master_set
-                          ? `Lot ${proj.lot_size} (${proj.wot_count} WOT)`
-                          : "Unconfigured Lot"}
-                      </div>
-                    </TableCell>
-                    <TableCell className="font-mono text-xs text-stone-700 tabular-nums">
-                      {proj.due_date && proj.due_date !== "2099-12-31"
-                        ? new Date(proj.due_date).toLocaleDateString("en-GB", {
-                            day: "2-digit",
-                            month: "short",
-                            year: "numeric",
-                          })
-                        : "-"}
-                    </TableCell>
-                    <TableCell className="text-center">
-                      {proj.bop_status !== "AUTHORIZED" ? (
-                        <Badge variant="warning">BOP Pending</Badge>
-                      ) : proj.is_master_set ? (
-                        <Badge variant="success">Committed</Badge>
-                      ) : (
-                        <Badge variant="warning">Draft Setup</Badge>
-                      )}
-                    </TableCell>
-                    <TableCell
-                      className="text-right"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <Button
-                        size="xs"
-                        variant={proj.is_master_set ? "secondary" : "primary"}
-                        onClick={() => navigate(`/ppic/projects/${proj.id}`)}
-                        leftIcon={<Sliders className="w-3.5 h-3.5" />}
-                      >
-                        {proj.is_master_set ? "Review Plan" : "Setup & Commit"}
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))
+                    );
+                  })}
+                </div>
               )}
-            </TableBody>
-          </Table>
-        </div>
-
-        {/* Right 4 Cols: Workstation Capacity Load Sidebar */}
-        <div className="lg:col-span-4 bg-white border border-stone-200 rounded-2xl p-4 shadow-2xs space-y-4">
-          <div>
-            <h3 className="text-xs font-bold text-stone-900 uppercase tracking-wider">
-              Workstation Capacity Load
-            </h3>
-            <p className="text-[11px] text-stone-500 mt-0.5">
-              Cross-project shift utilization across factory stations.
-            </p>
+            </SectionCard>
           </div>
-
-          {!data?.station_loads || data.station_loads.length === 0 ? (
-            <div className="p-6 text-center text-xs text-stone-500 bg-stone-50 rounded-xl border border-stone-200">
-              No station load telemetry recorded yet.
-            </div>
-          ) : (
-            <div className="space-y-2.5">
-              {data.station_loads.map((st) => {
-                const pct = Math.min(100, Math.round(st.loadPercentage || 0));
-                const isOverloaded = (st.loadPercentage || 0) > 85;
-                return (
-                  <div
-                    key={st.stationId}
-                    className="p-3 rounded-xl border border-stone-200 bg-stone-50/60 space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-stone-900">
-                        {st.stationName}
-                      </span>
-                      <span
-                        className={cn(
-                          "font-mono text-xs font-bold tabular-nums",
-                          isOverloaded ? "text-rose-600" : "text-emerald-700"
-                        )}
-                      >
-                        {Math.round(st.loadPercentage || 0)}%
-                      </span>
-                    </div>
-                    <div className="w-full h-1.5 bg-stone-200 rounded-full overflow-hidden">
-                      <div
-                        className={cn(
-                          "h-full rounded-full transition-all",
-                          isOverloaded ? "bg-rose-600" : "bg-emerald-600"
-                        )}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                    <div className="text-[10px] font-mono text-stone-500 flex items-center justify-between">
-                      <span>{st.stationId}</span>
-                      <span>{st.queuedProjectsCount} Queued Orders</span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
+        </>
+      )}
     </div>
   );
 }

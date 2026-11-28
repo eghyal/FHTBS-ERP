@@ -1,0 +1,1077 @@
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+} from "react";
+import { apiFetch } from "@/utils/api";
+import { useAuth } from "@/contexts/AuthContext";
+import { useToast } from "@/contexts/ToastContext";
+import { useMeetingSession } from "@/contexts/MeetingSessionContext";
+import type {
+  MusicPrivacyMode,
+  MusicTrack,
+  MusicRoomSummary,
+  HydratedMusicRoomState,
+  MusicLyricsData,
+} from "@/components/erp/music/musicTypes";
+
+declare global {
+  interface Window {
+    YT?: any;
+    onYouTubeIframeAPIReady?: () => void;
+  }
+}
+
+const LAST_ROOM_STORAGE_KEY = "erp_music_last_room_id";
+const VOLUME_STORAGE_KEY = "erp_music_volume";
+
+let ytApiPromise: Promise<any> | null = null;
+
+function loadYouTubeIframeApi(): Promise<any> {
+  if (typeof window === "undefined") return Promise.resolve(null);
+  if (window.YT && window.YT.Player) {
+    return Promise.resolve(window.YT);
+  }
+  if (ytApiPromise) return ytApiPromise;
+
+  ytApiPromise = new Promise((resolve) => {
+    const prevCallback = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => {
+      if (typeof prevCallback === "function") {
+        try {
+          prevCallback();
+        } catch {}
+      }
+      resolve(window.YT);
+    };
+
+    const existingScript = document.querySelector(
+      'script[src*="youtube.com/iframe_api"]',
+    );
+    if (!existingScript) {
+      const script = document.createElement("script");
+      script.src = "https://www.youtube.com/iframe_api";
+      script.async = true;
+      document.head.appendChild(script);
+    }
+
+    // Fallback poll in case callback fired right before script attach
+    const checkTimer = window.setInterval(() => {
+      if (window.YT && window.YT.Player) {
+        window.clearInterval(checkTimer);
+        resolve(window.YT);
+      }
+    }, 200);
+    window.setTimeout(() => window.clearInterval(checkTimer), 12000);
+  });
+
+  return ytApiPromise;
+}
+
+interface MusicPlayerContextValue {
+  rooms: MusicRoomSummary[];
+  activeRoom: HydratedMusicRoomState | null;
+  loadingRooms: boolean;
+  joiningRoomId: string | null;
+  deletingRoomId: string | null;
+  passwordPromptRoom: MusicRoomSummary | null;
+  setPasswordPromptRoom: (room: MusicRoomSummary | null) => void;
+  passwordError: string | null;
+  clearPasswordError: () => void;
+
+  currentPositionSec: number;
+  detectedDurationSec: number;
+  volume: number;
+  muted: boolean;
+  autoplayBlocked: boolean;
+  duckedForCall: boolean;
+  miniBarDismissed: boolean;
+
+  lyrics: MusicLyricsData;
+  loadingLyrics: boolean;
+
+  refreshRooms: () => Promise<void>;
+  joinRoom: (roomId: string, password?: string) => Promise<boolean>;
+  createRoom: (payload: {
+    name: string;
+    privacyMode: MusicPrivacyMode;
+    password?: string;
+  }) => Promise<boolean>;
+  deleteRoom: (roomId: string) => Promise<boolean>;
+
+  togglePlayPause: () => void;
+  seekTo: (positionSec: number) => void;
+  nextTrack: () => void;
+  prevTrack: () => void;
+  selectQueuedTrack: (trackId: string) => void;
+  addToQueue: (track: MusicTrack) => void;
+  playTrackNow: (track: MusicTrack) => void;
+  removeFromQueue: (trackId: string) => void;
+  clearQueue: () => void;
+  toggleAutoplay: (enabled?: boolean) => void;
+
+  setVolume: (vol: number) => void;
+  toggleMute: () => void;
+  resumeBlockedAudio: () => void;
+  stopAndCloseMiniBar: () => void;
+}
+
+const MusicPlayerContext = createContext<MusicPlayerContextValue | null>(null);
+
+export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
+  children,
+}) => {
+  const { user } = useAuth();
+  const { showToast } = useToast();
+  const { socket, isConnected, activeSession, incomingCall, outgoingCall } =
+    useMeetingSession();
+
+  const [rooms, setRooms] = useState<MusicRoomSummary[]>([]);
+  const [activeRoom, setActiveRoom] = useState<HydratedMusicRoomState | null>(null);
+  const [loadingRooms, setLoadingRooms] = useState(false);
+  const [joiningRoomId, setJoiningRoomId] = useState<string | null>(null);
+  const [deletingRoomId, setDeletingRoomId] = useState<string | null>(null);
+  const [passwordPromptRoom, setPasswordPromptRoom] =
+    useState<MusicRoomSummary | null>(null);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+
+  const [currentPositionSec, setCurrentPositionSec] = useState(0);
+  const [detectedDurationSec, setDetectedDurationSec] = useState(0);
+  const [volume, setVolumeState] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem(VOLUME_STORAGE_KEY));
+      if (Number.isFinite(saved) && saved >= 0 && saved <= 100) return saved;
+    } catch {}
+    return 70;
+  });
+  const [muted, setMuted] = useState(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [miniBarDismissed, setMiniBarDismissed] = useState(false);
+  const [lyrics, setLyrics] = useState<MusicLyricsData>({ synced: [], plain: null });
+  const [loadingLyrics, setLoadingLyrics] = useState(false);
+
+  const duckedForCall = Boolean(activeSession || incomingCall || outgoingCall);
+
+  const activeRoomRef = useRef<HydratedMusicRoomState | null>(null);
+  activeRoomRef.current = activeRoom;
+  const deletingRoomIdRef = useRef<string | null>(null);
+  deletingRoomIdRef.current = deletingRoomId;
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+  const duckedRef = useRef(duckedForCall);
+  duckedRef.current = duckedForCall;
+  const miniBarDismissedRef = useRef(miniBarDismissed);
+  miniBarDismissedRef.current = miniBarDismissed;
+
+  // Audio / YouTube engine refs
+  const ytHostRef = useRef<HTMLDivElement | null>(null);
+  const ytPlayerRef = useRef<any>(null);
+  const ytReadyRef = useRef(false);
+  const ytLoadedVideoIdRef = useRef<string | null>(null);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const lastEndedTrackKeyRef = useRef<string>("");
+  const lastLyricsKeyRef = useRef<string>("");
+  const autoJoinedOnceRef = useRef(false);
+
+  const clearPasswordError = useCallback(() => setPasswordError(null), []);
+
+  // Compute expected server playback position at current wall time
+  const getExpectedPosition = useCallback((room: HydratedMusicRoomState | null): number => {
+    if (!room || !room.currentTrack) return 0;
+    if (!room.isPlaying) return Math.max(0, room.playbackPositionSec || 0);
+    const delta = Math.max(0, (Date.now() - room.playbackUpdatedAtMs) / 1000);
+    const live = Math.max(0, (room.playbackPositionSec || 0) + delta);
+    const maxDur = room.currentTrack.durationSec > 0 ? room.currentTrack.durationSec : 0;
+    return maxDur > 0 ? Math.min(live, maxDur) : live;
+  }, []);
+
+  const refreshRooms = useCallback(async () => {
+    if (!user?.username) return;
+    setLoadingRooms(true);
+    try {
+      const res = await apiFetch("/api/music/rooms");
+      if (res.ok && res.data?.success && Array.isArray(res.data.rooms)) {
+        setRooms(res.data.rooms);
+      }
+    } catch {
+      // silent retry on next event
+    } finally {
+      setLoadingRooms(false);
+    }
+  }, [user?.username]);
+
+  const joinSocketChannel = useCallback(
+    (roomId: string): Promise<{ ok: boolean; roomState?: HydratedMusicRoomState; error?: string }> => {
+      return new Promise((resolve) => {
+        if (!socket || !isConnected) {
+          resolve({ ok: false, error: "Real-time channel connecting" });
+          return;
+        }
+        socket.emit("music:join", { roomId }, (ack: any) => {
+          resolve(ack || { ok: false });
+        });
+      });
+    },
+    [socket, isConnected],
+  );
+
+  const joinRoom = useCallback(
+    async (roomId: string, password?: string): Promise<boolean> => {
+      if (!user?.username || !roomId) return false;
+      setJoiningRoomId(roomId);
+      setPasswordError(null);
+      try {
+        const res = await apiFetch(`/api/music/rooms/${encodeURIComponent(roomId)}/join`, {
+          method: "POST",
+          body: JSON.stringify(password ? { password } : {}),
+        });
+
+        if (!res.ok) {
+          const errMsg = res.error || res.data?.error || "";
+          if (
+            res.status === 403 &&
+            (res.data?.requiresPassword || errMsg.toLowerCase().includes("password"))
+          ) {
+            const targetRoom = rooms.find((r) => r.id === roomId) || null;
+            if (targetRoom) setPasswordPromptRoom(targetRoom);
+            if (password) {
+              setPasswordError(errMsg || "Incorrect room password");
+            }
+            return false;
+          }
+          showToast(errMsg || "Unable to join music room", "error");
+          return false;
+        }
+
+        const roomState = res.data?.roomState as HydratedMusicRoomState | undefined;
+        if (roomState) {
+          setActiveRoom(roomState);
+          setAutoplayBlocked(false);
+          setMiniBarDismissed(false);
+          setCurrentPositionSec(getExpectedPosition(roomState));
+          setDetectedDurationSec(roomState.currentTrack?.durationSec || 0);
+          try {
+            localStorage.setItem(LAST_ROOM_STORAGE_KEY, roomState.id);
+          } catch {}
+        }
+
+        setPasswordPromptRoom(null);
+        setPasswordError(null);
+        await joinSocketChannel(roomId);
+        await refreshRooms();
+        return true;
+      } catch (err: any) {
+        showToast(err?.message || "Failed to join music room", "error");
+        return false;
+      } finally {
+        setJoiningRoomId(null);
+      }
+    },
+    [user?.username, rooms, showToast, joinSocketChannel, refreshRooms, getExpectedPosition],
+  );
+
+  const createRoom = useCallback(
+    async (payload: {
+      name: string;
+      privacyMode: MusicPrivacyMode;
+      password?: string;
+    }): Promise<boolean> => {
+      try {
+        const res = await apiFetch("/api/music/rooms", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          showToast(res.error || res.data?.error || "Failed to create music room", "error");
+          return false;
+        }
+        const created: HydratedMusicRoomState | undefined = res.data?.roomState;
+        await refreshRooms();
+        if (created?.id) {
+          setActiveRoom(created);
+          setMiniBarDismissed(false);
+          setCurrentPositionSec(0);
+          setDetectedDurationSec(0);
+          try {
+            localStorage.setItem(LAST_ROOM_STORAGE_KEY, created.id);
+          } catch {}
+          await joinSocketChannel(created.id);
+        }
+        showToast(`Created room "${payload.name}"`, "success");
+        return true;
+      } catch (err: any) {
+        showToast(err?.message || "Failed to create music room", "error");
+        return false;
+      }
+    },
+    [refreshRooms, joinSocketChannel, showToast],
+  );
+
+  const deleteRoom = useCallback(
+    async (roomId: string): Promise<boolean> => {
+      if (!roomId || deletingRoomIdRef.current === roomId) return false;
+      setDeletingRoomId(roomId);
+      deletingRoomIdRef.current = roomId;
+      try {
+        const wasActive = activeRoomRef.current?.id === roomId;
+        if (wasActive && socket && isConnected) {
+          socket.emit("music:leave", { roomId });
+        }
+        const res = await apiFetch(`/api/music/rooms/${encodeURIComponent(roomId)}`, {
+          method: "DELETE",
+        });
+        if (!res.ok) {
+          showToast(res.error || res.data?.error || "Failed to delete room", "error");
+          return false;
+        }
+        setRooms((prev) => prev.filter((r) => r.id !== roomId));
+        if (passwordPromptRoom?.id === roomId) {
+          setPasswordPromptRoom(null);
+        }
+        if (wasActive) {
+          await joinRoom("MROOM-LOUNGE");
+        } else {
+          await refreshRooms();
+        }
+        showToast("Room removed", "info");
+        return true;
+      } catch (err: any) {
+        showToast(err?.message || "Failed to delete room", "error");
+        return false;
+      } finally {
+        deletingRoomIdRef.current = null;
+        setDeletingRoomId(null);
+      }
+    },
+    [socket, isConnected, refreshRooms, joinRoom, showToast, passwordPromptRoom?.id],
+  );
+
+  // Collaborative playback & queue dispatchers
+  const emitPlaybackUpdate = useCallback(
+    (payload: {
+      action: "PLAY" | "PAUSE" | "SEEK" | "SELECT_TRACK" | "NEXT" | "PREV" | "ENDED";
+      positionSec?: number;
+      trackId?: string;
+      finishedTrackId?: string;
+    }) => {
+      const room = activeRoomRef.current;
+      if (!room || !socket || !isConnected) {
+        if (payload.action !== "ENDED") {
+          showToast("Connect to a room to control playback", "info");
+        }
+        return;
+      }
+      socket.emit(
+        "music:playback_update",
+        { roomId: room.id, ...payload },
+        (ack: any) => {
+          if (ack && ack.ok === false && ack.error && payload.action !== "ENDED") {
+            showToast(ack.error, "error");
+          }
+        },
+      );
+    },
+    [socket, isConnected, showToast],
+  );
+
+  const toggleAutoplay = useCallback(
+    (enabled?: boolean) => {
+      const room = activeRoomRef.current;
+      if (!room || !socket || !isConnected) {
+        showToast("Connect to a room to change autoplay", "info");
+        return;
+      }
+      const nextEnabled =
+        typeof enabled === "boolean" ? enabled : !room.autoplayEnabled;
+      setActiveRoom((prev) =>
+        prev && prev.id === room.id ? { ...prev, autoplayEnabled: nextEnabled } : prev,
+      );
+      socket.emit(
+        "music:autoplay_toggle",
+        { roomId: room.id, enabled: nextEnabled },
+        (ack: any) => {
+          if (ack && ack.ok === false && ack.error) {
+            showToast(ack.error, "error");
+          } else {
+            showToast(
+              nextEnabled
+                ? "Autoplay on: trending & same-genre queue continuation"
+                : "Autoplay off",
+              "info",
+            );
+          }
+        },
+      );
+    },
+    [socket, isConnected, showToast],
+  );
+
+  const emitQueueMutation = useCallback(
+    (payload: {
+      op: "ADD" | "PLAY_NOW" | "REMOVE" | "CLEAR";
+      track?: MusicTrack;
+      trackId?: string;
+    }) => {
+      const room = activeRoomRef.current;
+      if (!room || !socket || !isConnected) {
+        showToast("Join a room first", "info");
+        return;
+      }
+      socket.emit("music:queue_mutate", { roomId: room.id, ...payload }, (ack: any) => {
+        if (ack && ack.ok === false && ack.error) {
+          showToast(ack.error, "error");
+        }
+      });
+    },
+    [socket, isConnected, showToast],
+  );
+
+  const togglePlayPause = useCallback(() => {
+    const room = activeRoomRef.current;
+    if (!room) return;
+    if (!room.currentTrack && room.queue.length === 0) {
+      if (room.autoplayEnabled) {
+        setAutoplayBlocked(false);
+        setMiniBarDismissed(false);
+        emitPlaybackUpdate({ action: "NEXT" });
+        return;
+      }
+      showToast("Search or add an online track first", "info");
+      return;
+    }
+    setAutoplayBlocked(false);
+    setMiniBarDismissed(false);
+    if (room.isPlaying) {
+      emitPlaybackUpdate({ action: "PAUSE", positionSec: currentPositionSec });
+    } else {
+      emitPlaybackUpdate({ action: "PLAY", positionSec: currentPositionSec });
+    }
+  }, [emitPlaybackUpdate, currentPositionSec, showToast]);
+
+  const seekTo = useCallback(
+    (positionSec: number) => {
+      setCurrentPositionSec(Math.max(0, positionSec));
+      emitPlaybackUpdate({ action: "SEEK", positionSec: Math.max(0, positionSec) });
+    },
+    [emitPlaybackUpdate],
+  );
+
+  const nextTrack = useCallback(() => {
+    setAutoplayBlocked(false);
+    setMiniBarDismissed(false);
+    emitPlaybackUpdate({ action: "NEXT" });
+  }, [emitPlaybackUpdate]);
+
+  const prevTrack = useCallback(() => {
+    setMiniBarDismissed(false);
+    emitPlaybackUpdate({ action: "PREV" });
+  }, [emitPlaybackUpdate]);
+
+  const selectQueuedTrack = useCallback(
+    (trackId: string) => {
+      setAutoplayBlocked(false);
+      setMiniBarDismissed(false);
+      emitPlaybackUpdate({ action: "SELECT_TRACK", trackId });
+    },
+    [emitPlaybackUpdate],
+  );
+
+  const addToQueue = useCallback(
+    (track: MusicTrack) => {
+      emitQueueMutation({ op: "ADD", track });
+      showToast(`Added "${track.title}" to queue`, "success");
+    },
+    [emitQueueMutation, showToast],
+  );
+
+  const playTrackNow = useCallback(
+    (track: MusicTrack) => {
+      setAutoplayBlocked(false);
+      setMiniBarDismissed(false);
+      emitQueueMutation({ op: "PLAY_NOW", track });
+    },
+    [emitQueueMutation],
+  );
+
+  const stopAndCloseMiniBar = useCallback(() => {
+    setMiniBarDismissed(true);
+    miniBarDismissedRef.current = true;
+    setAutoplayBlocked(false);
+
+    if (audioElRef.current) {
+      audioElRef.current.pause();
+    }
+    if (ytPlayerRef.current && ytReadyRef.current) {
+      try {
+        ytPlayerRef.current.pauseVideo();
+      } catch {}
+    }
+
+    const room = activeRoomRef.current;
+    if (!room) return;
+
+    if (room.privacyMode === "PRIVATE" || room.listenerCount <= 1) {
+      if (socket && isConnected && room.isPlaying) {
+        socket.emit("music:playback_update", {
+          roomId: room.id,
+          action: "PAUSE",
+          positionSec: 0,
+        });
+      }
+      setActiveRoom((prev) =>
+        prev ? { ...prev, isPlaying: false, playbackPositionSec: 0 } : null,
+      );
+      setCurrentPositionSec(0);
+    } else {
+      if (socket && isConnected) {
+        socket.emit("music:leave", { roomId: room.id });
+      }
+      setActiveRoom((prev) => (prev ? { ...prev, isPlaying: false } : null));
+    }
+  }, [socket, isConnected]);
+
+  const removeFromQueue = useCallback(
+    (trackId: string) => {
+      emitQueueMutation({ op: "REMOVE", trackId });
+    },
+    [emitQueueMutation],
+  );
+
+  const clearQueue = useCallback(() => {
+    emitQueueMutation({ op: "CLEAR" });
+  }, [emitQueueMutation]);
+
+  const setVolume = useCallback((vol: number) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(vol)));
+    setVolumeState(clamped);
+    try {
+      localStorage.setItem(VOLUME_STORAGE_KEY, String(clamped));
+    } catch {}
+    if (clamped > 0 && mutedRef.current) setMuted(false);
+  }, []);
+
+  const toggleMute = useCallback(() => {
+    setMuted((prev) => !prev);
+  }, []);
+
+  // Auto-advance & Two-Tier Trending/Same-Genre Autoplay when a track finishes playing
+  const handleLocalTrackEnded = useCallback(() => {
+    const room = activeRoomRef.current;
+    if (!room || !room.currentTrack || !room.isPlaying) return;
+    const finishedTrackId = room.currentTrack.id || room.currentTrack.externalId;
+    const trackKey = `${room.id}:${finishedTrackId}:${Math.floor(Date.now() / 3000)}`;
+    if (lastEndedTrackKeyRef.current === trackKey) return;
+    lastEndedTrackKeyRef.current = trackKey;
+    emitPlaybackUpdate({ action: "ENDED", finishedTrackId });
+  }, [emitPlaybackUpdate]);
+
+  const handleLocalTrackEndedRef = useRef(handleLocalTrackEnded);
+  handleLocalTrackEndedRef.current = handleLocalTrackEnded;
+
+  // Initialize hidden HTML5 <audio> element once
+  useEffect(() => {
+    const audio = new Audio();
+    audio.preload = "auto";
+    audio.crossOrigin = "anonymous";
+    audio.addEventListener("ended", () => {
+      handleLocalTrackEndedRef.current();
+    });
+    audio.addEventListener("loadedmetadata", () => {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        setDetectedDurationSec(audio.duration);
+      }
+    });
+    audioElRef.current = audio;
+
+    return () => {
+      audio.pause();
+      audio.src = "";
+      audioElRef.current = null;
+    };
+  }, []);
+
+  // Reset when user logs out
+  useEffect(() => {
+    if (!user?.username) {
+      setRooms([]);
+      setActiveRoom(null);
+      setCurrentPositionSec(0);
+      setDetectedDurationSec(0);
+      autoJoinedOnceRef.current = false;
+      if (audioElRef.current) {
+        audioElRef.current.pause();
+        audioElRef.current.src = "";
+      }
+      if (ytPlayerRef.current && ytReadyRef.current) {
+        try {
+          ytPlayerRef.current.stopVideo();
+        } catch {}
+      }
+      return;
+    }
+    refreshRooms();
+  }, [user?.username, refreshRooms]);
+
+  // Auto-join default or previously used accessible room on connect
+  useEffect(() => {
+    if (!user?.username || !isConnected || !socket) return;
+    if (activeRoomRef.current) {
+      // Re-subscribe socket on reconnect
+      joinSocketChannel(activeRoomRef.current.id).then((ack) => {
+        if (ack?.ok && ack.roomState) {
+          setActiveRoom(ack.roomState);
+        }
+      });
+      return;
+    }
+    if (autoJoinedOnceRef.current || rooms.length === 0) return;
+
+    let preferredId = "MROOM-LOUNGE";
+    try {
+      const saved = localStorage.getItem(LAST_ROOM_STORAGE_KEY);
+      if (saved && rooms.some((r) => r.id === saved && r.hasJoined)) {
+        preferredId = saved;
+      }
+    } catch {}
+
+    const target = rooms.find((r) => r.id === preferredId && r.hasJoined) ||
+      rooms.find((r) => r.id === "MROOM-LOUNGE") ||
+      rooms.find((r) => r.hasJoined);
+
+    if (target) {
+      autoJoinedOnceRef.current = true;
+      joinRoom(target.id);
+    }
+  }, [user?.username, isConnected, socket, rooms, joinRoom, joinSocketChannel]);
+
+  // Listen for real-time music room events over shared team Socket.IO channel
+  useEffect(() => {
+    if (!socket) return;
+
+    const handleRoomState = (nextState: HydratedMusicRoomState) => {
+      if (!nextState?.id) return;
+      if (activeRoomRef.current && activeRoomRef.current.id !== nextState.id) return;
+      setActiveRoom(nextState);
+      setCurrentPositionSec(getExpectedPosition(nextState));
+      if (nextState.currentTrack?.durationSec) {
+        setDetectedDurationSec(nextState.currentTrack.durationSec);
+      }
+    };
+
+    const handleListenersUpdate = (payload: {
+      roomId: string;
+      listeners: HydratedMusicRoomState["listeners"];
+      listenerCount: number;
+    }) => {
+      setActiveRoom((prev) =>
+        prev && prev.id === payload.roomId
+          ? {
+              ...prev,
+              listeners: payload.listeners,
+              listenerCount: payload.listenerCount,
+            }
+          : prev,
+      );
+    };
+
+    const handleRoomsChanged = () => {
+      refreshRooms();
+    };
+
+    const handleRoomClosed = (payload: { roomId: string }) => {
+      if (deletingRoomIdRef.current === payload.roomId) {
+        return;
+      }
+      if (activeRoomRef.current?.id === payload.roomId) {
+        showToast("Current music room was closed", "info");
+        joinRoom("MROOM-LOUNGE");
+      }
+      refreshRooms();
+    };
+
+    socket.on("music:room_state", handleRoomState);
+    socket.on("music:listeners_update", handleListenersUpdate);
+    socket.on("music:rooms_changed", handleRoomsChanged);
+    socket.on("music:room_closed", handleRoomClosed);
+
+    return () => {
+      socket.off("music:room_state", handleRoomState);
+      socket.off("music:listeners_update", handleListenersUpdate);
+      socket.off("music:rooms_changed", handleRoomsChanged);
+      socket.off("music:room_closed", handleRoomClosed);
+    };
+  }, [socket, refreshRooms, joinRoom, showToast, getExpectedPosition]);
+
+  // Ensure YouTube Player exists lazily when a YouTube track is active
+  const ensureYouTubePlayer = useCallback(async () => {
+    if (ytPlayerRef.current && ytReadyRef.current) return ytPlayerRef.current;
+    if (!ytHostRef.current) return null;
+
+    const YT = await loadYouTubeIframeApi();
+    if (!YT || !YT.Player || !ytHostRef.current) return null;
+
+    if (ytPlayerRef.current) return ytPlayerRef.current;
+
+    return new Promise((resolve) => {
+      try {
+        ytHostRef.current!.innerHTML = "";
+        const mountNode = document.createElement("div");
+        ytHostRef.current!.appendChild(mountNode);
+
+        const player = new YT.Player(mountNode, {
+          height: "120",
+          width: "120",
+          playerVars: {
+            autoplay: 0,
+            controls: 0,
+            disablekb: 1,
+            enablejsapi: 1,
+            fs: 0,
+            modestbranding: 1,
+            playsinline: 1,
+            rel: 0,
+            origin: window.location.origin,
+          },
+          events: {
+            onReady: () => {
+              ytReadyRef.current = true;
+              try {
+                player.setVolume(mutedRef.current ? 0 : volumeRef.current);
+              } catch {}
+              resolve(player);
+            },
+            onStateChange: (evt: any) => {
+              const state = evt?.data;
+              if (state === YT.PlayerState.PLAYING) {
+                setAutoplayBlocked(false);
+                try {
+                  const dur = Number(player.getDuration?.() || 0);
+                  if (dur > 0) setDetectedDurationSec(dur);
+                } catch {}
+              } else if (state === YT.PlayerState.ENDED) {
+                handleLocalTrackEndedRef.current();
+              }
+            },
+            onError: () => {
+              // Skip broken/unembeddable track smoothly after short delay if playing
+              if (activeRoomRef.current?.isPlaying) {
+                setAutoplayBlocked(false);
+                window.setTimeout(() => {
+                  if (activeRoomRef.current?.isPlaying) {
+                    handleLocalTrackEndedRef.current();
+                  }
+                }, 900);
+              }
+            },
+          },
+        });
+        ytPlayerRef.current = player;
+      } catch {
+        resolve(null);
+      }
+    });
+  }, []);
+
+  // Apply volume & mute changes smoothly to both engines
+  useEffect(() => {
+    const effectiveVol = muted || duckedForCall ? 0 : volume;
+    if (audioElRef.current) {
+      audioElRef.current.volume = effectiveVol / 100;
+      audioElRef.current.muted = muted || duckedForCall;
+    }
+    if (ytPlayerRef.current && ytReadyRef.current) {
+      try {
+        if (muted || duckedForCall) {
+          ytPlayerRef.current.mute();
+        } else {
+          ytPlayerRef.current.unMute();
+          ytPlayerRef.current.setVolume(volume);
+        }
+      } catch {}
+    }
+  }, [volume, muted, duckedForCall]);
+
+  // Synchronize underlying HTML5 / YouTube engines with server-authoritative room state
+  useEffect(() => {
+    const room = activeRoom;
+    const track = room?.currentTrack || null;
+    const shouldPlay = Boolean(
+      room?.isPlaying && track && !duckedForCall && !miniBarDismissed,
+    );
+    const targetPos = getExpectedPosition(room);
+    const audio = audioElRef.current;
+
+    if (!track) {
+      ytLoadedVideoIdRef.current = null;
+      if (audio) {
+        audio.pause();
+        if (audio.src) audio.removeAttribute("src");
+      }
+      if (ytPlayerRef.current && ytReadyRef.current) {
+        try {
+          ytPlayerRef.current.pauseVideo();
+        } catch {}
+      }
+      setCurrentPositionSec(0);
+      setDetectedDurationSec(0);
+      return;
+    }
+
+    if (track.trackSource === "DIRECT_AUDIO" && track.streamUrl) {
+      // Stop YouTube player if switching engines
+      if (ytPlayerRef.current && ytReadyRef.current) {
+        try {
+          ytPlayerRef.current.pauseVideo();
+        } catch {}
+      }
+      ytLoadedVideoIdRef.current = null;
+
+      if (audio) {
+        if (audio.src !== track.streamUrl) {
+          audio.src = track.streamUrl;
+          audio.currentTime = targetPos;
+        } else if (Math.abs(audio.currentTime - targetPos) > 2.4) {
+          audio.currentTime = targetPos;
+        }
+        audio.volume = mutedRef.current || duckedRef.current ? 0 : volumeRef.current / 100;
+
+        if (shouldPlay) {
+          audio
+            .play()
+            .then(() => setAutoplayBlocked(false))
+            .catch(() => setAutoplayBlocked(true));
+        } else {
+          audio.pause();
+          setAutoplayBlocked(false);
+        }
+      }
+      return;
+    }
+
+    // Track is YOUTUBE -> Pause HTML5 audio and route to headless YT player
+    if (audio && !audio.paused) {
+      audio.pause();
+    }
+
+    let cancelled = false;
+    (async () => {
+      const player = await ensureYouTubePlayer();
+      if (cancelled || !player || !ytReadyRef.current) return;
+
+      const isNewVideo = ytLoadedVideoIdRef.current !== track.externalId;
+      ytLoadedVideoIdRef.current = track.externalId;
+
+      try {
+        if (mutedRef.current || duckedRef.current) {
+          player.mute();
+        } else {
+          player.unMute();
+          player.setVolume(volumeRef.current);
+        }
+
+        if (isNewVideo) {
+          if (shouldPlay) {
+            player.loadVideoById({ videoId: track.externalId, startSeconds: targetPos });
+          } else {
+            player.cueVideoById({ videoId: track.externalId, startSeconds: targetPos });
+          }
+        } else {
+          const curYtTime = Number(player.getCurrentTime?.() || 0);
+          if (Math.abs(curYtTime - targetPos) > 2.5) {
+            player.seekTo(targetPos, true);
+          }
+          const ytState = player.getPlayerState?.();
+          if (shouldPlay && ytState !== 1) {
+            player.playVideo();
+          } else if (!shouldPlay && (ytState === 1 || ytState === 3)) {
+            player.pauseVideo();
+          }
+        }
+
+        if (shouldPlay) {
+          window.setTimeout(() => {
+            if (cancelled) return;
+            try {
+              const st = player.getPlayerState?.();
+              if (activeRoomRef.current?.isPlaying && !duckedRef.current && st !== 1 && st !== 3) {
+                setAutoplayBlocked(true);
+              }
+            } catch {}
+          }, 1200);
+        } else {
+          setAutoplayBlocked(false);
+        }
+      } catch {}
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRoom, duckedForCall, miniBarDismissed, ensureYouTubePlayer, getExpectedPosition]);
+
+  const resumeBlockedAudio = useCallback(() => {
+    setAutoplayBlocked(false);
+    const room = activeRoomRef.current;
+    if (!room?.currentTrack) return;
+    const targetPos = getExpectedPosition(room);
+
+    if (room.currentTrack.trackSource === "DIRECT_AUDIO" && audioElRef.current) {
+      audioElRef.current.currentTime = targetPos;
+      audioElRef.current.play().catch(() => {});
+    } else if (ytPlayerRef.current && ytReadyRef.current) {
+      try {
+        ytPlayerRef.current.seekTo(targetPos, true);
+        if (!mutedRef.current && !duckedRef.current) {
+          ytPlayerRef.current.unMute();
+          ytPlayerRef.current.setVolume(volumeRef.current);
+        }
+        ytPlayerRef.current.playVideo();
+      } catch {}
+    }
+  }, [getExpectedPosition]);
+
+  // Smooth local progress clock
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const room = activeRoomRef.current;
+      const track = room?.currentTrack;
+      if (!room || !track) return;
+
+      if (!room.isPlaying || duckedRef.current) {
+        setCurrentPositionSec(room.playbackPositionSec || 0);
+        return;
+      }
+
+      if (track.trackSource === "DIRECT_AUDIO" && audioElRef.current && !audioElRef.current.paused) {
+        setCurrentPositionSec(audioElRef.current.currentTime || 0);
+        return;
+      }
+
+      if (track.trackSource === "YOUTUBE" && ytPlayerRef.current && ytReadyRef.current) {
+        try {
+          const st = ytPlayerRef.current.getPlayerState?.();
+          if (st === 1) {
+            const cur = Number(ytPlayerRef.current.getCurrentTime?.() || 0);
+            const dur = Number(ytPlayerRef.current.getDuration?.() || 0);
+            setCurrentPositionSec(cur);
+            if (dur > 0) setDetectedDurationSec(dur);
+            return;
+          }
+        } catch {}
+      }
+
+      setCurrentPositionSec(getExpectedPosition(room));
+    }, 250);
+
+    return () => window.clearInterval(timer);
+  }, [getExpectedPosition]);
+
+  // Fetch synced lyrics cleanly whenever active track changes
+  useEffect(() => {
+    const track = activeRoom?.currentTrack;
+    if (!track || !user?.username) {
+      lastLyricsKeyRef.current = "";
+      setLyrics({ synced: [], plain: null });
+      return;
+    }
+
+    const key = `${track.externalId}::${track.title}`;
+    if (lastLyricsKeyRef.current === key) return;
+    lastLyricsKeyRef.current = key;
+
+    let cancelled = false;
+    setLoadingLyrics(true);
+    const params = new URLSearchParams({
+      title: track.title,
+      artist: track.artist || "",
+      duration: String(Math.round(track.durationSec || 0)),
+    });
+
+    apiFetch(`/api/music/lyrics?${params.toString()}`)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.ok && res.data?.success) {
+          setLyrics({
+            synced: Array.isArray(res.data.synced) ? res.data.synced : [],
+            plain: res.data.plain || null,
+          });
+        } else {
+          setLyrics({ synced: [], plain: null });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setLyrics({ synced: [], plain: null });
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingLyrics(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRoom?.currentTrack, user?.username]);
+
+  return (
+    <MusicPlayerContext.Provider
+      value={{
+        rooms,
+        activeRoom,
+        loadingRooms,
+        joiningRoomId,
+        deletingRoomId,
+        passwordPromptRoom,
+        setPasswordPromptRoom,
+        passwordError,
+        clearPasswordError,
+        currentPositionSec,
+        detectedDurationSec,
+        volume,
+        muted,
+        autoplayBlocked,
+        duckedForCall,
+        miniBarDismissed,
+        lyrics,
+        loadingLyrics,
+        refreshRooms,
+        joinRoom,
+        createRoom,
+        deleteRoom,
+        togglePlayPause,
+        seekTo,
+        nextTrack,
+        prevTrack,
+        selectQueuedTrack,
+        addToQueue,
+        playTrackNow,
+        removeFromQueue,
+        clearQueue,
+        toggleAutoplay,
+        setVolume,
+        toggleMute,
+        resumeBlockedAudio,
+        stopAndCloseMiniBar,
+      }}
+    >
+      {children}
+      {/* Offscreen 1x1 host container for built-in YouTube Audio/Video IFrame engine */}
+      <div
+        ref={ytHostRef}
+        aria-hidden="true"
+        className="fixed -bottom-16 -left-16 w-px h-px opacity-0 pointer-events-none overflow-hidden"
+      />
+    </MusicPlayerContext.Provider>
+  );
+};
+
+export function useMusicPlayer(): MusicPlayerContextValue {
+  const ctx = useContext(MusicPlayerContext);
+  if (!ctx) {
+    throw new Error("useMusicPlayer must be used inside MusicPlayerProvider");
+  }
+  return ctx;
+}

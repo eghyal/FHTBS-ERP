@@ -9,8 +9,13 @@ import {
   ArrowLeft,
   ShieldCheck,
   Share2,
+  Video,
+  Phone,
+  Calendar,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/contexts/AuthContext";
+import { useMeetingSession } from "@/contexts/MeetingSessionContext";
 import {
   type Thread,
   type Message,
@@ -39,6 +44,8 @@ interface ForumChatHeaderProps {
   pinnedMessages: Message[];
   scrollToMessage: (msgId: string) => void;
   handleTogglePin: (msg: Message) => void;
+  onInstantMeet?: (thread: Thread) => void;
+  onScheduleForThread?: (thread: Thread) => void;
 }
 
 export const ForumChatHeader = React.memo(function ForumChatHeader({
@@ -61,8 +68,28 @@ export const ForumChatHeader = React.memo(function ForumChatHeader({
   pinnedMessages,
   scrollToMessage,
   handleTogglePin,
+  onInstantMeet,
+  onScheduleForThread,
 }: ForumChatHeaderProps) {
+  const { user } = useAuth();
+  const {
+    startDirectCall,
+    presenceMap,
+    activeSession,
+    outgoingCall,
+    incomingCall,
+  } = useMeetingSession();
+
   const peer = getPeerUser(selectedThread);
+  const isDirectOneOnOne =
+    !selectedThread.is_group &&
+    Boolean(peer?.username) &&
+    peer!.username !== user?.username &&
+    (selectedThread.participants?.length || 0) <= 2;
+
+  const peerPresence = peer?.username ? presenceMap[peer.username]?.status : undefined;
+  const callBusyLocally = Boolean(activeSession || outgoingCall || incomingCall);
+
   const isPeerMgr =
     peer &&
     (String(peer.level || "").toUpperCase() === "MANAGER" ||
@@ -121,13 +148,31 @@ export const ForumChatHeader = React.memo(function ForumChatHeader({
                 <>
                   <Users className="w-3 h-3 text-stone-400 shrink-0" />
                   <span className="truncate">
-                    {selectedThread.participants?.length || 0} Members • Manage Group
+                    {selectedThread.participants?.length || 0} Members · Manage Group
                   </span>
                 </>
               ) : (
                 <>
-                  <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full shrink-0" />
-                  <span className="truncate">Click for participant info</span>
+                  <span
+                    className={cn(
+                      "w-1.5 h-1.5 rounded-full shrink-0",
+                      peerPresence === "ONLINE"
+                        ? "bg-emerald-500"
+                        : peerPresence === "IN_MEETING" || peerPresence === "BUSY"
+                          ? "bg-rose-500"
+                          : "bg-stone-300",
+                    )}
+                  />
+                  <span className="truncate">
+                    {peerPresence === "ONLINE"
+                      ? "Online"
+                      : peerPresence === "IN_MEETING"
+                        ? "In a call"
+                        : peerPresence === "BUSY"
+                          ? "Busy"
+                          : "Direct message"}
+                    {" · "}Participant info
+                  </span>
                 </>
               )}
             </p>
@@ -136,6 +181,55 @@ export const ForumChatHeader = React.memo(function ForumChatHeader({
 
         {/* Header Right Actions */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {isDirectOneOnOne && peer && (
+            <>
+              <button
+                type="button"
+                disabled={callBusyLocally}
+                onClick={() =>
+                  startDirectCall(selectedThread.id, peer.username, "DIRECT_CALL")
+                }
+                className="inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                title="Voice Call (Audio Only)"
+              >
+                <Phone className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Call</span>
+              </button>
+              <button
+                type="button"
+                disabled={callBusyLocally}
+                onClick={() =>
+                  startDirectCall(selectedThread.id, peer.username, "DIRECT_VIDEO")
+                }
+                className="inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-[11px] font-bold whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                title="Direct Video Meeting (1-on-1)"
+              >
+                <Video className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Meet</span>
+              </button>
+            </>
+          )}
+          {!isDirectOneOnOne && onInstantMeet && (
+            <button
+              type="button"
+              onClick={() => onInstantMeet(selectedThread)}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-[11px] font-bold whitespace-nowrap transition-colors cursor-pointer shrink-0"
+              title="Start instant group meeting"
+            >
+              <Video className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Meet</span>
+            </button>
+          )}
+          {onScheduleForThread && (
+            <button
+              type="button"
+              onClick={() => onScheduleForThread(selectedThread)}
+              className="h-8 w-8 inline-flex items-center justify-center rounded-xl bg-white hover:bg-stone-50 text-stone-600 hover:text-stone-900 border border-stone-200/80 transition-colors cursor-pointer shrink-0"
+              title="Schedule meeting"
+            >
+              <Calendar className="w-3.5 h-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {

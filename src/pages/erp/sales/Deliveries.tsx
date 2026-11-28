@@ -708,9 +708,6 @@ export default function Deliveries() {
               {filteredDeliveries.length} record{filteredDeliveries.length === 1 ? "" : "s"}
             </span>
           </div>
-          <div className="text-[11px] font-semibold text-stone-500">
-            Click any row to preview & export official Delivery Note PDF
-          </div>
         </div>
 
         <Table wrapperClassName="border-0 rounded-none">

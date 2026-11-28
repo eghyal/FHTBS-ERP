@@ -1014,10 +1014,10 @@ export const GridCraftTableEditor: React.FC<GridCraftTableEditorProps> = ({
                         className={cn(
                           "p-1 relative border-r border-stone-100 last:border-r-0 transition-colors",
                           !meta?.backgroundColor && isFormula && !isFocused && "bg-stone-50/70",
-                          isInSelectedRange && !isAnchor && "bg-sky-500/10",
+                          isInSelectedRange && !isAnchor && "bg-stone-500/10",
                           showSpreadsheetChrome &&
                             isAnchor &&
-                            "ring-2 ring-inset ring-stone-900 bg-sky-50/30 z-10",
+                            "ring-2 ring-inset ring-stone-900 bg-stone-100/50 z-10",
                           vAlignClass,
                           colAlignCls
                         )}

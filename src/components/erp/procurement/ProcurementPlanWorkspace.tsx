@@ -5,17 +5,12 @@ import {
   Check,
   RefreshCw,
   Trash2,
-  Lock,
-  Calendar,
   ExternalLink,
   AlertTriangle,
   Send,
   FileText,
-  ArrowRight,
-  Sparkles,
   ChevronDown,
   ChevronUp,
-  SlidersHorizontal,
   X,
   Eye,
   ShieldCheck,
@@ -31,6 +26,15 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { canViewDocFinancials, CONFIDENTIAL_PRICE_MASK } from "@/utils/rbacFinancials";
 import { Button } from "@/components/ui/Button";
+import { SegmentedTabs } from "@/components/ui/Tabs";
+import {
+  addWorkingDaysIso,
+  applyMoqRounding,
+  evaluateProcurementReconciliation,
+  evaluateWaveWorkingDaySchedule,
+  resolveEffectiveLeadTimeDays,
+  snapToWorkingDayIso,
+} from "@/utils/procurementCalcEngine";
 import { BlueprintZeroState } from "./BlueprintZeroState";
 import {
   InteractiveWaveGanttCanvas,
@@ -44,9 +48,8 @@ import {
 } from "./MasterPrOutputPreviewModal";
 import { ProcurementStandingRibbon } from "./workspace/ProcurementStandingRibbon";
 import { ProcurementBottleneckStrip } from "./workspace/ProcurementBottleneckStrip";
+import { ProcurementReconciliationGateBanner } from "./workspace/ProcurementReconciliationGateBanner";
 import {
-  addDaysClientIso,
-  daysBetweenClientIso,
   formatStrategyLabel,
   PrOutputScheduleTab,
   ReconciliationMatrixTab,
@@ -72,7 +75,13 @@ interface CandidateProject {
   wo_start_date: string | null;
   wo_end_date: string | null;
   is_master_set?: boolean;
+  bom_status?: string | null;
   bop_status?: string | null;
+  bom_to_bop_allocation_pct?: number;
+  unallocated_bom_count?: number;
+  is_ready_for_submit?: boolean;
+  readiness_blockers?: string[];
+  integration_error?: string | null;
   target_order_qty?: number;
   master_lot_size?: number;
   total_wot_lots?: number;
@@ -88,6 +97,7 @@ interface CandidateProject {
     project_allocated_qty: number;
     existing_pr_qty: number;
     net_shortage_qty: number;
+    bom_to_bop_allocation_pct?: number;
     source_mode: "BOM_MRP" | "PR_QUEUE" | "HYBRID";
     unallocated_bom_items?: {
       bom_id: string;
@@ -112,6 +122,14 @@ interface CandidateProject {
     status: string;
     total_waves: number;
   } | null;
+}
+
+interface CandidateDiagnostics {
+  total_active_projects: number;
+  ready_projects_count: number;
+  blocked_projects_count: number;
+  error_count: number;
+  errors: { project_id: string; project_name: string; error: string }[];
 }
 
 interface ProcurementPlanWorkspaceProps {
@@ -164,6 +182,10 @@ export const ProcurementPlanWorkspace: React.FC<
   // Simulation / Execution State
   const [simulatedPlan, setSimulatedPlan] = useState<any | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [simError, setSimError] = useState<string | null>(null);
+  const [candidateDiagnostics, setCandidateDiagnostics] =
+    useState<CandidateDiagnostics | null>(null);
   const [isSimulating, setIsSimulating] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [pushingPrWaveId, setPushingPrWaveId] = useState<string | null>(null);
@@ -194,9 +216,11 @@ export const ProcurementPlanWorkspace: React.FC<
     useState<boolean>(false);
 
   const projectSelectRef = useRef<HTMLSelectElement>(null);
+  const simRequestIdRef = useRef<number>(0);
 
   const fetchCandidatesAndPlans = useCallback(async () => {
     setIsLoading(true);
+    setLoadError(null);
     try {
       const [candRes, plansRes] = await Promise.all([
         apiFetch(
@@ -207,8 +231,15 @@ export const ProcurementPlanWorkspace: React.FC<
         apiFetch("/api/purchasing/procurement-plans", {}, user?.username),
       ]);
 
+      const errorParts: string[] = [];
+
       const plansList =
         plansRes.ok && Array.isArray(plansRes.data) ? plansRes.data : [];
+      if (!plansRes.ok) {
+        errorParts.push(
+          `Saved Plans API (${plansRes.status || "ERR"}): ${plansRes.error || "Failed to load saved plans"}`,
+        );
+      }
       setSavedPlans(plansList);
 
       let prList: CandidateProject[] = [];
@@ -217,6 +248,19 @@ export const ProcurementPlanWorkspace: React.FC<
           ? candRes.data.pr_candidates
           : [];
         setPrCandidates(prList);
+        if (candRes.data.diagnostics) {
+          setCandidateDiagnostics(candRes.data.diagnostics);
+        }
+      } else {
+        errorParts.push(
+          `Active Projects API (${candRes.status || "ERR"}): ${candRes.error || "Failed to integrate active manufacturing projects"}`,
+        );
+      }
+
+      if (errorParts.length > 0) {
+        const combined = errorParts.join(" · ");
+        setLoadError(combined);
+        showToast(combined, "error");
       }
 
       if (initialProjectId) {
@@ -242,9 +286,11 @@ export const ProcurementPlanWorkspace: React.FC<
           return;
         }
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error("Failed to load procurement plan candidates:", err);
-      showToast("Failed to load procurement plan data", "error");
+      const errMsg = err?.message || "Failed to load procurement plan data";
+      setLoadError(errMsg);
+      showToast(errMsg, "error");
     } finally {
       setIsLoading(false);
     }
@@ -264,7 +310,9 @@ export const ProcurementPlanWorkspace: React.FC<
       const targetProj = options?.overrideProjectId || selectedProjectId;
       if (!targetProj) return;
 
+      const reqId = ++simRequestIdRef.current;
       setIsSimulating(true);
+      setSimError(null);
       setActiveSavedPlanId(null);
       try {
         const res = await apiFetch(
@@ -283,19 +331,36 @@ export const ProcurementPlanWorkspace: React.FC<
           user?.username,
         );
 
+        // Discard stale out-of-order responses when user changes strategy/buffer rapidly
+        if (reqId !== simRequestIdRef.current) return;
+
         if (res.ok && res.data) {
           setSimulatedPlan(res.data);
+          setSimError(null);
           if (
             options?.overrideWotLotsPerWave === undefined &&
             res.data.wot_lots_per_wave
           ) {
             setWotLotsPerWave(Number(res.data.wot_lots_per_wave));
           }
+        } else {
+          const errMsg =
+            res.error ||
+            `MRP Simulation failed (HTTP ${res.status || 500}) for project ${targetProj}`;
+          setSimError(errMsg);
+          showToast(errMsg, "error");
         }
-      } catch (err) {
-        console.error("Failed to calculate wave schedule:", err);
+      } catch (err: any) {
+        if (reqId === simRequestIdRef.current) {
+          console.error("Failed to calculate wave schedule:", err);
+          const errMsg = err?.message || "Failed to calculate wave schedule";
+          setSimError(errMsg);
+          showToast(errMsg, "error");
+        }
       } finally {
-        setIsSimulating(false);
+        if (reqId === simRequestIdRef.current) {
+          setIsSimulating(false);
+        }
       }
     },
     [
@@ -304,15 +369,29 @@ export const ProcurementPlanWorkspace: React.FC<
       wotLotsPerWave,
       leadTimeBufferDays,
       user?.username,
+      showToast,
     ],
   );
 
   // Auto-simulate when project is selected so the locked GANTT is immediately ready
   useEffect(() => {
-    if (selectedProjectId && !activeSavedPlanId && !simulatedPlan && !isSimulating) {
+    if (
+      selectedProjectId &&
+      !activeSavedPlanId &&
+      !simulatedPlan &&
+      !isSimulating &&
+      !simError
+    ) {
       runSimulation({ overrideProjectId: selectedProjectId });
     }
-  }, [selectedProjectId, activeSavedPlanId, simulatedPlan, isSimulating, runSimulation]);
+  }, [
+    selectedProjectId,
+    activeSavedPlanId,
+    simulatedPlan,
+    isSimulating,
+    simError,
+    runSimulation,
+  ]);
 
   const applyBatchWaveUpdatesToPlan = useCallback(
     (
@@ -330,40 +409,29 @@ export const ProcurementPlanWorkspace: React.FC<
       const updatedWaves = basePlan.waves.map((w: any) => {
         const match = updateMap.get(Number(w.wave_number));
         if (!match) return w;
-        const orderDate = match.newOrderDate;
-        const arrivalDate = match.newArrivalDate;
-        const maxLt = Number(w.max_lead_time_days || 4);
-        const nextWave = {
-          ...w,
-          target_order_date: orderDate,
-          target_arrival_date: arrivalDate,
-        };
-        const prodNeedDate = nextWave.production_need_date || arrivalDate;
-        const feasibleOrder = orderDate < todayIso ? todayIso : orderDate;
-        const feasibleArrival = addDaysClientIso(feasibleOrder, maxLt);
-        const plannedSlack = daysBetweenClientIso(arrivalDate, prodNeedDate);
-        const feasibleSlack = daysBetweenClientIso(
-          feasibleArrival,
-          prodNeedDate,
-        );
-        const delayDays = Math.max(0, -feasibleSlack, -plannedSlack);
-        const isBottleneck =
-          feasibleArrival > prodNeedDate || arrivalDate > prodNeedDate;
-        const severity: "CRITICAL" | "WARNING" | "OPTIMAL" = isBottleneck
-          ? "CRITICAL"
-          : orderDate < todayIso || feasibleSlack < leadTimeBufferDays
-            ? "WARNING"
-            : "OPTIMAL";
+        const maxLt = Math.max(1, Number(w.max_lead_time_days || 4));
+        const scheduleEval = evaluateWaveWorkingDaySchedule({
+          orderDate: match.newOrderDate,
+          arrivalDate: match.newArrivalDate,
+          productionNeedDate: w.production_need_date || match.newArrivalDate,
+          maxLeadTimeDays: maxLt,
+          bufferWorkingDays: leadTimeBufferDays,
+          todayIso,
+        });
 
-        nextWave.is_expedite_required = orderDate < todayIso;
-        nextWave.feasible_order_date = feasibleOrder;
-        nextWave.feasible_arrival_date = feasibleArrival;
-        nextWave.planned_slack_days = plannedSlack;
-        nextWave.feasible_slack_days = feasibleSlack;
-        nextWave.bottleneck_delay_days = delayDays;
-        nextWave.is_bottleneck = isBottleneck;
-        nextWave.bottleneck_severity = severity;
-        return nextWave;
+        return {
+          ...w,
+          target_order_date: scheduleEval.target_order_date,
+          target_arrival_date: scheduleEval.target_arrival_date,
+          feasible_order_date: scheduleEval.feasible_order_date,
+          feasible_arrival_date: scheduleEval.feasible_arrival_date,
+          planned_slack_days: scheduleEval.planned_slack_days,
+          feasible_slack_days: scheduleEval.feasible_slack_days,
+          bottleneck_delay_days: scheduleEval.bottleneck_delay_days,
+          is_expedite_required: scheduleEval.is_expedite_required,
+          is_bottleneck: scheduleEval.is_bottleneck,
+          bottleneck_severity: scheduleEval.bottleneck_severity,
+        };
       });
 
       return {
@@ -426,27 +494,29 @@ export const ProcurementPlanWorkspace: React.FC<
         if (w.status === "GRN_RECEIVED") return w;
         const baseOrder = w.target_order_date || todayIso;
         const baseArrival = w.target_arrival_date || todayIso;
-        const slippedArrival = addDaysClientIso(baseArrival, slipDays);
-        const prodNeedDate = w.production_need_date || baseArrival;
-        const plannedSlack = daysBetweenClientIso(slippedArrival, prodNeedDate);
-        const delayDays = Math.max(0, -plannedSlack);
-        const isBottleneck = slippedArrival > prodNeedDate;
-        const severity: "CRITICAL" | "WARNING" | "OPTIMAL" = isBottleneck
-          ? "CRITICAL"
-          : plannedSlack < leadTimeBufferDays
-          ? "WARNING"
-          : "OPTIMAL";
+        const slippedArrival = addWorkingDaysIso(baseArrival, slipDays);
+        const maxLt = Math.max(1, Number(w.max_lead_time_days || 4));
+        const scheduleEval = evaluateWaveWorkingDaySchedule({
+          orderDate: baseOrder,
+          arrivalDate: slippedArrival,
+          productionNeedDate: w.production_need_date || baseArrival,
+          maxLeadTimeDays: maxLt + Math.max(0, slipDays),
+          bufferWorkingDays: leadTimeBufferDays,
+          todayIso,
+        });
 
         return {
           ...w,
-          target_order_date: baseOrder,
-          target_arrival_date: slippedArrival,
-          feasible_arrival_date: slippedArrival,
-          planned_slack_days: plannedSlack,
-          feasible_slack_days: plannedSlack,
-          bottleneck_delay_days: delayDays,
-          is_bottleneck: isBottleneck,
-          bottleneck_severity: severity,
+          target_order_date: scheduleEval.target_order_date,
+          target_arrival_date: scheduleEval.target_arrival_date,
+          feasible_order_date: scheduleEval.feasible_order_date,
+          feasible_arrival_date: scheduleEval.feasible_arrival_date,
+          planned_slack_days: scheduleEval.planned_slack_days,
+          feasible_slack_days: scheduleEval.feasible_slack_days,
+          bottleneck_delay_days: scheduleEval.bottleneck_delay_days,
+          is_expedite_required: scheduleEval.is_expedite_required,
+          is_bottleneck: scheduleEval.is_bottleneck,
+          bottleneck_severity: scheduleEval.bottleneck_severity,
         };
       });
 
@@ -473,52 +543,60 @@ export const ProcurementPlanWorkspace: React.FC<
       []) as any[];
     if (!sourceWaves.length) return;
 
-    const todayIso = new Date().toISOString().split("T")[0];
+    const todayIso = snapToWorkingDayIso(
+      new Date().toISOString().split("T")[0],
+      "NEXT",
+    );
     const basePlan = simulatedPlan || savedPlanObj;
 
     const realignedWaves = sourceWaves.map((w: any) => {
       if (w.status === "GRN_RECEIVED") return w;
       const maxLt = Math.max(1, Number(w.max_lead_time_days || 4));
-      const baseProdNeed =
+      const baseProdNeed = snapToWorkingDayIso(
         w.production_need_date ||
-        addDaysClientIso(todayIso, maxLt + leadTimeBufferDays);
+          addWorkingDaysIso(todayIso, maxLt + leadTimeBufferDays),
+        "NEXT",
+      );
 
-      // Desired arrival is leadTimeBufferDays prior to BOP station start
-      let targetArrival = addDaysClientIso(baseProdNeed, -leadTimeBufferDays);
-      let targetOrder = addDaysClientIso(targetArrival, -maxLt);
+      // Desired arrival is leadTimeBufferDays working days prior to BOP station start
+      let targetArrival = addWorkingDaysIso(baseProdNeed, -leadTimeBufferDays);
+      let targetOrder = addWorkingDaysIso(targetArrival, -maxLt);
       let effectiveProdNeed = baseProdNeed;
 
-      // If ideal order date is in the past, clamp order to today and ensure arrival precedes BOP start
+      // If ideal order date is in the past, clamp order to today (working day) and push BOP need if needed
       if (targetOrder < todayIso) {
         targetOrder = todayIso;
-        targetArrival = addDaysClientIso(todayIso, maxLt);
+        targetArrival = addWorkingDaysIso(todayIso, maxLt);
         if (targetArrival > effectiveProdNeed) {
-          effectiveProdNeed = addDaysClientIso(
+          effectiveProdNeed = addWorkingDaysIso(
             targetArrival,
             leadTimeBufferDays,
           );
         }
       }
 
-      const plannedSlack = daysBetweenClientIso(
-        targetArrival,
-        effectiveProdNeed,
-      );
+      const scheduleEval = evaluateWaveWorkingDaySchedule({
+        orderDate: targetOrder,
+        arrivalDate: targetArrival,
+        productionNeedDate: effectiveProdNeed,
+        maxLeadTimeDays: maxLt,
+        bufferWorkingDays: leadTimeBufferDays,
+        todayIso,
+      });
 
       return {
         ...w,
-        target_order_date: targetOrder,
-        target_arrival_date: targetArrival,
-        feasible_order_date: targetOrder,
-        feasible_arrival_date: targetArrival,
-        production_need_date: effectiveProdNeed,
-        planned_slack_days: plannedSlack,
-        feasible_slack_days: plannedSlack,
-        bottleneck_delay_days: 0,
-        is_bottleneck: false,
-        is_expedite_required: false,
-        bottleneck_severity:
-          plannedSlack < leadTimeBufferDays ? "WARNING" : "OPTIMAL",
+        target_order_date: scheduleEval.target_order_date,
+        target_arrival_date: scheduleEval.target_arrival_date,
+        feasible_order_date: scheduleEval.feasible_order_date,
+        feasible_arrival_date: scheduleEval.feasible_arrival_date,
+        production_need_date: scheduleEval.production_need_date,
+        planned_slack_days: scheduleEval.planned_slack_days,
+        feasible_slack_days: scheduleEval.feasible_slack_days,
+        bottleneck_delay_days: scheduleEval.bottleneck_delay_days,
+        is_bottleneck: scheduleEval.is_bottleneck,
+        is_expedite_required: scheduleEval.is_expedite_required,
+        bottleneck_severity: scheduleEval.bottleneck_severity,
       };
     });
 
@@ -529,7 +607,7 @@ export const ProcurementPlanWorkspace: React.FC<
       waves: realignedWaves,
     });
     showToast(
-      `Schedule auto-realigned across ${realignedWaves.length} wave(s) with ${leadTimeBufferDays}d safety buffer`,
+      `Schedule auto-realigned across ${realignedWaves.length} wave(s) on Mon–Fri working days (${leadTimeBufferDays}wd buffer)`,
       "success",
     );
   }, [
@@ -540,121 +618,226 @@ export const ProcurementPlanWorkspace: React.FC<
     showToast,
   ]);
 
-  const handleWaveItemQtyChange = (
-    waveNumber: number,
-    itemIndex: number,
-    newQty: number,
-  ) => {
-    if (!simulatedPlan) return;
-    const validQty = Math.max(0.01, Number(newQty) || 0.01);
+  const handleWaveItemQtyChange = useCallback(
+    (waveNumber: number, itemIndex: number, newQty: number) => {
+      const validQty = Number(Math.max(0.01, Number(newQty) || 0.01).toFixed(2));
 
-    setSimulatedPlan((prev: any) => {
-      const updatedWaves = prev.waves.map((w: any) => {
-        if (w.wave_number !== waveNumber) return w;
-        const nextItems = w.items.map((it: any, idx: number) => {
-          if (idx !== itemIndex) return it;
-          const nextSubtotal = Math.round(
-            validQty * Number(it.unit_price || 0),
+      setSimulatedPlan((prev: any) => {
+        if (!prev || !Array.isArray(prev.waves)) return prev;
+        const updatedWaves = prev.waves.map((w: any) => {
+          if (w.wave_number !== waveNumber) return w;
+          const nextItems = w.items.map((it: any, idx: number) => {
+            if (idx !== itemIndex) return it;
+            const nextSubtotal = Math.round(
+              validQty * Number(it.unit_price || 0),
+            );
+            const netBase = Number(it.net_required_qty ?? it.allocated_wave_qty ?? 0);
+            const itemMoq = Math.max(1, Number(it.moq || 1));
+            const nextSurplus =
+              itemMoq > 1
+                ? Number(Math.max(0, validQty - netBase).toFixed(2))
+                : 0;
+            return {
+              ...it,
+              allocated_wave_qty: validQty,
+              moq_surplus_qty: nextSurplus,
+              subtotal_cost: nextSubtotal,
+            };
+          });
+          const nextWaveQty = Number(
+            nextItems
+              .reduce(
+                (s: number, it: any) => s + Number(it.allocated_wave_qty || 0),
+                0,
+              )
+              .toFixed(2),
           );
+          const nextWaveCost = nextItems.reduce(
+            (s: number, it: any) => s + Number(it.subtotal_cost || 0),
+            0,
+          );
+
           return {
-            ...it,
-            allocated_wave_qty: validQty,
-            subtotal_cost: nextSubtotal,
+            ...w,
+            items: nextItems,
+            total_qty_units: nextWaveQty,
+            estimated_cost: nextWaveCost,
           };
         });
-        const nextWaveQty = nextItems.reduce(
-          (s: number, it: any) => s + Number(it.allocated_wave_qty || 0),
-          0,
+
+        const totalLot = Number(
+          updatedWaves
+            .reduce(
+              (s: number, w: any) => s + Number(w.total_qty_units || 0),
+              0,
+            )
+            .toFixed(2),
         );
-        const nextWaveCost = nextItems.reduce(
-          (s: number, it: any) => s + Number(it.subtotal_cost || 0),
+        const totalBudget = updatedWaves.reduce(
+          (s: number, w: any) => s + Number(w.estimated_cost || 0),
           0,
         );
 
         return {
-          ...w,
-          items: nextItems,
-          total_qty_units: nextWaveQty,
-          estimated_cost: nextWaveCost,
+          ...prev,
+          total_lot_qty: totalLot,
+          total_estimated_budget: totalBudget,
+          waves: updatedWaves,
         };
       });
+    },
+    [],
+  );
 
-      const totalLot = updatedWaves.reduce(
-        (s: number, w: any) => s + Number(w.total_qty_units || 0),
-        0,
-      );
-      const totalBudget = updatedWaves.reduce(
-        (s: number, w: any) => s + Number(w.estimated_cost || 0),
-        0,
-      );
+  const handleItemVendorChange = useCallback(
+    async (
+      waveNumber: number,
+      itemIndex: number,
+      item: any,
+      newSupplierId: string,
+    ) => {
+      const supObj = suppliers.find((s) => s.id === newSupplierId);
 
-      return {
-        ...prev,
-        total_lot_qty: totalLot,
-        total_estimated_budget: totalBudget,
-        waves: updatedWaves,
-      };
-    });
-  };
-
-  const handleItemVendorChange = async (
-    waveNumber: number,
-    itemIndex: number,
-    item: any,
-    newSupplierId: string,
-  ) => {
-    const supObj = suppliers.find((s) => s.id === newSupplierId);
-
-    if (
-      activeSavedPlanId &&
-      item.id &&
-      !String(item.id).startsWith("PPI-SIM")
-    ) {
-      try {
-        const res = await apiFetch(
-          `/api/purchasing/procurement-plans/${activeSavedPlanId}/items/${item.id}/supplier`,
-          {
-            method: "PATCH",
-            body: JSON.stringify({ supplier_id: newSupplierId || null }),
-          },
-          user?.username,
-        );
-        if (res.ok) {
-          await fetchCandidatesAndPlans();
-          showToast("Supplier updated", "success");
+      if (
+        activeSavedPlanId &&
+        item.id &&
+        !String(item.id).startsWith("PPI-SIM")
+      ) {
+        try {
+          const res = await apiFetch(
+            `/api/purchasing/procurement-plans/${activeSavedPlanId}/items/${item.id}/supplier`,
+            {
+              method: "PATCH",
+              body: JSON.stringify({ supplier_id: newSupplierId || null }),
+            },
+            user?.username,
+          );
+          if (res.ok) {
+            await fetchCandidatesAndPlans();
+            showToast(
+              res.data?.recalculated_order_date
+                ? `Supplier updated (${res.data.lead_time_days}wd LT · Order release ${res.data.recalculated_order_date})`
+                : "Supplier & working-day lead time updated",
+              "success",
+            );
+          } else {
+            showToast(res.error || "Failed to update supplier", "error");
+          }
+        } catch (err) {
+          console.error(err);
+          showToast("Failed to update supplier", "error");
         }
-      } catch (err) {
-        console.error(err);
-        showToast("Failed to update supplier", "error");
+        return;
       }
-      return;
-    }
 
-    setSimulatedPlan((prev: any) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        waves: prev.waves.map((w: any) => {
-          if (w.wave_number !== waveNumber) return w;
-          return {
-            ...w,
-            items: w.items.map((it: any, idx: number) =>
-              idx === itemIndex
-                ? {
-                    ...it,
-                    preferred_supplier_id: supObj?.id || null,
-                    preferred_supplier_name: supObj?.name || null,
-                  }
-                : it,
-            ),
-          };
-        }),
-      };
-    });
-  };
+      const todayIso = new Date().toISOString().split("T")[0];
+      setSimulatedPlan((prev: any) => {
+        if (!prev || !Array.isArray(prev.waves)) return prev;
+        return {
+          ...prev,
+          waves: prev.waves.map((w: any) => {
+            if (w.wave_number !== waveNumber) return w;
+            const nextItems = (w.items || []).map((it: any, idx: number) => {
+              if (idx !== itemIndex) return it;
+              const resolvedLt = resolveEffectiveLeadTimeDays(
+                supObj?.lead_time_days,
+                it.lead_time_days,
+                4,
+              );
+              const resolvedMoq = Math.max(
+                1,
+                Number(supObj?.moq || it.moq || 1),
+              );
+              return {
+                ...it,
+                preferred_supplier_id: supObj?.id || null,
+                preferred_supplier_name: supObj?.name || null,
+                lead_time_days: resolvedLt,
+                moq: resolvedMoq,
+              };
+            });
+
+            const nextMaxLt = Math.max(
+              1,
+              ...nextItems.map((it: any) => Number(it.lead_time_days || 4)),
+            );
+            const arrivalIso = snapToWorkingDayIso(
+              w.target_arrival_date || todayIso,
+              "PREV",
+            );
+            const recalcOrderDate = addWorkingDaysIso(arrivalIso, -nextMaxLt);
+            const scheduleEval = evaluateWaveWorkingDaySchedule({
+              orderDate: recalcOrderDate,
+              arrivalDate: arrivalIso,
+              productionNeedDate: w.production_need_date || arrivalIso,
+              maxLeadTimeDays: nextMaxLt,
+              bufferWorkingDays: leadTimeBufferDays,
+              todayIso,
+            });
+
+            return {
+              ...w,
+              max_lead_time_days: nextMaxLt,
+              target_order_date: scheduleEval.target_order_date,
+              target_arrival_date: scheduleEval.target_arrival_date,
+              feasible_order_date: scheduleEval.feasible_order_date,
+              feasible_arrival_date: scheduleEval.feasible_arrival_date,
+              planned_slack_days: scheduleEval.planned_slack_days,
+              feasible_slack_days: scheduleEval.feasible_slack_days,
+              bottleneck_delay_days: scheduleEval.bottleneck_delay_days,
+              is_expedite_required: scheduleEval.is_expedite_required,
+              is_bottleneck: scheduleEval.is_bottleneck,
+              bottleneck_severity: scheduleEval.bottleneck_severity,
+              items: nextItems,
+            };
+          }),
+        };
+      });
+    },
+    [
+      suppliers,
+      activeSavedPlanId,
+      user?.username,
+      fetchCandidatesAndPlans,
+      showToast,
+      leadTimeBufferDays,
+    ],
+  );
 
   const handleSavePlan = async () => {
     if (!simulatedPlan || !simulatedPlan.waves?.length) return;
+
+    // Strict ISA-95 Engineering Readiness Hard-Stop (BOM Authorized + BOP Authorized + 100% BOM→BOP Allocation)
+    const activeCand = prCandidates.find(
+      (c) => c.project_id === simulatedPlan.project_id,
+    );
+    const unallocList =
+      simulatedPlan?.mrp_summary?.unallocated_bom_items ||
+      activeCand?.mrp_summary?.unallocated_bom_items ||
+      [];
+    if (
+      activeCand?.is_ready_for_submit === false ||
+      unallocList.length > 0
+    ) {
+      const reason =
+        activeCand?.readiness_blockers?.[0] ||
+        `${unallocList.length} BOM material(s) not fully allocated to a BOP Product Card.`;
+      showToast(`Submission blocked: ${reason}`, "error");
+      return;
+    }
+
+    // Strict 100% BOM/PR Reconciliation Gate before submitting strategy
+    const reconCheck = evaluateProcurementReconciliation(simulatedPlan.waves);
+    if (!reconCheck.isFullyReconciled) {
+      setShowItemsTable(true);
+      setActiveOutputTab("RECONCILIATION_MATRIX");
+      showToast(
+        `Submit blocked: ${reconCheck.unbalancedCount} material(s) do not match 100% of BOM/PR baseline (${reconCheck.shortfallCount} shortfall, ${reconCheck.excessNonMoqCount} over-allocated). Normalize quantities first.`,
+        "error",
+      );
+      return;
+    }
+
     setIsSaving(true);
     try {
       const res = await apiFetch(
@@ -684,7 +867,7 @@ export const ProcurementPlanWorkspace: React.FC<
       if (res.ok && res.data?.id) {
         showToast(
           res.data.message ||
-            `Strategy submitted! Plan ${res.data.plan_code} & Master PR ${res.data.master_pr_number || ""} routed to Requisition Queue (/requests) for Manager review.`,
+            `Strategy submitted! Plan ${res.data.plan_code} & Master PR ${res.data.master_pr_number || ""} routed to PR Registry & MRP Netting for Manager Gate 2 authorization.`,
           "success",
         );
         setSimulatedPlan(null);
@@ -871,6 +1054,21 @@ export const ProcurementPlanWorkspace: React.FC<
 
   const handleAuthorizeMasterPr = async (planId: string) => {
     if (!planId || isAuthorizingMasterPr) return;
+
+    const targetPlan = savedPlans.find((p) => p.id === planId);
+    if (targetPlan && Array.isArray(targetPlan.waves)) {
+      const reconCheck = evaluateProcurementReconciliation(targetPlan.waves);
+      if (!reconCheck.isFullyReconciled) {
+        setShowItemsTable(true);
+        setActiveOutputTab("RECONCILIATION_MATRIX");
+        showToast(
+          `Authorization blocked: ${reconCheck.unbalancedCount} material(s) are unbalanced against 100% BOM/PR baseline. Normalize quantities before authorizing Master PR.`,
+          "error",
+        );
+        return;
+      }
+    }
+
     setIsAuthorizingMasterPr(true);
     try {
       const res = await apiFetch(
@@ -926,7 +1124,7 @@ export const ProcurementPlanWorkspace: React.FC<
       return;
     }
 
-    // Client-side rebalance for uncommitted simulatedPlan
+    // Client-side MOQ-aware rebalance for uncommitted simulatedPlan
     if (!simulatedPlan || !Array.isArray(simulatedPlan.waves)) return;
     setSimulatedPlan((prev: any) => {
       if (!prev || !Array.isArray(prev.waves)) return prev;
@@ -934,6 +1132,7 @@ export const ProcurementPlanWorkspace: React.FC<
         string,
         {
           baselineQty: number;
+          moq: number;
           entries: { waveIdx: number; itemIdx: number; qty: number }[];
         }
       >();
@@ -943,11 +1142,13 @@ export const ProcurementPlanWorkspace: React.FC<
           const code = String(it.item_code || it.item_name || "");
           const alloc = Number(it.allocated_wave_qty || 0);
           const base = Number(it.total_project_qty || alloc);
+          const itemMoq = Math.max(1, Number(it.moq || 1));
           if (!itemMap.has(code)) {
-            itemMap.set(code, { baselineQty: base, entries: [] });
+            itemMap.set(code, { baselineQty: base, moq: itemMoq, entries: [] });
           }
           const grp = itemMap.get(code)!;
           if (base > grp.baselineQty) grp.baselineQty = base;
+          if (itemMoq > grp.moq) grp.moq = itemMoq;
           grp.entries.push({ waveIdx: wIdx, itemIdx: iIdx, qty: alloc });
         });
       });
@@ -959,35 +1160,45 @@ export const ProcurementPlanWorkspace: React.FC<
 
       for (const [, grp] of itemMap.entries()) {
         const currentSum = grp.entries.reduce((s, e) => s + e.qty, 0);
-        if (Math.abs(currentSum - grp.baselineQty) <= 0.001) continue;
-        let running = 0;
+        let runningNet = 0;
         grp.entries.forEach((e, idx) => {
-          let nextVal = 0;
+          let netTarget = 0;
           if (idx === grp.entries.length - 1) {
-            nextVal = Number(Math.max(0.01, grp.baselineQty - running).toFixed(2));
+            netTarget = Number(
+              Math.max(0.01, grp.baselineQty - runningNet).toFixed(2),
+            );
           } else if (currentSum > 0) {
-            nextVal = Number(
+            netTarget = Number(
               Math.max(0.01, (e.qty / currentSum) * grp.baselineQty).toFixed(2),
             );
-            running += nextVal;
+            runningNet += netTarget;
           } else {
-            nextVal = Number(
+            netTarget = Number(
               Math.max(0.01, grp.baselineQty / grp.entries.length).toFixed(2),
             );
-            running += nextVal;
+            runningNet += netTarget;
           }
+
+          const moqRounded = applyMoqRounding(netTarget, grp.moq);
           const targetItem = nextWaves[e.waveIdx].items[e.itemIdx];
-          targetItem.allocated_wave_qty = nextVal;
+          targetItem.net_required_qty = netTarget;
+          targetItem.moq = moqRounded.moq;
+          targetItem.moq_surplus_qty = moqRounded.surplusQty;
+          targetItem.allocated_wave_qty = moqRounded.orderedQty;
           targetItem.subtotal_cost = Math.round(
-            nextVal * Number(targetItem.unit_price || 0),
+            moqRounded.orderedQty * Number(targetItem.unit_price || 0),
           );
         });
       }
 
       const recomputedWaves = nextWaves.map((w: any) => {
-        const nextWaveQty = (w.items || []).reduce(
-          (s: number, it: any) => s + Number(it.allocated_wave_qty || 0),
-          0,
+        const nextWaveQty = Number(
+          (w.items || [])
+            .reduce(
+              (s: number, it: any) => s + Number(it.allocated_wave_qty || 0),
+              0,
+            )
+            .toFixed(2),
         );
         const nextWaveCost = (w.items || []).reduce(
           (s: number, it: any) => s + Number(it.subtotal_cost || 0),
@@ -1002,9 +1213,10 @@ export const ProcurementPlanWorkspace: React.FC<
 
       return {
         ...prev,
-        total_lot_qty: recomputedWaves.reduce(
-          (s: number, w: any) => s + Number(w.total_qty_units || 0),
-          0,
+        total_lot_qty: Number(
+          recomputedWaves
+            .reduce((s: number, w: any) => s + Number(w.total_qty_units || 0), 0)
+            .toFixed(2),
         ),
         total_estimated_budget: recomputedWaves.reduce(
           (s: number, w: any) => s + Number(w.estimated_cost || 0),
@@ -1014,7 +1226,7 @@ export const ProcurementPlanWorkspace: React.FC<
       };
     });
     showToast(
-      "Simulated wave quantities normalized to 100% of baseline requirement",
+      "Simulated wave quantities normalized to 100% baseline with MOQ rounding",
       "success",
     );
   };
@@ -1117,64 +1329,16 @@ export const ProcurementPlanWorkspace: React.FC<
   const mrpSummary =
     activePlanView?.mrp_summary || selectedCandidate?.mrp_summary || null;
 
-  // Compute Reconciliation Matrix (from saved plan or live simulation waves)
-  const computedReconciliationMatrix: ReconciliationRow[] = useMemo(() => {
-    if (
-      displayedSavedPlan &&
-      Array.isArray(displayedSavedPlan.reconciliation_matrix) &&
-      displayedSavedPlan.reconciliation_matrix.length > 0
-    ) {
-      return displayedSavedPlan.reconciliation_matrix;
-    }
+  // Compute Reconciliation Summary & Matrix via shared strict 100% + MOQ engine
+  const computedReconciliationSummary = useMemo(() => {
     if (!activePlanView?.waves || !Array.isArray(activePlanView.waves)) {
-      return [];
+      return evaluateProcurementReconciliation([]);
     }
-    const map = new Map<string, ReconciliationRow>();
-    for (const w of activePlanView.waves) {
-      for (const it of w.items || []) {
-        const code = String(it.item_code || it.item_name || "ITEM");
-        const alloc = Number(it.allocated_wave_qty || 0);
-        const base = Number(it.total_project_qty || alloc);
-        if (!map.has(code)) {
-          map.set(code, {
-            item_code: code,
-            item_name: it.item_name || code,
-            uom: it.uom || "PCS",
-            product_node_name: it.product_node_name || null,
-            baseline_required_qty: base,
-            total_allocated_qty: 0,
-            variance_qty: 0,
-            is_balanced: true,
-            wave_splits: [],
-          });
-        }
-        const entry = map.get(code)!;
-        if (base > entry.baseline_required_qty) {
-          entry.baseline_required_qty = base;
-        }
-        entry.total_allocated_qty = Number(
-          (entry.total_allocated_qty + alloc).toFixed(2),
-        );
-        entry.wave_splits.push({
-          wave_number: Number(w.wave_number),
-          station_focus: w.station_focus || `Wave ${w.wave_number}`,
-          allocated_qty: alloc,
-          target_arrival_date: w.target_arrival_date || "",
-          wave_status: w.status || "PLANNED",
-        });
-      }
-    }
-    return Array.from(map.values()).map((r) => {
-      const variance = Number(
-        (r.total_allocated_qty - r.baseline_required_qty).toFixed(2),
-      );
-      return {
-        ...r,
-        variance_qty: variance,
-        is_balanced: Math.abs(variance) <= 0.01,
-      };
-    });
-  }, [displayedSavedPlan, activePlanView]);
+    return evaluateProcurementReconciliation(activePlanView.waves);
+  }, [activePlanView]);
+
+  const computedReconciliationMatrix: ReconciliationRow[] =
+    computedReconciliationSummary.rows;
 
   // Compute Consolidated Master PR Schedule Lines & Summary
   const computedMasterPrSummary = useMemo(() => {
@@ -1334,56 +1498,127 @@ export const ProcurementPlanWorkspace: React.FC<
     Array.isArray(activePlanView?.waves) &&
     activePlanView.waves.length > 0;
 
+  const selectedUnallocatedItems =
+    mrpSummary?.unallocated_bom_items ||
+    selectedCandidate?.mrp_summary?.unallocated_bom_items ||
+    [];
+  const selectedReadinessBlockers = selectedCandidate?.readiness_blockers || [];
+  const isSubmitBlockedByReadiness = Boolean(
+    selectedCandidate &&
+      (selectedCandidate.is_ready_for_submit === false ||
+        selectedUnallocatedItems.length > 0),
+  );
+  const selectedAllocationPct = Number(
+    mrpSummary?.bom_to_bop_allocation_pct ??
+      selectedCandidate?.bom_to_bop_allocation_pct ??
+      100,
+  );
+
   return (
     <div className="space-y-4">
       {/* 
         ========================================================================
-        TOP HEAD BAR: Project Selector Dropdown Only (No "Run Engine" button)
+        TOP HEAD BAR: Project Selector Dropdown + Readiness Diagnostics + Actions
         ========================================================================
       */}
-      <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-4 shadow-2xs space-y-4">
+      <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-4 shadow-2xs space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
-          {/* Left: Project Selector Only */}
-          <div className="flex-1 min-w-[260px] max-w-md">
-            <label
-              htmlFor="project-selector"
-              className="block text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400 mb-1"
-            >
-              Manufacturing Project
-            </label>
-            <select
-              id="project-selector"
-              ref={projectSelectRef}
-              value={selectedProjectId}
-              onChange={(e) => {
-                const nextId = e.target.value;
-                setSelectedProjectId(nextId);
-                setSimulatedPlan(null);
-                setIsStrategyPlanningActive(false);
-                if (nextId) {
-                  const matchingPlan = savedPlans.find(
-                    (p) => p.project_id === nextId,
-                  );
-                  if (matchingPlan) {
-                    setActiveSavedPlanId(matchingPlan.id);
+          {/* Left: Project Selector + Sync Button */}
+          <div className="flex-1 min-w-[260px] max-w-xl">
+            <div className="flex items-center justify-between mb-1">
+              <label
+                htmlFor="project-selector"
+                className="block text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400"
+              >
+                Manufacturing Project ({prCandidates.length} Active)
+              </label>
+              {candidateDiagnostics && (
+                <span className="text-[11px] font-mono tabular-nums text-stone-500 dark:text-stone-400">
+                  <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                    {candidateDiagnostics.ready_projects_count} ready
+                  </span>
+                  <span aria-hidden="true"> · </span>
+                  <span
+                    className={
+                      candidateDiagnostics.blocked_projects_count > 0
+                        ? "text-amber-700 dark:text-amber-400 font-semibold"
+                        : ""
+                    }
+                  >
+                    {candidateDiagnostics.blocked_projects_count} pending gate
+                  </span>
+                  {candidateDiagnostics.error_count > 0 && (
+                    <>
+                      <span aria-hidden="true"> · </span>
+                      <span className="text-rose-700 dark:text-rose-400 font-semibold">
+                        {candidateDiagnostics.error_count} error
+                      </span>
+                    </>
+                  )}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                id="project-selector"
+                ref={projectSelectRef}
+                value={selectedProjectId}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setSelectedProjectId(nextId);
+                  setSimulatedPlan(null);
+                  setSimError(null);
+                  setIsStrategyPlanningActive(false);
+                  if (nextId) {
+                    const matchingPlan = savedPlans.find(
+                      (p) => p.project_id === nextId,
+                    );
+                    if (matchingPlan) {
+                      setActiveSavedPlanId(matchingPlan.id);
+                    } else {
+                      setActiveSavedPlanId(null);
+                    }
                   } else {
                     setActiveSavedPlanId(null);
                   }
-                } else {
-                  setActiveSavedPlanId(null);
-                }
-              }}
-              className="no-base-style w-full h-9 px-3 text-xs bg-white dark:bg-stone-850 border border-stone-300 dark:border-stone-700 rounded-lg font-semibold text-stone-900 dark:text-stone-100 focus:border-stone-500 focus:outline-none"
-            >
-              <option value="">-- Select Manufacturing Project --</option>
-              {prCandidates.map((cand) => (
-                <option key={cand.project_id} value={cand.project_id}>
-                  {cand.spk_number ? `[${cand.spk_number}] ` : ""}
-                  {cand.project_name}
-                  {cand.pending_item_count > 0 ? ` (${cand.pending_item_count} items)` : ""}
-                </option>
-              ))}
-            </select>
+                }}
+                className="no-base-style flex-1 h-9 px-3 text-xs bg-white dark:bg-stone-850 border border-stone-300 dark:border-stone-700 rounded-lg font-semibold text-stone-900 dark:text-stone-100 focus:border-stone-500 focus:outline-none"
+              >
+                <option value="">-- Select Manufacturing Project --</option>
+                {prCandidates.map((cand) => {
+                  const readinessLabel = cand.integration_error
+                    ? "[Integration Error]"
+                    : cand.is_ready_for_submit === false
+                      ? `[Gate Blocked · BOP ${cand.bom_to_bop_allocation_pct ?? 0}%]`
+                      : cand.pending_item_count > 0
+                        ? `[READY · ${cand.pending_item_count} items]`
+                        : "[READY · Stock Covered]";
+                  return (
+                    <option key={cand.project_id} value={cand.project_id}>
+                      {cand.spk_number ? `[${cand.spk_number}] ` : ""}
+                      {cand.project_name} — {readinessLabel}
+                    </option>
+                  );
+                })}
+              </select>
+              <Button
+                type="button"
+                variant="secondary"
+                size="icon-sm"
+                onClick={() => {
+                  fetchCandidatesAndPlans();
+                  if (selectedProjectId && !activeSavedPlanId) {
+                    runSimulation({ overrideProjectId: selectedProjectId });
+                  }
+                }}
+                disabled={isLoading || isSimulating}
+                title="Refresh Active Projects & Re-run MRP Netting"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${isLoading || isSimulating ? "animate-spin" : ""}`}
+                />
+              </Button>
+            </div>
           </div>
 
           {/* Right: Strategy Actions (Active in Strategy Mode or locked shortcuts) */}
@@ -1408,10 +1643,16 @@ export const ProcurementPlanWorkspace: React.FC<
                     size="sm"
                     variant="primary"
                     isLoading={isSaving}
+                    disabled={isSubmitBlockedByReadiness}
                     leftIcon={<Check className="w-3.5 h-3.5" />}
                     onClick={handleSavePlan}
                     className="text-xs font-semibold"
-                    title="Submit Procurement Wave Strategy"
+                    title={
+                      isSubmitBlockedByReadiness
+                        ? selectedReadinessBlockers[0] ||
+                          "Submission blocked: BOM/BOP readiness incomplete."
+                        : "Submit Procurement Wave Strategy"
+                    }
                   >
                     {isRevisionEditMode
                       ? "Resubmit Strategy"
@@ -1505,11 +1746,124 @@ export const ProcurementPlanWorkspace: React.FC<
             )}
           </div>
         </div>
+
+        {/* Active Project Integration & ISA-95 Readiness Diagnostic Strip */}
+        {selectedCandidate && (
+          <div className="pt-2.5 border-t border-stone-200/80 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono tabular-nums text-stone-600 dark:text-stone-300">
+              <span>
+                BOM:{" "}
+                <strong
+                  className={
+                    String(selectedCandidate.bom_status || "").toUpperCase() ===
+                    "AUTHORIZED"
+                      ? "text-emerald-700 dark:text-emerald-400"
+                      : "text-amber-700 dark:text-amber-400"
+                  }
+                >
+                  {selectedCandidate.bom_status || "DRAFT"}
+                </strong>
+              </span>
+              <span aria-hidden="true" className="text-stone-400">·</span>
+              <span>
+                BOP:{" "}
+                <strong
+                  className={
+                    String(selectedCandidate.bop_status || "").toUpperCase() ===
+                    "AUTHORIZED"
+                      ? "text-emerald-700 dark:text-emerald-400"
+                      : "text-amber-700 dark:text-amber-400"
+                  }
+                >
+                  {selectedCandidate.bop_status || "DRAFT"}
+                </strong>
+              </span>
+              <span aria-hidden="true" className="text-stone-400">·</span>
+              <span>
+                BOM→BOP Allocation:{" "}
+                <strong
+                  className={
+                    selectedAllocationPct >= 100
+                      ? "text-emerald-700 dark:text-emerald-400"
+                      : "text-amber-700 dark:text-amber-400"
+                  }
+                >
+                  {selectedAllocationPct}%
+                </strong>
+              </span>
+              <span aria-hidden="true" className="text-stone-400">·</span>
+              <span>
+                Net Shortage:{" "}
+                <strong className="text-stone-900 dark:text-stone-100">
+                  {Number(
+                    mrpSummary?.net_shortage_qty ??
+                      selectedCandidate.total_lot_qty ??
+                      0,
+                  )}{" "}
+                  unit
+                </strong>
+              </span>
+              <span aria-hidden="true" className="text-stone-400">·</span>
+              <span>
+                PPIC Schedule:{" "}
+                <strong
+                  className={
+                    isMasterCommitted
+                      ? "text-emerald-700 dark:text-emerald-400"
+                      : "text-stone-700 dark:text-stone-300"
+                  }
+                >
+                  {isMasterCommitted ? "MASTER LOCKED" : "ESTIMATED"}
+                </strong>
+              </span>
+            </div>
+            {isSubmitBlockedByReadiness && (
+              <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                Complete BOM &amp; BOP readiness before submission
+              </span>
+            )}
+          </div>
+        )}
       </div>
+
+      {/* Explicit API Error & Recovery Banner (Never Swallow Errors Silently) */}
+      {(loadError || simError) && (
+        <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="flex items-start gap-2.5 text-rose-900 dark:text-rose-200">
+            <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <div className="font-bold">
+                {loadError
+                  ? "Procurement API Integration Error"
+                  : "MRP Simulation Engine Error"}
+              </div>
+              <p className="text-[11px] opacity-90 font-mono">
+                {loadError || simError}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => {
+                if (loadError) fetchCandidatesAndPlans();
+                if (simError && selectedProjectId) {
+                  runSimulation({ overrideProjectId: selectedProjectId });
+                }
+              }}
+              leftIcon={<RefreshCw className="w-3 h-3" />}
+            >
+              Retry
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* 
         ========================================================================
-        BODY CONTENT: ZERO-STATE vs. LOADING vs. (LOCKED GANTT vs ACTIVE WORKSPACE)
+        BODY CONTENT: ZERO-STATE vs. LOADING vs. DIAGNOSTIC vs. GANTT WORKSPACE
         ========================================================================
       */}
       {isLoading || (isSimulating && !hasActivePlanData) ? (
@@ -1522,13 +1876,126 @@ export const ProcurementPlanWorkspace: React.FC<
               Loading Manufacturing Project Schedule
             </div>
             <p className="text-[11px] text-stone-500 dark:text-stone-400 max-w-sm">
-              Evaluating BOP routing, Product Card allocations, and supplier lead times...
+              Evaluating BOP routing, Product Card allocations, and inventory SSOT netting...
             </p>
           </div>
         </div>
-      ) : !selectedProjectId || !hasActivePlanData ? (
+      ) : !selectedProjectId ? (
         /* Zero-state blueprint when no project selected */
-        <BlueprintZeroState candidateCount={prCandidates.length} />
+        <BlueprintZeroState
+          candidateCount={
+            candidateDiagnostics?.total_active_projects ?? prCandidates.length
+          }
+          readyCount={candidateDiagnostics?.ready_projects_count ?? 0}
+          blockedCount={candidateDiagnostics?.blocked_projects_count ?? 0}
+          errorCount={candidateDiagnostics?.error_count ?? 0}
+          apiError={loadError}
+          onRetry={fetchCandidatesAndPlans}
+        />
+      ) : !hasActivePlanData ? (
+        /* Selected Active Project Diagnostic Panel (0-wave / Blocked / Fully Covered / Error) */
+        <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+            <div className="space-y-1">
+              <div className="text-[11px] font-mono uppercase tracking-wider text-stone-500 dark:text-stone-400">
+                <span>Active Project MRP Diagnostic</span>
+                {selectedCandidate?.spk_number && (
+                  <>
+                    <span aria-hidden="true"> · </span>
+                    <span>{selectedCandidate.spk_number}</span>
+                  </>
+                )}
+              </div>
+              <h3 className="text-base font-bold text-stone-900 dark:text-stone-100">
+                {selectedCandidate?.project_name || selectedProjectId}
+              </h3>
+              <p className="text-xs text-stone-600 dark:text-stone-400 max-w-2xl leading-relaxed">
+                {selectedCandidate?.integration_error
+                  ? `Project integration error: ${selectedCandidate.integration_error}`
+                  : isSubmitBlockedByReadiness
+                    ? "Procurement waves cannot be generated until BOM/BOP authorization and 100% BOP material allocation are complete."
+                    : "All project material requirements are covered by warehouse free stock, reservations, or active Purchase Requests (Net Shortage = 0)."}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  fetchCandidatesAndPlans();
+                  runSimulation({ overrideProjectId: selectedProjectId });
+                }}
+                leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
+              >
+                Re-Evaluate MRP
+              </Button>
+            </div>
+          </div>
+
+          {/* MRP Netting SSOT Breakdown */}
+          {mrpSummary && (
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-3 border-t border-stone-200/80 dark:border-stone-800 font-mono tabular-nums">
+              <div className="p-3 rounded-xl bg-stone-50 dark:bg-stone-950/60 border border-stone-200/80 dark:border-stone-800">
+                <div className="text-[11px] uppercase text-stone-500">Gross BOM</div>
+                <div className="text-sm font-bold text-stone-900 dark:text-stone-100 mt-0.5">
+                  {mrpSummary.gross_bom_total_qty}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-stone-50 dark:bg-stone-950/60 border border-stone-200/80 dark:border-stone-800">
+                <div className="text-[11px] uppercase text-stone-500">Free Stock</div>
+                <div className="text-sm font-bold text-emerald-700 dark:text-emerald-400 mt-0.5">
+                  {mrpSummary.warehouse_free_usable_qty}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-stone-50 dark:bg-stone-950/60 border border-stone-200/80 dark:border-stone-800">
+                <div className="text-[11px] uppercase text-stone-500">Reserved</div>
+                <div className="text-sm font-bold text-stone-800 dark:text-stone-200 mt-0.5">
+                  {mrpSummary.project_allocated_qty}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-stone-50 dark:bg-stone-950/60 border border-stone-200/80 dark:border-stone-800">
+                <div className="text-[11px] uppercase text-stone-500">Active PR</div>
+                <div className="text-sm font-bold text-stone-900 dark:text-stone-100 mt-0.5">
+                  {mrpSummary.existing_pr_qty}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-stone-50 dark:bg-stone-950/60 border border-stone-200/80 dark:border-stone-800">
+                <div className="text-[11px] uppercase text-stone-500">Net Shortage</div>
+                <div className="text-sm font-bold text-amber-700 dark:text-amber-400 mt-0.5">
+                  {mrpSummary.net_shortage_qty}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Blockers & Unallocated BOM List */}
+          {selectedReadinessBlockers.length > 0 && (
+            <div className="rounded-lg border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 p-3.5 space-y-1.5 text-xs">
+              <div className="font-semibold text-amber-950 dark:text-amber-200 flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                <span>ISA-95 Readiness Blockers</span>
+              </div>
+              <ul className="list-disc pl-5 space-y-1 text-amber-900 dark:text-amber-300">
+                {selectedReadinessBlockers.map((blocker, idx) => (
+                  <li key={idx}>{blocker}</li>
+                ))}
+              </ul>
+              {selectedUnallocatedItems.length > 0 && (
+                <div className="pt-1.5 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px] text-amber-950 dark:text-amber-200">
+                  {selectedUnallocatedItems.map((ub: any) => (
+                    <span key={ub.bom_id}>
+                      <strong>{ub.item_code}</strong> ({ub.item_name}):{" "}
+                      <span className="text-rose-700 dark:text-rose-400">
+                        {ub.unallocated_qty} {ub.uom} unallocated
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       ) : !isStrategyPlanningActive ? (
         /* 
           ======================================================================
@@ -1619,13 +2086,6 @@ export const ProcurementPlanWorkspace: React.FC<
                     ))}
                   </div>
                 </div>
-                <Link
-                  to="/engineering"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 border border-stone-300 dark:border-stone-700 hover:bg-stone-200 dark:hover:bg-stone-700 text-xs font-semibold shrink-0 self-start lg:self-center"
-                >
-                  Allocate in BOP Editor
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </Link>
               </div>
             )}
 
@@ -1655,7 +2115,7 @@ export const ProcurementPlanWorkspace: React.FC<
                   Unlock the wave schedule below to adjust target delivery dates,
                   quantities, or suppliers, then click{" "}
                   <strong>Resubmit Strategy</strong> to route the updated Master
-                  PR back to Requisition Queue (<code>/requests</code>).
+                  PR back to the <strong>PR Registry &amp; MRP Netting</strong> tab.
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -1762,6 +2222,17 @@ export const ProcurementPlanWorkspace: React.FC<
               />
             </div>
 
+            {/* Strict 100% BOM/PR Reconciliation & Working-Day/MOQ Gate Banner */}
+            <ProcurementReconciliationGateBanner
+              summary={computedReconciliationSummary}
+              isRebalancingQty={isRebalancingQty}
+              onRebalanceQuantities={handleRebalanceQuantities}
+              onOpenReconciliationTab={() => {
+                setShowItemsTable(true);
+                setActiveOutputTab("RECONCILIATION_MATRIX");
+              }}
+            />
+
             {/* Master PR Output, Reconciliation, Wave Editor & WOT Partial Delivery Center */}
             <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl overflow-hidden shadow-2xs">
             {/* Top Master PR Lifecycle & Governance Header (Streamlined) */}
@@ -1824,102 +2295,82 @@ export const ProcurementPlanWorkspace: React.FC<
                   </Button>
                 )}
 
-                <button
+                <Button
                   type="button"
+                  size="xs"
+                  variant="ghost"
                   onClick={() => setShowItemsTable((p) => !p)}
-                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100 cursor-pointer"
+                  rightIcon={
+                    showItemsTable ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )
+                  }
                 >
-                  <span>{showItemsTable ? "Hide" : "Show"}</span>
-                  {showItemsTable ? (
-                    <ChevronUp className="w-3.5 h-3.5" />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  )}
-                </button>
+                  {showItemsTable ? "Hide" : "Show"}
+                </Button>
               </div>
             </div>
 
                 {/* Segmented Navigation Bar */}
                 {showItemsTable && (
                   <>
-                    <div className="px-4 py-2 bg-stone-100/70 dark:bg-stone-900 border-b border-stone-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2">
-                      <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-stone-200/70 dark:bg-stone-850 border border-stone-300/80 dark:border-stone-800">
-                        <button
-                          type="button"
-                          onClick={() => setActiveOutputTab("PR_OUTPUT_SCHEDULE")}
-                          className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
-                            activeOutputTab === "PR_OUTPUT_SCHEDULE"
-                              ? "bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-2xs"
-                              : "text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200"
-                          }`}
-                        >
-                          <FileText className="w-3.5 h-3.5" />
-                          <span>
-                            Master PR Schedule ({computedMasterPrSummary.lines.length})
-                          </span>
-                        </button>
+                    <div className="px-4 py-2.5 bg-stone-50/80 dark:bg-stone-900 border-b border-stone-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2.5">
+                      <SegmentedTabs
+                        size="sm"
+                        activeId={activeOutputTab}
+                        onChange={(val) =>
+                          setActiveOutputTab(
+                            val as
+                              | "PR_OUTPUT_SCHEDULE"
+                              | "RECONCILIATION_MATRIX"
+                              | "WAVE_ITEM_EDITOR"
+                              | "PARTIAL_DELIVERY_CHAIN",
+                          )
+                        }
+                        items={[
+                          {
+                            id: "PR_OUTPUT_SCHEDULE",
+                            label: "Master PR Schedule",
+                            icon: <FileText className="w-3.5 h-3.5" />,
+                            badge: computedMasterPrSummary.lines.length,
+                          },
+                          {
+                            id: "RECONCILIATION_MATRIX",
+                            label: "Reconciliation",
+                            icon: <Scale className="w-3.5 h-3.5" />,
+                            badge: computedReconciliationMatrix.length,
+                          },
+                          {
+                            id: "WAVE_ITEM_EDITOR",
+                            label: "Wave Editor",
+                            icon: <Layers className="w-3.5 h-3.5" />,
+                            badge: activePlanView.waves.length,
+                          },
+                          {
+                            id: "PARTIAL_DELIVERY_CHAIN",
+                            label: "WOT Partial Delivery & Invoicing",
+                            icon: <Truck className="w-3.5 h-3.5" />,
+                          },
+                        ]}
+                      />
 
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setActiveOutputTab("RECONCILIATION_MATRIX")
-                          }
-                          className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
-                            activeOutputTab === "RECONCILIATION_MATRIX"
-                              ? "bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-2xs"
-                              : "text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200"
-                          }`}
-                        >
-                          <Scale className="w-3.5 h-3.5" />
-                          <span>
-                            Reconciliation ({computedReconciliationMatrix.length})
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setActiveOutputTab("WAVE_ITEM_EDITOR")}
-                          className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
-                            activeOutputTab === "WAVE_ITEM_EDITOR"
-                              ? "bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-2xs"
-                              : "text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200"
-                          }`}
-                        >
-                          <Layers className="w-3.5 h-3.5" />
-                          <span>
-                            Wave Editor ({activePlanView.waves.length})
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setActiveOutputTab("PARTIAL_DELIVERY_CHAIN")
-                          }
-                          className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
-                            activeOutputTab === "PARTIAL_DELIVERY_CHAIN"
-                              ? "bg-indigo-600 text-white shadow-2xs"
-                              : "text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200"
-                          }`}
-                        >
-                          <Truck className="w-3.5 h-3.5" />
-                          <span>
-                            WOT Partial Delivery &amp; Invoicing
-                          </span>
-                        </button>
-                      </div>
-
-                      <div className="flex items-center gap-3 text-[11px] font-mono text-stone-600 dark:text-stone-400">
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-stone-600 dark:text-stone-400 tabular-nums">
                         {selectedWaveNumbers.length > 0 && (
-                          <span className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/70 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-bold">
-                            Filtered: {selectedWaveNumbers.map((n) => `W${n}`).join(", ")}{" "}
-                            <button
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-stone-200/80 dark:bg-stone-800 text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 font-bold">
+                            <span>
+                              Filtered: {selectedWaveNumbers.map((n) => `W${n}`).join(", ")}
+                            </span>
+                            <Button
                               type="button"
+                              size="xs"
+                              variant="ghost"
                               onClick={() => setSelectedWaveNumbers([])}
-                              className="ml-1 underline cursor-pointer"
+                              className="h-5 px-1 text-[11px] underline"
                             >
-                              (Show All)
-                            </button>
+                              Show All
+                            </Button>
                           </span>
                         )}
                         <span>

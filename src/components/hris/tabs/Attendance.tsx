@@ -50,14 +50,14 @@ const SHIFTS = [
     short: "Shift 3 · Night",
     window: "23:00 – 07:00",
     label: "Shift 3 - Night (23:00 - 07:00)",
-    icon: <Moon className="w-4 h-4 text-indigo-500" />,
+    icon: <Moon className="w-4 h-4 text-stone-600" />,
   },
   {
     id: "GENERAL",
     short: "General Office",
     window: "08:00 – 17:00",
     label: "General Office (08:00 - 17:00)",
-    icon: <Building className="w-4 h-4 text-sky-500" />,
+    icon: <Building className="w-4 h-4 text-stone-600" />,
   },
 ];
 
@@ -302,7 +302,7 @@ export const HrAttendanceTab: React.FC<HrAttendanceTabProps> = React.memo(
                   <span
                     className={`text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${
                       isSelected
-                        ? "bg-sky-500/20 text-sky-300 border border-sky-400/30"
+                        ? "bg-white/15 text-stone-200 border border-white/20"
                         : "bg-stone-100 text-[#646876]"
                     }`}
                   >
@@ -327,7 +327,7 @@ export const HrAttendanceTab: React.FC<HrAttendanceTabProps> = React.memo(
                     </span>
                     <span
                       className={`text-xs font-bold tabular-nums ${
-                        isSelected ? "text-emerald-300" : "text-sky-600"
+                        isSelected ? "text-emerald-300" : "text-stone-700"
                       }`}
                     >
                       {stat.hours.toFixed(1)} hrs
@@ -521,7 +521,7 @@ export const HrAttendanceTab: React.FC<HrAttendanceTabProps> = React.memo(
                 onClick={handleOpenNewManual}
                 className="h-10 px-4 bg-[#121318] hover:bg-[#1E2028] text-white text-xs font-bold rounded-2xl flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
               >
-                <Plus className="w-4 h-4 text-sky-400" />
+                <Plus className="w-4 h-4 text-stone-300" />
                 <span>Manual Log</span>
               </button>
             </div>
@@ -548,7 +548,7 @@ export const HrAttendanceTab: React.FC<HrAttendanceTabProps> = React.memo(
                     >
                       {/* Staff Identity & Shift */}
                       <div className="flex items-center gap-3.5 min-w-[210px]">
-                        <div className="w-11 h-11 rounded-2xl bg-sky-50 border border-sky-200/60 text-sky-700 font-extrabold text-xs flex items-center justify-center uppercase shrink-0">
+                        <div className="w-11 h-11 rounded-2xl bg-stone-100 border border-stone-200 text-stone-700 font-extrabold text-xs flex items-center justify-center uppercase shrink-0">
                           {String(
                             att.employee_name || att.employee_username || "U",
                           ).slice(0, 2)}
@@ -583,7 +583,7 @@ export const HrAttendanceTab: React.FC<HrAttendanceTabProps> = React.memo(
                               </>
                             ) : att.clock_in_location ? (
                               <>
-                                <MapPin className="w-3 h-3 text-sky-500" />
+                                <MapPin className="w-3 h-3 text-stone-500" />
                                 <span className="truncate max-w-[150px]">
                                   {att.clock_in_location}
                                 </span>
@@ -601,7 +601,7 @@ export const HrAttendanceTab: React.FC<HrAttendanceTabProps> = React.memo(
                         </div>
                         <div className="w-full h-2.5 rounded-full bg-stone-200/70 overflow-hidden flex">
                           <div
-                            className="h-full bg-gradient-to-r from-sky-500 to-emerald-500 rounded-l-full"
+                            className="h-full bg-emerald-600 rounded-l-full"
                             style={{ width: `${Math.max(15, barPct)}%` }}
                           />
                           {otHrs > 0 && (

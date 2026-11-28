@@ -64,7 +64,7 @@ export const ChatNotificationToast = React.memo(function ChatNotificationToast({
                     <span className="truncate max-w-[100px]">{textBefore}</span>
                   )}
                   <span className="shrink-0 flex items-center gap-1 bg-stone-100 text-stone-700 px-1.5 py-0.5 rounded text-[10px]">
-                    {type === "NTP" && <FileCheck className="w-3 h-3 text-teal-600" />}
+                    {type === "NTP" && <FileCheck className="w-3 h-3 text-emerald-600" />}
                     {type === "PROJECT" && <Briefcase className="w-3 h-3" />}
                     {type === "PR" && <ClipboardList className="w-3 h-3" />}
                     {type === "PO" && <ShoppingCart className="w-3 h-3" />}

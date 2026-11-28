@@ -2,8 +2,9 @@ import { Router } from "express";
 import db from "../../db/database.ts";
 import { logAudit } from "../../utils/audit.ts";
 import { requireRole, getActor } from "../../middleware/auth.ts";
-import { simulateMultiProjectSchedule } from "../../utils/scheduleEngine.ts";
+import { simulateMultiProjectSchedule, normalizeFactoryFactor } from "../../utils/scheduleEngine.ts";
 import type { CapacityProfile, ProcessNodeV2, MaterialGate } from "../../utils/scheduleEngine.ts";
+import { evaluateProjectScmSupplyGate } from "./cutting.ts";
 
 export const commandCenterRouter = Router();
 
@@ -100,10 +101,71 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
       }
     } catch (_) {}
 
-    // D. Fetch Active Line Stops
+    // D. Fetch Active Line Stops, Active NDPs, Broken Machines & Live Shift/Overtime Schedules
     const activeLineStops = db.prepare(`
       SELECT * FROM stop_line_events WHERE status = 'ACTIVE'
     `).all() as any[];
+
+    const activeNdps = db.prepare(`
+      SELECT * FROM notice_to_down_processes
+      WHERE status IN ('ACTIVE', 'BLOCKED_PENDING_PROCUREMENT')
+    `).all() as any[];
+
+    const brokenMachines = db.prepare(`
+      SELECT id, name, item_code FROM items
+      WHERE (type = 'MACHINE' OR item_type = 'MACHINE')
+        AND deleted_at IS NULL
+        AND (COALESCE(operational_status, '') IN ('BROKEN', 'MAINTENANCE') OR COALESCE(machine_status, '') IN ('BROKEN', 'MAINTENANCE'))
+    `).all() as any[];
+
+    const activeMachineDowntimes: { machineId: string; resumeAt?: string; reason?: string }[] = [];
+    for (const ndp of activeNdps) {
+      const mId = ndp.machine_id || ndp.affected_machine_id;
+      if (mId) {
+        const downHrs = Number(ndp.estimated_down_hours) || 48;
+        const startMs = new Date(ndp.down_started_at || ndp.created_at || Date.now()).getTime();
+        activeMachineDowntimes.push({
+          machineId: String(mId),
+          resumeAt: new Date(startMs + downHrs * 3600000).toISOString(),
+          reason: ndp.ndp_number || ndp.reason_category || "Active NDP",
+        });
+      }
+    }
+    for (const bm of brokenMachines) {
+      if (!activeMachineDowntimes.some((d) => d.machineId === String(bm.id))) {
+        activeMachineDowntimes.push({
+          machineId: String(bm.id),
+          resumeAt: new Date(Date.now() + 48 * 3600000).toISOString(),
+          reason: `Machine ${bm.item_code || bm.name} BROKEN/MAINTENANCE`,
+        });
+      }
+    }
+
+    // Derive live active CapacityProfile from approved project_overtime_schedules
+    let liveExtraHours = 0;
+    let liveWorkOnSaturday = false;
+    let activeOvertimeEntries = 0;
+    try {
+      const otRows = db.prepare(`
+        SELECT date, AVG(COALESCE(overtime_hours, 0)) as avg_ot, COUNT(*) as cnt
+        FROM project_overtime_schedules
+        WHERE status IN ('APPROVED', 'ACTIVE')
+          AND date >= date('now', '-7 days')
+          AND date <= date('now', '+21 days')
+        GROUP BY date
+      `).all() as any[];
+      if (otRows.length > 0) {
+        activeOvertimeEntries = otRows.reduce((s, r) => s + Number(r.cnt || 0), 0);
+        liveExtraHours = Math.min(
+          4,
+          Number((otRows.reduce((s, r) => s + Number(r.avg_ot || 0), 0) / otRows.length).toFixed(1)),
+        );
+        liveWorkOnSaturday = otRows.some((r) => {
+          const d = new Date(`${r.date}T00:00:00Z`);
+          return !Number.isNaN(d.getTime()) && d.getUTCDay() === 6;
+        });
+      }
+    } catch (_) {}
 
     // E. Run Multi-Project Simulation Engine v2 (Only for Engineering-Authorized Projects)
     const nonFinishedProjects = activeProjects.filter(
@@ -111,7 +173,11 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
     );
     const mappedProjects = nonFinishedProjects.map((proj) => {
       const procs = bopRows
-        .filter((b) => b.project_id === proj.id)
+        .filter((b) => {
+          if (b.project_id !== proj.id) return false;
+          const nt = String(b.node_type || "PROCESS").toUpperCase();
+          return nt !== "START" && nt !== "END" && nt !== "PRODUCT";
+        })
         .map((b) => {
           let predIds: string[] = [];
           try {
@@ -129,11 +195,11 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
             machineId: b.assigned_machine_id || b.machine_id,
             machineCode: b.machine_code || "MC-01",
             machineName: b.machine_name || "Standard Machine",
-            cycleTimeMinutes: b.cycle_time_minutes || 2,
-            setupTimeMinutes: b.setup_time_minutes || 0,
-            scrapRate: b.scrap_rate || 0.02,
-            manpowerRequired: b.manpower_allocated || 1,
-            targetQty: proj.qty || 100,
+            cycleTimeMinutes: Number(b.cycle_time_minutes) || 20,
+            setupTimeMinutes: Number(b.setup_time_minutes) || 0,
+            scrapRate: Number(b.scrap_rate) || 0.02,
+            manpowerRequired: Math.max(1, Number(b.manpower_allocated) || 1),
+            targetQty: Math.max(1, Number(proj.qty) || 1),
             predecessorIds: predIds,
             status: b.status,
           } as ProcessNodeV2;
@@ -144,19 +210,22 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
         name: proj.name,
         spkNumber: proj.spk_number,
         dueDate: proj.due_date || new Date(Date.now() + 14 * 86400000).toISOString().split("T")[0],
-        factoryFactor: proj.factory_factor || 85,
+        factoryFactor: normalizeFactoryFactor(proj.factory_factor, 0.85) * 100,
         priority: proj.priority || 3,
         processes: procs,
       };
     });
 
+    const effectiveHoursPerDay = Number((8 + liveExtraHours).toFixed(1));
     const activeProfile: CapacityProfile = {
-      id: "DEFAULT_PROFILE",
-      name: "Normal 8h Shift",
-      hoursPerDay: 8,
+      id: activeOvertimeEntries > 0 ? "LIVE_OVERTIME_PROFILE" : "DEFAULT_PROFILE",
+      name: activeOvertimeEntries > 0
+        ? `Live Shift (${effectiveHoursPerDay}h/day${liveWorkOnSaturday ? " + Sat" : ""})`
+        : "Normal 8h Shift",
+      hoursPerDay: effectiveHoursPerDay,
       shiftStartHour: 8,
-      shiftEndHour: 17,
-      workOnSaturday: false,
+      shiftEndHour: Math.min(22, Math.round(9 + effectiveHoursPerDay)),
+      workOnSaturday: liveWorkOnSaturday,
       extraShiftCount: 0,
     };
 
@@ -164,66 +233,79 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
       projects: mappedProjects,
       materialGates,
       capacityProfile: activeProfile,
-      activeLineStops: activeLineStops.map((s) => ({ stationId: s.station_id, resumeAt: s.est_resume_at })),
+      activeLineStops: [
+        ...activeLineStops.map((s) => ({ stationId: s.station_id, resumeAt: s.est_resume_at })),
+        ...activeNdps
+          .filter((n) => n.station_id)
+          .map((n) => ({
+            stationId: String(n.station_id),
+            resumeAt: new Date(
+              new Date(n.down_started_at || n.created_at || Date.now()).getTime() +
+                (Number(n.estimated_down_hours) || 48) * 3600000,
+            ).toISOString(),
+          })),
+      ],
+      activeMachineDowntimes,
     });
 
-    // F. Fetch Active WIP / WOT from task_travel_tags & production_lots
-    const wotList = db.prepare(`
-      SELECT 
-        tt.id as tag_id,
-        tt.tag_number,
-        tt.project_id,
+    // F. Unified Active WIP / WOT from work_order_tickets (consistent with project WOT counts & KPIs)
+    const wotTicketRows = db.prepare(`
+      SELECT
+        w.id as wot_id,
+        COALESCE(w.wot_number, w.lot_number, w.id) as tag_number,
+        w.project_id,
         p.name as project_name,
-        p.spk_number,
-        tt.bop_id,
-        bop.process_name,
-        bop.step_sequence,
-        COALESCE(bop.station_id, s.id, 'ST-01') as station_id,
-        COALESCE(s.station_name, 'Station ' || bop.step_sequence) as station_name,
-        tt.operator_name,
-        tt.qc_inspector,
-        tt.qc_status,
-        tt.good_qty,
-        tt.scrap_qty,
-        tt.started_at,
-        tt.completed_at,
-        tt.created_at,
+        COALESCE(p.spk_number, w.project_id) as spk_number,
+        w.current_process_id as bop_id,
+        COALESCE(bop.process_name, 'Shop Floor Process') as process_name,
+        COALESCE(bop.step_sequence, 1) as step_sequence,
+        COALESCE(w.current_station_id, bop.station_id, 'ST-01') as station_id,
+        COALESCE(ps.station_name, s.station_name, 'Station ' || COALESCE(bop.step_sequence, 1)) as station_name,
+        w.qty as good_qty,
+        0 as scrap_qty,
+        w.status as raw_status,
+        w.started_at,
+        w.completed_at,
+        w.created_at,
         ndp.id as active_ndp_id,
         COALESCE(ndp.reason_category, ndp.ndp_number, 'NDP Issue') as ndp_title
-      FROM task_travel_tags tt
-      JOIN projects p ON tt.project_id = p.id
-      LEFT JOIN bill_of_processes bop ON tt.bop_id = bop.id
-      LEFT JOIN stations s ON bop.station_id = s.id
-      LEFT JOIN notice_to_down_processes ndp ON (ndp.project_id = tt.project_id AND ndp.status = 'ACTIVE')
-      ORDER BY tt.created_at DESC
-      LIMIT 100
+      FROM work_order_tickets w
+      JOIN projects p ON w.project_id = p.id
+      LEFT JOIN bill_of_processes bop ON w.current_process_id = bop.id
+      LEFT JOIN project_stations ps ON COALESCE(w.current_station_id, bop.station_id) = ps.id
+      LEFT JOIN stations s ON COALESCE(w.current_station_id, bop.station_id) = s.id
+      LEFT JOIN notice_to_down_processes ndp ON (ndp.project_id = w.project_id AND ndp.status IN ('ACTIVE', 'BLOCKED_PENDING_PROCUREMENT'))
+      WHERE p.deleted_at IS NULL AND p.status NOT IN ('CLOSED', 'CANCELLED')
+      GROUP BY w.id
+      ORDER BY w.created_at DESC
+      LIMIT 150
     `).all() as any[];
 
-    // Calculate Dwell Time (Aging) & Status for each WOT
     const now = Date.now();
-    const enrichedWots = wotList.map((w) => {
-      const startTime = w.started_at ? new Date(w.started_at).getTime() : new Date(w.created_at).getTime();
+    const enrichedWots = wotTicketRows.map((w) => {
+      const startTime = w.started_at ? new Date(w.started_at).getTime() : new Date(w.created_at || now).getTime();
       const dwellMinutes = Math.max(0, Math.round((now - startTime) / (60 * 1000)));
+      const rawUp = String(w.raw_status || "PLANNED").toUpperCase();
 
       let status = "QUEUED";
-      if (w.completed_at) {
+      if (rawUp === "COMPLETED" || rawUp === "FINISHED" || w.completed_at) {
         status = "COMPLETED";
-      } else if (w.active_ndp_id) {
-        status = "HOLD_NDP";
-      } else if (activeLineStops.some((s: any) => s.station_id === w.station_id)) {
+      } else if (rawUp === "ON_HOLD" || activeLineStops.some((s: any) => s.station_id === w.station_id)) {
         status = "LINE_STOP";
-      } else if (w.started_at) {
+      } else if (rawUp === "BLOCKED_NDP" || w.active_ndp_id) {
+        status = "HOLD_NDP";
+      } else if (rawUp === "IN_PROGRESS" || rawUp === "RUNNING" || w.started_at) {
         status = "RUNNING";
       }
 
-      // Check matching project sim for ETC
       const pSim = simResult.projects.find((p) => p.projectId === w.project_id);
 
       return {
         ...w,
+        tag_id: w.wot_id,
         dwell_minutes: dwellMinutes,
         dwell_hours: Number((dwellMinutes / 60).toFixed(1)),
-        is_aging_alert: dwellMinutes > 240 && status === "RUNNING", // Alert if > 4 hours
+        is_aging_alert: dwellMinutes > 240 && status === "RUNNING",
         status,
         project_etc: pSim?.estimatedCompletionDate,
         project_risk: pSim?.riskLevel || "ON_TRACK",
@@ -414,16 +496,21 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
 
         const totalSpanMs = Math.max(2 * 86400000, safeEndMs - safeStartMs);
 
-        // Build BOP station & IPQC stage bars across the production span
-        const stepCount = Math.max(1, projBops.length);
+        const simStepMap = new Map<string, any>();
+        if (pSim?.steps) {
+          for (const st of pSim.steps) {
+            simStepMap.set(String(st.processId), st);
+          }
+        }
+
+        // Build BOP station & IPQC stage bars from REAL simulated dates (not equal-width slices)
         let qcGatesCount = 0;
         let totalQcParams = 0;
         let totalProcCtMins = 0;
         let totalQcCtMins = 0;
+        let rollingCursorMs = safeStartMs;
 
         const bopBars = projBops.map((b, idx) => {
-          const segStartMs = safeStartMs + (totalSpanMs * idx) / stepCount;
-          const segEndMs = safeStartMs + (totalSpanMs * (idx + 1)) / stepCount;
           const isQcGate = isCommandCenterQcGate(b);
           let qcParamsArr: any[] = [];
           try {
@@ -446,10 +533,30 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
           }
           totalProcCtMins += ctMins;
 
+          const simStep = simStepMap.get(String(b.id));
+          let segStartMs: number;
+          let segEndMs: number;
+          if (simStep?.scheduledStart && simStep?.scheduledFinish) {
+            segStartMs = new Date(simStep.scheduledStart).getTime();
+            segEndMs = Math.max(segStartMs + 3600000, new Date(simStep.scheduledFinish).getTime());
+            rollingCursorMs = segEndMs;
+          } else if (b.start_date && b.end_date) {
+            segStartMs = new Date(b.start_date).getTime();
+            segEndMs = Math.max(segStartMs + 3600000, new Date(b.end_date).getTime());
+            rollingCursorMs = segEndMs;
+          } else {
+            const ffRatioStep = normalizeFactoryFactor(proj.factory_factor, 0.85);
+            const durMs = Math.max(4 * 3600000, ((ctMins * Math.max(1, Number(proj.qty) || 1)) / ffRatioStep) * 60000);
+            segStartMs = rollingCursorMs;
+            segEndMs = segStartMs + durMs;
+            rollingCursorMs = segEndMs;
+          }
+
           return {
             id: b.id,
             step_sequence: b.step_sequence || idx + 1,
             process_name: b.process_name || `Step ${idx + 1}`,
+            station_id: b.station_id || null,
             station_name: b.station_name || b.station_id || "Station",
             node_type: b.node_type || "PROCESS",
             is_qc_gate: isQcGate,
@@ -458,6 +565,8 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
             status: b.status || "PENDING",
             start_date: new Date(segStartMs).toISOString().slice(0, 10),
             end_date: new Date(segEndMs).toISOString().slice(0, 10),
+            waiting_for_material: Boolean(simStep?.waitingForMaterial),
+            bom_allocations: b.bom_allocations || null,
           };
         });
 
@@ -468,6 +577,7 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
             procurementBars.push({
               id: w.id,
               label: `Wave #${w.wave_number}: ${w.station_focus || w.wave_name}`,
+              station_focus: w.station_focus || w.wave_name || "",
               doc_ref: w.generated_po_number || w.generated_pr_number || w.plan_code,
               status: w.status || "PLANNED",
               start_date: String(w.target_order_date || new Date(safeStartMs - 3 * 86400000).toISOString()).slice(0, 10),
@@ -487,6 +597,7 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
             procurementBars.push({
               id: `${proj.id}-po-${idx}`,
               label: po.po_number ? `${po.po_number} (${po.supplier_name || "Vendor"})` : `PR ${po.pr_number} (Sourcing)`,
+              station_focus: "",
               doc_ref: refKey,
               status: po.po_status || "PR_PENDING",
               start_date: new Date(isNaN(ordMs) ? safeStartMs - 3 * 86400000 : ordMs).toISOString().slice(0, 10),
@@ -496,12 +607,12 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
             });
           });
         } else {
-          // Baseline Material Readiness Window prior to / overlapping WOT Lot #1
           const matStartMs = safeStartMs - 3 * 86400000;
           const matEndMs = safeStartMs + Math.min(3 * 86400000, totalSpanMs * 0.35);
           procurementBars.push({
             id: `${proj.id}-mat-wave-1`,
             label: "Wave #1: BOM Material Staging & PR/PO Lead Time",
+            station_focus: "",
             doc_ref: "MRP-WAVE-01",
             status: proj.is_master_set ? "READY" : "PLANNED",
             start_date: new Date(matStartMs).toISOString().slice(0, 10),
@@ -513,13 +624,25 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
 
         const lotSizeVal = Math.max(1, Number(proj.lot_size) || 10);
         const orderQtyVal = Math.max(1, Number(proj.qty) || 100);
-        const ffRatio = Math.max(0.5, Number(proj.factory_factor || 85) / 100);
+        const ffRatio = normalizeFactoryFactor(proj.factory_factor, 0.85);
         const wotQcHours = Number(((totalQcCtMins * lotSizeVal) / (60 * ffRatio)).toFixed(2));
         const orderQcHours = Number(((totalQcCtMins * orderQtyVal) / (60 * ffRatio)).toFixed(1));
         const qcSharePct =
           totalProcCtMins > 0 ? Math.min(100, Math.round((totalQcCtMins / totalProcCtMins) * 100)) : 0;
 
-        // Material-to-Process Readiness Matrix per Station
+        // Live Warehouse & BOM Supply Gate for this project (replaces array-index guessing!)
+        let scmGateSnapshot: any = null;
+        try {
+          scmGateSnapshot = evaluateProjectScmSupplyGate(proj.id);
+        } catch (_) {}
+        const bomItemReadinessMap = new Map<string, any>();
+        const scmItems: any[] = Array.isArray(scmGateSnapshot?.items) ? scmGateSnapshot.items : [];
+        for (const bl of scmItems) {
+          if (bl.bom_id) bomItemReadinessMap.set(String(bl.bom_id), bl);
+          if (bl.item_id) bomItemReadinessMap.set(String(bl.item_id), bl);
+        }
+
+        // Material-to-Process Readiness Matrix per Station backed by real BOM + Warehouse stock/dispatch
         const stationGroupMap = new Map<
           string,
           {
@@ -527,6 +650,7 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
             processes_count: number;
             qc_gates_count: number;
             station_start: string;
+            bomIds: Set<string>;
           }
         >();
         bopBars.forEach((bb) => {
@@ -537,15 +661,58 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
               processes_count: 0,
               qc_gates_count: 0,
               station_start: bb.start_date,
+              bomIds: new Set<string>(),
             });
           }
           const grp = stationGroupMap.get(stName)!;
           if (bb.is_qc_gate) grp.qc_gates_count += 1;
           else grp.processes_count += 1;
+          if (bb.start_date < grp.station_start) grp.station_start = bb.start_date;
+          try {
+            const allocs = typeof bb.bom_allocations === "string"
+              ? JSON.parse(bb.bom_allocations)
+              : bb.bom_allocations || [];
+            if (Array.isArray(allocs)) {
+              for (const a of allocs) {
+                if (a?.bom_id) grp.bomIds.add(String(a.bom_id));
+                if (a?.item_id) grp.bomIds.add(String(a.item_id));
+              }
+            }
+          } catch (_) {}
         });
 
-        const materialReadinessMatrix = Array.from(stationGroupMap.values()).map((stGrp, sIdx) => {
-          const matchedWave = procurementBars[Math.min(sIdx, Math.max(0, procurementBars.length - 1))];
+        const materialReadinessMatrix = Array.from(stationGroupMap.values()).map((stGrp) => {
+          // Match procurement wave by station focus name first, else earliest active wave
+          const stLower = stGrp.station_name.toLowerCase();
+          const matchedWave =
+            procurementBars.find((pb) => String(pb.station_focus || pb.label || "").toLowerCase().includes(stLower)) ||
+            procurementBars[0];
+
+          // Compute real Warehouse readiness for BOM items mapped to this station (or project-level fallback)
+          const relevantBomLines =
+            stGrp.bomIds.size > 0
+              ? Array.from(stGrp.bomIds)
+                  .map((bid) => bomItemReadinessMap.get(bid))
+                  .filter(Boolean)
+              : scmItems;
+
+          let totalReq = 0;
+          let totalReady = 0;
+          let missingItemsCount = 0;
+          for (const bl of relevantBomLines) {
+            const reqQ = Number(bl.required_qty || 0);
+            const suppliedQ = Number(bl.effective_supplied_qty || 0);
+            const warehouseAvailQ = Number(bl.available_in_warehouse_to_issue || 0);
+            const rdyQ = Math.min(reqQ, suppliedQ + warehouseAvailQ);
+            totalReq += reqQ;
+            totalReady += rdyQ;
+            if (rdyQ + 1e-6 < reqQ && bl.scm_stage !== "DEFERRED_BYPASS_ACTIVE") missingItemsCount++;
+          }
+          const warehouseReadinessPct =
+            totalReq > 0
+              ? Math.min(100, Math.round((totalReady / totalReq) * 100))
+              : (scmGateSnapshot?.all_supplied_to_floor || scmGateSnapshot?.all_reserved_ready ? 100 : 0);
+
           const waveEta = matchedWave?.end_date || new Date(safeStartMs).toISOString().slice(0, 10);
           const stStartMs = new Date(`${stGrp.station_start}T00:00:00Z`).getTime();
           const etaMs = new Date(`${waveEta}T00:00:00Z`).getTime();
@@ -553,20 +720,25 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
             !isNaN(stStartMs) && !isNaN(etaMs)
               ? Math.max(0, Math.round((etaMs - stStartMs) / 86400000))
               : 0;
-          const isReceived =
-            matchedWave?.status === "GRN_RECEIVED" || matchedWave?.status === "READY";
+
+          const isWarehouseReady =
+            (relevantBomLines.length > 0 && missingItemsCount === 0) ||
+            Boolean(scmGateSnapshot?.all_supplied_to_floor || scmGateSnapshot?.all_reserved_ready);
+
           return {
             station_name: stGrp.station_name,
             processes_count: stGrp.processes_count,
             qc_gates_count: stGrp.qc_gates_count,
-            wave_ref: matchedWave?.doc_ref || "MRP-WAVE-01",
-            wave_status: matchedWave?.status || "PLANNED",
+            wave_ref: matchedWave?.doc_ref || "WAREHOUSE-BOM",
+            wave_status: isWarehouseReady ? "READY" : (matchedWave?.status || "SHORTAGE"),
             wave_eta: waveEta,
             station_start: stGrp.station_start,
-            delay_days: isReceived ? 0 : delayDays,
-            readiness_status: isReceived
+            delay_days: isWarehouseReady ? 0 : delayDays,
+            warehouse_readiness_pct: warehouseReadinessPct,
+            missing_sku_count: missingItemsCount,
+            readiness_status: isWarehouseReady
               ? "READY"
-              : delayDays > 0
+              : delayDays > 0 || missingItemsCount > 0
               ? "PO_DELAY_RISK"
               : "STAGED_ON_TIME",
           };
@@ -619,13 +791,18 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
           material_bottleneck_count: materialBottleneckCount,
           active_line_stops_count: activeLineStops.length,
           overall_confidence_score: simResult.overallConfidenceScore,
+          active_capacity_profile: activeProfile.name,
+          active_overtime_entries: activeOvertimeEntries,
+          active_ndps_count: activeNdps.length,
         },
+        capacity_profile: activeProfile,
         active_projects: enrichedProjects,
         active_wots: enrichedWots,
         project_schedule_panel: simResult.projects,
         station_loads: simResult.criticalStationLoad,
         recent_events: eventFeed,
         active_line_stops: activeLineStops,
+        active_ndps: activeNdps,
         gantt_pipeline: ganttPipeline,
       },
     });
@@ -829,11 +1006,16 @@ commandCenterRouter.post("/api/schedule/simulate", (req, res) => {
         name: p.name,
         spkNumber: p.spk_number,
         dueDate: p.due_date || new Date(Date.now() + 14 * 86400000).toISOString().split("T")[0],
-        factoryFactor: override_factory_factor ? Number(override_factory_factor) : (p.factory_factor || 85),
+        factoryFactor: override_factory_factor
+          ? normalizeFactoryFactor(override_factory_factor, 0.85) * 100
+          : normalizeFactoryFactor(p.factory_factor, 0.85) * 100,
         priority: p.priority || 3,
         processes: procs,
       };
     });
+
+    const activeLineStops = db.prepare(`SELECT station_id, est_resume_at FROM stop_line_events WHERE status = 'ACTIVE'`).all() as any[];
+    const activeNdps = db.prepare(`SELECT machine_id, affected_machine_id, estimated_down_hours, down_started_at, created_at FROM notice_to_down_processes WHERE status IN ('ACTIVE', 'BLOCKED_PENDING_PROCUREMENT')`).all() as any[];
 
     const scenarioProfile: CapacityProfile = {
       id: "SIM_SCENARIO",
@@ -848,6 +1030,16 @@ commandCenterRouter.post("/api/schedule/simulate", (req, res) => {
     const sim = simulateMultiProjectSchedule({
       projects: mappedProjects,
       capacityProfile: scenarioProfile,
+      activeLineStops: activeLineStops.map((s) => ({ stationId: s.station_id, resumeAt: s.est_resume_at })),
+      activeMachineDowntimes: activeNdps
+        .filter((n) => n.machine_id || n.affected_machine_id)
+        .map((n) => ({
+          machineId: String(n.machine_id || n.affected_machine_id),
+          resumeAt: new Date(
+            new Date(n.down_started_at || n.created_at || Date.now()).getTime() +
+              (Number(n.estimated_down_hours) || 48) * 3600000,
+          ).toISOString(),
+        })),
     });
 
     res.json({
@@ -1043,6 +1235,20 @@ commandCenterRouter.post("/api/production/stop-line", requireRole(["FC", "PRODUC
       nowIso
     );
 
+    // Actually place active/queued WOTs at this station into ON_HOLD
+    const heldWotsInfo = db.prepare(`
+      UPDATE work_order_tickets
+      SET status = 'ON_HOLD'
+      WHERE current_station_id = ? AND status IN ('RUNNING', 'IN_PROGRESS', 'QUEUED', 'PLANNED')
+    `).run(station_id);
+
+    // Pause active BOP processes at this station
+    db.prepare(`
+      UPDATE bill_of_processes
+      SET status = 'PAUSED', is_manual_pause = 1, pause_type = 'STOP_LINE'
+      WHERE station_id = ? AND status = 'RUNNING'
+    `).run(station_id);
+
     // Write WIP Event
     db.prepare(`
       INSERT INTO wip_travel_events (
@@ -1053,7 +1259,7 @@ commandCenterRouter.post("/api/production/stop-line", requireRole(["FC", "PRODUC
       station_id,
       station_id,
       actor,
-      JSON.stringify({ reason_code, reason_text, est_resume_at: estResume }),
+      JSON.stringify({ reason_code, reason_text, est_resume_at: estResume, held_wots_count: heldWotsInfo.changes }),
       nowIso,
       "STOP-" + stopId
     );
@@ -1063,13 +1269,14 @@ commandCenterRouter.post("/api/production/stop-line", requireRole(["FC", "PRODUC
       "PRODUCTION_STOP_LINE_DECLARED",
       "STOP_LINE",
       stopId,
-      `Declared STOP LINE at Station ${station_id}: ${reason_code}`
+      `Declared STOP LINE at Station ${station_id}: ${reason_code} (${heldWotsInfo.changes} WOT(s) set to ON_HOLD)`
     );
 
     res.json({
       success: true,
-      message: `Stop Line declared at Station ${station_id}. Interrupted WOTs set to ON_HOLD.`,
+      message: `Stop Line declared at Station ${station_id}. ${heldWotsInfo.changes} interrupted WOT(s) set to ON_HOLD.`,
       stopId,
+      held_wots_count: heldWotsInfo.changes,
     });
   } catch (err: any) {
     console.error("Error declaring stop line:", err);
@@ -1101,6 +1308,20 @@ commandCenterRouter.post("/api/production/stop-line/:id/resume", requireRole(["F
       WHERE id = ?
     `).run(nowIso, lostHours, actor, id);
 
+    // Release WOTs that were placed ON_HOLD at this station back to QUEUED
+    const releasedWots = db.prepare(`
+      UPDATE work_order_tickets
+      SET status = 'QUEUED'
+      WHERE current_station_id = ? AND status = 'ON_HOLD'
+    `).run(stop.station_id);
+
+    // Release BOP steps paused specifically by STOP_LINE
+    db.prepare(`
+      UPDATE bill_of_processes
+      SET status = 'RUNNING', is_manual_pause = 0, pause_type = 'NONE'
+      WHERE station_id = ? AND pause_type = 'STOP_LINE' AND status = 'PAUSED'
+    `).run(stop.station_id);
+
     // Record Resume in WIP events
     db.prepare(`
       INSERT INTO wip_travel_events (
@@ -1111,7 +1332,7 @@ commandCenterRouter.post("/api/production/stop-line/:id/resume", requireRole(["F
       stop.station_id,
       stop.station_id,
       actor,
-      JSON.stringify({ lost_manhours: lostHours, resumed_at: nowIso }),
+      JSON.stringify({ lost_manhours: lostHours, resumed_at: nowIso, released_wots_count: releasedWots.changes }),
       nowIso,
       "RESUME-" + id
     );
@@ -1121,13 +1342,14 @@ commandCenterRouter.post("/api/production/stop-line/:id/resume", requireRole(["F
       "PRODUCTION_LINE_RESUMED",
       "STOP_LINE",
       id,
-      `Resumed Station ${stop.station_id} after ${lostHours} hours lost.`
+      `Resumed Station ${stop.station_id} after ${lostHours} hours lost (${releasedWots.changes} WOT(s) released).`
     );
 
     res.json({
       success: true,
-      message: `Station ${stop.station_id} successfully resumed. Recorded ${lostHours} lost manhours.`,
+      message: `Station ${stop.station_id} successfully resumed. Released ${releasedWots.changes} held WOT(s) and recorded ${lostHours} lost manhours.`,
       lost_manhours: lostHours,
+      released_wots_count: releasedWots.changes,
     });
   } catch (err: any) {
     console.error("Error resuming line:", err);

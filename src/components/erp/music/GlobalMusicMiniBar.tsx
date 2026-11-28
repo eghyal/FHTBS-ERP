@@ -1,0 +1,204 @@
+import React, { useState, useEffect } from "react";
+import { useLocation } from "react-router-dom";
+import {
+  Play,
+  Pause,
+  SkipForward,
+  Volume2,
+  VolumeX,
+  X,
+  Globe,
+  Lock,
+  Shield,
+  Music2,
+} from "lucide-react";
+import { useAuth } from "@/contexts/AuthContext";
+import { useMeetingSession } from "@/contexts/MeetingSessionContext";
+import { useMusicPlayer } from "@/contexts/MusicPlayerContext";
+import {
+  formatTrackTime,
+  getPrivacyShortLabel,
+} from "@/components/erp/music/musicTypes";
+
+const PUBLIC_OR_HIDDEN_PATHS = new Set([
+  "/",
+  "/login",
+  "/register",
+  "/shop",
+  "/about",
+  "/contact",
+  "/portfolio",
+  "/track",
+  "/verify",
+  "/privacy",
+  "/terms",
+]);
+
+export const GlobalMusicMiniBar: React.FC = () => {
+  const { user } = useAuth();
+  const { activeSession } = useMeetingSession();
+  const { pathname } = useLocation();
+
+  const {
+    activeRoom,
+    currentPositionSec,
+    detectedDurationSec,
+    muted,
+    volume,
+    autoplayBlocked,
+    duckedForCall,
+    miniBarDismissed,
+    togglePlayPause,
+    nextTrack,
+    toggleMute,
+    resumeBlockedAudio,
+    stopAndCloseMiniBar,
+  } = useMusicPlayer();
+
+  const track = activeRoom?.currentTrack || null;
+  const [artworkError, setArtworkError] = useState(false);
+
+  useEffect(() => {
+    setArtworkError(false);
+  }, [track?.artworkUrl]);
+
+  // Hide on unauthenticated views, public storefront routes, Overview (where Music Hub lives), active meetings, or after explicit Stop & Close
+  if (!user?.username) return null;
+  if (activeSession || miniBarDismissed) return null;
+
+  const normalizedPath = pathname.replace(/\/+$/, "") || "/";
+  if (
+    normalizedPath === "/overview" ||
+    PUBLIC_OR_HIDDEN_PATHS.has(normalizedPath) ||
+    normalizedPath.startsWith("/verify") ||
+    normalizedPath.startsWith("/track")
+  ) {
+    return null;
+  }
+
+  if (!track) return null;
+
+  const totalDur = detectedDurationSec > 0 ? detectedDurationSec : track.durationSec || 0;
+  const pct =
+    totalDur > 0
+      ? Math.max(0, Math.min(100, (currentPositionSec / totalDur) * 100))
+      : 0;
+
+  return (
+    <div
+      role="region"
+      aria-label="Global music mini-bar"
+      className="fixed bottom-4 right-4 z-[65] w-[calc(100vw-2rem)] sm:w-[356px] bg-white/95 dark:bg-stone-900/95 backdrop-blur-md border border-stone-200/90 dark:border-stone-800 rounded-xl shadow-lg overflow-hidden"
+    >
+      {/* Top 2px hairline progress track */}
+      <div className="h-1 w-full bg-stone-200/80 dark:bg-stone-800">
+        <div
+          className="h-full bg-[#1c1917] dark:bg-[#f5f5f4] transition-[width] duration-200"
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+
+      <div className="px-3 py-2 flex items-center gap-2.5">
+        {track.artworkUrl && !artworkError ? (
+          <img
+            src={track.artworkUrl}
+            alt={track.title}
+            referrerPolicy="no-referrer"
+            onError={() => setArtworkError(true)}
+            className="w-9 h-9 rounded-lg object-cover border border-stone-200/80 dark:border-stone-700 shrink-0 bg-stone-100"
+          />
+        ) : (
+          <div className="w-9 h-9 rounded-lg bg-stone-100 dark:bg-stone-800 border border-stone-200/80 dark:border-stone-700 flex items-center justify-center text-stone-400 shrink-0">
+            <Music2 className="w-4 h-4" />
+          </div>
+        )}
+
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate">
+            {track.title}
+          </p>
+          <p className="text-[10.5px] text-stone-500 dark:text-stone-400 truncate flex items-center gap-1">
+            <span className="truncate">{track.artist}</span>
+            {activeRoom && (
+              <>
+                <span className="text-stone-300 dark:text-stone-600">·</span>
+                {activeRoom.privacyMode === "PUBLIC" ? (
+                  <Globe className="w-2.5 h-2.5 shrink-0" />
+                ) : activeRoom.privacyMode === "PUBLIC_PASSWORD" ? (
+                  <Lock className="w-2.5 h-2.5 shrink-0" />
+                ) : (
+                  <Shield className="w-2.5 h-2.5 shrink-0" />
+                )}
+                <span className="truncate max-w-[76px]">
+                  {getPrivacyShortLabel(activeRoom.privacyMode)}
+                </span>
+              </>
+            )}
+            <span className="text-stone-300 dark:text-stone-600">·</span>
+            <span className="font-mono tabular-nums shrink-0">
+              {formatTrackTime(currentPositionSec)}
+              {totalDur > 0 ? ` / ${formatTrackTime(totalDur)}` : ""}
+            </span>
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {autoplayBlocked && activeRoom?.isPlaying && (
+            <button
+              type="button"
+              onClick={resumeBlockedAudio}
+              className="h-7 px-2 rounded-md border border-stone-200 dark:border-stone-700 bg-stone-100 dark:bg-stone-800 text-[10.5px] font-semibold text-stone-800 dark:text-stone-200 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Sync
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={togglePlayPause}
+            className="w-7 h-7 rounded-lg bg-stone-900 text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            aria-label={activeRoom?.isPlaying ? "Pause music" : "Play music"}
+          >
+            {activeRoom?.isPlaying && !duckedForCall ? (
+              <Pause className="w-3.5 h-3.5 fill-current" />
+            ) : (
+              <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={nextTrack}
+            className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-100 dark:hover:text-stone-100 dark:hover:bg-stone-800 transition-colors cursor-pointer shrink-0"
+            aria-label="Next track"
+          >
+            <SkipForward className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleMute}
+            className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-100 dark:hover:text-stone-100 dark:hover:bg-stone-800 transition-colors cursor-pointer shrink-0"
+            aria-label={muted ? "Unmute" : "Mute"}
+          >
+            {muted || volume === 0 ? (
+              <VolumeX className="w-3.5 h-3.5" />
+            ) : (
+              <Volume2 className="w-3.5 h-3.5" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={stopAndCloseMiniBar}
+            className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-stone-400 hover:text-red-600 hover:bg-stone-100 dark:hover:text-red-400 dark:hover:bg-stone-800 transition-colors cursor-pointer shrink-0"
+            title="Stop music and close mini-bar"
+            aria-label="Stop music and close mini-bar"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

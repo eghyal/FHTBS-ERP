@@ -551,7 +551,7 @@ export const WarehouseTerminalTab: React.FC<WarehouseTerminalTabProps> = ({
                                       </div>
                                       <div className="p-2.5 bg-white/80 rounded-xl border border-stone-200/50">
                                         <div className="text-[9px] uppercase font-bold text-stone-400">Already Consumed</div>
-                                        <div className="text-sm font-extrabold text-blue-700 font-mono mt-0.5">
+                                        <div className="text-sm font-extrabold text-stone-900 font-mono mt-0.5">
                                           {alreadyConsumed.toLocaleString("id-ID")} <span className="text-[10px] text-stone-400">{selectedItem?.uom}</span>
                                         </div>
                                       </div>

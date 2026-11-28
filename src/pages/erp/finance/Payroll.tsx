@@ -356,23 +356,14 @@ export default function Payroll() {
         subtitle={t("Salaries & disbursement")}
         icon={<WalletCards className="w-5 h-5" />}
         actions={
-          <div className="flex items-center gap-2.5">
-            <Link
-              to="/book-closing"
-              className="h-8 px-3 inline-flex items-center gap-1.5 bg-white hover:bg-stone-50 border border-stone-200 rounded-lg text-xs font-semibold text-stone-700 whitespace-nowrap"
-            >
-              <ShieldCheck className="w-3.5 h-3.5 text-stone-500" />
-              <span>Book Closing</span>
-            </Link>
-            <Button
-              onClick={() => setIsGenerateModalOpen(true)}
-              variant="primary"
-              size="sm"
-              leftIcon={<WalletCards className="w-4 h-4" />}
-            >
-              Issue Payroll PO
-            </Button>
-          </div>
+          <Button
+            onClick={() => setIsGenerateModalOpen(true)}
+            variant="primary"
+            size="sm"
+            leftIcon={<WalletCards className="w-4 h-4" />}
+          >
+            Issue Payroll PO
+          </Button>
         }
       />
 
@@ -1013,7 +1004,7 @@ export default function Payroll() {
                             </span>
                           </TableCell>
                           <TableCell className="text-right">
-                            <span className="font-mono tabular-nums text-[11px] text-blue-700 font-bold bg-blue-50/70 px-2 py-0.5 rounded-md inline-block">
+                            <span className="font-mono tabular-nums text-[11px] text-stone-700 font-bold bg-stone-100 px-2 py-0.5 rounded-md inline-block">
                               +{formatIDR(travelReimburse)}
                             </span>
                           </TableCell>

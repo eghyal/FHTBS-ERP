@@ -69,6 +69,11 @@ export const Action = {
   AUTH_EXPENSE: "AUTH_EXPENSE",
   MANAGE_PAYABLES: "MANAGE_PAYABLES",
   CLOSE_PERIOD: "CLOSE_PERIOD",
+
+  // HR & Operational Direct OPEX Governance
+  VIEW_OPERATIONAL_OPEX: "VIEW_OPERATIONAL_OPEX",
+  SUBMIT_OPERATIONAL_OPEX: "SUBMIT_OPERATIONAL_OPEX",
+  AUTH_OPERATIONAL_OPEX: "AUTH_OPERATIONAL_OPEX",
 } as const;
 
 export type Action = keyof typeof Action;
@@ -231,11 +236,16 @@ export function getRolePolicies(): Record<Role, Action[]> {
       Action.AUTH_EXPENSE,
       Action.CLOSE_PERIOD,
       Action.VIEW_MASTER_DATA,
+      // Operational OPEX governance (Finance views & settles in Finance Hub, never submits or HR-signs):
+      Action.VIEW_OPERATIONAL_OPEX,
     ],
     HR: [
       Action.VIEW_MASTER_DATA,
       Action.AUTH_TIER1_APPROVAL,
       Action.VIEW_WORKFLOW_QUEUE,
+      Action.VIEW_OPERATIONAL_OPEX,
+      Action.SUBMIT_OPERATIONAL_OPEX,
+      Action.AUTH_OPERATIONAL_OPEX,
     ],
   };
 }
@@ -243,7 +253,19 @@ export function getRolePolicies(): Record<Role, Action[]> {
 export function hasGodMode(user: User | null | undefined): boolean {
   if (!user) return false;
   const roleUpper = (user.role || "").toString().trim().toUpperCase();
-  return ["FC", "ADMIN", "SUPERADMIN", "BOD", "DIRECTOR", "GOD_MODE"].includes(roleUpper);
+  const levelUpper = (user.level || "").toString().trim().toUpperCase();
+  return (
+    [
+      "FC",
+      "ADMIN",
+      "SUPERADMIN",
+      "SUPER_ADMIN",
+      "BOD",
+      "DIRECTOR",
+      "GOD_MODE",
+      "GODMODE",
+    ].includes(roleUpper) || levelUpper === "SUPER_ADMIN"
+  );
 }
 
 /**
@@ -258,6 +280,7 @@ export const ACTIONS_REQUIRING_SUPERVISOR_OR_MANAGER: Action[] = [
   Action.ACCEPT_PRODUCTION_BOP,
   Action.RELEASE_WORK_ORDER,
   Action.APPROVE_QC_RELEASE,
+  Action.AUTH_OPERATIONAL_OPEX,
 ];
 
 /**
@@ -285,11 +308,23 @@ export function getEffectiveActionsForRoleAndLevel(
   level: Level | string = "STAFF",
 ): Action[] {
   const roleUpper = (role || "").toString().trim().toUpperCase();
-  if (["FC", "ADMIN", "SUPERADMIN", "BOD", "DIRECTOR"].includes(roleUpper)) {
+  const normLevel = (level || "STAFF").toString().trim().toUpperCase();
+  if (
+    [
+      "FC",
+      "ADMIN",
+      "SUPERADMIN",
+      "SUPER_ADMIN",
+      "BOD",
+      "DIRECTOR",
+      "GOD_MODE",
+      "GODMODE",
+    ].includes(roleUpper) ||
+    normLevel === "SUPER_ADMIN"
+  ) {
     return Object.values(Action) as Action[];
   }
   const baseActions = getRolePolicies()[roleUpper as Role] || [];
-  const normLevel = (level || "STAFF").toString().trim().toUpperCase();
 
   return baseActions.filter((act) => {
     if (ACTIONS_REQUIRING_MANAGER.includes(act)) {
@@ -330,6 +365,8 @@ export const VIEW_ONLY_ACTIONS: Action[] = [
   Action.ACCEPT_PRODUCTION_BOP,
   Action.APPROVE_QC_RELEASE,
   Action.AUTH_EXPENSE,
+  Action.VIEW_OPERATIONAL_OPEX,
+  Action.AUTH_OPERATIONAL_OPEX,
 ];
 
 export const FORCE_DESKTOP_SESSION_KEY = "erp_force_desktop_mode";
@@ -940,6 +977,12 @@ export function canAccessErpRoute(
     cleanPath === "/cashflow-forecast"
   ) {
     return checkRoleAndAction(["FINANCE"], Action.VIEW_FINANCE);
+  }
+  if (cleanPath === "/operational") {
+    return checkRoleAndAction(
+      ["HR", "FINANCE", "FC", "ADMIN", "SUPERADMIN", "SUPER_ADMIN", "BOD", "DIRECTOR", "GOD_MODE"],
+      Action.VIEW_OPERATIONAL_OPEX
+    );
   }
   if (cleanPath === "/book-closing") {
     return checkRoleAndAction(["FINANCE", "HR", "WAREHOUSE", "FC", "BOD", "DIRECTOR"]);

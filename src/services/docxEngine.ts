@@ -168,9 +168,23 @@ export function computeHmacSha256Hex(secret: string, message: string): string {
  * 2. SIGNED ACCESS & CALLBACK TOKENS FOR ONLYOFFICE / FILE STREAMS
  * ==========================================================================*/
 
-const DEFAULT_SIGNING_SECRET =
-  (typeof process !== 'undefined' && process.env?.JWT_SECRET) ||
-  'fhtbs_erp_workspace_docx_hmac_secret_2026';
+function createEphemeralRuntimeSecret(): string {
+  const bytes = new Uint8Array(32);
+  if (typeof globalThis !== 'undefined' && globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes);
+    return bytesToHex(bytes);
+  }
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return bytesToHex(bytes);
+}
+
+const EPHEMERAL_RUNTIME_SECRET = createEphemeralRuntimeSecret();
+
+function getDefaultSigningSecret(): string {
+  return (typeof process !== 'undefined' && process.env?.JWT_SECRET) || EPHEMERAL_RUNTIME_SECRET;
+}
 
 export interface SignedDocTokenPayload {
   docId: string;
@@ -207,7 +221,7 @@ function fromBase64Url(b64url: string): string {
 
 export function signDocumentAccessToken(
   payload: Omit<SignedDocTokenPayload, 'exp'> & { expiresInMs?: number; exp?: number },
-  secret: string = DEFAULT_SIGNING_SECRET
+  secret: string = getDefaultSigningSecret()
 ): string {
   const exp = payload.exp ?? Date.now() + (payload.expiresInMs ?? 15 * 60 * 1000);
   const fullPayload: SignedDocTokenPayload = {
@@ -229,7 +243,7 @@ export function verifyDocumentAccessToken(
   token: string | undefined | null,
   expectedDocId: string,
   allowedPurposes?: Array<'file' | 'callback' | 'session' | 'pdf'>,
-  secret: string = DEFAULT_SIGNING_SECRET
+  secret: string = getDefaultSigningSecret()
 ): { valid: boolean; reason?: string; payload?: SignedDocTokenPayload } {
   if (!token || typeof token !== 'string') {
     return { valid: false, reason: 'Missing signed document token' };
@@ -2017,13 +2031,106 @@ export function normalizeBlockAlignment(block: DocBlock): DocBlock {
   return next;
 }
 
-function renderBlockOpenXml(block: DocBlock): string {
+interface OpenXmlRenderContext {
+  commentsByBlockId: Map<string, Array<{ numericId: number; author: string; content: string; createdAt: string }>>;
+  footnotesByBlockId: Map<string, Array<{ numericId: number; text: string }>>;
+  endnotesByBlockId: Map<string, Array<{ numericId: number; text: string }>>;
+  pendingChangesByBlockId: Map<string, { id: number; author: string; date: string; beforeText: string; afterText: string }>;
+  allBlocks: DocBlock[];
+  equationCounter: { count: number };
+}
+
+function buildParagraphPropsXml(block: DocBlock, jcVal: string, styleId?: string): string {
+  const parts: string[] = [];
+  const effectiveStyle =
+    styleId ||
+    (block.stylePreset === 'HEADING_1'
+      ? 'Heading1'
+      : block.stylePreset === 'HEADING_2'
+      ? 'Heading2'
+      : block.stylePreset === 'HEADING_3'
+      ? 'Heading3'
+      : block.stylePreset === 'TITLE'
+      ? 'Title'
+      : block.stylePreset === 'SUBTITLE'
+      ? 'Subtitle'
+      : block.stylePreset === 'QUOTE'
+      ? 'Quote'
+      : block.stylePreset === 'CAPTION'
+      ? 'Caption'
+      : undefined);
+  if (effectiveStyle) {
+    parts.push(`<w:pStyle w:val="${effectiveStyle}"/>`);
+  }
+  parts.push(`<w:jc w:val="${jcVal}"/>`);
+  const leftTwips = block.indentLeftMm ? Math.round(block.indentLeftMm * 56.6929) : 0;
+  const firstLineTwips = block.firstLineIndentMm ? Math.round(block.firstLineIndentMm * 56.6929) : 0;
+  if (leftTwips > 0 || firstLineTwips !== 0) {
+    const attrs = [
+      leftTwips > 0 ? `w:left="${leftTwips}"` : '',
+      firstLineTwips > 0 ? `w:firstLine="${firstLineTwips}"` : firstLineTwips < 0 ? `w:hanging="${Math.abs(firstLineTwips)}"` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    parts.push(`<w:ind ${attrs}/>`);
+  }
+  if (block.lineHeight && block.lineHeight > 0) {
+    const lineVal = Math.round(block.lineHeight * 240);
+    parts.push(`<w:spacing w:line="${lineVal}" w:lineRule="auto"/>`);
+  }
+  return `<w:pPr>${parts.join('')}</w:pPr>`;
+}
+
+function renderBlockReferenceSuffixXml(blockId: string, ctx?: OpenXmlRenderContext): string {
+  if (!ctx) return '';
+  const pieces: string[] = [];
+  const fns = ctx.footnotesByBlockId.get(blockId) || [];
+  for (const fn of fns) {
+    pieces.push(`<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="${fn.numericId}"/></w:r>`);
+  }
+  const ens = ctx.endnotesByBlockId.get(blockId) || [];
+  for (const en of ens) {
+    pieces.push(`<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:endnoteReference w:id="${en.numericId}"/></w:r>`);
+  }
+  return pieces.join('');
+}
+
+function wrapWithCommentAndRevisionXml(block: DocBlock, innerParagraphXml: string, ctx?: OpenXmlRenderContext): string {
+  if (!ctx) return innerParagraphXml;
+  let out = innerParagraphXml;
+  const pending = ctx.pendingChangesByBlockId.get(block.id);
+  if (pending && (pending.beforeText || pending.afterText)) {
+    const author = escapeXml(pending.author || 'Editor');
+    const date = escapeXml(pending.date || new Date().toISOString());
+    const delXml = pending.beforeText
+      ? `<w:del w:id="${pending.id * 2}" w:author="${author}" w:date="${date}"><w:r><w:delText xml:space="preserve">${escapeXml(pending.beforeText)}</w:delText></w:r></w:del>`
+      : '';
+    const insXml = pending.afterText
+      ? `<w:ins w:id="${pending.id * 2 + 1}" w:author="${author}" w:date="${date}"><w:r><w:t xml:space="preserve">${escapeXml(pending.afterText)}</w:t></w:r></w:ins>`
+      : '';
+    out += `<w:p><w:pPr><w:pStyle w:val="Normal"/></w:pPr>${delXml}${insXml}</w:p>`;
+  }
+  const comments = ctx.commentsByBlockId.get(block.id) || [];
+  if (comments.length > 0) {
+    const starts = comments.map((c) => `<w:commentRangeStart w:id="${c.numericId}"/>`).join('');
+    const ends = comments
+      .map((c) => `<w:commentRangeEnd w:id="${c.numericId}"/><w:r><w:commentReference w:id="${c.numericId}"/></w:r>`)
+      .join('');
+    out = `${starts}${out}<w:p>${ends}</w:p>`;
+  }
+  return out;
+}
+
+function renderBlockOpenXml(block: DocBlock, ctx?: OpenXmlRenderContext): string {
   const type = block.type;
   if (type === 'DOCUMENT_META' || block.id === '__doc_meta__') {
     return '';
   }
   if (type === 'PAGE_BREAK') {
     return '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+  }
+  if (type === 'COLUMN_BREAK') {
+    return '<w:p><w:r><w:br w:type="column"/></w:r></w:p>';
   }
   const defaultAlign: CanonicalHorizontalAlign =
     type === 'HEADER' || type === 'heading'
@@ -2040,6 +2147,63 @@ function renderBlockOpenXml(block: DocBlock): string {
       : alignNorm === 'JUSTIFY'
       ? 'both'
       : 'left';
+
+  const refSuffix = renderBlockReferenceSuffixXml(block.id, ctx);
+
+  if (type === 'TOC') {
+    const maxLevel = block.tocMaxLevel || 3;
+    const headings = (ctx?.allBlocks || []).filter(
+      (b) =>
+        b.type === 'HEADER' ||
+        b.type === 'heading' ||
+        b.stylePreset === 'HEADING_1' ||
+        b.stylePreset === 'HEADING_2' ||
+        b.stylePreset === 'HEADING_3'
+    );
+    const titleP = `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>${escapeXml(
+      block.title || 'Table of Contents'
+    )}</w:t></w:r></w:p>`;
+    const fieldP = `<w:p><w:fldSimple w:instr="TOC \\o &quot;1-${maxLevel}&quot; \\h \\z \\u"><w:r><w:t>Update Table of Contents in Word</w:t></w:r></w:fldSimple></w:p>`;
+    const itemsXml = headings
+      .map((h, i) => {
+        const level = h.stylePreset === 'HEADING_3' ? 3 : h.stylePreset === 'HEADING_2' ? 2 : 1;
+        if (level > maxLevel) return '';
+        const indentTwips = (level - 1) * 360;
+        const label = h.title || h.content || `Section ${i + 1}`;
+        return `<w:p><w:pPr><w:ind w:left="${indentTwips}"/></w:pPr><w:r><w:t xml:space="preserve">${escapeXml(label)}</w:t></w:r></w:p>`;
+      })
+      .join('');
+    return titleP + fieldP + itemsXml;
+  }
+
+  if (type === 'EQUATION') {
+    if (ctx) ctx.equationCounter.count += 1;
+    const eqNum = block.equationNumbered !== false ? `  (${ctx?.equationCounter.count || 1})` : '';
+    const latex = block.equationLatex || block.content || '';
+    const label = block.equationLabel ? `${block.equationLabel}: ` : '';
+    const xml = `<w:p><w:pPr><w:jc w:val="center"/><w:shd w:val="clear" w:fill="F5F5F4"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/><w:i/><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">${escapeXml(
+      `${label}${latex}${eqNum}`
+    )}</w:t></w:r>${refSuffix}</w:p>`;
+    return wrapWithCommentAndRevisionXml(block, xml, ctx);
+  }
+
+  if (type === 'TEXT_BOX') {
+    const toneFill: Record<string, string> = {
+      STONE: 'F5F5F4',
+      AMBER: 'FEF3C7',
+      EMERALD: 'ECFDF5',
+      SLATE: 'F1F5F9',
+      WHITE: 'FFFFFF',
+    };
+    const fill = toneFill[block.textBoxTone || 'STONE'] || 'F5F5F4';
+    const borderStyle = block.textBoxBorderStyle === 'DASHED' ? 'dashed' : block.textBoxBorderStyle === 'DOUBLE' ? 'double' : 'single';
+    const titleRun = block.title
+      ? `<w:p><w:pPr><w:jc w:val="${jcVal}"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>${escapeXml(block.title)}</w:t></w:r></w:p>`
+      : '';
+    const bodyRuns = normalizeBlockRuns(block).map((r) => renderRunOpenXml(r, block)).join('');
+    const xml = `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders><w:top w:val="${borderStyle}" w:sz="6" w:color="A8A29E"/><w:left w:val="${borderStyle}" w:sz="6" w:color="A8A29E"/><w:bottom w:val="${borderStyle}" w:sz="6" w:color="A8A29E"/><w:right w:val="${borderStyle}" w:sz="6" w:color="A8A29E"/></w:tblBorders></w:tblPr><w:tr><w:tc><w:tcPr><w:shd w:val="clear" w:fill="${fill}"/></w:tcPr>${titleRun}<w:p>${buildParagraphPropsXml(block, jcVal)}${bodyRuns}${refSuffix}</w:p></w:tc></w:tr></w:tbl>`;
+    return wrapWithCommentAndRevisionXml(block, xml, ctx);
+  }
 
   if (type === 'OFFICIAL_LETTERHEAD' || type === 'letterhead') {
     const company = block.title || block.addressData?.companyName || 'CV. BATU EMAS GROUP';
@@ -2062,12 +2226,21 @@ function renderBlockOpenXml(block: DocBlock): string {
       block.runs && block.runs.length > 0
         ? block.runs.map((r) => renderRunOpenXml(r, block)).join('')
         : `<w:r><w:rPr><w:b/><w:sz w:val="26"/></w:rPr><w:t>${escapeXml(title)}</w:t></w:r>`;
-    return [
-      `<w:p><w:pPr><w:jc w:val="${jcVal}"/></w:pPr>${runsXml}</w:p>`,
+    const headingStyle =
+      block.stylePreset === 'HEADING_3'
+        ? 'Heading3'
+        : block.stylePreset === 'HEADING_2'
+        ? 'Heading2'
+        : block.stylePreset === 'TITLE'
+        ? 'Title'
+        : 'Heading1';
+    const xml = [
+      `<w:p>${buildParagraphPropsXml(block, jcVal, headingStyle)}${runsXml}${refSuffix}</w:p>`,
       sub
-        ? `<w:p><w:pPr><w:jc w:val="${jcVal}"/></w:pPr><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t>${escapeXml(sub)}</w:t></w:r></w:p>`
+        ? `<w:p>${buildParagraphPropsXml(block, jcVal, 'Subtitle')}<w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t>${escapeXml(sub)}</w:t></w:r></w:p>`
         : '',
     ].join('');
+    return wrapWithCommentAndRevisionXml(block, xml, ctx);
   }
 
   if (type === 'TEXT' || type === 'paragraph' || type === 'CALLOUT' || type === 'callout') {
@@ -2077,7 +2250,8 @@ function renderBlockOpenXml(block: DocBlock): string {
       (type === 'CALLOUT' || type === 'callout') && block.title
         ? `<w:p><w:pPr><w:jc w:val="${jcVal}"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>${escapeXml(block.title)}</w:t></w:r></w:p>`
         : '';
-    return `${titlePrefix}<w:p><w:pPr><w:jc w:val="${jcVal}"/></w:pPr>${runsXml}</w:p>`;
+    const xml = `${titlePrefix}<w:p>${buildParagraphPropsXml(block, jcVal)}${runsXml}${refSuffix}</w:p>`;
+    return wrapWithCommentAndRevisionXml(block, xml, ctx);
   }
 
   if (type === 'LIST_POINTS' || type === 'list') {
@@ -2085,15 +2259,15 @@ function renderBlockOpenXml(block: DocBlock): string {
     const titleXml = block.title
       ? `<w:p><w:pPr><w:jc w:val="${jcVal}"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>${escapeXml(block.title)}</w:t></w:r></w:p>`
       : '';
-    return (
+    const xml =
       titleXml +
       items
         .map(
           (item, idx) =>
-            `<w:p><w:pPr><w:jc w:val="${jcVal}"/></w:pPr><w:r><w:t xml:space="preserve">${idx + 1}. ${escapeXml(item)}</w:t></w:r></w:p>`
+            `<w:p>${buildParagraphPropsXml(block, jcVal)}<w:r><w:t xml:space="preserve">${idx + 1}. ${escapeXml(item)}</w:t></w:r>${idx === items.length - 1 ? refSuffix : ''}</w:p>`
         )
-        .join('')
-    );
+        .join('');
+    return wrapWithCommentAndRevisionXml(block, xml, ctx);
   }
 
   if (
@@ -2129,7 +2303,7 @@ function renderBlockOpenXml(block: DocBlock): string {
             : colAligns[hIdx] === 'center'
             ? 'center'
             : jcVal;
-        return `<w:tc><w:p><w:pPr><w:jc w:val="${colJc}"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>${escapeXml(h)}</w:t></w:r></w:p></w:tc>`;
+        return `<w:tc><w:tcPr><w:shd w:val="clear" w:fill="F5F5F4"/></w:tcPr><w:p><w:pPr><w:jc w:val="${colJc}"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>${escapeXml(h)}</w:t></w:r></w:p></w:tc>`;
       })
       .join('')}</w:tr>`;
     const bodyRows = (td.rows || [])
@@ -2151,7 +2325,8 @@ function renderBlockOpenXml(block: DocBlock): string {
             .join('')}</w:tr>`
       )
       .join('');
-    return `<w:tbl>${headerRow}${bodyRows}</w:tbl>`;
+    const tblXml = `<w:tbl><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4" w:color="D6D3D1"/><w:left w:val="single" w:sz="4" w:color="D6D3D1"/><w:bottom w:val="single" w:sz="4" w:color="D6D3D1"/><w:right w:val="single" w:sz="4" w:color="D6D3D1"/><w:insideH w:val="single" w:sz="4" w:color="E7E5E4"/><w:insideV w:val="single" w:sz="4" w:color="E7E5E4"/></w:tblBorders></w:tblPr>${headerRow}${bodyRows}</w:tbl>`;
+    return wrapWithCommentAndRevisionXml(block, tblXml, ctx);
   }
 
   if (
@@ -2204,7 +2379,99 @@ function renderBlockOpenXml(block: DocBlock): string {
   }
 
   const fallbackText = block.title || block.content || '';
-  return `<w:p><w:pPr><w:jc w:val="${jcVal}"/></w:pPr><w:r><w:t>${escapeXml(fallbackText)}</w:t></w:r></w:p>`;
+  return `<w:p>${buildParagraphPropsXml(block, jcVal)}<w:r><w:t>${escapeXml(fallbackText)}</w:t></w:r>${refSuffix}</w:p>`;
+}
+
+function renderDynamicFieldRunsOpenXml(rawText: string, doc: { document_code: string; title: string; department?: string }): string {
+  if (!rawText) return '';
+  const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  const preResolved = rawText
+    .replace(/\{DOC_CODE\}/g, doc.document_code || '')
+    .replace(/\{DOC_TITLE\}/g, doc.title || '')
+    .replace(/\{DEPARTMENT\}/g, doc.department || 'General')
+    .replace(/\{DATE\}/g, dateStr)
+    .replace(/\{VERSION\}/g, 'v1');
+  const tokens = preResolved.split(/(\{PAGE\}|\{NUMPAGES\})/g);
+  return tokens
+    .map((tok) => {
+      if (tok === '{PAGE}') return `<w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple>`;
+      if (tok === '{NUMPAGES}') return `<w:fldSimple w:instr="NUMPAGES"><w:r><w:t>1</w:t></w:r></w:fldSimple>`;
+      if (!tok) return '';
+      return `<w:r><w:rPr><w:sz w:val="16"/><w:color w:val="57534E"/></w:rPr><w:t xml:space="preserve">${escapeXml(tok)}</w:t></w:r>`;
+    })
+    .join('');
+}
+
+function buildHeaderFooterPartXml(
+  rootTag: 'w:hdr' | 'w:ftr',
+  cols: { left: string; center: string; right: string },
+  doc: { document_code: string; title: string; department?: string }
+): string {
+  const cell = (text: string, jc: 'left' | 'center' | 'right') =>
+    `<w:tc><w:tcPr><w:tcW w:w="3333" w:type="pct"/></w:tcPr><w:p><w:pPr><w:jc w:val="${jc}"/></w:pPr>${renderDynamicFieldRunsOpenXml(
+      text,
+      doc
+    )}</w:p></w:tc>`;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<${rootTag} xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:tbl>
+    <w:tblPr><w:tblW w:w="5000" w:type="pct"/></w:tblPr>
+    <w:tr>
+      ${cell(cols.left, 'left')}
+      ${cell(cols.center, 'center')}
+      ${cell(cols.right, 'right')}
+    </w:tr>
+  </w:tbl>
+</${rootTag}>`;
+}
+
+function buildStylesOpenXml(): string {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:name w:val="Normal"/>
+    <w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="22"/><w:color w:val="1C1917"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Title">
+    <w:name w:val="Title"/>
+    <w:basedOn w:val="Normal"/>
+    <w:rPr><w:b/><w:sz w:val="40"/><w:color w:val="1C1917"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Subtitle">
+    <w:name w:val="Subtitle"/>
+    <w:basedOn w:val="Normal"/>
+    <w:rPr><w:i/><w:sz w:val="24"/><w:color w:val="57534E"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading1">
+    <w:name w:val="heading 1"/>
+    <w:basedOn w:val="Normal"/>
+    <w:pPr><w:outlineLvl w:val="0"/></w:pPr>
+    <w:rPr><w:b/><w:sz w:val="32"/><w:color w:val="1C1917"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading2">
+    <w:name w:val="heading 2"/>
+    <w:basedOn w:val="Normal"/>
+    <w:pPr><w:outlineLvl w:val="1"/></w:pPr>
+    <w:rPr><w:b/><w:sz w:val="26"/><w:color w:val="292524"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading3">
+    <w:name w:val="heading 3"/>
+    <w:basedOn w:val="Normal"/>
+    <w:pPr><w:outlineLvl w:val="2"/></w:pPr>
+    <w:rPr><w:b/><w:sz w:val="22"/><w:color w:val="44403C"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Quote">
+    <w:name w:val="Quote"/>
+    <w:basedOn w:val="Normal"/>
+    <w:pPr><w:ind w:left="720"/></w:pPr>
+    <w:rPr><w:i/><w:color w:val="57534E"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Caption">
+    <w:name w:val="Caption"/>
+    <w:basedOn w:val="Normal"/>
+    <w:rPr><w:i/><w:sz w:val="18"/><w:color w:val="78716C"/></w:rPr>
+  </w:style>
+</w:styles>`;
 }
 
 function resolvePresetMillimeters(
@@ -2240,8 +2507,9 @@ function resolvePresetMillimeters(
 }
 
 /**
- * Generates a real OpenXML (.docx) binary ZIP buffer from WorkspaceDocument metadata + DocBlock[].
- * Embeds both standard `word/document.xml` and canonical `word/erp_blocks.json` for lossless round-trip.
+ * Generates a high-fidelity OpenXML (.docx) binary ZIP buffer from WorkspaceDocument metadata + DocBlock[].
+ * Emits styles.xml, 3-column header1.xml/footer1.xml, footnotes.xml, endnotes.xml, comments.xml,
+ * multi-column <w:cols>, tracked changes (<w:ins>/<w:del>), and canonical `word/erp_blocks.json` for lossless round-trip.
  */
 export function generateDocxBinaryBuffer(doc: {
   id: string;
@@ -2254,6 +2522,7 @@ export function generateDocxBinaryBuffer(doc: {
   custom_height_mm?: number;
   status?: string;
   blocks: DocBlock[];
+  securitySeal?: Record<string, any> | null;
 }): { buffer: Uint8Array; sha256: string; size: number } {
   const { widthMm, heightMm, isLandscape } = resolvePresetMillimeters(
     doc.layout_preset,
@@ -2271,17 +2540,211 @@ export function generateDocxBinaryBuffer(doc: {
   const rightTwip = Math.round((ps?.marginRightMm ?? 20) * 56.6929);
   const bottomTwip = Math.round((ps?.marginBottomMm ?? 20) * 56.6929);
   const leftTwip = Math.round((ps?.marginLeftMm ?? 20) * 56.6929);
+  const colsCount = ps?.columnsCount && ps.columnsCount > 1 ? ps.columnsCount : 1;
+  const colGapTwip = Math.round((ps?.columnGapMm ?? 8) * 56.6929);
 
   const normalizedBlocks = (doc.blocks || []).map((b) => normalizeBlockAlignment(b));
-  const bodyXml = normalizedBlocks.map((b) => renderBlockOpenXml(b)).join('');
+
+  // Build comments, footnotes, endnotes, and tracked-changes OpenXML maps
+  const allComments = Array.isArray(metaBlock?.comments) ? metaBlock.comments : [];
+  const allFootnotes = Array.isArray(metaBlock?.footnotes) ? metaBlock.footnotes : [];
+  const allEndnotes = Array.isArray(metaBlock?.endnotes) ? metaBlock.endnotes : [];
+  const allTracked = Array.isArray(metaBlock?.trackedChanges) ? metaBlock.trackedChanges : [];
+
+  const commentsByBlockId = new Map<string, Array<{ numericId: number; author: string; content: string; createdAt: string }>>();
+  const flatComments: Array<{ numericId: number; author: string; content: string; createdAt: string }> = [];
+  allComments.forEach((c, idx) => {
+    const entry = {
+      numericId: idx + 1,
+      author: c.authorUsername || 'Reviewer',
+      content: c.text || '',
+      createdAt: c.createdAt || new Date().toISOString(),
+    };
+    flatComments.push(entry);
+    const list = commentsByBlockId.get(c.blockId) || [];
+    list.push(entry);
+    commentsByBlockId.set(c.blockId, list);
+  });
+
+  const footnotesByBlockId = new Map<string, Array<{ numericId: number; text: string }>>();
+  const flatFootnotes: Array<{ numericId: number; text: string }> = [];
+  allFootnotes.forEach((f, idx) => {
+    const entry = { numericId: idx + 1, text: f.text || '' };
+    flatFootnotes.push(entry);
+    const list = footnotesByBlockId.get(f.referenceBlockId) || [];
+    list.push(entry);
+    footnotesByBlockId.set(f.referenceBlockId, list);
+  });
+
+  const endnotesByBlockId = new Map<string, Array<{ numericId: number; text: string }>>();
+  const flatEndnotes: Array<{ numericId: number; text: string }> = [];
+  allEndnotes.forEach((e, idx) => {
+    const entry = { numericId: idx + 1, text: e.text || '' };
+    flatEndnotes.push(entry);
+    const list = endnotesByBlockId.get(e.referenceBlockId) || [];
+    list.push(entry);
+    endnotesByBlockId.set(e.referenceBlockId, list);
+  });
+
+  const pendingChangesByBlockId = new Map<
+    string,
+    { id: number; author: string; date: string; beforeText: string; afterText: string }
+  >();
+  allTracked
+    .filter((tc) => tc.status === 'PENDING')
+    .forEach((tc, idx) => {
+      pendingChangesByBlockId.set(tc.blockId, {
+        id: idx + 100,
+        author: tc.authorUsername || 'Editor',
+        date: tc.createdAt || new Date().toISOString(),
+        beforeText: tc.beforeSummary || '',
+        afterText: tc.afterSummary || '',
+      });
+    });
+
+  const renderCtx: OpenXmlRenderContext = {
+    commentsByBlockId,
+    footnotesByBlockId,
+    endnotesByBlockId,
+    pendingChangesByBlockId,
+    allBlocks: normalizedBlocks,
+    equationCounter: { count: 0 },
+  };
+
+  const bodyXml = normalizedBlocks.map((b) => renderBlockOpenXml(b, renderCtx)).join('');
+
+  const headerCols = ps?.headerColumns || {
+    left: ps?.headerText || '',
+    center: '',
+    right: '',
+  };
+  const footerCols = ps?.footerColumns || {
+    left: ps?.footerText || '',
+    center: '',
+    right: ps?.showPageNumbers ? 'Page {PAGE} of {NUMPAGES}' : '',
+  };
+  const hasHeader = Boolean(headerCols.left || headerCols.center || headerCols.right);
+  const hasFooter = Boolean(footerCols.left || footerCols.center || footerCols.right);
+
+  const docRels: string[] = [
+    `<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>`,
+  ];
+  const contentOverrides: string[] = [
+    `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>`,
+    `<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>`,
+    `<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>`,
+  ];
+  const sectRefs: string[] = [];
+  const zipEntries: Array<{ name: string; content: Uint8Array }> = [];
+
+  if (hasHeader) {
+    docRels.push(
+      `<Relationship Id="rIdHeader1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>`
+    );
+    contentOverrides.push(
+      `<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>`
+    );
+    sectRefs.push(`<w:headerReference w:type="default" r:id="rIdHeader1"/>`);
+    zipEntries.push({
+      name: 'word/header1.xml',
+      content: utf8ToBytes(buildHeaderFooterPartXml('w:hdr', headerCols, doc)),
+    });
+  }
+
+  if (hasFooter) {
+    docRels.push(
+      `<Relationship Id="rIdFooter1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>`
+    );
+    contentOverrides.push(
+      `<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>`
+    );
+    sectRefs.push(`<w:footerReference w:type="default" r:id="rIdFooter1"/>`);
+    zipEntries.push({
+      name: 'word/footer1.xml',
+      content: utf8ToBytes(buildHeaderFooterPartXml('w:ftr', footerCols, doc)),
+    });
+  }
+
+  if (flatComments.length > 0) {
+    docRels.push(
+      `<Relationship Id="rIdComments" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>`
+    );
+    contentOverrides.push(
+      `<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>`
+    );
+    const commentsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  ${flatComments
+    .map(
+      (c) =>
+        `<w:comment w:id="${c.numericId}" w:author="${escapeXml(c.author)}" w:date="${escapeXml(
+          c.createdAt
+        )}"><w:p><w:r><w:t>${escapeXml(c.content)}</w:t></w:r></w:p></w:comment>`
+    )
+    .join('\n  ')}
+</w:comments>`;
+    zipEntries.push({ name: 'word/comments.xml', content: utf8ToBytes(commentsXml) });
+  }
+
+  if (flatFootnotes.length > 0) {
+    docRels.push(
+      `<Relationship Id="rIdFootnotes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>`
+    );
+    contentOverrides.push(
+      `<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>`
+    );
+    const footnotesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>
+  <w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>
+  ${flatFootnotes
+    .map(
+      (f) =>
+        `<w:footnote w:id="${f.numericId}"><w:p><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> ${escapeXml(
+          f.text
+        )}</w:t></w:r></w:p></w:footnote>`
+    )
+    .join('\n  ')}
+</w:footnotes>`;
+    zipEntries.push({ name: 'word/footnotes.xml', content: utf8ToBytes(footnotesXml) });
+  }
+
+  if (flatEndnotes.length > 0) {
+    docRels.push(
+      `<Relationship Id="rIdEndnotes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes" Target="endnotes.xml"/>`
+    );
+    contentOverrides.push(
+      `<Override PartName="/word/endnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml"/>`
+    );
+    const endnotesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:endnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:endnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:endnote>
+  <w:endnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:endnote>
+  ${flatEndnotes
+    .map(
+      (e) =>
+        `<w:endnote w:id="${e.numericId}"><w:p><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:endnoteRef/></w:r><w:r><w:t xml:space="preserve"> ${escapeXml(
+          e.text
+        )}</w:t></w:r></w:p></w:endnote>`
+    )
+    .join('\n  ')}
+</w:endnotes>`;
+    zipEntries.push({ name: 'word/endnotes.xml', content: utf8ToBytes(endnotesXml) });
+  }
+
+  const colsXml = colsCount > 1 ? `<w:cols w:num="${colsCount}" w:space="${colGapTwip}"/>` : '';
+  const titlePgXml = ps?.differentFirstPage ? '<w:titlePg/>' : '';
 
   const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <w:body>
     ${bodyXml}
     <w:sectPr>
+      ${sectRefs.join('\n      ')}
       <w:pgSz w:w="${pgW}" w:h="${pgH}"${orientAttr}/>
       <w:pgMar w:top="${topTwip}" w:right="${rightTwip}" w:bottom="${bottomTwip}" w:left="${leftTwip}" w:header="708" w:footer="708" w:gutter="0"/>
+      ${colsXml}
+      ${titlePgXml}
     </w:sectPr>
   </w:body>
 </w:document>`;
@@ -2291,14 +2754,18 @@ export function generateDocxBinaryBuffer(doc: {
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
   <Default Extension="json" ContentType="application/json"/>
-  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
-  <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
+  ${contentOverrides.join('\n  ')}
 </Types>`;
 
   const relsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
-  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>
+</Relationships>`;
+
+  const wordRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  ${docRels.join('\n  ')}
 </Relationships>`;
 
   const coreXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -2319,12 +2786,36 @@ export function generateDocxBinaryBuffer(doc: {
     2
   );
 
+  const extraSealEntries: Array<{ name: string; content: Uint8Array }> = [];
+  if (doc.securitySeal && typeof doc.securitySeal === 'object') {
+    const sealJson = JSON.stringify(doc.securitySeal, null, 2);
+    extraSealEntries.push({
+      name: 'word/erp_security_seal.json',
+      content: utf8ToBytes(sealJson),
+    });
+    const customPropsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">
+  <property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="ERP_SealCode"><vt:lpwstr>${escapeXml(String(doc.securitySeal.sealCode || ''))}</vt:lpwstr></property>
+  <property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="3" name="ERP_SignerFingerprint"><vt:lpwstr>${escapeXml(String(doc.securitySeal.signerFingerprint || ''))}</vt:lpwstr></property>
+  <property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="4" name="ERP_ContentSha256"><vt:lpwstr>${escapeXml(String(doc.securitySeal.contentSha256 || ''))}</vt:lpwstr></property>
+  <property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="5" name="ERP_HmacSignature"><vt:lpwstr>${escapeXml(String(doc.securitySeal.hmac || ''))}</vt:lpwstr></property>
+</Properties>`;
+    extraSealEntries.push({
+      name: 'docProps/custom.xml',
+      content: utf8ToBytes(customPropsXml),
+    });
+  }
+
   const zipBytes = buildZipStoreArchive([
     { name: '[Content_Types].xml', content: utf8ToBytes(contentTypesXml) },
     { name: '_rels/.rels', content: utf8ToBytes(relsXml) },
     { name: 'docProps/core.xml', content: utf8ToBytes(coreXml) },
+    { name: 'word/_rels/document.xml.rels', content: utf8ToBytes(wordRelsXml) },
+    { name: 'word/styles.xml', content: utf8ToBytes(buildStylesOpenXml()) },
     { name: 'word/document.xml', content: utf8ToBytes(documentXml) },
+    ...zipEntries,
     { name: 'word/erp_blocks.json', content: utf8ToBytes(canonicalBlocksJson) },
+    ...extraSealEntries,
   ]);
 
   const sha256 = computeSha256Hex(zipBytes);
@@ -2335,8 +2826,29 @@ export function generateDocxBinaryBuffer(doc: {
   };
 }
 
+function unescapeXmlEntities(str: string): string {
+  return String(str || '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+function extractPlainXmlText(xmlFragment: string): string {
+  const parts: string[] = [];
+  const tRegex = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g;
+  let m: RegExpExecArray | null;
+  while ((m = tRegex.exec(xmlFragment)) !== null) {
+    parts.push(unescapeXmlEntities(m[1]));
+  }
+  return parts.join('').trim();
+}
+
 /**
- * Extracts DocBlock[] from a stored OpenXML (.docx) buffer (lossless round-trip).
+ * Extracts DocBlock[] from a stored or third-party OpenXML (.docx) buffer.
+ * Supports lossless round-trip via `word/erp_blocks.json` as well as structured fallback parsing
+ * of headings (`w:pStyle`), tables (`w:tbl`), headers/footers, comments, and footnotes.
  */
 export function extractBlocksFromDocxBuffer(buffer: Uint8Array): DocBlock[] | null {
   try {
@@ -2347,6 +2859,11 @@ export function extractBlocksFromDocxBuffer(buffer: Uint8Array): DocBlock[] | nu
     const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
     let offset = 0;
     let xmlText = '';
+    let commentsXml = '';
+    let footnotesXml = '';
+    let endnotesXml = '';
+    let headerXml = '';
+    let footerXml = '';
 
     while (offset + 30 <= buffer.length) {
       const sig = view.getUint32(offset, true);
@@ -2364,19 +2881,69 @@ export function extractBlocksFromDocxBuffer(buffer: Uint8Array): DocBlock[] | nu
           return parsed.blocks.map((b: DocBlock) => normalizeBlockAlignment(b));
         }
       }
-      if (name === 'word/document.xml') {
-        xmlText = bytesToUtf8(fileData);
-      }
+      if (name === 'word/document.xml') xmlText = bytesToUtf8(fileData);
+      if (name === 'word/comments.xml') commentsXml = bytesToUtf8(fileData);
+      if (name === 'word/footnotes.xml') footnotesXml = bytesToUtf8(fileData);
+      if (name === 'word/endnotes.xml') endnotesXml = bytesToUtf8(fileData);
+      if (name === 'word/header1.xml') headerXml = bytesToUtf8(fileData);
+      if (name === 'word/footer1.xml') footerXml = bytesToUtf8(fileData);
       offset = dataStart + compSize;
     }
 
     if (xmlText) {
-      const paragraphs: DocBlock[] = [];
-      const pRegex = /<w:p\b[^>]*>([\s\S]*?)<\/w:p>/g;
-      let match: RegExpExecArray | null;
+      const parsedBlocks: DocBlock[] = [];
       let idx = 0;
-      while ((match = pRegex.exec(xmlText)) !== null) {
-        const pInner = match[1];
+      const bodyMatch = /<w:body\b[^>]*>([\s\S]*?)<\/w:body>/.exec(xmlText);
+      const bodyContent = bodyMatch ? bodyMatch[1] : xmlText;
+
+      // Tokenize top-level <w:tbl> and <w:p> in document order
+      const topTokenRegex = /(<w:tbl\b[\s\S]*?<\/w:tbl>|<w:p\b[\s\S]*?<\/w:p>)/g;
+      let tok: RegExpExecArray | null;
+      while ((tok = topTokenRegex.exec(bodyContent)) !== null) {
+        const chunk = tok[1];
+        if (chunk.startsWith('<w:tbl')) {
+          const rows: string[][] = [];
+          const trRegex = /<w:tr\b[^>]*>([\s\S]*?)<\/w:tr>/g;
+          let trMatch: RegExpExecArray | null;
+          while ((trMatch = trRegex.exec(chunk)) !== null) {
+            const cells: string[] = [];
+            const tcRegex = /<w:tc\b[^>]*>([\s\S]*?)<\/w:tc>/g;
+            let tcMatch: RegExpExecArray | null;
+            while ((tcMatch = tcRegex.exec(trMatch[1])) !== null) {
+              cells.push(extractPlainXmlText(tcMatch[1]));
+            }
+            if (cells.length > 0) rows.push(cells);
+          }
+          if (rows.length > 0) {
+            const headers = rows[0];
+            const bodyRows = rows.slice(1);
+            parsedBlocks.push(
+              normalizeBlockAlignment({
+                id: `blk-tbl-${++idx}`,
+                type: 'TABLE',
+                title: 'Imported Table',
+                tableData: {
+                  headers,
+                  rows: bodyRows.length > 0 ? bodyRows : [headers.map(() => '')],
+                },
+                alignment: 'LEFT',
+              })
+            );
+          }
+          continue;
+        }
+
+        const pInner = chunk;
+        if (/<w:br\b[^>]*w:type=["']page["']/.test(pInner)) {
+          parsedBlocks.push({ id: `blk-pb-${++idx}`, type: 'PAGE_BREAK' });
+          continue;
+        }
+        if (/<w:br\b[^>]*w:type=["']column["']/.test(pInner)) {
+          parsedBlocks.push({ id: `blk-cb-${++idx}`, type: 'COLUMN_BREAK' });
+          continue;
+        }
+        const styleMatch = /<w:pStyle\b[^>]*w:val=["']([^"']+)["']/.exec(pInner);
+        const pStyle = (styleMatch?.[1] || '').toLowerCase();
         const jcMatch = /<w:jc\b[^>]*w:val=["']([^"']+)["']/.exec(pInner);
         const parsedAlignment = normalizeHorizontalAlign(jcMatch ? jcMatch[1] : 'LEFT', 'LEFT');
         const runs: DocTextRun[] = [];
@@ -2386,15 +2953,9 @@ export function extractBlocksFromDocxBuffer(buffer: Uint8Array): DocBlock[] | nu
           const rInner = rMatch[1];
           const tMatch = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>/.exec(rInner);
           if (tMatch) {
-            const rawText = tMatch[1]
-              .replace(/&lt;/g, '<')
-              .replace(/&gt;/g, '>')
-              .replace(/&quot;/g, '"')
-              .replace(/&apos;/g, "'")
-              .replace(/&amp;/g, '&');
             runs.push({
               id: `run-parsed-${++idx}`,
-              text: rawText,
+              text: unescapeXmlEntities(tMatch[1]),
               bold: /<w:b\b/.test(rInner),
               italic: /<w:i\b/.test(rInner),
               underline: /<w:u\b/.test(rInner),
@@ -2403,18 +2964,141 @@ export function extractBlocksFromDocxBuffer(buffer: Uint8Array): DocBlock[] | nu
           }
         }
         if (runs.length > 0) {
-          paragraphs.push(
+          const fullText = runs.map((r) => r.text).join('');
+          const isHeading =
+            pStyle.includes('heading1') ||
+            pStyle.includes('heading2') ||
+            pStyle.includes('heading3') ||
+            pStyle === 'title';
+          const stylePreset = pStyle.includes('heading1')
+            ? 'HEADING_1'
+            : pStyle.includes('heading2')
+            ? 'HEADING_2'
+            : pStyle.includes('heading3')
+            ? 'HEADING_3'
+            : pStyle === 'title'
+            ? 'TITLE'
+            : pStyle === 'subtitle'
+            ? 'SUBTITLE'
+            : pStyle === 'quote'
+            ? 'QUOTE'
+            : pStyle === 'caption'
+            ? 'CAPTION'
+            : 'NORMAL';
+          parsedBlocks.push(
             normalizeBlockAlignment({
-              id: `blk-parsed-${idx}`,
-              type: 'TEXT',
-              content: runs.map((r) => r.text).join(''),
+              id: `blk-parsed-${++idx}`,
+              type: isHeading ? 'HEADER' : 'TEXT',
+              title: isHeading ? fullText : undefined,
+              content: isHeading ? '' : fullText,
+              stylePreset,
               alignment: parsedAlignment,
               runs,
             })
           );
         }
       }
-      return paragraphs;
+
+      // Attach extracted comments, footnotes, endnotes, and header/footer metadata into __doc_meta__
+      const firstBlockId = parsedBlocks[0]?.id || 'doc';
+      const extractedComments: NonNullable<DocBlock['comments']> = [];
+      if (commentsXml) {
+        const cRegex = /<w:comment\b[^>]*w:id=["'](\d+)["'][^>]*w:author=["']([^"']*)["'][^>]*>([\s\S]*?)<\/w:comment>/g;
+        let cm: RegExpExecArray | null;
+        while ((cm = cRegex.exec(commentsXml)) !== null) {
+          extractedComments.push({
+            id: `imp-cmt-${cm[1]}`,
+            blockId: firstBlockId,
+            selectedText: '',
+            authorUsername: unescapeXmlEntities(cm[2]) || 'Reviewer',
+            authorRole: 'REVIEWER',
+            text: extractPlainXmlText(cm[3]),
+            createdAt: new Date().toISOString(),
+            resolved: false,
+            replies: [],
+          });
+        }
+      }
+      const extractedFootnotes: NonNullable<DocBlock['footnotes']> = [];
+      if (footnotesXml) {
+        const fRegex = /<w:footnote\b[^>]*w:id=["'](\d+)["'][^>]*>([\s\S]*?)<\/w:footnote>/g;
+        let fm: RegExpExecArray | null;
+        while ((fm = fRegex.exec(footnotesXml)) !== null) {
+          const num = Number(fm[1]);
+          if (num <= 0) continue;
+          const text = extractPlainXmlText(fm[2]);
+          if (text) {
+            extractedFootnotes.push({
+              id: `imp-fn-${num}`,
+              referenceBlockId: firstBlockId,
+              number: extractedFootnotes.length + 1,
+              text,
+              kind: 'FOOTNOTE',
+            });
+          }
+        }
+      }
+      const extractedEndnotes: NonNullable<DocBlock['endnotes']> = [];
+      if (endnotesXml) {
+        const eRegex = /<w:endnote\b[^>]*w:id=["'](\d+)["'][^>]*>([\s\S]*?)<\/w:endnote>/g;
+        let em: RegExpExecArray | null;
+        while ((em = eRegex.exec(endnotesXml)) !== null) {
+          const num = Number(em[1]);
+          if (num <= 0) continue;
+          const text = extractPlainXmlText(em[2]);
+          if (text) {
+            extractedEndnotes.push({
+              id: `imp-en-${num}`,
+              referenceBlockId: firstBlockId,
+              number: extractedEndnotes.length + 1,
+              text,
+              kind: 'ENDNOTE',
+            });
+          }
+        }
+      }
+
+      const hdrText = headerXml ? extractPlainXmlText(headerXml) : '';
+      const ftrText = footerXml ? extractPlainXmlText(footerXml) : '';
+      const colsMatch = /<w:cols\b[^>]*w:num=["'](\d+)["']/.exec(xmlText);
+      const parsedCols = colsMatch ? Math.min(3, Math.max(1, Number(colsMatch[1]))) : 1;
+
+      if (
+        extractedComments.length > 0 ||
+        extractedFootnotes.length > 0 ||
+        extractedEndnotes.length > 0 ||
+        hdrText ||
+        ftrText ||
+        parsedCols > 1
+      ) {
+        parsedBlocks.push({
+          id: '__doc_meta__',
+          type: 'DOCUMENT_META',
+          pageSetup: {
+            marginTopMm: 20,
+            marginBottomMm: 20,
+            marginLeftMm: 20,
+            marginRightMm: 20,
+            headerText: hdrText,
+            footerText: ftrText,
+            headerColumns: { left: hdrText, center: '', right: '' },
+            footerColumns: { left: ftrText, center: '', right: 'Page {PAGE} of {NUMPAGES}' },
+            showPageNumbers: true,
+            differentFirstPage: /<w:titlePg\b/.test(xmlText),
+            watermarkText: '',
+            columnsCount: parsedCols as 1 | 2 | 3,
+            columnGapMm: 8,
+            themeId: 'CORPORATE_STONE',
+            tabStopsMm: [15, 45, 90, 135],
+            pageBorder: false,
+          },
+          comments: extractedComments,
+          footnotes: extractedFootnotes,
+          endnotes: extractedEndnotes,
+        });
+      }
+
+      return parsedBlocks;
     }
   } catch (_) {}
   return null;
@@ -2453,6 +3137,7 @@ export function generateDeterministicPdfBuffer(doc: {
   approved_by?: string | null;
   approved_at?: string | null;
   blocks: DocBlock[];
+  securitySeal?: Record<string, any> | null;
 }): { buffer: Uint8Array; sha256: string; size: number; pageSize: { widthPt: number; heightPt: number; orientation: 'portrait' | 'landscape' } } {
   const { widthMm, heightMm, isLandscape } = resolvePresetMillimeters(
     doc.layout_preset,
@@ -2582,6 +3267,14 @@ export function generateDeterministicPdfBuffer(doc: {
       align: 'RIGHT',
     });
   }
+  if (doc.securitySeal?.sealCode) {
+    lines.push({
+      text: `CRYPTOGRAPHIC SEAL: ${doc.securitySeal.sealCode} | FP: ${doc.securitySeal.signerFingerprint || ''} | SHA256: ${String(doc.securitySeal.contentSha256 || '').slice(0, 16)}`,
+      bold: false,
+      size: 7.5,
+      align: 'CENTER',
+    });
+  }
 
   let y = heightPt - 48;
   const marginX = 42;
@@ -2605,6 +3298,11 @@ export function generateDeterministicPdfBuffer(doc: {
   contentOps.push('ET');
   const streamContent = contentOps.join('\n');
 
+  const sealKeywords = doc.securitySeal
+    ? `ERP_SEAL=${doc.securitySeal.sealCode || ''};FP=${doc.securitySeal.signerFingerprint || ''};SHA256=${doc.securitySeal.contentSha256 || ''};HMAC=${doc.securitySeal.hmac || ''}`
+    : `DOC_CODE=${doc.document_code || ''}`;
+  const infoObj = `7 0 obj\n<< /Title (${escapePdfText(doc.title || 'ERP Document')}) /Author (${escapePdfText(doc.approved_by || doc.department || 'Paving Joss ERP')}) /Subject (${escapePdfText(`ERP_DOCUMENT:${doc.document_code}`)}) /Keywords (${escapePdfText(sealKeywords)}) /Producer (Paving Joss ERP Cryptographic Document Engine) >>\nendobj`;
+
   const objects: string[] = [
     '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj',
     `2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj`,
@@ -2612,6 +3310,7 @@ export function generateDeterministicPdfBuffer(doc: {
     '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj',
     '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj',
     `6 0 obj\n<< /Length ${streamContent.length} >>\nstream\n${streamContent}\nendstream\nendobj`,
+    infoObj,
   ];
 
   let pdfStr = '%PDF-1.4\n';
@@ -2625,7 +3324,7 @@ export function generateDeterministicPdfBuffer(doc: {
   for (let i = 1; i <= objects.length; i++) {
     pdfStr += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
   }
-  pdfStr += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+  pdfStr += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R /Info 7 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
 
   const buffer = utf8ToBytes(pdfStr);
   const sha256 = computeSha256Hex(buffer);

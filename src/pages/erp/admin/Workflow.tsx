@@ -369,7 +369,7 @@ export default function WorkflowSettings() {
   );
 
   return (
-    <div className="space-y-8 pb-20 animate-in fade-in duration-500">
+    <div className="space-y-6 pb-20 animate-in fade-in duration-500">
       <PageHeader
         title="Workflow & Automation Engine"
         subtitle="Approval matrix, SLA monitor, and auto-escalation"

@@ -6,9 +6,7 @@ import { apiFetch } from "@/utils/api";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
-import { Textarea } from "@/components/ui/Textarea";
 import { Badge } from "@/components/ui/Badge";
 import {
   Table,
@@ -19,9 +17,6 @@ import {
   TableCell,
 } from "@/components/ui/Table";
 import { getDailyAuthKey } from "@/utils/auth";
-import { AuthorizeDocModal } from "@/components/erp/AuthorizeDocModal";
-import { collection, onSnapshot, query, limit, orderBy } from "firebase/firestore";
-import { firestore } from "@/lib/firebase";
 import {
   Landmark,
   TrendingUp,
@@ -36,7 +31,6 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   RefreshCcw,
-  Plus,
   Eye,
   QrCode,
   FileText,
@@ -59,19 +53,12 @@ import { PdfPreviewWrapper } from "@/components/shared/PdfPreviewWrapper";
 import { generatePDF } from "@/lib/pdfGenerator";
 import { ProjectHppModal } from "@/components/erp/ProjectHppModal";
 import { ClosingReminderBanner } from "@/components/finance/ClosingReminderBanner";
+import { OpexAndStoHub } from "@/components/finance/OpexAndStoHub";
 const FinanceChart = lazy(() => import("@/components/erp/FinanceChart"));
 
 export default function Finance() {
   const [data, setData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
-
-  // Expense Modal State
-  const [showExpenseModal, setShowExpenseModal] = useState(false);
-  const [expenseAmount, setExpenseAmount] = useState("");
-  const [expenseCategory, setExpenseCategory] = useState("CONSUMABLE");
-  const [expenseNotes, setExpenseNotes] = useState("");
-  const [expensePin, setExpensePin] = useState("");
-  const [isSubmittingExpense, setIsSubmittingExpense] = useState(false);
 
   // Visual Ledger Report Modal State
   const [showVisualLedgerModal, setShowVisualLedgerModal] = useState(false);
@@ -150,70 +137,6 @@ export default function Finance() {
   useEffect(() => {
     fetchAnalytics();
   }, []);
-
-  const handleRecordExpense = async (submittedPin: string) => {
-    if (submittedPin !== getDailyAuthKey(user?.username)) {
-      showToast("Invalid authorization PIN", "error");
-      return;
-    }
-    const amt = parseFloat(expenseAmount);
-    if (isNaN(amt) || amt <= 0) {
-      showToast("Invalid expense amount", "error");
-      return;
-    }
-
-    // Optimistic UI update
-    const tempTx = {
-      id: `temp-${Date.now()}`,
-      type: "OUT",
-      category: expenseCategory,
-      notes: expenseNotes,
-      amount: amt,
-      transaction_date: new Date().toISOString(),
-      payment_method: "BANK TRANSFER"
-    };
-
-    setData((prev: any) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        total_cogs: (prev.total_cogs || 0) + amt,
-        gross_margin: (prev.gross_margin || 0) - amt,
-        recent_transactions: [tempTx, ...(prev.recent_transactions || [])]
-      };
-    });
-
-    setIsSubmittingExpense(true);
-    try {
-      const res = await apiFetch("/api/finance/expenses", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          amount: amt,
-          category: expenseCategory,
-          notes: expenseNotes,
-          pin: submittedPin,
-        }),
-      }, user?.username);
-      
-      if (res.ok) {
-        showToast("Expense recorded successfully", "success");
-        setShowExpenseModal(false);
-        setExpenseAmount("");
-        setExpenseNotes("");
-        setExpensePin("");
-        fetchAnalytics();
-      } else {
-        showToast(res.error || "Failed to record expense", "error");
-        fetchAnalytics(); // Rollback
-      }
-    } catch (err) {
-      showToast("Network error", "error");
-      fetchAnalytics(); // Rollback
-    } finally {
-      setIsSubmittingExpense(false);
-    }
-  };
 
   const handleExportCSV = () => {
     const curDay = new Date().getDate();
@@ -380,52 +303,15 @@ export default function Finance() {
         subtitle={t("Financial summary")}
         icon={<Landmark className="w-5 h-5" />}
         actions={
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            <a
-              href="/general-ledger"
-              className="h-8 px-3 inline-flex items-center gap-1.5 bg-white hover:bg-stone-50 border border-stone-200/90 hover:border-stone-300 text-stone-700 hover:text-stone-900 rounded-lg text-[11px] font-semibold tracking-tight transition-all shadow-2xs"
-            >
-              <BookOpen className="w-3.5 h-3.5 text-stone-500" />
-              <span>General Ledger</span>
-            </a>
-            <a
-              href="/ar-aging"
-              className="h-8 px-3 inline-flex items-center gap-1.5 bg-white hover:bg-stone-50 border border-stone-200/90 hover:border-stone-300 text-stone-700 hover:text-stone-900 rounded-lg text-[11px] font-semibold tracking-tight transition-all shadow-2xs"
-            >
-              <TrendingUp className="w-3.5 h-3.5 text-stone-500" />
-              <span>AR Aging</span>
-            </a>
-            <a
-              href="/cashflow-forecast"
-              className="h-8 px-3 inline-flex items-center gap-1.5 bg-white hover:bg-stone-50 border border-stone-200/90 hover:border-stone-300 text-stone-700 hover:text-stone-900 rounded-lg text-[11px] font-semibold tracking-tight transition-all shadow-2xs"
-            >
-              <BarChart4 className="w-3.5 h-3.5 text-stone-500" />
-              <span>Cash Flow</span>
-            </a>
-            <Link
-              to="/book-closing"
-              className="h-8 px-3 inline-flex items-center gap-1.5 bg-white hover:bg-stone-50 border border-stone-200/90 hover:border-stone-300 text-stone-700 hover:text-stone-900 rounded-lg text-[11px] font-semibold tracking-tight transition-all shadow-2xs whitespace-nowrap"
-            >
-              <ShieldCheck className="w-3.5 h-3.5 text-stone-500" />
-              <span>Book Closing</span>
-            </Link>
-            <Button
-              size="sm"
-              onClick={() => setShowExpenseModal(true)}
-              leftIcon={<Plus className="w-3.5 h-3.5" />}
-            >
-              {t("Record Expense")}
-            </Button>
-            <Button
-              variant="secondary"
-              size="icon-sm"
-              onClick={fetchAnalytics}
-              title={t("Refresh")}
-              aria-label={t("Refresh")}
-            >
-              <RefreshCcw className="w-3.5 h-3.5" />
-            </Button>
-          </div>
+          <Button
+            variant="secondary"
+            size="icon-sm"
+            onClick={fetchAnalytics}
+            title={t("Refresh")}
+            aria-label={t("Refresh")}
+          >
+            <RefreshCcw className="w-3.5 h-3.5" />
+          </Button>
         }
       />
 
@@ -476,6 +362,11 @@ export default function Finance() {
             COGS Calculation
           </Button>
         </div>
+      </div>
+
+      {/* UNIFIED OPERATIONAL EXPENSE (OPEX) & LEAN STO AUTHORIZATION HUB */}
+      <div id="opex-and-sto-hub">
+        <OpexAndStoHub onRefreshAnalytics={fetchAnalytics} />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
@@ -566,14 +457,6 @@ export default function Finance() {
               >
                 View Visual Ledger Report
               </Button>
-
-              <Link
-                to="/book-closing"
-                className="w-full h-9 px-4 inline-flex items-center justify-center gap-2 text-xs font-semibold text-stone-800 bg-white border border-stone-200 hover:bg-stone-100 rounded-xl transition-colors"
-              >
-                <ShieldCheck className="w-4 h-4 text-stone-600" />
-                <span>Tutup Buku &amp; Required Items</span>
-              </Link>
             </div>
           </div>
         </motion.div>
@@ -909,48 +792,6 @@ export default function Finance() {
           </div>
         </div>
       </Modal>
-
-      {/* Record Expense Modal */}
-      <AuthorizeDocModal
-        isOpen={showExpenseModal}
-        onClose={() => setShowExpenseModal(false)}
-        docType="Manual Expense"
-        docNumber={`EXP-${new Date().getTime().toString().slice(-6)}`}
-        amount={Number(expenseAmount) || 0}
-        subtitle="Log operational expenses such as consumables and other overhead costs."
-        isSubmitting={isSubmittingExpense}
-        onAuthorize={handleRecordExpense}
-      >
-        <div className="space-y-4 pt-2">
-          <Input
-            label="Amount (IDR)"
-            type="number"
-            required
-            min="1"
-            value={expenseAmount}
-            onChange={(e) => setExpenseAmount(e.target.value)}
-            className="font-mono font-bold text-base"
-            placeholder="e.g. 500000"
-          />
-          <Select
-            label="Category"
-            value={expenseCategory}
-            onChange={(e) => setExpenseCategory(e.target.value)}
-          >
-            <option value="CONSUMABLE">Consumables (Electricity & Water)</option>
-            <option value="TRANSPORTATION">Transportation (Fuel, Toll, Tickets)</option>
-            <option value="OTHERS">Others</option>
-          </Select>
-          <Textarea
-            label="Notes / Description"
-            required
-            rows={3}
-            value={expenseNotes}
-            onChange={(e) => setExpenseNotes(e.target.value)}
-            placeholder="Monthly electricity bill..."
-          />
-        </div>
-      </AuthorizeDocModal>
 
       {/* Finance Transaction / Ledger PDF Document Preview Modal */}
       {selectedTxForDoc && (

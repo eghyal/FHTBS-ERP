@@ -67,7 +67,7 @@ export function PotentialCustomersFilters({
         >
           <option value="ALL">All Statuses</option>
           <option value="NEW_INTENT">New Intent</option>
-          <option value="SCOUTED">Profiled</option>
+          <option value="SCOUTED">Scouted</option>
           <option value="CONTACTED">Contacted</option>
           <option value="CONVERTED">Converted</option>
           <option value="DROPPED">Dropped</option>
@@ -94,7 +94,7 @@ export function PotentialCustomersFilters({
               isLoading={isBulkScouting}
               leftIcon={<UserCheck className="w-3.5 h-3.5" />}
             >
-              Profile Selected ({selectedCount})
+              Scout Selected ({selectedCount})
             </Button>
             <Button
               type="button"
@@ -103,7 +103,7 @@ export function PotentialCustomersFilters({
               onClick={onBulkDelete}
               leftIcon={<Trash2 className="w-3.5 h-3.5" />}
             >
-              Delete Profile ({selectedCount})
+              Delete ({selectedCount})
             </Button>
           </div>
         )}

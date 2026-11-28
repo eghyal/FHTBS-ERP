@@ -1345,12 +1345,14 @@ export const handleCalculateLoad = (req: any, res: any) => {
           SELECT b.*, p.name as proj_name, p.qty as proj_qty, p.factory_factor
           FROM bill_of_processes b
           JOIN projects p ON b.project_id = p.id
-          WHERE p.status NOT IN ('COMPLETED', 'CANCELLED', 'ON_HOLD')
-            AND UPPER(b.node_type) NOT IN ('PRODUCT', 'START', 'END')
+          WHERE p.deleted_at IS NULL AND p.archived_at IS NULL
+            AND p.status NOT IN ('COMPLETED', 'FINISHED', 'CLOSED', 'CANCELLED', 'ON_HOLD', 'ARCHIVED')
+            AND UPPER(COALESCE(b.node_type, 'PROCESS')) NOT IN ('PRODUCT', 'START', 'END')
+            AND COALESCE(b.status, 'PENDING') NOT IN ('COMPLETED', 'CANCELLED')
         `).all() as any[];
 
         if (!processes || processes.length === 0) {
-          const mfgProjects = (db.prepare("SELECT * FROM projects WHERE status NOT IN ('COMPLETED', 'CANCELLED', 'ON_HOLD')").all() as any[])
+          const mfgProjects = (db.prepare("SELECT * FROM projects WHERE deleted_at IS NULL AND archived_at IS NULL AND status NOT IN ('COMPLETED', 'FINISHED', 'CLOSED', 'CANCELLED', 'ON_HOLD', 'ARCHIVED')").all() as any[])
             .filter(p => !['CONSUMABLE', 'TRANSPORTATION', 'OTHERS', 'GENERAL'].includes(String(p.id).toUpperCase()));
           const stationsList = db.prepare("SELECT * FROM stations ORDER BY station_sequence ASC").all() as any[];
           
@@ -1384,18 +1386,20 @@ export const handleCalculateLoad = (req: any, res: any) => {
           const processList: string[] = [];
 
           assignedProcs.forEach(p => {
-            const cycleTime = Number(p.cycle_time_minutes) || 25;
-            const setupTime = Number(p.setup_time_minutes) || 10;
-            const ff = Math.max(0.5, (Number(p.factory_factor) || 85) / 100);
-            const qty = Number(p.proj_qty) || 100;
-            const hrs = Math.max(0.5, (((cycleTime * qty) / ff) + setupTime) / 60);
+            const cycleTime = Math.max(0.1, Number(p.cycle_time_minutes) || 25);
+            const setupTime = Math.max(0, Number(p.setup_time_minutes) || 10);
+            const rawFf = Number(p.factory_factor) || 85;
+            const ff = Math.max(0.2, Math.min(1.0, rawFf > 1 ? rawFf / 100 : rawFf));
+            const qty = Math.max(1, Number(p.proj_qty) || 1);
+            const mp = Math.max(1, Number(p.manpower_allocated) || 1);
+            const hrs = Math.max(0.5, (((cycleTime * qty) / (mp * ff)) + setupTime) / 60);
             totalAssignedHours += hrs;
             processList.push(`[${p.proj_name}] ${p.process_name} (${hrs.toFixed(1)}h)`);
           });
 
           const isDown = Boolean(machineDowntimeUntil[m.id] || m.operational_status === 'BROKEN' || m.machine_status === 'BROKEN');
-          const monthlyCapacityHours = 160; // 20 days * 8 hours
-          const loadPercent = Math.min(150, Math.round((totalAssignedHours / monthlyCapacityHours) * 100));
+          const monthlyCapacityHours = 160; // 20 working days * 8 hours
+          const loadPercent = Math.round((totalAssignedHours / monthlyCapacityHours) * 100);
 
           if (!maxLoadedMachine || loadPercent > maxLoadedMachine.load_percent) {
             maxLoadedMachine = {
@@ -1408,8 +1412,8 @@ export const handleCalculateLoad = (req: any, res: any) => {
           // 30-day projection
           const dailyLoads = timeline.map((dateStr, dIdx) => {
             const isDayDown = isDown && dIdx < 3;
-            const dailyHours = totalAssignedHours > 0 ? Math.min(12, totalAssignedHours / 15) : 0;
-            const dayLoadPercent = isDayDown ? 0 : Math.min(150, Math.round((dailyHours / 8) * 100));
+            const dailyHours = totalAssignedHours > 0 ? totalAssignedHours / 20 : 0;
+            const dayLoadPercent = isDayDown ? 0 : Math.round((dailyHours / 8) * 100);
 
             return {
               date: dateStr,

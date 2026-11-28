@@ -18,6 +18,15 @@ import {
 } from "recharts";
 import { motion } from "motion/react";
 import { formatRupiah } from "@/utils/format";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+  TableEmpty,
+} from "@/components/ui/Table";
 
 interface HrDashboardTabProps {
   users: any[];
@@ -54,7 +63,7 @@ const STAGE_META: Record<
   ACCEPTED: {
     label: "Onboarded",
     color: "#10B981",
-    glassBg: "from-emerald-400/85 to-teal-500/85",
+    glassBg: "from-emerald-500/85 to-emerald-600/85",
   },
 };
 
@@ -298,8 +307,8 @@ export const HrDashboardTab: React.FC<HrDashboardTabProps> = React.memo(
                 departmentData.map((dept, i) => {
                   const barGradients = [
                     "from-[#F25730]/85 to-[#FF7852]/85",
-                    "from-emerald-500/85 to-teal-400/85",
-                    "from-sky-500/85 to-blue-400/85",
+                    "from-emerald-600/85 to-emerald-500/85",
+                    "from-stone-700/85 to-stone-600/85",
                     "from-amber-500/85 to-orange-400/85",
                   ];
                   const grad = barGradients[i % barGradients.length];
@@ -343,7 +352,7 @@ export const HrDashboardTab: React.FC<HrDashboardTabProps> = React.memo(
 
           {/* Right 5 Cols: 360° Performance Wave (Translucent Glass Chart + 5 Tiles) */}
           <div className="lg:col-span-5 hris-glass-panel p-6 sm:p-8 rounded-[32px] relative overflow-hidden flex flex-col justify-between space-y-6">
-            <div className="absolute -right-16 -top-16 w-64 h-64 bg-gradient-to-bl from-emerald-400/18 via-teal-300/16 to-sky-300/14 dark:from-emerald-400/32 dark:via-teal-400/28 dark:to-cyan-400/22 rounded-full blur-3xl pointer-events-none z-0" />
+            <div className="absolute -right-16 -top-16 w-64 h-64 bg-gradient-to-bl from-emerald-400/18 via-stone-300/16 to-amber-300/14 dark:from-emerald-400/28 dark:via-stone-400/20 dark:to-amber-400/18 rounded-full blur-3xl pointer-events-none z-0" />
 
             <div className="relative z-10 flex items-baseline justify-between gap-4">
               <h3 className="text-xl sm:text-2xl tracking-[-0.03em] text-[#121318]">
@@ -502,7 +511,7 @@ export const HrDashboardTab: React.FC<HrDashboardTabProps> = React.memo(
 
           {/* Right 7 Cols: Clean Frosted Glass Team Roster */}
           <div className="lg:col-span-7 hris-glass-panel p-6 sm:p-8 rounded-[32px] relative overflow-hidden flex flex-col justify-between space-y-5">
-            <div className="absolute -left-12 -bottom-12 w-64 h-64 bg-gradient-to-tr from-teal-400/12 to-emerald-300/10 dark:from-teal-400/22 dark:to-emerald-400/20 rounded-full blur-3xl pointer-events-none z-0" />
+            <div className="absolute -left-12 -bottom-12 w-64 h-64 bg-gradient-to-tr from-emerald-400/12 to-stone-300/10 dark:from-emerald-400/20 dark:to-stone-400/18 rounded-full blur-3xl pointer-events-none z-0" />
             <div className="flex items-center justify-between relative z-10">
               <h3 className="text-xl sm:text-2xl tracking-[-0.03em] text-[#121318]">
                 <span className="font-light text-[#646876]">Active </span>
@@ -518,97 +527,92 @@ export const HrDashboardTab: React.FC<HrDashboardTabProps> = React.memo(
               </button>
             </div>
 
-            <div className="overflow-x-auto rounded-2xl bg-white/55 backdrop-blur-xl border border-white max-h-[340px]">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead className="sticky top-0 bg-white/85 backdrop-blur-md border-b border-stone-200/60 text-[11px] font-bold text-[#8E929F]">
-                  <tr>
-                    <th className="py-3.5 px-4">Member</th>
-                    <th className="py-3.5 px-4">Division</th>
-                    <th className="py-3.5 px-4 text-center">Shift</th>
-                    <th className="py-3.5 px-4 text-right">Base Salary</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-stone-200/40 text-[#121318]">
-                  {activeUsers.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={4}
-                        className="py-12 text-center text-[#8E929F] font-medium"
-                      >
-                        No team members registered.
-                      </td>
-                    </tr>
-                  ) : (
-                    activeUsers.slice(0, 7).map((emp) => {
-                      const uKey = String(emp.username || "").toLowerCase();
-                      const todayAtt = todayAttendanceMap.get(uKey);
-                      const onLeaveToday = activeLeavesToday.some(
-                        (lv) =>
-                          String(lv.employee_username || "").toLowerCase() ===
-                          uKey,
-                      );
-                      const sal = salaryMap.get(uKey);
+            <Table
+              unbordered
+              wrapperClassName="rounded-2xl bg-white/55 backdrop-blur-xl border border-white max-h-[340px]"
+              className="min-w-[560px]"
+            >
+              <TableHeader className="bg-white/85 backdrop-blur-md border-stone-200/60">
+                <TableRow hoverable={false}>
+                  <TableHead className="px-4 text-[#8E929F]">Member</TableHead>
+                  <TableHead className="px-4 text-[#8E929F]">Division</TableHead>
+                  <TableHead className="px-4 text-center text-[#8E929F]">Shift</TableHead>
+                  <TableHead className="px-4 text-right text-[#8E929F]">Base Salary</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody className="bg-transparent divide-stone-200/40 text-[#121318]">
+                {activeUsers.length === 0 ? (
+                  <TableEmpty colSpan={4} message="No team members registered." />
+                ) : (
+                  activeUsers.slice(0, 7).map((emp) => {
+                    const uKey = String(emp.username || "").toLowerCase();
+                    const todayAtt = todayAttendanceMap.get(uKey);
+                    const onLeaveToday = activeLeavesToday.some(
+                      (lv) =>
+                        String(lv.employee_username || "").toLowerCase() ===
+                        uKey,
+                    );
+                    const sal = salaryMap.get(uKey);
 
-                      return (
-                        <tr
-                          key={emp.id || emp.username}
-                          className="hover:bg-white/70 transition-colors"
-                        >
-                          <td className="py-3 px-4">
-                            <div className="flex items-center gap-3">
-                              <div className="w-8 h-8 rounded-xl bg-white border border-stone-200/80 shadow-2xs flex items-center justify-center text-[11px] font-extrabold text-[#121318] shrink-0">
-                                {String(emp.name || emp.username || "U")
-                                  .substring(0, 2)
-                                  .toUpperCase()}
+                    return (
+                      <TableRow
+                        key={emp.id || emp.username}
+                        className="hover:bg-white/70"
+                      >
+                        <TableCell className="py-3 px-4">
+                          <div className="flex items-center gap-3">
+                            <div className="w-8 h-8 rounded-xl bg-white border border-stone-200/80 shadow-2xs flex items-center justify-center text-[11px] font-extrabold text-[#121318] shrink-0">
+                              {String(emp.name || emp.username || "U")
+                                .substring(0, 2)
+                                .toUpperCase()}
+                            </div>
+                            <div>
+                              <div className="font-bold text-[#121318] text-xs">
+                                {emp.name || emp.username}
                               </div>
-                              <div>
-                                <div className="font-bold text-[#121318] text-xs">
-                                  {emp.name || emp.username}
-                                </div>
-                                <div className="text-[11px] text-[#8E929F]">
-                                  @{emp.username}
-                                </div>
+                              <div className="text-[11px] text-[#8E929F]">
+                                @{emp.username}
                               </div>
                             </div>
-                          </td>
+                          </div>
+                        </TableCell>
 
-                          <td className="py-3 px-4">
-                            <span className="px-2.5 py-1 bg-white/80 text-[#32353E] border border-white rounded-xl text-[11px] font-bold shadow-2xs">
-                              {emp.role || "STAFF"}
+                        <TableCell className="py-3 px-4">
+                          <span className="px-2.5 py-1 bg-white/80 text-[#32353E] border border-white rounded-xl text-[11px] font-bold shadow-2xs">
+                            {emp.role || "STAFF"}
+                          </span>
+                        </TableCell>
+
+                        <TableCell className="py-3 px-4 text-center">
+                          {onLeaveToday ? (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50/90 text-amber-700 text-[11px] font-bold">
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                              Leave
                             </span>
-                          </td>
+                          ) : todayAtt ? (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50/90 text-emerald-700 text-[11px] font-bold">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                              {todayAtt.clock_out ? "Done" : "Active"}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-stone-100/80 text-[#8E929F] text-[11px] font-medium">
+                              <span className="w-1.5 h-1.5 rounded-full bg-stone-300" />
+                              Offline
+                            </span>
+                          )}
+                        </TableCell>
 
-                          <td className="py-3 px-4 text-center">
-                            {onLeaveToday ? (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50/90 text-amber-700 text-[11px] font-bold">
-                                <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                                Leave
-                              </span>
-                            ) : todayAtt ? (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50/90 text-emerald-700 text-[11px] font-bold">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                                {todayAtt.clock_out ? "Done" : "Active"}
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-stone-100/80 text-[#8E929F] text-[11px] font-medium">
-                                <span className="w-1.5 h-1.5 rounded-full bg-stone-300" />
-                                Offline
-                              </span>
-                            )}
-                          </td>
-
-                          <td className="py-3 px-4 text-right font-bold tabular-nums text-[#121318]">
-                            {sal?.basic_salary
-                              ? formatRupiah(sal.basic_salary)
-                              : "—"}
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
+                        <TableCell className="py-3 px-4 text-right font-bold text-[#121318]">
+                          {sal?.basic_salary
+                            ? formatRupiah(sal.basic_salary)
+                            : "—"}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })
+                )}
+              </TableBody>
+            </Table>
           </div>
         </div>
       </div>

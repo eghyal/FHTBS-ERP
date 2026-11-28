@@ -11,6 +11,7 @@ import {
   rollbackPrItemsForPlanOrWave,
   reconcileWaveAndPlanLifecycleByPo,
 } from "./procurementPlanRoutes.ts";
+import { assertPrAuthorizedForPo } from "../../services/isa95GateService.ts";
 
 export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
   purchasingRouter.post(
@@ -77,25 +78,11 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
         );
 
         const transaction = db.transaction(() => {
-          if (pr_item_ids && pr_item_ids.length > 0) {
-            const placeholders = pr_item_ids.map(() => "?").join(",");
-            const inactiveProjects = db
-              .prepare(
-                `
-            SELECT DISTINCT p.id, p.name, p.status 
-            FROM pr_items pri
-            JOIN purchase_requests pr ON pri.pr_id = pr.id
-            JOIN projects p ON pr.project_id = p.id
-            WHERE pri.id IN (${placeholders}) AND p.status IN ('CANCELLED', 'CLOSED', 'FINISHED') AND pr.project_id NOT IN ('CONSUMABLE', 'TRANSPORTATION', 'OTHERS', 'GENERAL')
-          `,
-              )
-              .all(...pr_item_ids) as any[];
-
-            if (inactiveProjects.length > 0) {
-              throw new Error(
-                `Cannot create PO for closed/cancelled projects: ${inactiveProjects.map((p) => `${p.name} (${p.status})`).join(", ")}`,
-              );
-            }
+          const prGate = assertPrAuthorizedForPo(db, pr_item_ids || []);
+          if (!prGate.allowed) {
+            const err: any = new Error(prGate.error || "Purchase Request failed ISA-95 authorization gate.");
+            err.statusCode = 400;
+            throw err;
           }
 
           if (!expected_date && pr_item_ids && pr_item_ids.length > 0) {
@@ -268,9 +255,10 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
         }
 
         res.json({ success: true, id: poId, po_number: finalPoNumber });
-      } catch (error) {
+      } catch (error: any) {
         console.error(error);
-        res.status(500).json({ error: "Failed to create PO" });
+        const statusCode = Number(error?.statusCode) || (String(error?.message || "").includes("HARD STOP") ? 400 : 500);
+        res.status(statusCode).json({ error: error?.message || "Failed to create PO" });
       }
     },
   );
@@ -376,16 +364,11 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
               UPDATE purchase_orders 
               SET supplier_name = ?, 
                   supplier_npwp = ?,
-                  currency = ?, 
-                  exchange_rate = ?, 
-                  vat_rate = ?, 
                   ppn_rate = ?, 
                   pph_rate = ?, 
                   tax_category = ?,
                   tax_scheme = ?,
-                  shipping_fee = ?, 
                   expected_date = ?, 
-                  remarks = ?, 
                   payment_terms = ?,
                   dpp = ?,
                   dpp_nilai_lain = ?,
@@ -400,16 +383,11 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
           ).run(
             supplier_name || po.supplier_name,
             supplier_npwp !== undefined ? supplier_npwp : po.supplier_npwp,
-            currency || po.currency,
-            exchange_rate || po.exchange_rate,
-            finalPpnRate,
             finalPpnRate,
             finalPphRate,
             category,
             breakdown.taxScheme,
-            shipping_fee ?? po.shipping_fee,
             expected_date || po.expected_date,
-            remarks || po.remarks,
             payment_terms || po.payment_terms,
             breakdown.dpp,
             breakdown.dppNilaiLain,

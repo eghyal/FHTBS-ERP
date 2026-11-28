@@ -86,10 +86,10 @@ export const UserMenuPopover = React.memo(function UserMenuPopover({
             : "hover:bg-stone-50",
         )}
       >
-        <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white border border-stone-200/60 flex items-center justify-center shadow-2xs relative z-10">
+        <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white dark:bg-stone-800 border border-stone-200/60 dark:border-stone-700 flex items-center justify-center shadow-2xs relative z-10">
           <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center relative">
             <div className="absolute inset-0 bg-stone-800 opacity-0 group-hover:opacity-5 transition-opacity" />
-            <span className="text-[10.5px] sm:text-[11px] font-bold text-stone-800 tracking-tight relative z-20">
+            <span className="text-[11px] font-bold text-stone-800 dark:text-stone-100 tracking-tight relative z-20">
               {String(user?.username || "US")
                 .substring(0, 2)
                 .toUpperCase()}
@@ -98,20 +98,20 @@ export const UserMenuPopover = React.memo(function UserMenuPopover({
           {unreadCount > 0 ? (
             <span
               title={`${unreadCount} unread message${unreadCount === 1 ? "" : "s"}`}
-              className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 bg-rose-600 text-white border-2 border-white rounded-full flex items-center justify-center text-[9px] font-black leading-none shadow-xs z-30"
+              className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 bg-rose-600 text-white border-2 border-white dark:border-stone-900 rounded-full flex items-center justify-center text-[10px] font-bold leading-none shadow-xs z-30 tabular-nums"
             >
               {unreadCount > 99 ? "99+" : unreadCount}
             </span>
           ) : historyCount > 0 ? (
-            <span className="absolute top-0 right-0 w-2.5 h-2.5 bg-stone-900 border-2 border-white rounded-full z-30" />
+            <span className="absolute top-0 right-0 w-2.5 h-2.5 bg-stone-900 dark:bg-stone-100 border-2 border-white dark:border-stone-900 rounded-full z-30" />
           ) : null}
         </div>
         <div className="hidden md:flex items-center gap-1.5 pr-3">
-          <span className="text-[11px] font-bold text-stone-900 uppercase tracking-[0.1em]">
+          <span className="text-[11px] font-bold text-stone-900 dark:text-stone-100 uppercase tracking-[0.1em]">
             {String(user?.username || "User")}
           </span>
           {unreadCount > 0 && (
-            <span className="px-1.5 py-0.5 rounded-md bg-rose-50 border border-rose-200/80 text-rose-700 text-[9px] font-extrabold tracking-tight leading-none">
+            <span className="px-1.5 py-0.5 rounded-md bg-rose-50 dark:bg-rose-950/50 border border-rose-200/80 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-[10px] font-bold tracking-tight leading-none tabular-nums">
               {unreadCount} Unread
             </span>
           )}
@@ -188,23 +188,23 @@ export const UserMenuPopover = React.memo(function UserMenuPopover({
               </Link>
             </div>
 
-            <div className="p-5 border-b border-stone-50 bg-stone-50/30">
+            <div className="p-5 border-b border-stone-100 dark:border-stone-800 bg-stone-50/30 dark:bg-stone-900/40">
               <div className="flex items-center justify-between mb-4">
-                <h3 className="text-[10px] font-bold uppercase tracking-[0.2em] text-stone-400">
+                <h3 className="text-[11px] font-bold uppercase tracking-[0.15em] text-stone-500 dark:text-stone-400">
                   {t("Activity & Notifications")}
                 </h3>
                 <div className="flex items-center gap-3">
                   {historyCount > 0 && (
                     <button
                       onClick={markAllAsRead}
-                      className="text-[9px] font-bold text-stone-900 hover:text-stone-700 uppercase tracking-wider transition-colors cursor-pointer"
+                      className="text-[10px] font-bold text-stone-900 dark:text-stone-100 hover:text-stone-700 uppercase tracking-wider transition-colors cursor-pointer"
                     >
                       {t("Mark all Read")}
                     </button>
                   )}
                   <button
                     onClick={clearAll}
-                    className="flex items-center gap-1.5 text-[9px] font-bold text-stone-400 hover:text-stone-900 uppercase tracking-widest transition-colors cursor-pointer"
+                    className="flex items-center gap-1.5 text-[10px] font-bold text-stone-500 hover:text-stone-900 dark:hover:text-stone-100 uppercase tracking-wider transition-colors cursor-pointer"
                   >
                     <Trash2 className="w-3 h-3" /> {t("Clear All")}
                   </button>
@@ -269,10 +269,10 @@ export const UserMenuPopover = React.memo(function UserMenuPopover({
                             notif.type === "SUCCESS"
                               ? "bg-emerald-50 border-emerald-100 text-emerald-600"
                               : notif.type === "ERROR"
-                                ? "bg-red-50 border-red-100 text-red-600"
+                                ? "bg-rose-50 border-rose-100 text-rose-600"
                                 : notif.type === "CHAT"
                                   ? "bg-amber-50 border-amber-100 text-amber-600"
-                                  : "bg-blue-50 border-blue-100 text-blue-600",
+                                  : "bg-stone-100 border-stone-200 text-stone-600",
                           )}
                         >
                           {notif.type === "SUCCESS" && (
@@ -315,9 +315,9 @@ export const UserMenuPopover = React.memo(function UserMenuPopover({
                                           {textBefore}
                                         </span>
                                       )}
-                                      <span className="flex items-center gap-1 font-medium bg-stone-100 text-stone-700 px-1.5 py-0.5 rounded w-fit text-[9px] uppercase tracking-widest">
+                                      <span className="flex items-center gap-1 font-medium bg-stone-100 text-stone-700 px-1.5 py-0.5 rounded w-fit text-[10px] uppercase tracking-wider">
                                         {type === "NTP" && (
-                                          <FileCheck className="w-2.5 h-2.5 text-teal-600" />
+                                          <FileCheck className="w-2.5 h-2.5 text-emerald-600" />
                                         )}
                                         {type === "PROJECT" && (
                                           <Briefcase className="w-2.5 h-2.5" />
@@ -340,13 +340,13 @@ export const UserMenuPopover = React.memo(function UserMenuPopover({
                             })()}
                           </div>
                           <div className="flex items-center justify-between">
-                            <span className="text-[9px] text-stone-400 font-bold uppercase tracking-tight font-mono">
+                            <span className="text-[10px] text-stone-400 font-bold uppercase tracking-tight font-mono tabular-nums">
                               {formattedTime}
                             </span>
                             {notif.link && (
                               <Link
                                 to={String(notif.link)}
-                                className="text-[9px] text-stone-900 font-bold uppercase tracking-widest hover:underline flex items-center gap-1"
+                                className="text-[10px] text-stone-900 font-bold uppercase tracking-wider hover:underline flex items-center gap-1"
                               >
                                 View <ExternalLink className="w-2.5 h-2.5" />
                               </Link>
@@ -455,20 +455,20 @@ export const UserMenuPopover = React.memo(function UserMenuPopover({
               </div>
             </div>
 
-            <div className="p-2 border-t border-stone-50">
+            <div className="p-2 border-t border-stone-100 dark:border-stone-800">
               <button
                 onClick={logout}
-                className="w-full flex items-center justify-between px-4 py-3 hover:bg-red-50 text-stone-600 hover:text-red-600 transition-all rounded-2xl group cursor-pointer"
+                className="w-full flex items-center justify-between px-4 py-3 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-stone-600 dark:text-stone-300 hover:text-rose-700 dark:hover:text-rose-400 transition-all rounded-2xl group cursor-pointer"
               >
                 <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-xl bg-stone-50 border border-stone-100 flex items-center justify-center group-hover:bg-red-100 group-hover:border-red-200 transition-colors">
+                  <div className="w-8 h-8 rounded-xl bg-stone-50 dark:bg-stone-800 border border-stone-100 dark:border-stone-700 flex items-center justify-center group-hover:bg-rose-100 dark:group-hover:bg-rose-950/60 group-hover:border-rose-200 dark:group-hover:border-rose-800 transition-colors">
                     <LogOut className="w-4 h-4 transition-transform group-hover:-translate-x-1" />
                   </div>
                   <span className="text-[13px] font-bold tracking-tight">
                     Sign Out
                   </span>
                 </div>
-                <span className="text-[10px] uppercase font-bold tracking-[0.2em] opacity-30 group-hover:opacity-100 transition-opacity">
+                <span className="text-[10px] uppercase font-bold tracking-[0.2em] opacity-40 group-hover:opacity-100 transition-opacity">
                   Session Exit
                 </span>
               </button>

@@ -1,7 +1,7 @@
 import { Router } from "express";
 import db from "../../db/database.ts";
 import { requireRole } from "../../middleware/auth.ts";
-import { isValidDailyAuthKey } from "../../utils/auth.ts";
+import { isValidDailyAuthKey, verifyFcBodOverride } from "../../utils/auth.ts";
 import { logAudit } from "../../utils/audit.ts";
 import { calculateFinancialBreakdown } from "../../lib/financialEngine.ts";
 import {
@@ -626,31 +626,47 @@ export function registerQuotationsRoutes(salesRouter: Router) {
   salesRouter.get("/api/sales/retail-catalog", (req, res) => {
     try {
       const q = (req.query.q as string || "").trim();
-      const typeFilter = (req.query.type as string || "").trim();
+      const typeFilter = (req.query.type as string || "").trim().toUpperCase();
       let query = `
         SELECT i.id, i.item_code, i.name, i.uom, i.type,
+               i.dimension, i.spec, i.category,
                COALESCE(i.unit_price, 0) as material_cost,
-               COALESCE(i.selling_price, i.unit_price, 0) as selling_price,
-               COALESCE(i.selling_price, i.unit_price, 0) as unit_price,
+               COALESCE(NULLIF(i.selling_price, 0), i.unit_price, 0) as selling_price,
+               COALESCE(NULLIF(i.selling_price, 0), i.unit_price, 0) as unit_price,
+               COALESCE(NULLIF(i.selling_price, 0), i.unit_price, 0) as ssot_unit_price,
                COALESCE(inv.physical_qty, 0) as physical_qty,
-               COALESCE(inv.available_qty, 0) as available_qty
+               MAX(COALESCE(inv.free_stock, 0), COALESCE(inv.available_qty, 0), COALESCE(i.stock_quantity, 0)) as available_qty,
+               MAX(COALESCE(inv.free_stock, 0), COALESCE(inv.available_qty, 0), COALESCE(i.stock_quantity, 0)) as free_stock
         FROM items i
         LEFT JOIN inventory inv ON i.id = inv.item_id
         WHERE i.deleted_at IS NULL
       `;
       const params: any[] = [];
       if (typeFilter === "FINISHED") {
-        query += ` AND ((i.type IN ('FINISHED', 'FINISH_GOOD', 'FINISH_GOODS')) OR (i.item_code LIKE 'FG - %' OR i.item_code LIKE 'FG-%')) AND i.type != 'MACHINE' AND i.item_code NOT LIKE 'MC - %' AND i.item_code NOT LIKE 'MC-%'`;
+        query += `
+          AND (
+            UPPER(COALESCE(i.type, '')) IN ('FINISHED', 'FINISH_GOOD', 'FINISH_GOODS', 'FINISHED_GOOD', 'FG')
+            OR UPPER(COALESCE(i.category, '')) IN ('FINISHED', 'FINISH_GOOD', 'FINISH_GOODS', 'FINISHED_GOOD', 'FG')
+            OR UPPER(COALESCE(i.item_code, '')) LIKE 'FG -%'
+            OR UPPER(COALESCE(i.item_code, '')) LIKE 'FG-%'
+            OR UPPER(COALESCE(i.name, '')) LIKE 'FG -%'
+            OR UPPER(COALESCE(i.name, '')) LIKE 'FG-%'
+          )
+          AND UPPER(COALESCE(i.type, '')) != 'MACHINE'
+          AND UPPER(COALESCE(i.category, '')) != 'MACHINE'
+          AND UPPER(COALESCE(i.item_code, '')) NOT LIKE 'MC -%'
+          AND UPPER(COALESCE(i.item_code, '')) NOT LIKE 'MC-%'
+        `;
       } else if (typeFilter) {
-        query += ` AND i.type = ?`;
+        query += ` AND UPPER(COALESCE(i.type, '')) = ?`;
         params.push(typeFilter);
       }
       if (q) {
-        query += ` AND (i.name LIKE ? OR i.item_code LIKE ? OR COALESCE(i.barcode, '') LIKE ?)`;
+        query += ` AND (i.name LIKE ? OR i.item_code LIKE ? OR COALESCE(i.dimension, '') LIKE ? OR COALESCE(i.spec, '') LIKE ? OR COALESCE(i.barcode, '') LIKE ?)`;
         const wildcard = `%${q}%`;
-        params.push(wildcard, wildcard, wildcard);
+        params.push(wildcard, wildcard, wildcard, wildcard, wildcard);
       }
-      query += ` ORDER BY i.name ASC LIMIT 500`;
+      query += ` ORDER BY i.item_code ASC, i.name ASC LIMIT 500`;
 
       const items = db.prepare(query).all(...params);
       res.json({ success: true, data: items });
@@ -693,6 +709,106 @@ export function registerQuotationsRoutes(salesRouter: Router) {
             .json({ error: `Quotation is already in ${quotation.status} status` });
         }
 
+        const userIdentifier = (req.headers["x-user-email"] as string) || username;
+        const { credit_override_reason, override_reason, expiry_override_reason } = req.body;
+        const effectiveOverrideReason = (
+          credit_override_reason ||
+          override_reason ||
+          expiry_override_reason ||
+          ""
+        ).toString().trim();
+
+        // 1. Strict Expiry Gate (FC/BOD override allowed with PIN + reason)
+        const createdDate = new Date(quotation.created_at);
+        const diffDays = Math.ceil(
+          Math.abs(Date.now() - createdDate.getTime()) / (1000 * 60 * 60 * 24),
+        );
+        const validityLimit = Number(quotation.validity_days) || 20;
+        if (diffDays > validityLimit) {
+          if (!effectiveOverrideReason) {
+            db.prepare("UPDATE quotations SET status = 'EXPIRED' WHERE id = ?").run(id);
+            return res.status(400).json({
+              error: `QUOTATION_EXPIRED: Quotation ${quotation.quotation_number} exceeded its ${validityLimit}-day validity window (${diffDays} days old). Revise quotation or provide FC/BOD override with reason.`,
+              expired_hold: true,
+              requires_fc_bod_override: true,
+            });
+          }
+          const expOverride = verifyFcBodOverride({
+            userIdentifier,
+            userRole,
+            userLevel,
+            pin,
+            reason: effectiveOverrideReason,
+            gateName: "Quotation Expiry Gate",
+          });
+          if (!expOverride.ok) {
+            return res.status(expOverride.status || 403).json({
+              error: expOverride.error,
+              expired_hold: true,
+              requires_fc_bod_override: true,
+            });
+          }
+          logAudit(
+            userIdentifier,
+            "FC_BOD_GATE_OVERRIDE",
+            "QUOTATION",
+            id,
+            `Overrode Quotation Expiry Gate on ${quotation.quotation_number} (${diffDays}/${validityLimit}d). Reason: ${expOverride.reason}`,
+          );
+        }
+
+        // 2. Strict Customer Credit Limit Gate (Enforced by default; FC/BOD override allowed with PIN + reason)
+        let appliedCreditOverride: string | null = null;
+        if (quotation.customer_id) {
+          const cust = db
+            .prepare("SELECT id, name, credit_limit, payment_terms_days FROM customers WHERE id = ?")
+            .get(quotation.customer_id) as any;
+          const creditLimit = Number(cust?.credit_limit) || 0;
+          if (creditLimit > 0) {
+            const arRow = db
+              .prepare(
+                `SELECT COALESCE(SUM(MAX(0, COALESCE(grand_total, total_amount, amount, 0) - COALESCE(amount_paid, 0))), 0) as active_ar
+                 FROM commercial_invoices
+                 WHERE customer_id = ? AND status != 'PAID' AND COALESCE(payment_status, '') != 'PAID'`
+              )
+              .get(quotation.customer_id) as any;
+            const activeAr = Number(arRow?.active_ar) || 0;
+            const orderTotal = Number(quotation.grand_total || quotation.amount || 0);
+            if (activeAr + orderTotal > creditLimit) {
+              if (!effectiveOverrideReason) {
+                return res.status(400).json({
+                  error: `CREDIT_LIMIT_EXCEEDED: Customer ${cust.name} AR exposure (Rp ${(activeAr + orderTotal).toLocaleString("id-ID")}) exceeds Credit Limit (Rp ${creditLimit.toLocaleString("id-ID")}). FC/BOD override with PIN and reason is required.`,
+                  credit_hold: true,
+                  requires_fc_bod_override: true,
+                });
+              }
+              const credOverride = verifyFcBodOverride({
+                userIdentifier,
+                userRole,
+                userLevel,
+                pin,
+                reason: effectiveOverrideReason,
+                gateName: "Customer Credit Limit Gate",
+              });
+              if (!credOverride.ok) {
+                return res.status(credOverride.status || 403).json({
+                  error: credOverride.error,
+                  credit_hold: true,
+                  requires_fc_bod_override: true,
+                });
+              }
+              appliedCreditOverride = credOverride.reason || effectiveOverrideReason;
+              logAudit(
+                userIdentifier,
+                "FC_BOD_GATE_OVERRIDE",
+                "QUOTATION",
+                id,
+                `Overrode Credit Limit Gate for ${cust.name} on ${quotation.quotation_number} (Exposure Rp ${(activeAr + orderTotal).toLocaleString("id-ID")} vs Limit Rp ${creditLimit.toLocaleString("id-ID")}). Reason: ${appliedCreditOverride}`,
+              );
+            }
+          }
+        }
+
         const quoAmount = Number(quotation.grand_total || quotation.amount || 0);
         const wfResult = recordWorkflowStepApproval({
           documentType: "Quotation",
@@ -714,31 +830,7 @@ export function registerQuotationsRoutes(salesRouter: Router) {
           return res.status(403).json({ error: wfResult.error });
         }
 
-        const { credit_override_reason } = req.body;
-        if (quotation.customer_id) {
-          const cust = db
-            .prepare("SELECT id, name, credit_limit, payment_terms_days FROM customers WHERE id = ?")
-            .get(quotation.customer_id) as any;
-          const creditLimit = Number(cust?.credit_limit) || 0;
-          if (creditLimit > 0) {
-            const arRow = db
-              .prepare(
-                `SELECT COALESCE(SUM(MAX(0, COALESCE(grand_total, total_amount, amount, 0) - COALESCE(amount_paid, 0))), 0) as active_ar
-                 FROM commercial_invoices
-                 WHERE customer_id = ? AND status != 'PAID' AND payment_status != 'PAID'`
-              )
-              .get(quotation.customer_id) as any;
-            const activeAr = Number(arRow?.active_ar) || 0;
-            const orderTotal = Number(quotation.grand_total || quotation.amount || 0);
-            if (activeAr + orderTotal > creditLimit && !credit_override_reason && req.body.enforce_credit_gate === true) {
-              return res.status(400).json({
-                error: `CREDIT_LIMIT_EXCEEDED: Eksposur piutang pelanggan ${cust.name} (Rp ${(activeAr + orderTotal).toLocaleString("id-ID")}) melebihi plafon Credit Limit (Rp ${creditLimit.toLocaleString("id-ID")}). Harap sertakan otorisasi override.`,
-                credit_hold: true,
-              });
-            }
-          }
-        }
-
+        const creditOverrideToSave = appliedCreditOverride || effectiveOverrideReason || null;
         if (wfResult.isFinalStep) {
           db.prepare(
             `UPDATE quotations
@@ -749,7 +841,7 @@ export function registerQuotationsRoutes(salesRouter: Router) {
                  workflow_current_role = 'COMPLETED'
              WHERE id = ?`,
           ).run(
-            credit_override_reason || null,
+            creditOverrideToSave,
             wfResult.approval.required_roles.length,
             wfResult.approval.required_roles.length,
             id,
@@ -765,7 +857,7 @@ export function registerQuotationsRoutes(salesRouter: Router) {
                  step_started_at = CURRENT_TIMESTAMP
              WHERE id = ?`,
           ).run(
-            credit_override_reason || null,
+            creditOverrideToSave,
             wfResult.approval.current_step_index,
             wfResult.approval.required_roles.length,
             wfResult.nextStepRole,
@@ -787,7 +879,7 @@ export function registerQuotationsRoutes(salesRouter: Router) {
           "AUTHORIZE_QUOTATION",
           "QUOTATION",
           id,
-          `Authorized quotation ${quotation.quotation_number}${credit_override_reason ? ` (Credit Override: ${credit_override_reason})` : ""}`,
+          `Authorized quotation ${quotation.quotation_number}${creditOverrideToSave ? ` (Override: ${creditOverrideToSave})` : ""}`,
         );
 
         res.json({
@@ -814,11 +906,46 @@ export function registerQuotationsRoutes(salesRouter: Router) {
         const { id } = req.params;
         const dpPercentage = Math.min(95, Math.max(5, Number(req.body?.dp_percentage) || 50));
         const bankAccountId = req.body?.bank_account_id || null;
-        const userEmail = ((req.headers["x-user-email"] as string) || "FINANCE_DP");
+        const pin = req.body?.pin || req.body?.auth_pin;
+        const overrideReason = req.body?.override_reason;
+        const userEmail = ((req.headers["x-user-email"] as string) || (req as any).username || "FINANCE_DP");
+        const userRole = (req as any).userRole || "";
+        const userLevel = (req as any).userLevel || "";
+
+        if (!pin || !isValidDailyAuthKey(userEmail, pin)) {
+          return res.status(400).json({ error: "Valid Daily Auth Key (PIN) is required to issue a Down Payment invoice." });
+        }
 
         const quotation = db.prepare("SELECT * FROM quotations WHERE id = ?").get(id) as any;
         if (!quotation) {
           return res.status(404).json({ error: "Quotation not found" });
+        }
+
+        if (!["APPROVED", "PROCESSED"].includes(String(quotation.status || "").toUpperCase())) {
+          if (!overrideReason) {
+            return res.status(400).json({
+              error: `Strict sequential gate: Quotation ${quotation.quotation_number} must be APPROVED before issuing a Down Payment Invoice (current status: ${quotation.status}).`,
+              requires_fc_bod_override: true,
+            });
+          }
+          const dpOverride = verifyFcBodOverride({
+            userIdentifier: userEmail,
+            userRole,
+            userLevel,
+            pin,
+            reason: overrideReason,
+            gateName: "Quotation Approval before DP Invoice",
+          });
+          if (!dpOverride.ok) {
+            return res.status(dpOverride.status || 403).json({ error: dpOverride.error });
+          }
+          logAudit(
+            userEmail,
+            "FC_BOD_GATE_OVERRIDE",
+            "QUOTATION",
+            id,
+            `Overrode Quotation Approval Gate for DP Invoice on ${quotation.quotation_number} (status: ${quotation.status}). Reason: ${dpOverride.reason}`,
+          );
         }
 
         const existingDp = db
@@ -939,6 +1066,14 @@ export function registerQuotationsRoutes(salesRouter: Router) {
           });
         })();
 
+        logAudit(
+          userEmail,
+          "CREATE_DP_INVOICE",
+          "COMMERCIAL_INVOICE",
+          ciId,
+          `Issued DP Invoice (${dpPercentage}%) ${ciNumber} for Quotation ${quotation.quotation_number} (Grand Total Rp ${dpBreakdown.grandTotal.toLocaleString("id-ID")})`,
+        );
+
         res.json({
           success: true,
           message: `Faktur Uang Muka (DP ${dpPercentage}%) ${ciNumber} berhasil diterbitkan & dijurnal ke COA 2106 (Uang Muka Pelanggan).`,
@@ -1021,7 +1156,17 @@ export function registerQuotationsRoutes(salesRouter: Router) {
         }
 
         if (quotation.status === "PROCESSED") {
-          return res.status(400).json({ error: "Cannot delete a processed quotation as it is linked to active projects." });
+          return res.status(400).json({ error: "Cannot edit a PROCESSED quotation that is already linked to active SPK/projects." });
+        }
+        if (quotation.status === "APPROVED") {
+          return res.status(400).json({
+            error: "Cannot directly edit an APPROVED quotation. Use Manager/FC Revise with PIN first to reopen it for revision.",
+          });
+        }
+        if (quotation.dp_invoice_id) {
+          return res.status(400).json({
+            error: "Cannot edit a quotation that already has an issued Down Payment Invoice.",
+          });
         }
 
         db.transaction(() => {
@@ -1145,8 +1290,26 @@ export function registerQuotationsRoutes(salesRouter: Router) {
           return res.status(404).json({ error: "Quotation not found" });
         }
 
-        if (quotation.status === "PROCESSED") {
-          return res.status(400).json({ error: "Cannot delete a processed quotation as it is linked to active projects." });
+        if (quotation.status === "PROCESSED" || quotation.status === "APPROVED") {
+          return res.status(400).json({
+            error: `Cannot delete a ${quotation.status} quotation. Only DRAFT, PENDING, REVISION, or EXPIRED quotations without financial links may be deleted.`,
+          });
+        }
+        const linkedInvoice = db
+          .prepare("SELECT id, ci_number FROM commercial_invoices WHERE quotation_id = ? LIMIT 1")
+          .get(id) as any;
+        if (linkedInvoice || quotation.dp_invoice_id) {
+          return res.status(400).json({
+            error: `Cannot delete quotation linked to Commercial/DP Invoice ${linkedInvoice?.ci_number || quotation.dp_invoice_id}.`,
+          });
+        }
+        const linkedProject = db
+          .prepare("SELECT id, name FROM projects WHERE quotation_id = ? AND archived_at IS NULL LIMIT 1")
+          .get(id) as any;
+        if (linkedProject) {
+          return res.status(400).json({
+            error: `Cannot delete quotation linked to active project ${linkedProject.name}.`,
+          });
         }
 
         db.transaction(() => {

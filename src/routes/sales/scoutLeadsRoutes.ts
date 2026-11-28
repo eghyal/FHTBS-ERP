@@ -3,6 +3,7 @@ import db from "../../db/database.ts";
 import { requireRole } from "../../middleware/auth.ts";
 import { calculateFinancialBreakdown } from "../../lib/financialEngine.ts";
 import { runScoutIntelligence } from "../../lib/scoutIntelligence.ts";
+import { z } from "zod";
 import { cacheService } from "../../services/cacheService.ts";
 import { outboxService } from "../../services/outboxService.ts";
 import {
@@ -519,7 +520,12 @@ export function registerScoutLeadsRoutes(salesRouter: Router) {
           JSON.stringify(analysis.recommended_products),
           JSON.stringify(analysis.risk_flags),
           analysis.confidence_level,
-          JSON.stringify({ dimensions: analysis.dimensions, explanation: analysis.explanation, deep_osint: analysis.deep_osint }),
+          JSON.stringify({
+            dimensions: analysis.dimensions,
+            explanation: analysis.explanation,
+            deep_osint: analysis.deep_osint,
+            osint_report: analysis.osint_report,
+          }),
           userSub,
           now,
           newStatus,
@@ -530,8 +536,8 @@ export function registerScoutLeadsRoutes(salesRouter: Router) {
         res.json({
           success: true,
           message: hasProfilingConsent
-            ? "Analisis Scout AI berhasil dijalankan dengan OSINT & web grounding."
-            : "Analisis Scout First-Party berhasil. (Data enrichment publik dibatasi sesuai preferensi consent UU PDP).",
+            ? "OSINT Scout sweep completed successfully."
+            : "First-party Scout analysis completed (external OSINT disabled by UU PDP consent preference).",
           data: {
             ...updated,
             lead_grade: analysis.lead_grade,
@@ -541,14 +547,19 @@ export function registerScoutLeadsRoutes(salesRouter: Router) {
             key_talking_points: analysis.key_talking_points,
             recommended_products: analysis.recommended_products,
             risk_flags: analysis.risk_flags,
-            lead_score_breakdown: { dimensions: analysis.dimensions, explanation: analysis.explanation },
+            lead_score_breakdown: {
+              dimensions: analysis.dimensions,
+              explanation: analysis.explanation,
+              deep_osint: analysis.deep_osint,
+              osint_report: analysis.osint_report,
+            },
             activities: parsedActivities,
           },
         });
       } catch (err: any) {
-        console.error("[Sales API] Error running scout:", err);
+        console.error("[Sales API] Error running OSINT scout:", err);
         db.prepare("UPDATE potential_customers SET scout_status = 'SCOUT_FAILED' WHERE id = ?").run(req.params.id);
-        res.status(500).json({ success: false, error: err.message || "Gagal menjalankan analisis Scout" });
+        res.status(500).json({ success: false, error: err.message || "Failed to execute OSINT Scout analysis" });
       }
     }
   );
@@ -615,6 +626,7 @@ export function registerScoutLeadsRoutes(salesRouter: Router) {
             });
 
             const now = new Date().toISOString();
+            const nextStatus = row.status === "NEW_INTENT" ? "SCOUTED" : row.status;
             db.prepare(`
               UPDATE potential_customers
               SET potential_score = ?,
@@ -634,9 +646,11 @@ export function registerScoutLeadsRoutes(salesRouter: Router) {
                   recommended_products = ?,
                   risk_flags = ?,
                   scout_confidence = ?,
+                  lead_score_breakdown = ?,
                   scout_status = 'SCOUTED',
                   scout_triggered_by = ?,
-                  scouted_at = ?
+                  scouted_at = ?,
+                  status = ?
               WHERE id = ?
             `).run(
               analysis.potential_score,
@@ -656,8 +670,15 @@ export function registerScoutLeadsRoutes(salesRouter: Router) {
               JSON.stringify(analysis.recommended_products),
               JSON.stringify(analysis.risk_flags),
               analysis.confidence_level,
+              JSON.stringify({
+                dimensions: analysis.dimensions,
+                explanation: analysis.explanation,
+                deep_osint: analysis.deep_osint,
+                osint_report: analysis.osint_report,
+              }),
               userSub,
               now,
+              nextStatus,
               row.id
             );
             scoutedCount++;
@@ -1082,7 +1103,7 @@ export function registerScoutLeadsRoutes(salesRouter: Router) {
 
         res.json({
           success: true,
-          message: `Berhasil membuat Surat Penawaran ${quotationNumber}`,
+          message: `Quotation ${quotationNumber} created successfully`,
           data: {
             quotation_id: quotationId,
             quotation_number: quotationNumber,
@@ -1095,4 +1116,5 @@ export function registerScoutLeadsRoutes(salesRouter: Router) {
       }
     }
   );
+
 }

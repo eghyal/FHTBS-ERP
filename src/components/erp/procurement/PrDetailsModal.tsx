@@ -42,7 +42,7 @@ export const PrDetailsModal = memo(function PrDetailsModal({
           <Badge variant="success" size="sm" className="mb-1">
             Official Purchase Request
           </Badge>
-          <div className="text-base font-mono font-bold text-stone-900 tracking-tight">
+          <div className="text-base font-mono font-bold text-stone-900 dark:text-stone-100 tracking-tight">
             {selectedPrDetails.pr_number}
           </div>
         </div>
@@ -55,28 +55,28 @@ export const PrDetailsModal = memo(function PrDetailsModal({
     >
       <div className="space-y-5">
         {/* PR Information Block */}
-        <div className="bg-stone-50/70 border border-stone-200/80 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-stone-50/70 dark:bg-stone-800/40 border border-stone-200/80 dark:border-stone-800 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div>
-            <span className="text-[10px] font-bold text-stone-400 uppercase tracking-widest block mb-1">
+            <span className="text-[11px] font-bold text-stone-500 dark:text-stone-400 uppercase tracking-wider block mb-1">
               Project Name
             </span>
-            <div className="text-xs font-bold text-stone-900 uppercase">
+            <div className="text-xs font-bold text-stone-900 dark:text-stone-100 uppercase">
               {selectedPrDetails.project_name || "-"}
             </div>
           </div>
           <div>
-            <span className="text-[10px] font-bold text-stone-400 uppercase tracking-widest block mb-1">
+            <span className="text-[11px] font-bold text-stone-500 dark:text-stone-400 uppercase tracking-wider block mb-1">
               Expected Delivery Date
             </span>
-            <div className="text-xs font-bold text-emerald-700 font-mono tabular-nums">
+            <div className="text-xs font-bold text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
               {selectedPrDetails.expected_delivery_date || "As soon as possible"}
             </div>
           </div>
           <div>
-            <span className="text-[10px] font-bold text-stone-400 uppercase tracking-widest block mb-1">
+            <span className="text-[11px] font-bold text-stone-500 dark:text-stone-400 uppercase tracking-wider block mb-1">
               Estimated Cost
             </span>
-            <div className="text-xs font-bold text-stone-900 font-mono tabular-nums">
+            <div className="text-xs font-bold text-stone-900 dark:text-stone-100 font-mono tabular-nums">
               {canViewPrPrices ? (
                 estimatedCost > 0 ? formatIDR(estimatedCost) : "-"
               ) : (
@@ -85,7 +85,7 @@ export const PrDetailsModal = memo(function PrDetailsModal({
             </div>
           </div>
           <div>
-            <span className="text-[10px] font-bold text-stone-400 uppercase tracking-widest block mb-1">
+            <span className="text-[11px] font-bold text-stone-500 dark:text-stone-400 uppercase tracking-wider block mb-1">
               Document Status
             </span>
             <div>
@@ -99,15 +99,15 @@ export const PrDetailsModal = memo(function PrDetailsModal({
           </div>
 
           {selectedPrDetails.drawing_reference && (
-            <div className="sm:col-span-4 pt-3 border-t border-stone-200/60 flex items-center justify-between">
-              <span className="text-[10px] font-bold text-stone-400 uppercase tracking-widest">
+            <div className="sm:col-span-2 lg:col-span-4 pt-3 border-t border-stone-200/60 dark:border-stone-800 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-stone-500 dark:text-stone-400 uppercase tracking-wider">
                 Technical Drawing Attachment
               </span>
               <a
                 href={selectedPrDetails.drawing_reference}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-3 py-1 bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-stone-300 dark:border-stone-700 rounded-lg text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 transition-all"
+                className="px-3 py-1.5 bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 text-stone-800 dark:text-stone-200 border border-stone-300 dark:border-stone-700 rounded-lg text-[11px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
               >
                 <FileText className="w-3.5 h-3.5" /> View Drawing
               </a>
@@ -117,11 +117,10 @@ export const PrDetailsModal = memo(function PrDetailsModal({
 
         {/* PR Items Table Card */}
         <div>
-          <h4 className="text-[10px] font-bold text-stone-500 uppercase tracking-widest mb-2">
-            Requested Materials & Components
+          <h4 className="text-[11px] font-bold text-stone-500 dark:text-stone-400 uppercase tracking-wider mb-2">
+            Requested Materials &amp; Components
           </h4>
-          <div className="overflow-x-auto border border-stone-200 rounded-xl">
-            <Table compact className="min-w-[580px]">
+          <Table compact className="min-w-[580px]">
             <TableHeader>
               <TableRow hoverable={false}>
                 <TableHead>Material Item</TableHead>
@@ -134,28 +133,28 @@ export const PrDetailsModal = memo(function PrDetailsModal({
                 selectedPrDetails.items.map((item: any) => (
                   <TableRow key={item.id}>
                     <TableCell>
-                      <div className="font-mono font-bold text-stone-900 text-xs tabular-nums">
+                      <div className="font-mono font-bold text-stone-900 dark:text-stone-100 text-xs tabular-nums">
                         {item.item_code}
                       </div>
-                      <div className="text-xs font-semibold text-stone-800 mt-0.5">
+                      <div className="text-xs font-semibold text-stone-800 dark:text-stone-200 mt-0.5">
                         {item.item_name}
                       </div>
                       {(item.dimension || item.spec) && (
-                        <div className="text-[10px] text-stone-500 font-mono mt-0.5 leading-snug">
+                        <div className="text-[11px] text-stone-500 dark:text-stone-400 font-mono mt-0.5 leading-snug">
                           {[item.dimension, item.spec]
                             .filter(Boolean)
-                            .join(" • ")}
+                            .join(" · ")}
                         </div>
                       )}
                     </TableCell>
                     <TableCell>
-                      <div className="text-xs font-semibold text-stone-600 font-mono tabular-nums">
+                      <div className="text-xs font-semibold text-stone-600 dark:text-stone-300 font-mono tabular-nums">
                         {item.expected_delivery_date || "Consolidated"}
                       </div>
                     </TableCell>
-                    <TableCell className="text-right font-bold text-stone-900 text-xs font-mono tabular-nums">
+                    <TableCell className="text-right font-bold text-stone-900 dark:text-stone-100 text-xs font-mono tabular-nums">
                       {item.qty}{" "}
-                      <span className="text-[10px] text-stone-500 font-sans tracking-wider ml-0.5 uppercase">
+                      <span className="text-[11px] text-stone-500 dark:text-stone-400 font-sans tracking-wider ml-0.5 uppercase">
                         {item.uom}
                       </span>
                     </TableCell>
@@ -163,7 +162,6 @@ export const PrDetailsModal = memo(function PrDetailsModal({
                 ))}
             </TableBody>
           </Table>
-          </div>
         </div>
       </div>
     </Modal>

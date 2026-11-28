@@ -287,6 +287,7 @@ export const workspaceDocUpdateSchema = z.object({
   authorization_user_name: z.string().optional(),
   expected_version: z.number().int().positive().optional(),
   change_summary: z.string().max(500).optional(),
+  autosave: z.boolean().optional().default(false),
 });
 
 export function resolveRoleAndDept(

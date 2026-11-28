@@ -278,11 +278,12 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
     const errBox = document.getElementById('errBox');
 
     function sendResult(payload) {
+      const targetOrigin = window.location.origin;
       if (window.opener && !window.opener.closed) {
-        window.opener.postMessage(payload, '*');
+        window.opener.postMessage(payload, targetOrigin);
       }
       if (window.parent && window.parent !== window) {
-        window.parent.postMessage(payload, '*');
+        window.parent.postMessage(payload, targetOrigin);
       }
       setTimeout(() => {
         try { window.close(); } catch (e) {}
@@ -292,13 +293,25 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
     accounts.forEach((acc) => {
       const li = document.createElement('li');
       li.className = 'account-item';
-      li.innerHTML = \`
-        <div class="avatar"><img src="\${acc.avatar}" alt="" /></div>
-        <div class="acc-info">
-          <div class="acc-name">\${acc.name}</div>
-          <div class="acc-email">\${acc.email}</div>
-        </div>
-      \`;
+      const avWrap = document.createElement('div');
+      avWrap.className = 'avatar';
+      const img = document.createElement('img');
+      const rawAvatar = String(acc.avatar || '');
+      if (rawAvatar.startsWith('https://') || rawAvatar.startsWith('/')) {
+        img.src = rawAvatar;
+      }
+      img.alt = '';
+      avWrap.appendChild(img);
+      const info = document.createElement('div');
+      info.className = 'acc-info';
+      const nameEl = document.createElement('div');
+      nameEl.className = 'acc-name';
+      nameEl.textContent = String(acc.name || '');
+      const emailEl = document.createElement('div');
+      emailEl.className = 'acc-email';
+      emailEl.textContent = String(acc.email || '');
+      info.append(nameEl, emailEl);
+      li.append(avWrap, info);
       li.addEventListener('click', () => {
         sendResult({
           type: 'GOOGLE_STORE_AUTH_SUCCESS',
@@ -431,6 +444,7 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
         phone,
         company,
         auth_provider = "FORM",
+        auth_mode = "REGISTER",
         avatar_url,
         cart_items = [],
         session_id,
@@ -474,14 +488,6 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
         }
       }
 
-      if (!resolvedName && cleanEmail) {
-        resolvedName = cleanEmail.split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (l) => l.toUpperCase());
-      }
-
-      if (!resolvedName) {
-        return res.status(400).json({ success: false, error: "Nama lengkap wajib diisi." });
-      }
-
       const cleanPhone = phone && typeof phone === "string" && phone.trim() ? phone.trim() : null;
       let cleanCompany = company && typeof company === "string" && company.trim() ? company.trim() : null;
       const cleanSessionId = session_id && typeof session_id === "string" ? session_id.trim() : null;
@@ -503,8 +509,27 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
       if (!existing && cleanPhone) {
         existing = db.prepare("SELECT * FROM potential_customers WHERE phone = ?").get(cleanPhone);
       }
-      if (!existing && cleanSessionId) {
+      if (!existing && cleanSessionId && auth_mode !== "SIGN_IN") {
         existing = db.prepare("SELECT * FROM potential_customers WHERE visitor_session_id = ?").get(cleanSessionId);
+      }
+
+      if (auth_mode === "SIGN_IN" && auth_provider !== "GOOGLE" && !existing && !resolvedName) {
+        return res.status(404).json({
+          success: false,
+          code: "ACCOUNT_NOT_FOUND",
+          error: "Akun belum terdaftar dengan email/WhatsApp ini. Silakan daftar akun terlebih dahulu.",
+        });
+      }
+
+      if (!resolvedName && existing?.customer_name) {
+        resolvedName = existing.customer_name;
+      }
+      if (!resolvedName && cleanEmail) {
+        resolvedName = cleanEmail.split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (l) => l.toUpperCase());
+      }
+
+      if (!resolvedName) {
+        return res.status(400).json({ success: false, error: "Nama lengkap wajib diisi." });
       }
 
       const incomingItems = Array.isArray(cart_items) ? cart_items : [];
@@ -569,14 +594,23 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
         const updatedGrade =
           updatedScore >= 80 ? "A" : updatedScore >= 60 ? "B" : updatedScore >= 40 ? "C" : "D";
 
+        const nextName =
+          auth_mode === "SIGN_IN"
+            ? existing.customer_name || resolvedName
+            : resolvedName || existing.customer_name;
+        const nextCompany = cleanCompany || existing.company || null;
+        const nextPhone = cleanPhone || existing.phone || null;
+        const nextEmail = cleanEmail || existing.email || null;
+        const nextAvatar = resolvedAvatar || existing.avatar_url || null;
+
         db.prepare(`
           UPDATE potential_customers
-          SET customer_name = COALESCE(?, customer_name),
-              email = COALESCE(?, email),
-              phone = COALESCE(?, phone),
-              company = COALESCE(?, company),
+          SET customer_name = ?,
+              email = ?,
+              phone = ?,
+              company = ?,
               auth_provider = COALESCE(?, auth_provider),
-              avatar_url = COALESCE(?, avatar_url),
+              avatar_url = ?,
               cart_snapshot = ?,
               cart_total_value = ?,
               cart_total_items = ?,
@@ -589,12 +623,12 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
               last_active_at = ?
           WHERE id = ?
         `).run(
-          resolvedName,
-          cleanEmail,
-          cleanPhone,
-          cleanCompany,
+          nextName,
+          nextEmail,
+          nextPhone,
+          nextCompany,
           auth_provider,
-          resolvedAvatar,
+          nextAvatar,
           JSON.stringify(snapshotItems),
           cartTotalValue,
           cartTotalItems,

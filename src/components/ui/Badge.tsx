@@ -54,8 +54,8 @@ const dotColors: Record<string, string> = {
 };
 
 const sizeStyles: Record<string, string> = {
-  sm: "text-[9.5px] px-2 py-0.5 font-bold tracking-wider",
-  md: "text-[10.5px] px-2.5 py-0.5 font-bold tracking-wide",
+  sm: "text-[10.5px] px-2 py-0.5 font-bold tracking-wide",
+  md: "text-[11px] px-2.5 py-0.5 font-bold tracking-wide",
   lg: "text-xs px-3 py-1 font-bold tracking-normal",
 };
 

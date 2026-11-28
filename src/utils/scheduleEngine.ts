@@ -108,30 +108,53 @@ export interface MultiProjectSimulationResult {
 }
 
 /**
+ * Normalize factory factor whether stored as percentage (e.g. 85) or ratio (e.g. 0.85).
+ */
+export function normalizeFactoryFactor(raw: unknown, fallbackRatio = 0.85): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return fallbackRatio;
+  const ratio = num > 1 ? num / 100 : num;
+  return Math.max(0.2, Math.min(1.0, ratio));
+}
+
+/**
  * Advance a Date through operational working hours based on the ShiftConfig
+ * (Zero phantom +1 day bug: finishes cleanly on the exact working day when remainingHours <= dayCapacity).
  */
 export function addWorkingHoursToDate(startDate: Date, hoursToAdd: number, shift: ShiftConfig): Date {
-  if (hoursToAdd <= 0) return new Date(startDate);
-  
-  let current = new Date(startDate);
-  let remainingHours = hoursToAdd;
-  const hoursPerDay = shift.hoursPerDay || 8;
-  const effectiveHoursPerDay = hoursPerDay;
+  if (!Number.isFinite(hoursToAdd) || hoursToAdd <= 0) return new Date(startDate);
 
-  // Safety break: max 365 calendar days
+  const shiftStartHour = Number(shift.shiftStartHour) || 8;
+  const effectiveHoursPerDay = Math.max(1, Number(shift.hoursPerDay) || 8);
+
+  let current = new Date(startDate);
+  if (Number.isNaN(current.getTime())) current = new Date();
+
+  // If starting on a non-working day, roll forward to the next working day's shift start
+  let initGuard = 0;
+  while (!isWorkingDay(current, shift) && initGuard < 365) {
+    current = new Date(current.getTime() + 24 * 3600 * 1000);
+    current.setHours(shiftStartHour, 0, 0, 0);
+    initGuard++;
+  }
+
+  let remainingHours = hoursToAdd;
   let safetyDays = 0;
-  while (remainingHours > 0 && safetyDays < 365) {
+
+  while (remainingHours > 1e-6 && safetyDays < 365) {
     if (isWorkingDay(current, shift)) {
       if (remainingHours <= effectiveHoursPerDay) {
+        // Finishes inside this working day — DO NOT add an extra +24h phantom day
         current = new Date(current.getTime() + remainingHours * 3600 * 1000);
         remainingHours = 0;
+        break;
       } else {
-        current = new Date(current.getTime() + effectiveHoursPerDay * 3600 * 1000);
         remainingHours -= effectiveHoursPerDay;
       }
     }
-    // Advance to next morning
+    // Move to next calendar day at shift start hour
     current = new Date(current.getTime() + 24 * 3600 * 1000);
+    current.setHours(shiftStartHour, 0, 0, 0);
     safetyDays++;
   }
 
@@ -168,7 +191,7 @@ export function simulateMultiProjectSchedule(params: {
     name: string;
     spkNumber?: string;
     dueDate: string;
-    factoryFactor: number; // default 85
+    factoryFactor: number; // accepts 85 or 0.85
     priority: number; // 1 to 5 (5 highest)
     processes: ProcessNodeV2[];
   }[];
@@ -176,6 +199,8 @@ export function simulateMultiProjectSchedule(params: {
   capacityProfile: CapacityProfile;
   startDate?: Date;
   activeLineStops?: { stationId: string; resumeAt?: string }[];
+  activeMachineDowntimes?: { machineId: string; resumeAt?: string; reason?: string }[];
+  stationMachineCounts?: Record<string, number>;
 }): MultiProjectSimulationResult {
   const {
     projects,
@@ -183,10 +208,15 @@ export function simulateMultiProjectSchedule(params: {
     capacityProfile,
     startDate = new Date(),
     activeLineStops = [],
+    activeMachineDowntimes = [],
+    stationMachineCounts = {},
   } = params;
 
+  const extraShiftHours = Math.max(0, Number(capacityProfile.extraShiftCount) || 0) * 8;
+  const effectiveDailyHours = Math.max(1, (Number(capacityProfile.hoursPerDay) || 8) + extraShiftHours);
+
   const shiftConfig: ShiftConfig = {
-    hoursPerDay: capacityProfile.hoursPerDay,
+    hoursPerDay: effectiveDailyHours,
     shiftStartHour: capacityProfile.shiftStartHour || 8,
     shiftEndHour: capacityProfile.shiftEndHour || 17,
     lunchStartHour: 12,
@@ -203,7 +233,19 @@ export function simulateMultiProjectSchedule(params: {
   for (const stop of activeLineStops) {
     if (stop.stationId) {
       const resume = stop.resumeAt ? new Date(stop.resumeAt) : new Date(startDate.getTime() + 24 * 3600 * 1000);
-      stationNextAvailableTime[stop.stationId] = resume;
+      if (!stationNextAvailableTime[stop.stationId] || resume > stationNextAvailableTime[stop.stationId]) {
+        stationNextAvailableTime[stop.stationId] = resume;
+      }
+    }
+  }
+
+  // Initialize machine NDP / breakdown downtimes
+  for (const down of activeMachineDowntimes) {
+    if (down.machineId) {
+      const resume = down.resumeAt ? new Date(down.resumeAt) : new Date(startDate.getTime() + 48 * 3600 * 1000);
+      if (!machineNextAvailableTime[down.machineId] || resume > machineNextAvailableTime[down.machineId]) {
+        machineNextAvailableTime[down.machineId] = resume;
+      }
     }
   }
 
@@ -217,10 +259,11 @@ export function simulateMultiProjectSchedule(params: {
 
   const projectResults: ProjectScheduleResult[] = [];
   let totalContentionDelayHours = 0;
-  const stationUsageMinutes: Record<string, { name: string; minutes: number; projects: Set<string> }> = {};
+  let globalMaxFinish = new Date(startDate);
+  const stationUsageMinutes: Record<string, { name: string; minutes: number; projects: Set<string>; machines: Set<string> }> = {};
 
   for (const proj of sortedProjects) {
-    const ffRatio = Math.max(0.1, Math.min(1.0, (proj.factoryFactor || 85) / 100));
+    const ffRatio = normalizeFactoryFactor(proj.factoryFactor, 0.85);
     const stepResults: WotScheduledStep[] = [];
     const stepCompletionTimes: Record<string, Date> = {};
     const projMaterialBlockers: MaterialGate[] = [];
@@ -230,8 +273,14 @@ export function simulateMultiProjectSchedule(params: {
     let projBottleneckMachine = "General";
     let maxStationDuration = 0;
 
+    // Sort processes deterministically by stepSequence ASC so sequential fallback is accurate
+    const orderedProcesses = [...proj.processes].sort(
+      (a, b) => (Number(a.stepSequence) || 0) - (Number(b.stepSequence) || 0),
+    );
+    let previousStepFinish: Date | null = null;
+
     // Sequential & predecessor graph scheduling
-    for (const proc of proj.processes) {
+    for (const proc of orderedProcesses) {
       // 1. Calculate Net Process Duration:
       // DurasiProses = (Qty * CT * (1 + ScrapRate)) / (MP * FF) + Setup
       const qty = Math.max(1, proc.targetQty || 1);
@@ -258,23 +307,36 @@ export function simulateMultiProjectSchedule(params: {
           name: proc.stationName || stId,
           minutes: 0,
           projects: new Set(),
+          machines: new Set(),
         };
       }
       stationUsageMinutes[stId].minutes += durationMinutes;
       stationUsageMinutes[stId].projects.add(proj.id);
+      if (proc.machineId || proc.machineCode) {
+        stationUsageMinutes[stId].machines.add(String(proc.machineId || proc.machineCode));
+      }
 
       // 2. Determine Earliest Start:
-      // max( predecessor completion, material ready date, line stop resume )
+      // max( predecessor completion, sequential previous step, material ready date, line stop resume )
       let earliestStart = new Date(startDate);
 
-      // Predecessor constraint
+      // Predecessor constraint with sequential step_sequence fallback when predecessorIds is empty
       if (proc.predecessorIds && proc.predecessorIds.length > 0) {
+        let matchedAnyPred = false;
         for (const predId of proc.predecessorIds) {
           const predFinish = stepCompletionTimes[predId];
-          if (predFinish && predFinish.getTime() > earliestStart.getTime()) {
-            earliestStart = new Date(predFinish);
+          if (predFinish) {
+            matchedAnyPred = true;
+            if (predFinish.getTime() > earliestStart.getTime()) {
+              earliestStart = new Date(predFinish);
+            }
           }
         }
+        if (!matchedAnyPred && previousStepFinish && previousStepFinish.getTime() > earliestStart.getTime()) {
+          earliestStart = new Date(previousStepFinish);
+        }
+      } else if (previousStepFinish && previousStepFinish.getTime() > earliestStart.getTime()) {
+        earliestStart = new Date(previousStepFinish);
       }
 
       // Material readiness constraint (FR-3.1)
@@ -287,7 +349,7 @@ export function simulateMultiProjectSchedule(params: {
       if (matchingGate) {
         if (!matchingGate.isReady && matchingGate.materialReadyAt) {
           const matDate = new Date(matchingGate.materialReadyAt);
-          if (matDate.getTime() > earliestStart.getTime()) {
+          if (!Number.isNaN(matDate.getTime()) && matDate.getTime() > earliestStart.getTime()) {
             earliestStart = new Date(matDate);
             isWaitingMaterial = true;
             matReadyDateStr = matchingGate.materialReadyAt;
@@ -298,7 +360,7 @@ export function simulateMultiProjectSchedule(params: {
 
       // 3. Machine & Station Contention Queue (FR-3.2)
       let scheduledStart = new Date(earliestStart);
-      const machineKey = proc.machineId || proc.machineCode || "DEFAULT_MACHINE";
+      const machineKey = proc.machineId || proc.machineCode || `STATION_${stId}`;
       const machAvail = machineNextAvailableTime[machineKey];
       if (machAvail && machAvail.getTime() > scheduledStart.getTime()) {
         const waitHours = (machAvail.getTime() - scheduledStart.getTime()) / (3600 * 1000);
@@ -319,6 +381,11 @@ export function simulateMultiProjectSchedule(params: {
       machineNextAvailableTime[machineKey] = new Date(scheduledFinish);
       stationNextAvailableTime[stId] = new Date(scheduledFinish);
       stepCompletionTimes[proc.id] = new Date(scheduledFinish);
+      previousStepFinish = new Date(scheduledFinish);
+
+      if (scheduledFinish.getTime() > globalMaxFinish.getTime()) {
+        globalMaxFinish = new Date(scheduledFinish);
+      }
 
       const waitMinutes = Math.max(0, (scheduledStart.getTime() - earliestStart.getTime()) / (60 * 1000));
 
@@ -346,7 +413,9 @@ export function simulateMultiProjectSchedule(params: {
       : new Date(startDate);
 
     const targetDueDate = new Date(proj.dueDate);
-    const varianceDays = calculateWorkingDaysDelta(lastFinish, targetDueDate, shiftConfig);
+    const varianceDays = Number.isNaN(targetDueDate.getTime())
+      ? 0
+      : calculateWorkingDaysDelta(lastFinish, targetDueDate, shiftConfig);
 
     let riskLevel: "ON_TRACK" | "AT_RISK" | "CRITICAL_DELAY" = "ON_TRACK";
     if (varianceDays < -2) {
@@ -359,8 +428,8 @@ export function simulateMultiProjectSchedule(params: {
     let score = 92;
     if (varianceDays < 0) score -= Math.min(40, Math.abs(varianceDays) * 10);
     if (projMaterialBlockers.length > 0) score -= projMaterialBlockers.length * 8;
-    if (proj.factoryFactor < 80) score -= 8;
-    if (activeLineStops.length > 0) score -= 10;
+    if (ffRatio < 0.8) score -= 8;
+    if (activeLineStops.length > 0 || activeMachineDowntimes.length > 0) score -= 10;
     const confidenceScore = Math.max(25, Math.min(99, score));
 
     // Rule-Based Action Recommendations (FR-3.4 & FR-4)
@@ -369,8 +438,8 @@ export function simulateMultiProjectSchedule(params: {
       if (!capacityProfile.workOnSaturday) {
         mitigations.push("Enable Saturday Shift (+1 working day/week) to reduce schedule delay.");
       }
-      if (capacityProfile.hoursPerDay < 10) {
-        mitigations.push(`Extend daily working hours from ${capacityProfile.hoursPerDay}h to 10h/day (+2h overtime at bottleneck ${projBottleneckStation}).`);
+      if (effectiveDailyHours < 10) {
+        mitigations.push(`Extend daily working hours from ${effectiveDailyHours}h to 10h/day (+2h overtime at bottleneck ${projBottleneckStation}).`);
       }
       if (projMaterialBlockers.length > 0) {
         mitigations.push(`Expedite Procurement Wave: ${projMaterialBlockers.map((m) => m.itemName).join(", ")}.`);
@@ -399,14 +468,24 @@ export function simulateMultiProjectSchedule(params: {
     });
   }
 
-  // Station loads & overall score
+  // Station loads & overall score (true uncapped load % using real planning horizon & station machine count)
+  const horizonWorkingDays = Math.max(
+    10,
+    Math.min(30, Math.abs(calculateWorkingDaysDelta(startDate, globalMaxFinish, shiftConfig)) || 20),
+  );
   const stationLoads = Object.entries(stationUsageMinutes).map(([stId, data]) => {
-    const totalAvailHours = (shiftConfig.hoursPerDay || 8) * 20; // 20 working days baseline window
-    const loadPct = Math.min(100, Math.round((data.minutes / 60 / totalAvailHours) * 100));
+    const machineCount = Math.max(1, stationMachineCounts[stId] || data.machines.size || 1);
+    const totalAvailHours = Math.max(1, effectiveDailyHours * horizonWorkingDays * machineCount);
+    const allocatedHours = Number((data.minutes / 60).toFixed(1));
+    const loadPct = Math.round((allocatedHours / totalAvailHours) * 100);
     return {
       stationId: stId,
       stationName: data.name,
       loadPercentage: loadPct,
+      allocatedHours,
+      capacityHours: Number(totalAvailHours.toFixed(1)),
+      machineCount,
+      isOverloaded: loadPct > 100,
       queuedProjectsCount: data.projects.size,
     };
   });
@@ -424,3 +503,4 @@ export function simulateMultiProjectSchedule(params: {
     criticalStationLoad: stationLoads.sort((a, b) => b.loadPercentage - a.loadPercentage),
   };
 }
+

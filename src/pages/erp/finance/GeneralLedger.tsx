@@ -9,28 +9,19 @@ import { formatIDR } from "@/lib/utils";
 import {
   BookOpen,
   Scale,
-  Calendar,
   Lock,
   Unlock,
-  CheckCircle2,
-  AlertCircle,
   RefreshCw,
   Search,
-  Filter,
   Layers,
-  ArrowRight,
-  ShieldCheck,
   Plus,
   Eye,
-  X,
 } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Textarea } from "@/components/ui/Textarea";
-import { Badge } from "@/components/ui/Badge";
-import { StatCard } from "@/components/ui/StatCard";
 import {
   Table,
   TableHeader,
@@ -142,7 +133,7 @@ export default function GeneralLedger() {
   const fetchJournals = async () => {
     try {
       const q = new URLSearchParams();
-      if (filterType !== "ALL") q.append("type", filterType);
+      if (filterType !== "ALL") q.append("reference_type", filterType);
       if (searchTerm) q.append("search", searchTerm);
       const res = await apiFetch(`/api/finance/journals?${q.toString()}`, {}, user?.username);
       if (res.ok && res.data?.data) {
@@ -216,7 +207,7 @@ export default function GeneralLedger() {
   const handleUpdatePeriodStatus = async () => {
     if (!selectedPeriodForStatus) return;
     if (selectedPeriodForStatus.status === "HARD_CLOSED" && !isBodOrFc) {
-      showToast("Periode HARD_CLOSED hanya dapat dibuka kembali oleh BOD atau Finance Controller (FC).", "error");
+      showToast("HARD_CLOSED periods can only be reopened by BOD or Finance Controller (FC).", "error");
       return;
     }
     if ((newStatus === "HARD_CLOSED" || newStatus === "OPEN" || selectedPeriodForStatus.status === "HARD_CLOSED") && !statusPin) {
@@ -224,7 +215,7 @@ export default function GeneralLedger() {
       return;
     }
     if (selectedPeriodForStatus.status === "HARD_CLOSED" && statusNotes.trim().length < 10) {
-      showToast("Alasan reopen periode HARD_CLOSED wajib diisi minimal 10 karakter.", "error");
+      showToast("Reopen reason for a HARD_CLOSED period must be at least 10 characters.", "error");
       return;
     }
 
@@ -327,21 +318,13 @@ export default function GeneralLedger() {
               <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
             </Button>
 
-            <Link
-              to="/book-closing"
-              className="h-8 px-3 inline-flex items-center gap-1.5 bg-white hover:bg-stone-50 border border-stone-200/90 hover:border-stone-300 text-stone-700 hover:text-stone-900 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap"
-            >
-              <ShieldCheck className="w-3.5 h-3.5 text-stone-500" />
-              <span>Book Closing</span>
-            </Link>
-
             {["FC", "FINANCE", "BOD", "ADMIN"].includes(user?.role || "") && (
               <Button
                 size="sm"
                 onClick={() => setShowPeriodModal(true)}
                 leftIcon={<Plus className="w-3.5 h-3.5" />}
               >
-                New Accounting Period
+                New Period
               </Button>
             )}
           </div>
@@ -351,10 +334,10 @@ export default function GeneralLedger() {
       <ClosingReminderBanner compact />
 
       {/* Navigation Tabs */}
-      <div className="flex border-b border-stone-200 space-x-6 text-sm font-medium">
+      <div className="flex border-b border-stone-200 space-x-6 text-sm font-medium overflow-x-auto">
         <button
           onClick={() => setActiveTab("JOURNALS")}
-          className={`pb-3 border-b-2 flex items-center gap-2 transition-colors cursor-pointer ${
+          className={`pb-3 border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
             activeTab === "JOURNALS"
               ? "border-stone-900 text-stone-900 font-semibold"
               : "border-transparent text-stone-500 hover:text-stone-800"
@@ -362,14 +345,14 @@ export default function GeneralLedger() {
         >
           <BookOpen className="w-4 h-4" />
           <span>Journal Entries</span>
-          <span className="px-1.5 py-0.5 rounded text-[11px] bg-stone-100 text-stone-600 font-mono tabular-nums">
-            {journals.length}
+          <span className="text-xs text-stone-400 font-mono tabular-nums">
+            ({journals.length})
           </span>
         </button>
 
         <button
           onClick={() => setActiveTab("TRIAL_BALANCE")}
-          className={`pb-3 border-b-2 flex items-center gap-2 transition-colors cursor-pointer ${
+          className={`pb-3 border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
             activeTab === "TRIAL_BALANCE"
               ? "border-stone-900 text-stone-900 font-semibold"
               : "border-transparent text-stone-500 hover:text-stone-800"
@@ -381,7 +364,7 @@ export default function GeneralLedger() {
 
         <button
           onClick={() => setActiveTab("PERIODS")}
-          className={`pb-3 border-b-2 flex items-center gap-2 transition-colors cursor-pointer ${
+          className={`pb-3 border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
             activeTab === "PERIODS"
               ? "border-stone-900 text-stone-900 font-semibold"
               : "border-transparent text-stone-500 hover:text-stone-800"
@@ -389,14 +372,14 @@ export default function GeneralLedger() {
         >
           <Lock className="w-4 h-4" />
           <span>Accounting Periods</span>
-          <span className="px-1.5 py-0.5 rounded text-[11px] bg-stone-100 text-stone-600 font-mono tabular-nums">
-            {periods.length}
+          <span className="text-xs text-stone-400 font-mono tabular-nums">
+            ({periods.length})
           </span>
         </button>
 
         <button
           onClick={() => setActiveTab("COA")}
-          className={`pb-3 border-b-2 flex items-center gap-2 transition-colors cursor-pointer ${
+          className={`pb-3 border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
             activeTab === "COA"
               ? "border-stone-900 text-stone-900 font-semibold"
               : "border-transparent text-stone-500 hover:text-stone-800"
@@ -404,8 +387,8 @@ export default function GeneralLedger() {
         >
           <Layers className="w-4 h-4" />
           <span>Chart of Accounts</span>
-          <span className="px-1.5 py-0.5 rounded text-[11px] bg-stone-100 text-stone-600 font-mono tabular-nums">
-            {coaList.length}
+          <span className="text-xs text-stone-400 font-mono tabular-nums">
+            ({coaList.length})
           </span>
         </button>
       </div>
@@ -438,12 +421,16 @@ export default function GeneralLedger() {
                 onChange={(e) => setFilterType(e.target.value)}
               >
                 <option value="ALL">All Transaction Types</option>
+                <option value="EXPENSE">Operational Expenses (OPEX)</option>
+                <option value="VENDOR_BILL">Vendor Bills / GRNI Clearance (AP)</option>
+                <option value="PO_PAYMENT">Vendor PO Payments (AP)</option>
+                <option value="GRN">Goods Receipt Note (GRN)</option>
                 <option value="COMMERCIAL_INVOICE">Sales Invoices (AR)</option>
                 <option value="INVOICE_PAYMENT">Receivable Receipts</option>
-                <option value="GRN">Goods Receipt Note (GRN)</option>
-                <option value="PO_PAYMENT">Vendor PO Payments (AP)</option>
                 <option value="PAYROLL">Payroll Disbursements</option>
                 <option value="DELIVERY_NOTE">Cost of Goods Sold (DN)</option>
+                <option value="MANUAL_ADJUSTMENT">Closing &amp; Manual Adjustments</option>
+                <option value="VOID_REVERSAL">Void &amp; Reversal Journals</option>
               </Select>
             </div>
           </div>
@@ -483,19 +470,16 @@ export default function GeneralLedger() {
                         </div>
                       </TableCell>
                       <TableCell>
-                        <Badge variant="outline" size="sm">
+                        <div className="text-xs font-medium text-stone-700">
                           {j.reference_type}
-                        </Badge>
-                        <div className="font-mono tabular-nums text-[11px] text-stone-500 mt-0.5">
-                          {j.reference_number || "-"}
+                        </div>
+                        <div className="font-mono tabular-nums text-[11px] text-stone-400 mt-0.5">
+                          {j.reference_number || "—"}
                         </div>
                       </TableCell>
                       <TableCell className="max-w-sm">
                         <div className="text-stone-800 truncate">
                           {j.description}
-                        </div>
-                        <div className="text-[10px] text-stone-400 mt-0.5">
-                          By: {j.created_by}
                         </div>
                       </TableCell>
                       <TableCell className="text-right font-mono font-semibold text-stone-900 tabular-nums">
@@ -505,9 +489,9 @@ export default function GeneralLedger() {
                         {formatIDR(j.total_credit)}
                       </TableCell>
                       <TableCell className="text-center">
-                        <Badge variant="success" size="sm">
+                        <span className="text-[11px] font-mono font-semibold text-emerald-700">
                           {j.status || "POSTED"}
-                        </Badge>
+                        </span>
                       </TableCell>
                       <TableCell className="text-center">
                         <Button
@@ -570,12 +554,13 @@ export default function GeneralLedger() {
               </div>
               <div>
                 <span className="text-stone-400 block">Ledger Status</span>
-                <Badge
-                  variant={trialSummary.is_balanced ? "success" : "danger"}
-                  size="sm"
+                <span
+                  className={`text-xs font-semibold ${
+                    trialSummary.is_balanced ? "text-emerald-700" : "text-rose-700"
+                  }`}
                 >
                   {trialSummary.is_balanced ? "Balanced" : "Unbalanced"}
-                </Badge>
+                </span>
               </div>
             </div>
           </div>
@@ -668,22 +653,22 @@ export default function GeneralLedger() {
                       </TableCell>
                       <TableCell className="text-center">
                         {p.status === "OPEN" && (
-                          <Badge variant="success" size="sm">
-                            <Unlock className="w-3 h-3 mr-1" />
+                          <span className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-emerald-700">
+                            <Unlock className="w-3 h-3" />
                             OPEN
-                          </Badge>
+                          </span>
                         )}
                         {p.status === "SOFT_LOCKED" && (
-                          <Badge variant="warning" size="sm">
-                            <Lock className="w-3 h-3 mr-1" />
+                          <span className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-amber-700">
+                            <Lock className="w-3 h-3" />
                             SOFT_LOCKED
-                          </Badge>
+                          </span>
                         )}
                         {p.status === "HARD_CLOSED" && (
-                          <Badge variant="danger" size="sm">
-                            <Lock className="w-3 h-3 mr-1" />
+                          <span className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-rose-700">
+                            <Lock className="w-3 h-3" />
                             HARD_CLOSED
-                          </Badge>
+                          </span>
                         )}
                       </TableCell>
                       <TableCell className="text-right font-mono text-stone-600 tabular-nums">
@@ -766,10 +751,8 @@ export default function GeneralLedger() {
                         </div>
                       )}
                     </TableCell>
-                    <TableCell>
-                      <Badge variant="outline" size="sm">
-                        {a.category}
-                      </Badge>
+                    <TableCell className="text-xs font-medium text-stone-600">
+                      {a.category}
                     </TableCell>
                     <TableCell className="text-stone-500 font-mono text-[11px]">
                       {a.type || "-"}
@@ -935,7 +918,7 @@ export default function GeneralLedger() {
 
             {selectedPeriodForStatus.status === "HARD_CLOSED" && !isBodOrFc && (
               <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-800">
-                Periode ini sudah disegel (HARD_CLOSED). Pembukaan kembali hanya diizinkan oleh BOD atau Finance Controller (FC).
+                This period is sealed (HARD_CLOSED). Reopening requires BOD or Finance Controller (FC) authorization.
               </div>
             )}
 
@@ -957,12 +940,8 @@ export default function GeneralLedger() {
             </Select>
 
             {newStatus === "HARD_CLOSED" && selectedPeriodForStatus.status !== "HARD_CLOSED" && (
-              <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2.5">
-                Hard-Close hanya akan berhasil dalam jendela Tgl 15–24 dan setelah 100% Required Items di modul{" "}
-                <Link to={`/book-closing?period=${selectedPeriodForStatus.period_key}`} className="underline font-semibold">
-                  Book Closing
-                </Link>{" "}
-                terverifikasi.
+              <p className="text-[11px] text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-lg p-2.5">
+                Hard-Close requires the monthly closing window (15th–24th) and 100% verified Required Items in Book Closing.
               </p>
             )}
 
@@ -983,7 +962,7 @@ export default function GeneralLedger() {
             <Textarea
               label={
                 selectedPeriodForStatus.status === "HARD_CLOSED"
-                  ? "Alasan Reopen Periode (Wajib min 10 karakter)"
+                  ? "Period Reopen Reason (Min. 10 characters)"
                   : "Audit Notes"
               }
               rows={2}

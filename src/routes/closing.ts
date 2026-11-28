@@ -12,7 +12,10 @@ import {
   buildFullClosingWorkspaceState,
   createClosingSnapshot,
   ensureAccountingPeriodExists,
+  computePeriodFinancialPackage,
+  getPeriodBounds,
 } from "../utils/closingEngine.ts";
+import { postClosingAdjustmentJournal, resolveOpexCoaMeta } from "../utils/accountingBridge.ts";
 
 export const closingRouter = Router();
 
@@ -294,6 +297,122 @@ closingRouter.put(
       }
 
       const actor = getActor(req);
+      let existingPayload: Record<string, any> = {};
+      try {
+        existingPayload = JSON.parse(item.payload_json || "{}");
+      } catch {
+        existingPayload = {};
+      }
+
+      const postToGl = payload.post_to_gl === true;
+      if (postToGl) {
+        if (!isFinanceCloserAuthorized(req)) {
+          return res.status(403).json({ error: "Access denied: Posting closing adjustment journal requires Finance Manager/FC/BOD authorization." });
+        }
+        const pin = req.body.pin || payload.pin;
+        if (!pin || !isValidDailyAuthKey(actor, String(pin))) {
+          return res.status(400).json({ error: "PIN otorisasi harian tidak valid untuk memposting jurnal penyesuaian Closing." });
+        }
+        delete payload.pin;
+
+        if (!existingPayload.journal_entry_number && !payload.journal_entry_number) {
+          const bounds = getPeriodBounds(periodKey);
+          const adjDateIso = `${bounds.end_date}T23:55:00.000Z`;
+
+          if (item.item_code === "REQ_PETTY_CASH_OPNAME") {
+            const pkg = computePeriodFinancialPackage(db, periodKey);
+            const glPetty = Number(pkg.balance_sheet?.petty_cash_1109 || 0);
+            const physPetty = Number(payload.physical_cash_count || 0);
+            const variance = Math.round((physPetty - glPetty) * 100) / 100;
+            payload.gl_petty_cash_1109 = glPetty;
+            payload.petty_cash_variance = variance;
+
+            if (Math.abs(variance) >= 1) {
+              const absVar = Math.abs(variance);
+              const lines =
+                variance < 0
+                  ? [
+                      {
+                        account_code: "6105",
+                        account_name: "Beban Operasional Tak Terduga (Selisih Kas Kecil)",
+                        debit: absVar,
+                        credit: 0,
+                        memo: `Selisih kurang Kas Kecil opname ${periodKey} (Fisik ${physPetty} vs GL ${glPetty})`,
+                      },
+                      {
+                        account_code: "1109",
+                        account_name: "Kas Kecil Operasional (Petty Cash)",
+                        debit: 0,
+                        credit: absVar,
+                        memo: `Penyesuaian saldo Kas Kecil opname ${periodKey}`,
+                      },
+                    ]
+                  : [
+                      {
+                        account_code: "1109",
+                        account_name: "Kas Kecil Operasional (Petty Cash)",
+                        debit: absVar,
+                        credit: 0,
+                        memo: `Selisih lebih Kas Kecil opname ${periodKey} (Fisik ${physPetty} vs GL ${glPetty})`,
+                      },
+                      {
+                        account_code: "6102",
+                        account_name: "Beban Operasional Umum (Pemulihan Selisih Kas Kecil)",
+                        debit: 0,
+                        credit: absVar,
+                        memo: `Penyesuaian saldo Kas Kecil opname ${periodKey}`,
+                      },
+                    ];
+
+              const jeNo = postClosingAdjustmentJournal(db, {
+                reference_id: item.id,
+                reference_number: `PCO-${periodKey}`,
+                description: `Penyesuaian Selisih Fisik Kas Kecil (1109) Periode ${periodKey}`,
+                entry_date: adjDateIso,
+                lines,
+                user: actor,
+              });
+              if (jeNo) payload.journal_entry_number = jeNo;
+            }
+          } else if (item.item_code === "REQ_ACCRUAL_DEPRECIATION") {
+            const accrualAmt = Math.round(Math.max(0, Number(payload.depreciation_amount || 0)) * 100) / 100;
+            if (accrualAmt > 0) {
+              const coaMeta = resolveOpexCoaMeta(payload.accrual_coa_code || "6104");
+              const dbCoa = db.prepare("SELECT code, name FROM chart_of_accounts WHERE code = ?").get(coaMeta.code) as any;
+              const expCode = dbCoa?.code || coaMeta.code;
+              const expName = dbCoa?.name || coaMeta.name;
+
+              const jeNo = postClosingAdjustmentJournal(db, {
+                reference_id: item.id,
+                reference_number: `ACC-${periodKey}`,
+                description: `Akrual Biaya & Depresiasi Akhir Bulan Periode ${periodKey}: ${payload.adjustment_notes || "Closing Accrual"}`,
+                entry_date: adjDateIso,
+                lines: [
+                  {
+                    account_code: expCode,
+                    account_name: expName,
+                    debit: accrualAmt,
+                    credit: 0,
+                    memo: `Month-end accrual ${periodKey}: ${payload.adjustment_notes || ""}`,
+                  },
+                  {
+                    account_code: "2107",
+                    account_name: "Beban Yang Masih Harus Dibayar (Accrued Expenses)",
+                    debit: 0,
+                    credit: accrualAmt,
+                    memo: `Accrued expense recognition ${periodKey}`,
+                  },
+                ],
+                user: actor,
+              });
+              if (jeNo) payload.journal_entry_number = jeNo;
+            }
+          }
+        } else if (existingPayload.journal_entry_number && !payload.journal_entry_number) {
+          payload.journal_entry_number = existingPayload.journal_entry_number;
+        }
+      }
+
       db.prepare(`
         UPDATE closing_required_items
         SET status = 'SUBMITTED',
@@ -321,10 +440,10 @@ closingRouter.put(
         "SUBMIT_CLOSING_ITEM",
         "FINANCE_CLOSING",
         item.id,
-        `Submitted closing required item ${item.item_code} for ${periodKey} (${attachmentUrls.length} attachments)`,
+        `Submitted closing required item ${item.item_code} for ${periodKey} (${attachmentUrls.length} attachments${payload.journal_entry_number ? `, GL ${payload.journal_entry_number}` : ""})`,
       );
 
-      res.json({ success: true, item: updated });
+      res.json({ success: true, item: updated, journal_entry_number: payload.journal_entry_number || null });
     } catch (e: any) {
       const msg = e?.message || "Failed to save closing item.";
       res.status(msg.startsWith("CLOSING_WINDOW_LOCKED") ? 403 : 400).json({ error: msg });

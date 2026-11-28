@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useRef, useState, useMemo, useCallback } from "react";
 import { Download, QrCode } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
@@ -9,86 +9,8 @@ import { formatNumberWithDots } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { canViewDocFinancials, ConfidentialBadge } from "@/utils/rbacFinancials";
-
-function angkaKeTerbilang(nilai: number): string {
-  const n = Math.floor(nilai);
-  if (n === 0) return "Zero";
-
-  const ones = [
-    "",
-    "One",
-    "Two",
-    "Three",
-    "Four",
-    "Five",
-    "Six",
-    "Seven",
-    "Eight",
-    "Nine",
-    "Ten",
-    "Eleven",
-    "Twelve",
-    "Thirteen",
-    "Fourteen",
-    "Fifteen",
-    "Sixteen",
-    "Seventeen",
-    "Eighteen",
-    "Nineteen",
-  ];
-  const tens = [
-    "",
-    "",
-    "Twenty",
-    "Thirty",
-    "Forty",
-    "Fifty",
-    "Sixty",
-    "Seventy",
-    "Eighty",
-    "Ninety",
-  ];
-
-  function convertChunk(num: number): string {
-    if (num === 0) return "";
-    if (num < 20) return ones[num];
-    if (num < 100) {
-      return tens[Math.floor(num / 10)] + (num % 10 !== 0 ? " " + ones[num % 10] : "");
-    }
-    return (
-      ones[Math.floor(num / 100)] +
-      " Hundred" +
-      (num % 100 !== 0 ? " " + convertChunk(num % 100) : "")
-    );
-  }
-
-  let temp = "";
-  if (n < 1000) {
-    temp = convertChunk(n);
-  } else if (n < 1000000) {
-    temp =
-      convertChunk(Math.floor(n / 1000)) +
-      " Thousand " +
-      angkaKeTerbilang(n % 1000);
-  } else if (n < 1000000000) {
-    temp =
-      convertChunk(Math.floor(n / 1000000)) +
-      " Million " +
-      angkaKeTerbilang(n % 1000000);
-  } else if (n < 1000000000000) {
-    temp =
-      convertChunk(Math.floor(n / 1000000000)) +
-      " Billion " +
-      angkaKeTerbilang(n % 1000000000);
-  } else {
-    temp =
-      convertChunk(Math.floor(n / 1000000000000)) +
-      " Trillion " +
-      angkaKeTerbilang(n % 1000000000000);
-  }
-
-  return temp.replace(/\bZero\b/g, "").replace(/\s+/g, " ").trim();
-}
+import { angkaKeTerbilangEn as angkaKeTerbilang } from "@/lib/financialEngine";
+import { getInvoiceDetails } from "@/components/erp/sales/invoices/invoiceHelpers";
 
 interface InvoicePreviewModalProps {
   isOpen: boolean;
@@ -97,7 +19,7 @@ interface InvoicePreviewModalProps {
   bankAccounts?: any[];
 }
 
-export function InvoicePreviewModal({
+export const InvoicePreviewModal = React.memo(function InvoicePreviewModal({
   isOpen,
   onClose,
   invoice,
@@ -108,35 +30,25 @@ export function InvoicePreviewModal({
   const printDocRef = useRef<HTMLDivElement>(null);
   const [isSubmittingPdf, setIsSubmittingPdf] = useState(false);
 
-  if (!isOpen || !invoice) return null;
+  const details = useMemo(() => getInvoiceDetails(invoice), [invoice]);
 
-  const canViewPrices = canViewDocFinancials(user, "INVOICE");
+  const bankAcc = useMemo(() => {
+    if (!invoice) return null;
+    return (
+      bankAccounts.find((b) => b.id === invoice.bank_account_id) ||
+      (invoice.bank_name
+        ? {
+            bank_name: invoice.bank_name,
+            account_number: invoice.account_number,
+            account_holder: invoice.account_holder,
+            branch: invoice.branch,
+          }
+        : bankAccounts[0])
+    );
+  }, [bankAccounts, invoice]);
 
-  const grossAmount = Number(invoice.gross_amount ?? invoice.dpp ?? invoice.amount ?? 0);
-  const discountRate = Number(invoice.discount_rate ?? 0);
-  const discountAmount = Number(invoice.discount_amount ?? 0);
-  const dpp = Number(invoice.dpp ?? invoice.amount ?? 0);
-  const ppnRate = Number(invoice.ppn_rate ?? 12);
-  const pphRate = Number(invoice.pph_rate ?? 0);
-  const ppn = Number(invoice.ppn ?? 0);
-  const pph = Number(invoice.pph ?? 0);
-  const roundingFactor = Number(invoice.rounding_factor ?? 0);
-  const grandTotal = Number(invoice.grand_total ?? invoice.total_amount ?? dpp + ppn);
-  const netPayable = Math.max(0, grandTotal - pph);
-
-  const bankAcc =
-    bankAccounts.find((b) => b.id === invoice.bank_account_id) ||
-    (invoice.bank_name
-      ? {
-          bank_name: invoice.bank_name,
-          account_number: invoice.account_number,
-          account_holder: invoice.account_holder,
-          branch: invoice.branch,
-        }
-      : bankAccounts[0]);
-
-  const handleExportPdf = async () => {
-    if (!printDocRef.current) return;
+  const handleExportPdf = useCallback(async () => {
+    if (!printDocRef.current || !invoice) return;
     setIsSubmittingPdf(true);
     try {
       await generatePDF(
@@ -149,7 +61,25 @@ export function InvoicePreviewModal({
     } finally {
       setIsSubmittingPdf(false);
     }
-  };
+  }, [invoice, showToast]);
+
+  if (!isOpen || !invoice) return null;
+
+  const canViewPrices = canViewDocFinancials(user, "INVOICE");
+
+  const {
+    gross_amount: grossAmount,
+    discount_rate: discountRate,
+    discount_amount: discountAmount,
+    dpp,
+    ppn_rate: ppnRate,
+    pph_rate: pphRate,
+    ppn,
+    pph,
+    rounding_factor: roundingFactor,
+    grand_total: grandTotal,
+    net_payable: netPayable,
+  } = details;
 
   return (
     <Modal
@@ -401,6 +331,23 @@ export function InvoicePreviewModal({
                           )}
                         </span>
                       </div>
+                      {Number(invoice.dpp_nilai_lain) > 0 && (
+                        <div className="flex justify-between items-center px-3 py-0.5 text-stone-600 font-semibold text-[11px] gap-2">
+                          <span className="uppercase tracking-wider whitespace-nowrap">
+                            Alternative Tax Base (11/12)
+                          </span>
+                          <span className="font-mono text-xs font-bold whitespace-nowrap">
+                            {canViewPrices ? (
+                              <>
+                                Rp{"\u00A0"}
+                                {formatNumberWithDots(Number(invoice.dpp_nilai_lain))}
+                              </>
+                            ) : (
+                              <ConfidentialBadge />
+                            )}
+                          </span>
+                        </div>
+                      )}
                       {ppn > 0 && (
                         <div className="flex justify-between items-center px-3 py-0.5 text-stone-800 font-bold text-[11px] gap-2">
                           <span className="uppercase tracking-wider whitespace-nowrap">
@@ -411,6 +358,23 @@ export function InvoicePreviewModal({
                               <>
                                 + Rp{"\u00A0"}
                                 {formatNumberWithDots(ppn)}
+                              </>
+                            ) : (
+                              <ConfidentialBadge />
+                            )}
+                          </span>
+                        </div>
+                      )}
+                      {Number(invoice.dp_deduction_amount) > 0 && (
+                        <div className="flex justify-between items-center px-3 py-1 bg-amber-50 border-y border-amber-200 text-amber-900 font-bold text-[11px] gap-2">
+                          <span className="uppercase tracking-wider whitespace-nowrap">
+                            Less: Down Payment Deduction (COA 2106)
+                          </span>
+                          <span className="font-mono text-xs font-bold text-rose-600 whitespace-nowrap">
+                            {canViewPrices ? (
+                              <>
+                                - Rp{"\u00A0"}
+                                {formatNumberWithDots(Number(invoice.dp_deduction_amount))}
                               </>
                             ) : (
                               <ConfidentialBadge />
@@ -566,4 +530,4 @@ export function InvoicePreviewModal({
       </div>
     </Modal>
   );
-}
+});

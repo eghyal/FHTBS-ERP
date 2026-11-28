@@ -534,4 +534,181 @@ export function runInventoryAndScmMigrations(db: any) {
           created_by = COALESCE(created_by, requested_by)
       WHERE general_request_id IS NOT NULL OR id IN (SELECT pr_id FROM general_requests WHERE pr_id IS NOT NULL);
     `);
+
+    // Lean Stock Taking Opname (STO) Session & Discrepancy Ledger Tables
+    safeExec(db, `
+      CREATE TABLE IF NOT EXISTS sto_sessions (
+        id TEXT PRIMARY KEY,
+        sto_number TEXT UNIQUE NOT NULL,
+        period_key TEXT NOT NULL,
+        opname_date TEXT NOT NULL,
+        status TEXT CHECK(status IN ('DRAFT', 'DRAFTED', 'WH_APPROVED', 'PENDING_FINANCE', 'SUBMITTED', 'REVISION', 'AUTHORIZED', 'REJECTED')) DEFAULT 'DRAFTED',
+        scope_type TEXT DEFAULT 'RAW_ONLY',
+        total_sku_counted INTEGER DEFAULT 0,
+        discrepancy_sku_count INTEGER DEFAULT 0,
+        net_variance_value REAL DEFAULT 0,
+        total_gain_value REAL DEFAULT 0,
+        total_loss_value REAL DEFAULT 0,
+        notes TEXT,
+        reference_note TEXT,
+        created_by TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        warehouse_authorized_by TEXT,
+        warehouse_authorized_at DATETIME,
+        warehouse_authorized_doc TEXT,
+        spv_authorized_by TEXT,
+        spv_authorized_at DATETIME,
+        submitted_by TEXT,
+        submitted_at DATETIME,
+        authorized_by TEXT,
+        authorized_at DATETIME,
+        rejection_reason TEXT,
+        revision_note TEXT,
+        revised_by TEXT,
+        revised_at DATETIME,
+        journal_entry_number TEXT,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+
+    safeExec(db, "ALTER TABLE sto_sessions ADD COLUMN warehouse_authorized_by TEXT;");
+    safeExec(db, "ALTER TABLE sto_sessions ADD COLUMN warehouse_authorized_at DATETIME;");
+    safeExec(db, "ALTER TABLE sto_sessions ADD COLUMN warehouse_authorized_doc TEXT;");
+    safeExec(db, "ALTER TABLE sto_sessions ADD COLUMN spv_authorized_by TEXT;");
+    safeExec(db, "ALTER TABLE sto_sessions ADD COLUMN spv_authorized_at DATETIME;");
+    safeExec(db, "ALTER TABLE sto_sessions ADD COLUMN revision_note TEXT;");
+    safeExec(db, "ALTER TABLE sto_sessions ADD COLUMN revised_by TEXT;");
+    safeExec(db, "ALTER TABLE sto_sessions ADD COLUMN revised_at DATETIME;");
+    safeExec(db, "ALTER TABLE sto_sessions ADD COLUMN scope_type TEXT DEFAULT 'RAW_ONLY';");
+    safeExec(db, "ALTER TABLE sto_sessions ADD COLUMN reference_note TEXT;");
+
+    // Migrate existing sto_sessions table if CHECK constraint lacks 'DRAFTED' or 'PENDING_FINANCE' or 'REVISION'
+    try {
+      const stoSqlRow = db
+        .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sto_sessions'")
+        .get() as { sql?: string } | undefined;
+      if (
+        stoSqlRow?.sql &&
+        (!stoSqlRow.sql.includes("'DRAFTED'") ||
+          !stoSqlRow.sql.includes("'PENDING_FINANCE'") ||
+          !stoSqlRow.sql.includes("'REVISION'"))
+      ) {
+        const existingCols = (
+          db.prepare("PRAGMA table_info(sto_sessions)").all() as Array<{ name: string }>
+        ).map((c) => c.name);
+        const targetCols = [
+          "id",
+          "sto_number",
+          "period_key",
+          "opname_date",
+          "status",
+          "scope_type",
+          "total_sku_counted",
+          "discrepancy_sku_count",
+          "net_variance_value",
+          "total_gain_value",
+          "total_loss_value",
+          "notes",
+          "reference_note",
+          "created_by",
+          "created_at",
+          "warehouse_authorized_by",
+          "warehouse_authorized_at",
+          "warehouse_authorized_doc",
+          "spv_authorized_by",
+          "spv_authorized_at",
+          "submitted_by",
+          "submitted_at",
+          "authorized_by",
+          "authorized_at",
+          "rejection_reason",
+          "revision_note",
+          "revised_by",
+          "revised_at",
+          "journal_entry_number",
+          "updated_at",
+        ].filter((c) => existingCols.includes(c));
+        const colListSql = targetCols.join(", ");
+
+        db.exec(`
+          DROP TABLE IF EXISTS sto_sessions_v3;
+          CREATE TABLE sto_sessions_v3 (
+            id TEXT PRIMARY KEY,
+            sto_number TEXT UNIQUE NOT NULL,
+            period_key TEXT NOT NULL,
+            opname_date TEXT NOT NULL,
+            status TEXT CHECK(status IN ('DRAFT', 'DRAFTED', 'WH_APPROVED', 'PENDING_FINANCE', 'SUBMITTED', 'REVISION', 'AUTHORIZED', 'REJECTED')) DEFAULT 'DRAFTED',
+            scope_type TEXT DEFAULT 'RAW_ONLY',
+            total_sku_counted INTEGER DEFAULT 0,
+            discrepancy_sku_count INTEGER DEFAULT 0,
+            net_variance_value REAL DEFAULT 0,
+            total_gain_value REAL DEFAULT 0,
+            total_loss_value REAL DEFAULT 0,
+            notes TEXT,
+            reference_note TEXT,
+            created_by TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            warehouse_authorized_by TEXT,
+            warehouse_authorized_at DATETIME,
+            warehouse_authorized_doc TEXT,
+            spv_authorized_by TEXT,
+            spv_authorized_at DATETIME,
+            submitted_by TEXT,
+            submitted_at DATETIME,
+            authorized_by TEXT,
+            authorized_at DATETIME,
+            rejection_reason TEXT,
+            revision_note TEXT,
+            revised_by TEXT,
+            revised_at DATETIME,
+            journal_entry_number TEXT,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+          );
+          INSERT OR IGNORE INTO sto_sessions_v3 (${colListSql})
+          SELECT ${colListSql} FROM sto_sessions;
+          DROP TABLE sto_sessions;
+          ALTER TABLE sto_sessions_v3 RENAME TO sto_sessions;
+        `);
+      }
+    } catch {
+      // Ignore if migration already applied
+    }
+
+    safeExec(db, `
+      CREATE TABLE IF NOT EXISTS sto_session_items (
+        id TEXT PRIMARY KEY,
+        sto_id TEXT NOT NULL,
+        line_type TEXT DEFAULT 'RAW_MATERIAL',
+        wot_id TEXT,
+        wot_number TEXT,
+        project_id TEXT,
+        spk_number TEXT,
+        item_id TEXT NOT NULL,
+        item_code TEXT NOT NULL,
+        item_name TEXT NOT NULL,
+        item_type TEXT DEFAULT 'RAW',
+        category TEXT,
+        uom TEXT DEFAULT 'PCS',
+        unit_price REAL DEFAULT 0,
+        erp_physical_qty REAL DEFAULT 0,
+        erp_free_stock REAL DEFAULT 0,
+        allocated_stock REAL DEFAULT 0,
+        real_physical_qty REAL DEFAULT 0,
+        variance_qty REAL DEFAULT 0,
+        variance_value REAL DEFAULT 0,
+        notes TEXT,
+        FOREIGN KEY (sto_id) REFERENCES sto_sessions(id) ON DELETE CASCADE,
+        FOREIGN KEY (item_id) REFERENCES items(id)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_sto_sessions_period ON sto_sessions(period_key, status);
+      CREATE INDEX IF NOT EXISTS idx_sto_items_session ON sto_session_items(sto_id);
+    `);
+
+    safeExec(db, "ALTER TABLE sto_session_items ADD COLUMN line_type TEXT DEFAULT 'RAW_MATERIAL';");
+    safeExec(db, "ALTER TABLE sto_session_items ADD COLUMN wot_id TEXT;");
+    safeExec(db, "ALTER TABLE sto_session_items ADD COLUMN wot_number TEXT;");
+    safeExec(db, "ALTER TABLE sto_session_items ADD COLUMN project_id TEXT;");
+    safeExec(db, "ALTER TABLE sto_session_items ADD COLUMN spk_number TEXT;");
+    safeExec(db, "ALTER TABLE sto_session_items ADD COLUMN category TEXT;");
 }

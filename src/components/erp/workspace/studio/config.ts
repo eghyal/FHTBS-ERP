@@ -365,6 +365,7 @@ export interface CanvaStudioEditorProps {
   initialCustomWidthMm?: number | null;
   initialCustomHeightMm?: number | null;
   initialStatus?: string;
+  initialVersion?: number;
   versions?: any[];
   events?: any[];
   onClone?: () => void;
@@ -381,9 +382,10 @@ export interface CanvaStudioEditorProps {
       authorization_department: string;
       authorization_user_name: string;
       submitForApproval: boolean;
+      expected_version?: number;
     },
     opts?: { closeAfter?: boolean }
-  ) => Promise<void>;
+  ) => Promise<{ ok?: boolean; version?: number; conflict?: boolean; currentVersion?: number; error?: string } | void>;
   onClose: () => void;
   isSaving: boolean;
   isId?: boolean;
@@ -509,7 +511,7 @@ export const DEPARTMENT_ROUTING_CONFIG: Record<
     deptNameEn: "Finance & Accounting",
     signatoryTitleId: "Finance & Accounting Manager",
     signatoryTitleEn: "Finance & Accounting Manager",
-    badgeColor: "bg-teal-50 border-teal-200 text-teal-800 font-bold",
+    badgeColor: "bg-emerald-50 border-emerald-200 text-emerald-800 font-bold",
     descriptionId: "This document routes to Finance & Accounting Department for authorization.",
     descriptionEn: "This document routes to Finance & Accounting Department for authorization.",
   },
@@ -635,7 +637,7 @@ export const LIBRARY_ITEMS: LibraryItem[] = [
     labelEn: "Photo & Visual Documentation",
     descId: "Unggah foto dokumentasi lapangan, produk, atau bukti fisik dengan bebas resize & caption.",
     descEn: "Upload field documentation, product, or evidence photo with free resize, alignment & caption.",
-    accent: "bg-indigo-100 text-indigo-800",
+    accent: "bg-stone-200 text-stone-800",
     keywords: "foto photo gambar image dokumentasi visual kamera lampiran",
   },
   {
@@ -709,6 +711,54 @@ export const LIBRARY_ITEMS: LibraryItem[] = [
     descEn: "Forces subsequent blocks to start on a new printed page.",
     accent: "bg-stone-900 text-white",
     keywords: "page break halaman baru pindah halaman",
+  },
+  {
+    key: "COLUMN_BREAK",
+    type: "COLUMN_BREAK",
+    category: "BODY_TEXT",
+    icon: SeparatorHorizontal,
+    labelId: "Pindah Kolom (Column Break)",
+    labelEn: "Column Break",
+    descId: "Memulai kolom baru pada tata letak multi-kolom.",
+    descEn: "Forces subsequent content to start at the top of the next column.",
+    accent: "bg-stone-200 text-stone-800",
+    keywords: "column break multi column kolom baru",
+  },
+  {
+    key: "TOC",
+    type: "TOC",
+    category: "BODY_TEXT",
+    icon: ListOrdered,
+    labelId: "Daftar Isi Otomatis (TOC)",
+    labelEn: "Auto Table of Contents",
+    descId: "Daftar isi otomatis dengan nomor halaman dan lompat cepat ke bab.",
+    descEn: "Automatic table of contents with live page numbers and jump links.",
+    accent: "bg-stone-900 text-white",
+    keywords: "toc daftar isi table of contents index outline",
+  },
+  {
+    key: "EQUATION",
+    type: "EQUATION",
+    category: "BODY_TEXT",
+    icon: Calculator,
+    labelId: "Rumus Matematika (LaTeX)",
+    labelEn: "Math Equation (LaTeX)",
+    descId: "Blok rumus teknis terformat dengan penomoran otomatis.",
+    descEn: "Structured LaTeX mathematical formula block with auto-numbering.",
+    accent: "bg-amber-100 text-amber-800",
+    keywords: "math equation formula latex rumus matematika",
+  },
+  {
+    key: "TEXT_BOX",
+    type: "TEXT_BOX",
+    category: "BODY_TEXT",
+    icon: FileText,
+    labelId: "Kotak Teks / Sorotan",
+    labelEn: "Text Box Callout",
+    descId: "Kotak teks berbingkai dengan pilihan warna, gaya batas, dan lebar.",
+    descEn: "Framed text box callout with tone, border style, and custom width.",
+    accent: "bg-stone-100 text-stone-800",
+    keywords: "text box callout kotak teks highlight box",
   },
 
   // 2. Kop & Alamat (ADDRESS_TEMPLATE)
@@ -1291,6 +1341,51 @@ export function buildBlock(
         style: "NORMAL",
         alignment: "LEFT",
       };
+    case "TOC":
+      return {
+        id,
+        type: "TOC",
+        category: "BODY_TEXT",
+        title: "Table of Contents",
+        tocMaxLevel: 3,
+        tocShowPageNumbers: true,
+        alignment: "LEFT",
+        style: "NORMAL",
+      };
+    case "EQUATION":
+      return {
+        id,
+        type: "EQUATION",
+        category: "BODY_TEXT",
+        equationLatex: "f'_{c} = \\frac{P}{A} \\times 1.25",
+        equationLabel: "Compressive Strength",
+        equationNumbered: true,
+        content: "f'_{c} = \\frac{P}{A} \\times 1.25",
+        alignment: "CENTER",
+        style: "NORMAL",
+      };
+    case "TEXT_BOX":
+      return {
+        id,
+        type: "TEXT_BOX",
+        category: "BODY_TEXT",
+        title: "Key Specification Note",
+        content:
+          "Use this framed text box to highlight compliance criteria, engineering tolerances, or executive takeaways.",
+        textBoxTone: "NEUTRAL",
+        textBoxBorderStyle: "SOLID",
+        textBoxWidthPercent: 100,
+        alignment: "LEFT",
+        style: "NORMAL",
+      };
+    case "COLUMN_BREAK":
+      return {
+        id,
+        type: "COLUMN_BREAK",
+        category: "BODY_TEXT",
+        alignment: "CENTER",
+        style: "NORMAL",
+      };
     case "METADATA_GRID":
     default:
       return {
@@ -1350,6 +1445,10 @@ export const BLOCK_TYPE_LABELS: Partial<Record<DocBlockType, string>> & Record<s
   IMAGE: "Photo / Image",
   DIVIDER: "Divider",
   PAGE_BREAK: "Page Break",
+  COLUMN_BREAK: "Column Break",
+  TOC: "Table of Contents",
+  EQUATION: "Math Equation",
+  TEXT_BOX: "Text Box",
   DOCUMENT_META: "Document Settings",
   FOOTER: "ERP Footer",
   FOOTER_BLOCK: "ERP Footer",

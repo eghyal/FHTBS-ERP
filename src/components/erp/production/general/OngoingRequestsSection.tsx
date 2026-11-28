@@ -146,8 +146,28 @@ export const OngoingRequestsSection = React.memo(
                             </span>
                           ) : null}
                           {pr.category && pr.category !== "PROJECT" ? (
-                            <span className="inline-block mr-1.5 px-1.5 py-0.5 text-[8px] font-bold rounded bg-amber-50 text-amber-700 uppercase border border-amber-200">
-                              {pr.category}
+                            <span className="inline-block mr-1.5 px-1.5 py-0.5 text-[8px] font-bold font-mono rounded bg-amber-50 text-amber-800 uppercase border border-amber-200">
+                              {(() => {
+                                const c = String(pr.category || "").toUpperCase();
+                                if (c === "CONSUMABLE" || c === "OTHERS" || c === "6102")
+                                  return "COA 6102 · CONSUMABLE & GA";
+                                if (c === "TRANSPORTATION" || c === "6103")
+                                  return "COA 6103 · LOGISTICS";
+                                if (c === "UTILITIES" || c === "6104")
+                                  return "COA 6104 · UTILITIES";
+                                if (c === "UNEXPECTED" || c === "6105")
+                                  return "COA 6105 · UNEXPECTED";
+                                if (
+                                  c === "MAINTENANCE" ||
+                                  c === "TOOLING" ||
+                                  c === "INFRASTRUCTURE" ||
+                                  c === "6106"
+                                )
+                                  return "COA 6106 · MAINTENANCE & PLANT";
+                                if (c === "RND" || c === "SPECIAL_DESIGN" || c === "6107")
+                                  return "COA 6107 · R&D & PROTOTYPE";
+                                return c;
+                              })()}
                             </span>
                           ) : null}
                           {pr.title || pr.project_name}

@@ -31,7 +31,7 @@ export default function HrLogin() {
 
       if (res.ok && res.data?.user) {
         if (res.data.user.role === "HR" || hasGodMode(res.data.user)) {
-          login(res.data.user, res.data.token);
+          login(res.data.user, res.data.token, res.data.dailyAuthKey);
           navigate("/hr");
         } else {
           setError(

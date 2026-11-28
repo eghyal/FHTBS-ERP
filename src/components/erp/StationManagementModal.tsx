@@ -344,7 +344,7 @@ export function StationManagementModal({
                               });
                             }}
                             title="Edit Station"
-                            className="text-stone-400 hover:text-blue-600 transition-colors cursor-pointer"
+                            className="text-stone-400 hover:text-stone-900 transition-colors cursor-pointer"
                           >
                             <Edit2 className="w-3.5 h-3.5" />
                           </button>

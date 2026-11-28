@@ -7,6 +7,10 @@ import type {
   TimeScalePreset,
   WaveGanttRow,
 } from "./ganttTypes";
+import {
+  evaluateWaveWorkingDaySchedule,
+  workingDaysBetweenIso,
+} from "@/utils/procurementCalcEngine";
 
 export function addDays(iso: string, days: number): string {
   const d = new Date(`${String(iso).slice(0, 10)}T00:00:00Z`);
@@ -243,49 +247,56 @@ export function computeLiveBottleneckMetrics(
 ): WaveBottleneckMetric[] {
   return waves.map((w) => {
     const eff = getEffectiveWaveDates(w);
-    const orderDate = eff.orderDate;
-    const arrivalDate = eff.arrivalDate;
-    const prodNeedDate = w.production_need_date || arrivalDate;
-    const actualDurationDays = Math.max(1, daysDiff(orderDate, arrivalDate));
-    const maxLt = Math.max(Number(w.max_lead_time_days || 4), actualDurationDays);
+    const maxItemLt = Math.max(1, Number(w.max_lead_time_days || 4));
+    const actualWorkingDuration = Math.max(
+      1,
+      workingDaysBetweenIso(eff.orderDate, eff.arrivalDate),
+    );
+    const effectiveMaxLt = Math.max(maxItemLt, actualWorkingDuration);
 
-    const feasibleOrder = orderDate < todayIso ? todayIso : orderDate;
-    const effectiveArrival =
-      orderDate < todayIso ? addDays(feasibleOrder, maxLt) : arrivalDate;
+    const scheduleEval = evaluateWaveWorkingDaySchedule({
+      orderDate: eff.orderDate,
+      arrivalDate: eff.arrivalDate,
+      productionNeedDate: w.production_need_date || eff.arrivalDate,
+      maxLeadTimeDays: effectiveMaxLt,
+      bufferWorkingDays: leadTimeBufferDays,
+      todayIso,
+    });
 
-    const plannedSlack = daysDiff(arrivalDate, prodNeedDate);
-    const feasibleSlack = daysDiff(effectiveArrival, prodNeedDate);
-    const delayDays = Math.max(0, -feasibleSlack, -plannedSlack);
-
-    const isBottleneck =
-      effectiveArrival > prodNeedDate || arrivalDate > prodNeedDate;
+    const isDurationCompressed = actualWorkingDuration < maxItemLt;
+    const isBottleneck = scheduleEval.is_bottleneck;
     const severity: "CRITICAL" | "WARNING" | "OPTIMAL" = isBottleneck
       ? "CRITICAL"
-      : orderDate < todayIso ||
-          feasibleSlack < leadTimeBufferDays ||
-          actualDurationDays < Number(w.max_lead_time_days || 4)
+      : scheduleEval.is_expedite_required ||
+          scheduleEval.feasible_slack_days < leadTimeBufferDays ||
+          isDurationCompressed
         ? "WARNING"
         : "OPTIMAL";
 
-    let reason = "Procurement duration and handover window on schedule";
+    let reason = "Working-day procurement window and BOP handover on schedule";
     if (isBottleneck) {
-      reason = `Arrival ${delayDays}d past scheduled BOP process start`;
-    } else if (actualDurationDays < Number(w.max_lead_time_days || 4)) {
-      reason = `Procurement duration (${actualDurationDays}d) compressed below max item LT (${w.max_lead_time_days}d)`;
-    } else if (orderDate < todayIso) {
-      reason = `Order release date has passed; handover buffer compressed to ${feasibleSlack}d`;
-    } else if (feasibleSlack < leadTimeBufferDays) {
-      reason = `Tight handover gap (${feasibleSlack}d vs ${leadTimeBufferDays}d target buffer)`;
+      reason = `Arrival ${scheduleEval.bottleneck_delay_days}wd past scheduled BOP process start`;
+    } else if (isDurationCompressed) {
+      reason = `Procurement window (${actualWorkingDuration}wd) compressed below supplier LT (${maxItemLt}wd)`;
+    } else if (scheduleEval.is_expedite_required) {
+      reason = `Order release date has passed; handover buffer compressed to ${scheduleEval.feasible_slack_days}wd`;
+    } else if (scheduleEval.feasible_slack_days < leadTimeBufferDays) {
+      reason = `Tight handover gap (${scheduleEval.feasible_slack_days}wd vs ${leadTimeBufferDays}wd buffer)`;
     }
 
     return {
       waveNumber: w.wave_number,
       stationFocus: w.station_focus,
-      orderDate,
-      arrivalDate,
-      effectiveArrivalDate: effectiveArrival,
-      bopStartDate: prodNeedDate,
-      slackDays: isBottleneck ? -delayDays : Math.min(plannedSlack, feasibleSlack),
+      orderDate: scheduleEval.target_order_date,
+      arrivalDate: scheduleEval.target_arrival_date,
+      effectiveArrivalDate: scheduleEval.feasible_arrival_date,
+      bopStartDate: scheduleEval.production_need_date,
+      slackDays: isBottleneck
+        ? -scheduleEval.bottleneck_delay_days
+        : Math.min(
+            scheduleEval.planned_slack_days,
+            scheduleEval.feasible_slack_days,
+          ),
       isBottleneck,
       severity,
       reason,

@@ -331,7 +331,7 @@ export default function Vendors() {
             const totalGrns = passed + rejected;
 
             let grade = "NEW";
-            let gradeColor = "bg-blue-50 text-blue-700 border-blue-200";
+            let gradeColor = "bg-stone-100 text-stone-800 border-stone-200";
             let healthScore = 0;
 
             if (totalOrders > 0 && totalGrns === 0) {
@@ -345,7 +345,7 @@ export default function Vendors() {
                   "bg-emerald-50 text-emerald-700 border-emerald-200";
               } else if (healthScore >= 0.8) {
                 grade = "B";
-                gradeColor = "bg-blue-50 text-blue-700 border-blue-200";
+                gradeColor = "bg-stone-100 text-stone-800 border-stone-200";
               } else if (healthScore >= 0.6) {
                 grade = "C";
                 gradeColor = "bg-amber-50 text-amber-700 border-amber-200";

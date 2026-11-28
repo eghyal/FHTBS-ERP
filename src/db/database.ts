@@ -33,8 +33,11 @@ initAttendanceDb(attendanceDbPath);
 // Attach the attendance shard to the main connection so cross-joins (e.g., users) still work elegantly
 db.exec(`ATTACH DATABASE '${attendanceDbPath}' AS attendance_db;`);
 
+let dbInitialized = false;
+
 // Initialize Core Tables & Modular Domain Migrations
-export function initDb() {
+export function initDb(force = false) {
+  if (dbInitialized && !force) return;
   // Temporarily disable foreign keys and CDC triggers during schema migration & baseline seeding
   db.pragma("foreign_keys = OFF");
   setCdcTriggerSuppression(true, db);
@@ -52,6 +55,7 @@ export function initDb() {
       // Seed master baseline data
       seedMasterBaseline(db);
     })();
+    dbInitialized = true;
   } finally {
     // Re-enable foreign keys and CDC triggers
     setCdcTriggerSuppression(false, db);
@@ -181,25 +185,32 @@ export function seedMasterBaseline(targetDb: any = db) {
       { code: "1101", name: "Kas & Rekening Bank (Cash & Bank)", category: "ASSET", type: "CURRENT", normal: "DEBIT", desc: "Kas operasional dan saldo bank perusahaan" },
       { code: "1102", name: "Piutang Usaha (Accounts Receivable)", category: "ASSET", type: "CURRENT", normal: "DEBIT", desc: "Tagihan pelanggan atas penjualan kredit" },
       { code: "1103", name: "Persediaan Barang Jadi (Finished Goods)", category: "ASSET", type: "CURRENT", normal: "DEBIT", desc: "Stok produk siap jual" },
-      { code: "1104", name: "Persediaan Bahan Baku (Raw Materials)", category: "ASSET", type: "CURRENT", normal: "DEBIT", desc: "Stok material fabrikasi dan produksi" },
+      { code: "1104", name: "Persediaan Bahan Baku Proyek (Project Raw Materials)", category: "ASSET", type: "CURRENT", normal: "DEBIT", desc: "Stok material proyek fabrikasi dan Work Order (Design Request)" },
       { code: "1105", name: "Pekerjaan Dalam Proses (WIP Inventory)", category: "ASSET", type: "CURRENT", normal: "DEBIT", desc: "Barang setengah jadi dalam lini produksi" },
       { code: "1106", name: "PPN Masukan (Prepaid VAT / Input VAT)", category: "ASSET", type: "CURRENT", normal: "DEBIT", desc: "Pajak masukan atas pembelian material" },
       { code: "1107", name: "Pajak Dibayar Dimuka PPh 23 (Prepaid WHT)", category: "ASSET", type: "CURRENT", normal: "DEBIT", desc: "Kredit pajak PPh 23 yang dipotong pelanggan" },
       { code: "1108", name: "Kas & Bank Penerimaan Storefront B2C", category: "ASSET", type: "CURRENT", normal: "DEBIT", desc: "Rekening penampungan pembayaran ritel storefront & QRIS" },
+      { code: "1109", name: "Kas Kecil Operasional (Petty Cash)", category: "ASSET", type: "CURRENT", normal: "DEBIT", desc: "Dana kas kecil tunai untuk pengeluaran harian bernilai kecil" },
       { code: "2101", name: "Hutang Usaha (Accounts Payable)", category: "LIABILITY", type: "CURRENT", normal: "CREDIT", desc: "Kewajiban pembayaran kepada vendor supplier" },
       { code: "2102", name: "PPN Keluaran (VAT Payable / Output VAT)", category: "LIABILITY", type: "CURRENT", normal: "CREDIT", desc: "Pajak keluaran atas faktur komersial penjualan" },
       { code: "2103", name: "Hutang BPJS Ketenagakerjaan & Kesehatan", category: "LIABILITY", type: "CURRENT", normal: "CREDIT", desc: "Titipan iuran BPJS karyawan" },
       { code: "2104", name: "Hutang PPh 21 / PPh 23 (Withholding Tax)", category: "LIABILITY", type: "CURRENT", normal: "CREDIT", desc: "Potongan pajak penghasilan yang belum disetor" },
       { code: "2105", name: "Akrual Penerimaan Barang Belum Difakturkan (GRNI)", category: "LIABILITY", type: "CURRENT", normal: "CREDIT", desc: "Kewajiban akrual atas penerimaan fisik barang GRN" },
       { code: "2106", name: "Uang Muka Pelanggan (Customer Deposits / Unearned Revenue)", category: "LIABILITY", type: "CURRENT", normal: "CREDIT", desc: "Kewajiban atas penerimaan Faktur DP sebelum pengiriman lunas" },
+      { code: "2107", name: "Beban Yang Masih Harus Dibayar (Accrued Expenses)", category: "LIABILITY", type: "CURRENT", normal: "CREDIT", desc: "Akrual biaya operasional periode berjalan yang belum dibayar atau tagihan akhir bulan" },
+      { code: "2108", name: "Hutang Pajak Vendor PPh 23 / PPh 4(2) (Vendor WHT Payable)", category: "LIABILITY", type: "CURRENT", normal: "CREDIT", desc: "Potongan PPh 23 / PPh 4(2) atas tagihan jasa/sewa vendor yang wajib disetor ke negara" },
       { code: "3101", name: "Modal Disetor (Paid-in Capital)", category: "EQUITY", type: "EQUITY", normal: "CREDIT", desc: "Ekuitas modal pemilik" },
       { code: "3102", name: "Laba Ditahan (Retained Earnings)", category: "EQUITY", type: "EQUITY", normal: "CREDIT", desc: "Akumulasi saldo laba bersih periode lampau" },
       { code: "4101", name: "Pendapatan Usaha (Sales Revenue)", category: "REVENUE", type: "OPERATING", normal: "CREDIT", desc: "Omset penjualan produk dan jasa fabrikasi" },
-      { code: "5101", name: "Beban Pokok Penjualan Material (COGS Material)", category: "EXPENSE", type: "DIRECT_COST", normal: "DEBIT", desc: "HPP pemakaian bahan baku langsung" },
+      { code: "5101", name: "Beban Pokok Penjualan Material Proyek (Project COGS Material)", category: "EXPENSE", type: "DIRECT_COST", normal: "DEBIT", desc: "HPP pemakaian bahan baku langsung proyek / Work Order" },
       { code: "5102", name: "Beban Tenaga Kerja Langsung (Direct Labor)", category: "EXPENSE", type: "DIRECT_COST", normal: "DEBIT", desc: "Upah operator produksi pabrik" },
       { code: "6101", name: "Beban Gaji & Upah Kantor (Opex Salaries)", category: "EXPENSE", type: "OPERATING", normal: "DEBIT", desc: "Beban gaji staf manajemen dan administrasi" },
-      { code: "6102", name: "Beban Operasional & Umum (General & Admin)", category: "EXPENSE", type: "OPERATING", normal: "DEBIT", desc: "Listrik, air, sewa, internet, dan operasional kantor" },
-      { code: "6103", name: "Beban Logistik & Pengiriman (Freight Out)", category: "EXPENSE", type: "OPERATING", normal: "DEBIT", desc: "Beban armada, BBM, dan distribusi" },
+      { code: "6102", name: "Beban Operasional Umum, Konsumsi & K3 (Consumables & GA)", category: "EXPENSE", type: "OPERATING", normal: "DEBIT", desc: "Konsumsi, APD/K3, perlengkapan kantor, dan operasional umum" },
+      { code: "6103", name: "Beban Logistik, Armada & Pengiriman (Freight & Transport)", category: "EXPENSE", type: "OPERATING", normal: "DEBIT", desc: "Beban armada, BBM, dan distribusi" },
+      { code: "6104", name: "Beban Utilitas Listrik, Air & Internet (Utilities)", category: "EXPENSE", type: "OPERATING", normal: "DEBIT", desc: "Tagihan listrik PLN, PDAM, internet, dan telekomunikasi" },
+      { code: "6105", name: "Beban Operasional Tak Terduga (Unexpected Opex)", category: "EXPENSE", type: "OPERATING", normal: "DEBIT", desc: "Pengeluaran operasional darurat dan biaya tak terduga" },
+      { code: "6106", name: "Beban Pemeliharaan Mesin, Tooling & Pabrik (Maintenance & Plant)", category: "EXPENSE", type: "OPERATING", normal: "DEBIT", desc: "Pemeliharaan mesin, cetakan/mould, tooling, dan fasilitas pabrik" },
+      { code: "6107", name: "Beban Riset, Pengembangan & Uji Lab (R&D & Prototype)", category: "EXPENSE", type: "OPERATING", normal: "DEBIT", desc: "Riset produk, uji laboratorium, dan pengembangan prototipe" },
     ];
 
     const insertCoa = targetDb.prepare(`
@@ -469,6 +480,15 @@ const CDC_EXCLUDED_TABLES = new Set([
   "visitor_activities",
   "erp_pitr_backups",
   "user_drafts",
+  "kbbi_entries",
+  "kbbi_nonstandard_map",
+  "kbbi_sync_meta",
+  "kbbi_fts",
+  "kbbi_fts_config",
+  "kbbi_fts_content",
+  "kbbi_fts_data",
+  "kbbi_fts_docsize",
+  "kbbi_fts_idx",
 ]);
 
 export function setCdcTriggerSuppression(suppressed: boolean, targetDb: any = db) {

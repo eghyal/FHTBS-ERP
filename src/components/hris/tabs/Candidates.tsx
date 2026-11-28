@@ -29,6 +29,7 @@ import {
   ERP_DEPARTMENT_OPTIONS,
   normalizeDepartmentToRole,
 } from "@/constants/rbac";
+import { PTKP_OPTIONS, WORK_CENTERS } from "@/constants/hris";
 
 interface HrCandidatesTabProps {
   applications: any[];
@@ -47,14 +48,14 @@ const STAGES = [
   {
     id: "SCREENING",
     label: "2. Screening",
-    accent: "bg-indigo-50 text-indigo-700 border-indigo-200",
-    dot: "bg-indigo-500",
+    accent: "bg-stone-100 text-stone-800 border-stone-300",
+    dot: "bg-stone-700",
   },
   {
     id: "INTERVIEW",
     label: "3. Interview",
-    accent: "bg-sky-50 text-sky-700 border-sky-200",
-    dot: "bg-sky-500",
+    accent: "bg-amber-50 text-amber-800 border-amber-200",
+    dot: "bg-amber-500",
   },
   {
     id: "OFFER_MADE",
@@ -74,26 +75,6 @@ const STAGES = [
     accent: "bg-rose-50 text-rose-700 border-rose-200",
     dot: "bg-rose-500",
   },
-];
-
-const PTKP_OPTIONS = [
-  "TK/0",
-  "TK/1",
-  "TK/2",
-  "TK/3",
-  "K/0",
-  "K/1",
-  "K/2",
-  "K/3",
-];
-
-const WORK_CENTERS = [
-  { id: "", label: "Non-Production / Office" },
-  { id: "WC-CUT", label: "WC-CUT — Cutting & Batching" },
-  { id: "WC-FAB", label: "WC-FAB — Molding & Vibro Press" },
-  { id: "WC-FIN", label: "WC-FIN — Curing & Finishing" },
-  { id: "WC-ASSY", label: "WC-ASSY — Palletizing & Yard" },
-  { id: "WC-QC", label: "WC-QC — Quality Control Lab" },
 ];
 
 export const HrCandidatesTab: React.FC<HrCandidatesTabProps> = React.memo(
@@ -513,7 +494,7 @@ export const HrCandidatesTab: React.FC<HrCandidatesTabProps> = React.memo(
                                   <h5 className="text-xs font-extrabold text-[#121318] truncate">
                                     {app.name}
                                   </h5>
-                                  <p className="text-[11px] font-bold text-teal-700 truncate">
+                                  <p className="text-[11px] font-bold text-emerald-700 truncate">
                                     {app.job_title}
                                   </p>
                                 </div>
@@ -543,7 +524,7 @@ export const HrCandidatesTab: React.FC<HrCandidatesTabProps> = React.memo(
                                   </span>
                                 )}
                                 {app.contract_type && (
-                                  <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200/60 text-[10px] font-extrabold">
+                                  <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 border border-stone-200 text-[10px] font-extrabold">
                                     {app.contract_type}
                                     {app.contract_type === "PKWT" && app.contract_duration_months
                                       ? ` ${app.contract_duration_months}m`
@@ -579,7 +560,7 @@ export const HrCandidatesTab: React.FC<HrCandidatesTabProps> = React.memo(
                               <button
                                 type="button"
                                 onClick={() => handleOpenEvalModal(app)}
-                                className="w-full py-1.5 px-2.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200/70 text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                                className="w-full py-1.5 px-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 border border-stone-200 text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                               >
                                 <ClipboardCheck className="w-3 h-3" />
                                 <span>Scorecard &amp; Contract Offer</span>
@@ -662,7 +643,7 @@ export const HrCandidatesTab: React.FC<HrCandidatesTabProps> = React.memo(
                         <h4 className="text-base font-extrabold text-[#121318] truncate">
                           {app.name}
                         </h4>
-                        <p className="text-xs font-bold text-teal-700 truncate">
+                        <p className="text-xs font-bold text-emerald-700 truncate">
                           {app.job_title} ({app.job_department})
                         </p>
                       </div>
@@ -689,7 +670,7 @@ export const HrCandidatesTab: React.FC<HrCandidatesTabProps> = React.memo(
                         </span>
                       )}
                       {app.contract_type && (
-                        <span className="px-2.5 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-extrabold">
+                        <span className="px-2.5 py-0.5 rounded-lg bg-stone-100 text-stone-700 border border-stone-200 text-[11px] font-extrabold">
                           {app.contract_type}
                         </span>
                       )}
@@ -716,7 +697,7 @@ export const HrCandidatesTab: React.FC<HrCandidatesTabProps> = React.memo(
                     <button
                       type="button"
                       onClick={() => handleOpenEvalModal(app)}
-                      className="px-3 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      className="px-3 py-1.5 bg-stone-100 hover:bg-stone-200 text-stone-800 border border-stone-200 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                     >
                       <ClipboardCheck className="w-3.5 h-3.5" />
                       <span>Scorecard &amp; Offer</span>
@@ -820,10 +801,10 @@ export const HrCandidatesTab: React.FC<HrCandidatesTabProps> = React.memo(
             </div>
 
             {/* 4-Pillar Structured Interview Scorecard */}
-            <div className="p-4 rounded-2xl bg-sky-50/60 border border-sky-200/80 space-y-3">
+            <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-3">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5 text-xs font-extrabold text-sky-950">
-                  <Award className="w-4 h-4 text-sky-700" />
+                <div className="flex items-center gap-1.5 text-xs font-extrabold text-stone-900">
+                  <Award className="w-4 h-4 text-stone-700" />
                   <span>4-Pillar Competency Scorecard (1–5 Scale)</span>
                 </div>
                 <Badge variant="info" size="md">

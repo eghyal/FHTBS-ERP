@@ -15,6 +15,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { apiFetch } from "@/utils/api";
 import { Button } from "@/components/ui/Button";
+import { StatusStateCard } from "@/components/ui/StatusStateCard";
 import { ConfirmModal } from "@/components/shared/ConfirmModal";
 import { BopRoutingPreviewModal } from "@/components/erp/BopPreviewModal";
 import { FactoryFactorHistoryModal } from "@/components/erp/production/ProductionHubModals";
@@ -26,43 +27,7 @@ import {
   parseLegacyQcCriteriaToParameters,
   calculateQcGateCycleTime,
 } from "@/components/erp/bopTypes";
-
-const isNonMfgProject = (project: any) => {
-  if (!project) return false;
-  const nonMfgIds = ["CONSUMABLE", "TRANSPORTATION", "OTHERS", "GENERAL"];
-  const idStr = String(project.id || project.code || "").trim().toUpperCase();
-  const nameStr = String(project.name || "").trim().toUpperCase();
-  if (
-    nonMfgIds.includes(idStr) ||
-    nonMfgIds.includes(nameStr) ||
-    nameStr.includes("CONSUMABLE") ||
-    nameStr.includes("TRANSPORTATION") ||
-    nameStr.includes("OTHER PROCUREMENT") ||
-    nameStr.includes("GENERAL PROCUREMENT") ||
-    String(project.status || "").toUpperCase() === "INTERNAL_OVERHEAD"
-  ) {
-    return true;
-  }
-  const cats = [
-    "NON_PROJECT",
-    "CONSUMABLE",
-    "TRANSPORTATION",
-    "OTHERS",
-    "OTHER_PROCUREMENT",
-    "GENERAL",
-    "GENERAL_PROCUREMENT",
-    "GENERAL_PURCHASE",
-    "SOFTWARE_LICENSE",
-    "OFFICE_SUPPLIES",
-    "MARKETING_EVENT",
-    "CONSULTING_SERVICE",
-    "INFRASTRUCTURE",
-  ];
-  return (
-    cats.includes(String(project.project_category || "").toUpperCase()) ||
-    cats.includes(String(project.type || "").toUpperCase())
-  );
-};
+import { isNonMfgProject } from "@/utils/projectHelpers";
 
 export default function PpicProjectDetail() {
   const { id } = useParams();
@@ -539,65 +504,55 @@ export default function PpicProjectDetail() {
 
   if (project && isNonMfgProject(project)) {
     return (
-      <div className="p-6 max-w-3xl mx-auto">
-        <div className="bg-white border border-stone-200 rounded-2xl p-8 text-center shadow-2xs">
-          <AlertTriangle className="w-12 h-12 text-amber-500 mx-auto mb-3" />
-          <h2 className="text-lg font-bold text-stone-900 mb-2">
-            Non-Manufacturing Project Category
-          </h2>
-          <p className="text-sm text-stone-600 mb-6">
-            This project is registered as a non-manufacturing category (
-            {project.project_category || project.type}) and does not require
-            PPIC production setup.
-          </p>
-          <Button onClick={() => navigate("/ppic")}>
-            <ArrowLeft className="w-4 h-4 mr-2" /> Back to PPIC Planning Hub
+      <StatusStateCard
+        tone="warning"
+        icon={<AlertTriangle className="w-6 h-6" />}
+        metaItems={[project.spk_number || project.id]}
+        title="Non-Manufacturing Project Category"
+        description={`This project is registered as a non-manufacturing category (${
+          project.project_category || project.type
+        }) and does not require PPIC production setup.`}
+        actions={
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => navigate("/ppic")}
+            leftIcon={<ArrowLeft className="w-4 h-4" />}
+          >
+            Back to PPIC Planning Hub
           </Button>
-        </div>
-      </div>
+        }
+      />
     );
   }
 
   if (project && project.bop_status !== "AUTHORIZED") {
     return (
-      <div className="p-8 max-w-3xl mx-auto space-y-6">
-        <div className="bg-white border border-amber-200 rounded-3xl p-8 sm:p-10 text-center shadow-sm space-y-5">
-          <div className="w-16 h-16 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center mx-auto text-amber-600 shadow-2xs">
-            <ShieldCheck className="w-9 h-9" />
-          </div>
-          <div className="space-y-2">
-            <div className="flex items-center justify-center gap-2">
-              <span className="font-mono text-xs font-black uppercase tracking-wider px-2.5 py-1 rounded-md bg-stone-100 text-stone-800 border border-stone-200/90">
-                {project.spk_number || project.id}
-              </span>
-              <span className="text-xs font-bold px-2.5 py-1 rounded-md bg-amber-100 text-amber-800 border border-amber-200 uppercase">
-                BOP {project.bop_status || "DRAFT"}
-              </span>
-            </div>
-            <h2 className="text-xl sm:text-2xl font-black text-stone-900 tracking-tight">
-              BOP Awaiting Technical Sign-off by Engineering
-            </h2>
-            <p className="text-sm text-stone-600 max-w-xl mx-auto leading-relaxed">
-              The Bill of Process route and station flow for project{" "}
-              {project.name || project.id} has not yet been authorized by
-              Engineering (status: {project.bop_status || "DRAFT"}). PPIC Setup
-              &amp; Master and WOT Sub-Lot orchestration remain locked until
-              technical approval is signed.
-            </p>
-          </div>
-
-          <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
-            <Button
-              variant="secondary"
-              onClick={() => navigate("/ppic")}
-              className="rounded-lg px-5 font-bold text-xs h-10 border-stone-200 hover:bg-stone-50"
-            >
-              <ArrowLeft className="w-4 h-4 mr-2" />
-              Back to PPIC Planning Hub
-            </Button>
-          </div>
-        </div>
-      </div>
+      <StatusStateCard
+        tone="warning"
+        icon={<ShieldCheck className="w-6 h-6" />}
+        metaItems={[
+          "BOP Gate Lock",
+          project.spk_number || project.id,
+          `BOP ${project.bop_status || "DRAFT"}`,
+        ]}
+        title="BOP Awaiting Technical Sign-off by Engineering"
+        description={`The Bill of Process route and station flow for project ${
+          project.name || project.id
+        } has not yet been authorized by Engineering (status: ${
+          project.bop_status || "DRAFT"
+        }). PPIC Setup & Master and WOT Sub-Lot orchestration remain locked until technical approval is signed.`}
+        actions={
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => navigate("/ppic")}
+            leftIcon={<ArrowLeft className="w-4 h-4" />}
+          >
+            Back to PPIC Planning Hub
+          </Button>
+        }
+      />
     );
   }
 
@@ -610,12 +565,20 @@ export default function PpicProjectDetail() {
           spkData?.title ||
           "Manufacturing Project"
         }`}
-        subtitle={`WO: ${displayCode} · ${isMasterSet ? "Committed" : "Draft Setup"}`}
+        subtitle={`WO: ${displayCode} · ${
+          isMasterSet || String(project?.master_status || "").toUpperCase() === "AUTHORIZED"
+            ? `Locked · Rev ${Math.max(1, Number(project?.master_revision || 1))}`
+            : String(project?.master_status || "").toUpperCase() === "PENDING"
+            ? "Pending SPV Up Authorization"
+            : String(project?.master_status || "").toUpperCase() === "REVISION"
+            ? "Revision Required"
+            : "Draft Setup"
+        }`}
         icon={<Sliders className="w-5 h-5" />}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button
-              size="xs"
+              size="sm"
               variant="outline"
               onClick={() => navigate("/ppic")}
               leftIcon={<ArrowLeft className="w-3.5 h-3.5" />}
@@ -623,7 +586,7 @@ export default function PpicProjectDetail() {
               PPIC Planning Hub
             </Button>
             <Button
-              size="xs"
+              size="sm"
               variant="outline"
               onClick={() => {
                 fetchFactoryFactorHistory();

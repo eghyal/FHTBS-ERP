@@ -1,9 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import {
-  Calculator,
-  CheckCircle2,
-  AlertTriangle,
   Truck,
   FolderKanban,
   Gauge,
@@ -12,10 +8,17 @@ import {
   Boxes,
   Clock,
   RefreshCw,
-  ArrowRight,
 } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from "@/components/ui/Table";
 import { apiFetch } from "@/utils/api";
 import { useToast } from "@/contexts/ToastContext";
 import { cn } from "@/lib/utils";
@@ -83,7 +86,6 @@ export const AtpCtpModal: React.FC<AtpCtpModalProps> = ({
   onProceedToMtoProject,
   onMtsDispatched,
 }) => {
-  const navigate = useNavigate();
   const { showToast } = useToast();
   const [analysis, setAnalysis] = useState<AtpCtpAnalysis | null>(null);
   const [loading, setLoading] = useState(false);
@@ -140,7 +142,6 @@ export const AtpCtpModal: React.FC<AtpCtpModalProps> = ({
           onProceedToMtoProject(analysis);
         } else {
           onClose();
-          navigate("/deliveries");
         }
       } else {
         showToast(res.data?.error || "Failed to dispatch MTS Delivery Note", "error");
@@ -157,7 +158,7 @@ export const AtpCtpModal: React.FC<AtpCtpModalProps> = ({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="ISA-95 / APICS Hybrid ATP & CTP Order Promise Engine"
+      title="ATP & CTP Order Promise Analysis"
       maxWidth="5xl"
     >
       {loading || !analysis ? (
@@ -199,7 +200,7 @@ export const AtpCtpModal: React.FC<AtpCtpModalProps> = ({
                       ? "text-emerald-700"
                       : analysis.recommended_mode === "HYBRID"
                         ? "text-amber-700"
-                        : "text-indigo-700"
+                        : "text-stone-800"
                   )}
                 >
                   Recommended Path: {analysis.recommended_mode}
@@ -248,7 +249,7 @@ export const AtpCtpModal: React.FC<AtpCtpModalProps> = ({
             <div className="p-3.5 rounded-xl border border-stone-200 bg-white">
               <div className="flex items-center justify-between text-xs text-stone-500 font-medium">
                 <span>Factory Factor (WMA)</span>
-                <Gauge className="w-4 h-4 text-indigo-600" />
+                <Gauge className="w-4 h-4 text-stone-600" />
               </div>
               <div className="mt-1.5 text-lg font-mono font-bold text-stone-900 tabular-nums">
                 {analysis.capacity_telemetry.factory_factor_wma}%
@@ -315,64 +316,62 @@ export const AtpCtpModal: React.FC<AtpCtpModalProps> = ({
                 Total Est. MTO Cycle: {analysis.summary.total_mto_hours} hrs
               </span>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-stone-200 text-[11px] font-semibold text-stone-500 bg-stone-50/50">
-                    <th className="py-2.5 px-3.5">Item / Product</th>
-                    <th className="py-2.5 px-3.5 text-right">Ordered</th>
-                    <th className="py-2.5 px-3.5 text-right">Free Stock</th>
-                    <th className="py-2.5 px-3.5 text-right">ATP Allocated</th>
-                    <th className="py-2.5 px-3.5 text-right">Net MTO Qty</th>
-                    <th className="py-2.5 px-3.5 text-right">BOP Cycle</th>
-                    <th className="py-2.5 px-3.5 text-right">Mode</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-stone-100 text-xs">
-                  {analysis.items.map((item, i) => (
-                    <tr key={i} className="hover:bg-stone-50/80">
-                      <td className="py-2.5 px-3.5">
-                        <div className="font-semibold text-stone-900">{item.title}</div>
-                        <div className="text-[11px] font-mono text-stone-500">
-                          {item.item_code} · {item.uom}
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3.5 text-right font-mono font-semibold text-stone-900 tabular-nums">
-                        {item.ordered_qty}
-                      </td>
-                      <td className="py-2.5 px-3.5 text-right font-mono text-stone-600 tabular-nums">
-                        {item.free_stock}
-                      </td>
-                      <td className="py-2.5 px-3.5 text-right font-mono font-bold text-emerald-700 tabular-nums">
-                        {item.atp_qty}
-                      </td>
-                      <td className="py-2.5 px-3.5 text-right font-mono font-bold text-amber-700 tabular-nums">
-                        {item.net_mto_qty}
-                      </td>
-                      <td className="py-2.5 px-3.5 text-right font-mono text-stone-700 tabular-nums">
-                        {item.est_mto_hours}h{" "}
-                        <span className="text-[10px] text-stone-400">
-                          ({item.unit_cycle_hours}h/u)
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3.5 text-right font-mono font-bold">
-                        <span
-                          className={cn(
-                            item.fulfillment_mode === "MTS"
-                              ? "text-emerald-700"
-                              : item.fulfillment_mode === "HYBRID"
-                                ? "text-amber-700"
-                                : "text-indigo-700"
-                          )}
-                        >
-                          {item.fulfillment_mode}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <Table unbordered className="min-w-[680px]">
+              <TableHeader>
+                <TableRow hoverable={false}>
+                  <TableHead>Item / Product</TableHead>
+                  <TableHead className="text-right">Ordered</TableHead>
+                  <TableHead className="text-right">Free Stock</TableHead>
+                  <TableHead className="text-right">ATP Allocated</TableHead>
+                  <TableHead className="text-right">Net MTO Qty</TableHead>
+                  <TableHead className="text-right">BOP Cycle</TableHead>
+                  <TableHead className="text-right">Mode</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {analysis.items.map((item, i) => (
+                  <TableRow key={i}>
+                    <TableCell>
+                      <div className="font-semibold text-stone-900">{item.title}</div>
+                      <div className="text-[11px] font-mono text-stone-500">
+                        {item.item_code} · {item.uom}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-right font-mono font-semibold text-stone-900">
+                      {item.ordered_qty}
+                    </TableCell>
+                    <TableCell className="text-right font-mono text-stone-600">
+                      {item.free_stock}
+                    </TableCell>
+                    <TableCell className="text-right font-mono font-bold text-emerald-700">
+                      {item.atp_qty}
+                    </TableCell>
+                    <TableCell className="text-right font-mono font-bold text-amber-700">
+                      {item.net_mto_qty}
+                    </TableCell>
+                    <TableCell className="text-right font-mono text-stone-700">
+                      {item.est_mto_hours}h{" "}
+                      <span className="text-[10px] text-stone-400">
+                        ({item.unit_cycle_hours}h/u)
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-right font-mono font-bold">
+                      <span
+                        className={cn(
+                          item.fulfillment_mode === "MTS"
+                            ? "text-emerald-700"
+                            : item.fulfillment_mode === "HYBRID"
+                              ? "text-amber-700"
+                              : "text-stone-800"
+                        )}
+                      >
+                        {item.fulfillment_mode}
+                      </span>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           </div>
 
           {/* Action Footer */}

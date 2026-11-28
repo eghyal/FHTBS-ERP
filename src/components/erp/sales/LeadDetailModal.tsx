@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   ExternalLink,
   Copy,
@@ -13,6 +13,12 @@ import {
   Phone,
   Mail,
   Trash2,
+  Globe,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  Download,
+  RefreshCw,
 } from "lucide-react";
 import { PotentialCustomer, PotentialCustomerStatus } from "@/types/scout";
 import { formatIDR } from "@/lib/utils";
@@ -38,6 +44,8 @@ interface LeadScoutDetailModalProps {
 export function LeadScoutDetailModal({
   customer,
   onClose,
+  onScout,
+  isScouting,
   onUpdateStatus,
   onSaveNotes,
   onSendOutreach,
@@ -45,13 +53,65 @@ export function LeadScoutDetailModal({
   onFeedback,
   onDeleteProfile,
 }: LeadScoutDetailModalProps) {
-  if (!customer) return null;
-
-  const [activeTab, setActiveTab] = useState<"INTELLIGENCE" | "CART_ACTIVITY" | "OUTREACH">("INTELLIGENCE");
+  const [activeTab, setActiveTab] = useState<"INTELLIGENCE" | "OSINT_MATRIX" | "CART_ACTIVITY" | "OUTREACH">("INTELLIGENCE");
+  const [matrixFilter, setMatrixFilter] = useState<"ALL" | "FOUND" | "EMAIL_DOMAIN" | "PIVOT">("ALL");
   const [copiedPointIndex, setCopiedPointIndex] = useState<number | null>(null);
-  const [salesNoteInput, setSalesNoteInput] = useState(customer.sales_notes || "");
+  const [salesNoteInput, setSalesNoteInput] = useState(customer?.sales_notes || "");
   const [outreachInput, setOutreachInput] = useState("");
   const [feedbackSent, setFeedbackSent] = useState(false);
+
+  useEffect(() => {
+    setSalesNoteInput(customer?.sales_notes || "");
+    setFeedbackSent(false);
+  }, [customer?.id, customer?.sales_notes]);
+
+  const osintReport = customer?.lead_score_breakdown?.osint_report;
+
+  const filteredOsintResults = useMemo(() => {
+    if (!osintReport?.results) return [];
+    const list = osintReport.results.filter((r) => {
+      if (matrixFilter === "FOUND") return r.verdict === "FOUND";
+      if (matrixFilter === "EMAIL_DOMAIN") return r.vector === "EMAIL" || r.vector === "DOMAIN";
+      if (matrixFilter === "PIVOT") return r.vector === "PIVOT";
+      return true;
+    });
+    return [...list].sort((a, b) => {
+      if (a.verdict === "FOUND" && b.verdict !== "FOUND") return -1;
+      if (a.verdict !== "FOUND" && b.verdict === "FOUND") return 1;
+      return 0;
+    });
+  }, [osintReport, matrixFilter]);
+
+  if (!customer) return null;
+
+  const handleExportOsintJson = () => {
+    if (!osintReport) return;
+    const blob = new Blob([JSON.stringify(osintReport, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${customer.customer_name.replace(/\s+/g, "_")}_${osintReport.scanId}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportOsintCsv = () => {
+    if (!osintReport) return;
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const header = ["Scan ID", "Vector", "Target", "Platform", "Category", "Verdict", "HTTP Status", "Latency (ms)", "Profile URL", "Summary"].join(",");
+    const rows = osintReport.results.map((r) =>
+      [osintReport.scanId, r.vector, r.target, r.platform, r.category, r.verdict, r.httpStatus ?? "", r.latencyMs, r.profileUrl ?? "", r.summary]
+        .map(esc)
+        .join(",")
+    );
+    const blob = new Blob([[header, ...rows].join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${customer.customer_name.replace(/\s+/g, "_")}_${osintReport.scanId}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const handleCopyTalkingPoint = (text: string, idx: number) => {
     navigator.clipboard.writeText(text);
@@ -182,6 +242,18 @@ export function LeadScoutDetailModal({
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab("OSINT_MATRIX")}
+            className={`pb-2.5 px-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+              activeTab === "OSINT_MATRIX"
+                ? "border-stone-900 text-stone-900"
+                : "border-transparent text-stone-500 hover:text-stone-800"
+            }`}
+          >
+            <Globe className="w-3.5 h-3.5" />
+            OSINT Matrix ({osintReport?.summary.foundCount ?? 0})
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab("CART_ACTIVITY")}
             className={`pb-2.5 px-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
               activeTab === "CART_ACTIVITY"
@@ -279,7 +351,7 @@ export function LeadScoutDetailModal({
                     </div>
                     <div className="w-full bg-stone-200 h-1.5 rounded-full overflow-hidden">
                       <div
-                        className="bg-blue-600 h-full rounded-full transition-all"
+                        className="bg-stone-800 h-full rounded-full transition-all"
                         style={{ width: `${dimensions.freshness}%` }}
                       />
                     </div>
@@ -402,6 +474,159 @@ export function LeadScoutDetailModal({
                 </Button>
               </div>
             </div>
+          </div>
+        )}
+
+        {activeTab === "OSINT_MATRIX" && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-stone-50 border border-stone-200 rounded-xl p-3.5">
+              <div className="text-xs">
+                <div className="font-bold text-stone-900">Local OSINT Scout Engine (user-scanner)</div>
+                <div className="text-stone-500">
+                  {osintReport
+                    ? `Scan ${osintReport.scanId} · ${osintReport.summary.foundCount} found across ${osintReport.summary.totalChecked} checks (${(osintReport.durationMs / 1000).toFixed(1)}s)`
+                    : "No OSINT Scout sweep has been executed yet for this customer."}
+                </div>
+                {osintReport && (
+                  <div className="text-[11px] text-stone-500 font-mono mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
+                    {osintReport.targets.usernames.length > 0 && (
+                      <span>Permutations: {osintReport.targets.usernames.join(", ")}</span>
+                    )}
+                    {osintReport.targets.pivotedHandles.length > 0 && (
+                      <span className="text-emerald-700">
+                        Pivots: {osintReport.targets.pivotedHandles.map((h) => `@${h}`).join(", ")}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {osintReport && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="xs"
+                      onClick={handleExportOsintCsv}
+                      leftIcon={<Download className="w-3.5 h-3.5" />}
+                    >
+                      CSV
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="xs"
+                      onClick={handleExportOsintJson}
+                      leftIcon={<Download className="w-3.5 h-3.5" />}
+                    >
+                      JSON
+                    </Button>
+                  </>
+                )}
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="xs"
+                  onClick={() => onScout(customer.id)}
+                  disabled={isScouting}
+                  leftIcon={<RefreshCw className={`w-3.5 h-3.5 ${isScouting ? "animate-spin" : ""}`} />}
+                >
+                  {isScouting ? "Scouting..." : osintReport ? "Re-Run Scout" : "Run Scout"}
+                </Button>
+              </div>
+            </div>
+
+            {osintReport?.emailInfra && (
+              <div className="bg-white border border-stone-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                  <div className="font-semibold text-stone-900">
+                    Mail Infrastructure: {osintReport.emailInfra.mailProvider}
+                  </div>
+                  <div className="text-[11px] font-mono text-stone-500 mt-0.5">
+                    Domain: @{osintReport.emailInfra.domain} · MX: {osintReport.emailInfra.hasValidMx ? "VERIFIED" : "NONE"} · SPF:{" "}
+                    {osintReport.emailInfra.hasSpf ? "YES" : "NO"} · DMARC: {osintReport.emailInfra.hasDmarc ? "YES" : "NO"}
+                  </div>
+                </div>
+                <span className="font-mono tabular-nums font-bold text-stone-900">
+                  Trust {osintReport.emailInfra.trustScore}/100
+                </span>
+              </div>
+            )}
+
+            {osintReport && osintReport.results.length > 0 ? (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  {(
+                    [
+                      { id: "ALL", label: `All (${osintReport.results.length})` },
+                      { id: "FOUND", label: `Verified Hits (${osintReport.summary.foundCount})` },
+                      { id: "EMAIL_DOMAIN", label: "Email & DNS" },
+                      { id: "PIVOT", label: `Pivots (${osintReport.targets.pivotedHandles.length})` },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setMatrixFilter(f.id)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
+                        matrixFilter === f.id
+                          ? "bg-stone-900 text-white border-stone-900"
+                          : "bg-white text-stone-600 border-stone-200 hover:bg-stone-50"
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="bg-white border border-stone-200 rounded-xl divide-y divide-stone-100 max-h-96 overflow-y-auto">
+                  {filteredOsintResults.map((r, idx) => (
+                    <div
+                      key={`${r.moduleId}-${r.target}-${idx}`}
+                      className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {r.verdict === "FOUND" ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        ) : r.verdict === "NOT_FOUND" ? (
+                          <XCircle className="w-4 h-4 text-stone-300 shrink-0" />
+                        ) : (
+                          <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+                        )}
+                        <div className="min-w-0">
+                          <div className="font-semibold text-stone-900">
+                            {r.platform}{" "}
+                            <span className="text-[10px] font-mono text-stone-400 font-normal">
+                              [{r.vector}: {r.target}]
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-stone-600 truncate">{r.summary}</div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <span className="text-[11px] font-mono tabular-nums text-stone-400">
+                          {r.latencyMs}ms
+                        </span>
+                        {r.profileUrl && r.verdict === "FOUND" && (
+                          <a
+                            href={r.profileUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="p-1 text-emerald-700 hover:bg-emerald-50 rounded"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="text-center py-8 bg-stone-50 border border-stone-200 rounded-xl text-xs text-stone-500">
+                Click &ldquo;Run Scout&rdquo; above to probe Email/DNS mail infrastructure, username permutations, and cross-scan pivots.
+              </div>
+            )}
           </div>
         )}
 

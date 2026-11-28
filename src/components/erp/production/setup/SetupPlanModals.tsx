@@ -58,48 +58,52 @@ export const SetupPlanModals: React.FC<SetupPlanModalsProps> = React.memo(({
   return (
     <>
       {/* MODAL: INTEGRATED BOP WORKSTATION & PROCESS ROUTE VIEWER */}
-      {showBopEditorModal && (
-        <div className="fixed inset-0 z-50 bg-stone-950/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
-          <div className="bg-stone-50 border border-stone-200 rounded-2xl w-full max-w-[96vw] h-[92dvh] flex flex-col overflow-hidden shadow-2xl">
-            <div className="bg-white border-b border-stone-200 px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 shrink-0">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
-                  <GitFork className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="text-sm font-black text-stone-900 truncate">
-                    Bill of Process (BOP) Route &amp; Workstations Viewer — [{project?.spk_number || projectId}] {project?.name}
-                  </h3>
-                  <p className="text-xs text-stone-500 truncate">
-                    Read-only interactive technical flowchart and routing authored by Engineering Division.
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    onRefresh(false);
-                    setShowBopEditorModal(false);
-                  }}
-                >
-                  Close Viewer
-                </Button>
-              </div>
+      <Modal
+        isOpen={showBopEditorModal}
+        onClose={() => {
+          onRefresh(false);
+          setShowBopEditorModal(false);
+        }}
+        maxWidth="full"
+        className="h-[92dvh]"
+        contentClassName="p-4 sm:p-6 bg-stone-50"
+        hideCloseButton
+        title={
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+              <GitFork className="w-4 h-4" />
             </div>
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-              <BopEngineeringEditor
-                projectId={projectId}
-                project={project}
-                readOnly={true}
-                onRefreshProject={() => onRefresh(false)}
-              />
+            <div className="min-w-0">
+              <h3 className="text-sm font-black text-stone-900 truncate">
+                Bill of Process (BOP) Route &amp; Workstations Viewer — [{project?.spk_number || projectId}] {project?.name}
+              </h3>
+              <p className="text-xs text-stone-500 truncate">
+                Read-only interactive technical flowchart and routing authored by Engineering Division.
+              </p>
             </div>
           </div>
-        </div>
-      )}
+        }
+        headerActions={
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              onRefresh(false);
+              setShowBopEditorModal(false);
+            }}
+          >
+            Close Viewer
+          </Button>
+        }
+      >
+        <BopEngineeringEditor
+          projectId={projectId}
+          project={project}
+          readOnly={true}
+          onRefreshProject={() => onRefresh(false)}
+        />
+      </Modal>
 
       {/* MODAL: READ-ONLY PRODUCTION PLAN PREVIEW */}
       <Modal
@@ -457,7 +461,7 @@ export const SetupPlanModals: React.FC<SetupPlanModalsProps> = React.memo(({
                           ) : tMode === "INTRA_STATION" ? (
                             <span className="text-emerald-700 font-bold">1-Pc Flow</span>
                           ) : (
-                            <span className="text-blue-700 font-bold">WOT Gate (+{interStationBufferMins}m)</span>
+                            <span className="text-stone-800 font-bold">WOT Gate (+{interStationBufferMins}m)</span>
                           )}
                         </TableCell>
                         <TableCell className="py-2 px-3 text-[11px]">

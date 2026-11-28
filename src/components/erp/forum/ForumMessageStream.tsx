@@ -1,4 +1,5 @@
-import React from "react";
+import React, { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   MessageSquare,
   File,
@@ -17,9 +18,19 @@ import {
   ShoppingCart,
   Receipt,
   Settings,
+  Video,
+  Phone,
+  PhoneMissed,
+  PhoneOff,
+  FileAudio,
+  Copy,
+  Check,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { cn, formatIDR } from "@/lib/utils";
+import { useMeetingSession } from "@/contexts/MeetingSessionContext";
+import { useToast } from "@/contexts/ToastContext";
+import { formatClockDuration } from "@/components/erp/team/teamTypes";
 import { canViewDocFinancials, maskPriceText, ConfidentialBadge } from "@/utils/rbacFinancials";
 import {
   type Message,
@@ -84,6 +95,37 @@ export const ForumMessageStream = React.memo(function ForumMessageStream({
   handleTogglePin,
   handleDeleteMessage,
 }: ForumMessageStreamProps) {
+  const navigate = useNavigate();
+  const {
+    joinMeetingByCode,
+    startDirectCall,
+    activeSession,
+    incomingCall,
+    outgoingCall,
+  } = useMeetingSession();
+  const { showToast } = useToast();
+  const [joiningRoomCode, setJoiningRoomCode] = useState<string | null>(null);
+  const [copiedRoomCode, setCopiedRoomCode] = useState<string | null>(null);
+  const [restartingCallId, setRestartingCallId] = useState<string | null>(null);
+
+  const handleJoinSharedRoom = async (roomCode: string) => {
+    if (!roomCode) return;
+    setJoiningRoomCode(roomCode);
+    try {
+      await joinMeetingByCode(roomCode);
+    } finally {
+      setJoiningRoomCode(null);
+    }
+  };
+
+  const handleCopySharedCode = (roomCode: string) => {
+    if (!roomCode) return;
+    navigator.clipboard?.writeText(roomCode).catch(() => {});
+    setCopiedRoomCode(roomCode);
+    showToast(`Copied room code ${roomCode}`, "success");
+    window.setTimeout(() => setCopiedRoomCode(null), 1800);
+  };
+
   return (
     <div className="flex-1 overflow-y-auto overflow-x-hidden p-3.5 sm:p-6 space-y-4 bg-stone-50/20 relative min-h-0 custom-scrollbar">
       {displayedMessages.length === 0 && (
@@ -340,11 +382,265 @@ export const ForumMessageStream = React.memo(function ForumMessageStream({
                   let sharedBlock = null;
                   let attachedDocType: string | null = null;
 
-                  const sharedMatch = contentToParse.match(
-                    /🔗 \*Shared Resource: (.*?)\* \((NTP|PROJECT|PR|PO|QUOTATION|INVOICE|GRN|WO|REQ)\) #([^\n\r|]+)(?:\s*\|META:(\{.*\}))?/s,
+                  const teamCallMatch = contentToParse.match(
+                    /\[TEAM_CALL_CARD\](\{[\s\S]*?\})\[\/TEAM_CALL_CARD\]/,
                   );
 
-                  if (sharedMatch) {
+                  const teamCardMatch = !teamCallMatch
+                    ? contentToParse.match(
+                        /\[TEAM_MEETING_CARD\](\{[\s\S]*?\})\[\/TEAM_MEETING_CARD\]/,
+                      )
+                    : null;
+
+                  const sharedMatch =
+                    !teamCallMatch && !teamCardMatch
+                      ? contentToParse.match(
+                          /🔗 \*Shared Resource: (.*?)\* \((NTP|PROJECT|PR|PO|QUOTATION|INVOICE|GRN|WO|REQ|MEETING|MINUTES)\) #([^\n\r|]+)(?:\s*\|META:(\{.*\}))?/s,
+                        )
+                      : null;
+
+                  if (teamCallMatch) {
+                    let callData: any = {};
+                    try {
+                      callData = JSON.parse(teamCallMatch[1]);
+                    } catch {}
+                    contentToParse = "";
+
+                    const callMode =
+                      callData.mode === "DIRECT_VIDEO" ? "DIRECT_VIDEO" : "DIRECT_CALL";
+                    const outcome = String(callData.outcome || "COMPLETED").toUpperCase();
+                    const durationSeconds = Math.max(0, Number(callData.durationSeconds || 0));
+                    const isVoice = callMode === "DIRECT_CALL";
+                    const isMissed = outcome === "MISSED";
+                    const isDeclined = outcome === "DECLINED";
+                    const isCancelled = outcome === "CANCELLED";
+                    const isCompleted = outcome === "COMPLETED";
+
+                    const titleLabel = isVoice ? "Voice Call" : "Direct Video Meeting";
+                    const statusLabel = isCompleted
+                      ? `Completed · ${formatClockDuration(durationSeconds)}`
+                      : isMissed
+                        ? "Missed Call"
+                        : isDeclined
+                          ? "Declined"
+                          : isCancelled
+                            ? "Cancelled"
+                            : outcome;
+
+                    const callerUsername = String(callData.callerUsername || "");
+                    const calleeUsername = String(callData.calleeUsername || "");
+                    const peerUsername =
+                      callerUsername === user?.username ? calleeUsername : callerUsername;
+                    const callMeetingId = String(callData.meetingId || "");
+                    const callIdKey = String(callData.callId || msg.id);
+                    const hasBusyCall = Boolean(activeSession || incomingCall || outgoingCall);
+
+                    sharedBlock = (
+                      <div
+                        className={cn(
+                          "mt-1 p-3 rounded-2xl border flex flex-col gap-2.5 shadow-2xs transition-all min-w-[230px]",
+                          isMine
+                            ? "bg-white border-stone-200/90 text-stone-800"
+                            : "bg-stone-50/90 border-stone-200/90 text-stone-800",
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div
+                              className={cn(
+                                "w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border",
+                                isMissed || isDeclined
+                                  ? "bg-rose-50 border-rose-200 text-rose-600"
+                                  : isCancelled
+                                    ? "bg-stone-100 border-stone-200 text-stone-500"
+                                    : isVoice
+                                      ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                                      : "bg-sky-50 border-sky-200 text-sky-700",
+                              )}
+                            >
+                              {isMissed ? (
+                                <PhoneMissed className="w-4 h-4" />
+                              ) : isDeclined || isCancelled ? (
+                                <PhoneOff className="w-4 h-4" />
+                              ) : isVoice ? (
+                                <Phone className="w-4 h-4" />
+                              ) : (
+                                <Video className="w-4 h-4" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-stone-900 truncate">
+                                {titleLabel}
+                              </div>
+                              <div
+                                className={cn(
+                                  "text-[11px] font-medium tabular-nums truncate",
+                                  isMissed || isDeclined
+                                    ? "text-rose-600"
+                                    : isCancelled
+                                      ? "text-stone-500"
+                                      : "text-stone-600",
+                                )}
+                              >
+                                {statusLabel}
+                              </div>
+                            </div>
+                          </div>
+                          <span className="text-[10px] text-stone-400 tabular-nums shrink-0">
+                            {formatMsgTime(msg.created_at)}
+                          </span>
+                        </div>
+
+                        {(callData.callerName || callData.calleeName) && (
+                          <div className="text-[11px] text-stone-500 truncate">
+                            {callData.callerName || callerUsername} →{" "}
+                            {callData.calleeName || calleeUsername}
+                          </div>
+                        )}
+
+                        <div className="pt-2 border-t border-stone-200/70 flex flex-wrap items-center gap-2">
+                          {peerUsername && peerUsername !== user?.username && (
+                            <button
+                              type="button"
+                              disabled={hasBusyCall || restartingCallId === callIdKey}
+                              onClick={async () => {
+                                setRestartingCallId(callIdKey);
+                                try {
+                                  await startDirectCall(
+                                    msg.thread_id,
+                                    peerUsername,
+                                    callMode,
+                                  );
+                                } finally {
+                                  setRestartingCallId(null);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-white bg-stone-900 hover:bg-stone-800 px-2.5 py-1.5 rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+                            >
+                              {isVoice ? (
+                                <Phone className="w-3 h-3" />
+                              ) : (
+                                <Video className="w-3 h-3" />
+                              )}
+                              <span>
+                                {restartingCallId === callIdKey
+                                  ? "Calling..."
+                                  : isVoice
+                                    ? "Call Again"
+                                    : "Meet Again"}
+                              </span>
+                            </button>
+                          )}
+                          {callMeetingId && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                navigate(
+                                  `/team?tab=recordings&meeting=${encodeURIComponent(callMeetingId)}`,
+                                )
+                              }
+                              className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-stone-700 bg-white hover:bg-stone-100 border border-stone-200 px-2.5 py-1.5 rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <FileText className="w-3 h-3 text-stone-500" />
+                              <span>Minutes</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  } else if (teamCardMatch) {
+                    let cardData: any = {};
+                    try {
+                      cardData = JSON.parse(teamCardMatch[1]);
+                    } catch {}
+                    contentToParse = contentToParse
+                      .replace(teamCardMatch[0], "")
+                      .trim();
+                    const roomCode = String(cardData.roomCode || "").toUpperCase();
+                    const cardTitle = cardData.title || "Team Meeting";
+                    const cardHost = cardData.host || "";
+                    const cardDept = cardData.department || "";
+                    const isInstant = cardData.meetingType === "INSTANT";
+
+                    sharedBlock = (
+                      <div
+                        className={cn(
+                          "mt-2.5 p-3.5 rounded-2xl border flex flex-col gap-2.5 shadow-2xs transition-all",
+                          isMine
+                            ? "bg-white border-stone-200/90 text-stone-800"
+                            : "bg-stone-50/90 border-stone-200/90 text-stone-800",
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-stone-700">
+                            <Video className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>Team Meeting</span>
+                          </span>
+                          <span
+                            className={cn(
+                              "font-semibold",
+                              isInstant ? "text-emerald-700" : "text-stone-600",
+                            )}
+                          >
+                            {isInstant ? "Live" : "Scheduled"}
+                          </span>
+                        </div>
+
+                        <div>
+                          <div className="font-bold text-stone-900 text-xs sm:text-sm leading-snug">
+                            {cardTitle}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-[11px] text-stone-500">
+                            {roomCode && (
+                              <span className="font-mono font-semibold text-stone-700">
+                                {roomCode}
+                              </span>
+                            )}
+                            {cardHost && (
+                              <>
+                                <span className="text-stone-300" aria-hidden="true">·</span>
+                                <span>Host @{cardHost}</span>
+                              </>
+                            )}
+                            {cardDept && (
+                              <>
+                                <span className="text-stone-300" aria-hidden="true">·</span>
+                                <span>{cardDept}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="pt-2 border-t border-stone-200/60 flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={!roomCode || joiningRoomCode === roomCode}
+                            onClick={() => handleJoinSharedRoom(roomCode)}
+                            className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-white bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 rounded-xl transition-colors cursor-pointer shadow-2xs disabled:opacity-60"
+                          >
+                            <Video className="w-3.5 h-3.5" />
+                            <span>
+                              {joiningRoomCode === roomCode ? "Opening Lobby..." : "Join Room"}
+                            </span>
+                          </button>
+                          {roomCode && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopySharedCode(roomCode)}
+                              className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-stone-700 bg-white hover:bg-stone-100 border border-stone-200 px-2.5 py-1.5 rounded-xl transition-colors cursor-pointer"
+                            >
+                              {copiedRoomCode === roomCode ? (
+                                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5 text-stone-400" />
+                              )}
+                              <span>Copy Code</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  } else if (sharedMatch) {
                     const [fullMatch, rawTitle, rawType, rawId, rawMetaJson] =
                       sharedMatch;
                     attachedDocType = rawType;
@@ -360,6 +656,178 @@ export const ForumMessageStream = React.memo(function ForumMessageStream({
                       } catch {}
                     }
 
+                    if (rawType === "MEETING") {
+                      const roomCode = String(parsedMeta.roomCode || cleanId).toUpperCase();
+                      const meetingStatus = String(
+                        parsedMeta.meetingStatus || parsedMeta.status || "LIVE",
+                      ).toUpperCase();
+                      const isLive = meetingStatus === "LIVE";
+
+                      sharedBlock = (
+                        <div
+                          className={cn(
+                            "mt-2.5 p-3.5 rounded-2xl border flex flex-col gap-2.5 shadow-2xs transition-all",
+                            isMine
+                              ? "bg-white border-stone-200/90 text-stone-800"
+                              : "bg-stone-50/90 border-stone-200/90 text-stone-800",
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-stone-700">
+                              <Video className="w-3.5 h-3.5 text-emerald-600" />
+                              <span>Team Meeting Room</span>
+                            </span>
+                            <span
+                              className={cn(
+                                "font-semibold",
+                                isLive ? "text-emerald-700" : "text-stone-600",
+                              )}
+                            >
+                              {isLive ? "Live" : meetingStatus}
+                            </span>
+                          </div>
+
+                          <div>
+                            <div className="font-bold text-stone-900 text-xs sm:text-sm leading-snug">
+                              {rawTitle}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-[11px] text-stone-500">
+                              <span className="font-mono font-semibold text-stone-700">
+                                {roomCode}
+                              </span>
+                              {parsedMeta.hostName && (
+                                <>
+                                  <span className="text-stone-300" aria-hidden="true">·</span>
+                                  <span>Host {parsedMeta.hostName}</span>
+                                </>
+                              )}
+                              {parsedMeta.department && (
+                                <>
+                                  <span className="text-stone-300" aria-hidden="true">·</span>
+                                  <span>{parsedMeta.department}</span>
+                                </>
+                              )}
+                              {typeof parsedMeta.participantCount === "number" && (
+                                <>
+                                  <span className="text-stone-300" aria-hidden="true">·</span>
+                                  <span className="font-mono tabular-nums">
+                                    {parsedMeta.participantCount} members
+                                  </span>
+                                </>
+                              )}
+                              {typeof parsedMeta.linkedDocCount === "number" &&
+                                parsedMeta.linkedDocCount > 0 && (
+                                  <>
+                                    <span className="text-stone-300" aria-hidden="true">·</span>
+                                    <span className="font-mono tabular-nums">
+                                      {parsedMeta.linkedDocCount} doc{parsedMeta.linkedDocCount === 1 ? "" : "s"}
+                                    </span>
+                                  </>
+                                )}
+                            </div>
+                          </div>
+
+                          <div className="pt-2 border-t border-stone-200/60 flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={!roomCode || joiningRoomCode === roomCode}
+                              onClick={() => handleJoinSharedRoom(roomCode)}
+                              className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-white bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 rounded-xl transition-colors cursor-pointer shadow-2xs disabled:opacity-60"
+                            >
+                              <Video className="w-3.5 h-3.5" />
+                              <span>
+                                {joiningRoomCode === roomCode ? "Opening Lobby..." : "Join Room"}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCopySharedCode(roomCode)}
+                              className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-stone-700 bg-white hover:bg-stone-100 border border-stone-200 px-2.5 py-1.5 rounded-xl transition-colors cursor-pointer"
+                            >
+                              {copiedRoomCode === roomCode ? (
+                                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5 text-stone-400" />
+                              )}
+                              <span>Copy Code</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    } else if (rawType === "MINUTES") {
+                      const targetMeetingId = String(parsedMeta.meetingId || cleanId);
+                      sharedBlock = (
+                        <div
+                          className={cn(
+                            "mt-2.5 p-3.5 rounded-2xl border flex flex-col gap-2.5 shadow-2xs transition-all",
+                            isMine
+                              ? "bg-white border-stone-200/90 text-stone-800"
+                              : "bg-stone-50/90 border-stone-200/90 text-stone-800",
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-stone-700">
+                              <FileAudio className="w-3.5 h-3.5 text-stone-700" />
+                              <span>Meeting Minutes</span>
+                            </span>
+                            <span className="text-stone-500 font-medium">Recorded</span>
+                          </div>
+
+                          <div>
+                            <div className="font-bold text-stone-900 text-xs sm:text-sm leading-snug">
+                              {rawTitle}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-[11px] text-stone-500">
+                              {parsedMeta.hostName && <span>Host {parsedMeta.hostName}</span>}
+                              {parsedMeta.department && (
+                                <>
+                                  {parsedMeta.hostName && (
+                                    <span className="text-stone-300" aria-hidden="true">·</span>
+                                  )}
+                                  <span>{parsedMeta.department}</span>
+                                </>
+                              )}
+                              {typeof parsedMeta.decisionCount === "number" && (
+                                <>
+                                  <span className="text-stone-300" aria-hidden="true">·</span>
+                                  <span className="font-mono tabular-nums">
+                                    {parsedMeta.decisionCount} decisions
+                                  </span>
+                                </>
+                              )}
+                              {typeof parsedMeta.taskCount === "number" && (
+                                <>
+                                  <span className="text-stone-300" aria-hidden="true">·</span>
+                                  <span className="font-mono tabular-nums">
+                                    {parsedMeta.taskCount} tasks
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                            {parsedMeta.summaryExcerpt && (
+                              <p className="text-[11px] text-stone-600 mt-1.5 line-clamp-3 leading-relaxed">
+                                {parsedMeta.summaryExcerpt}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="pt-2 border-t border-stone-200/60 flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                navigate(
+                                  `/team?tab=recordings&meeting=${encodeURIComponent(targetMeetingId)}`,
+                                )
+                              }
+                              className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-white bg-stone-900 hover:bg-stone-800 px-3 py-1.5 rounded-xl transition-colors cursor-pointer shadow-2xs"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                              <span>Open Minutes</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    } else {
                     const liveRef = erpRefs.find(
                       (r) =>
                         (r.type === rawType ||
@@ -423,7 +891,7 @@ export const ForumMessageStream = React.memo(function ForumMessageStream({
                         case "NTP":
                         case "PROJECT":
                           return (
-                            <Briefcase className="w-4 h-4 text-blue-600" />
+                            <Briefcase className="w-4 h-4 text-stone-700" />
                           );
                         case "PR":
                           return (
@@ -435,11 +903,11 @@ export const ForumMessageStream = React.memo(function ForumMessageStream({
                           );
                         case "QUOTATION":
                           return (
-                            <FileText className="w-4 h-4 text-indigo-600" />
+                            <FileText className="w-4 h-4 text-stone-700" />
                           );
                         case "INVOICE":
                           return (
-                            <Receipt className="w-4 h-4 text-purple-600" />
+                            <Receipt className="w-4 h-4 text-stone-700" />
                           );
                         default:
                           return (
@@ -620,6 +1088,7 @@ export const ForumMessageStream = React.memo(function ForumMessageStream({
                         </div>
                       </div>
                     );
+                    }
                   }
 
                   const isFinancialAuthorized = attachedDocType
@@ -743,7 +1212,7 @@ export const ForumMessageStream = React.memo(function ForumMessageStream({
                                     {...props}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="text-blue-600 hover:underline"
+                                    className="text-stone-900 underline decoration-stone-400 hover:decoration-stone-800"
                                   />
                                 );
                               },

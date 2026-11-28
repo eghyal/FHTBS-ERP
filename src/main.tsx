@@ -8,17 +8,33 @@ if (typeof window !== "undefined") {
   window.addEventListener("error", (event) => {
     console.error("[Global Error Caught]:", event.error || event.message);
     const root = document.getElementById("root");
-    if (root && (!root.hasChildNodes() || root.innerHTML.trim() === "")) {
-      root.innerHTML = `
-        <div style="min-height: 100vh; display: flex; align-items: center; justify-content: center; font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background-color: #fafaf9; padding: 24px; box-sizing: border-box;">
-          <div style="max-width: 440px; width: 100%; background: #ffffff; border: 1px solid #fee2e2; border-radius: 16px; padding: 32px; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.05); text-align: center;">
-            <div style="width: 48px; height: 48px; background: #fee2e2; color: #dc2626; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 16px auto; font-size: 22px; font-weight: bold;">!</div>
-            <h2 style="font-size: 18px; font-weight: 700; color: #1c1917; margin: 0 0 8px 0;">Memuat Ulang Aplikasi</h2>
-            <p style="font-size: 13px; color: #78716c; margin: 0 0 20px 0; line-height: 1.5;">Terjadi pembaruan versi pada sistem. Silakan muat ulang halaman untuk memuat versi terbaru.</p>
-            <button onclick="window.location.reload(true)" style="background: #b02524; color: #ffffff; border: none; padding: 10px 24px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 14px; box-shadow: 0 2px 4px rgba(176,37,36,0.2);">Muat Ulang Sekarang</button>
-          </div>
-        </div>
-      `;
+    if (root && !root.hasChildNodes()) {
+      const wrapper = document.createElement("div");
+      wrapper.style.cssText =
+        "min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#fafaf9;padding:24px;box-sizing:border-box;";
+      const card = document.createElement("div");
+      card.style.cssText =
+        "max-width:440px;width:100%;background:#fff;border:1px solid #fee2e2;border-radius:16px;padding:32px;box-shadow:0 10px 25px -5px rgba(0,0,0,0.05);text-align:center;";
+      const badge = document.createElement("div");
+      badge.style.cssText =
+        "width:48px;height:48px;background:#fee2e2;color:#dc2626;border-radius:50%;display:flex;align-items:center;justify-content:center;margin:0 auto 16px auto;font-size:22px;font-weight:700;";
+      badge.textContent = "!";
+      const heading = document.createElement("h2");
+      heading.style.cssText = "font-size:18px;font-weight:700;color:#1c1917;margin:0 0 8px 0;";
+      heading.textContent = "Memuat Ulang Aplikasi";
+      const desc = document.createElement("p");
+      desc.style.cssText = "font-size:13px;color:#78716c;margin:0 0 20px 0;line-height:1.5;";
+      desc.textContent =
+        "Terjadi pembaruan versi pada sistem. Silakan muat ulang halaman untuk memuat versi terbaru.";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.style.cssText =
+        "background:#b02524;color:#fff;border:none;padding:10px 24px;border-radius:8px;font-weight:600;cursor:pointer;font-size:14px;box-shadow:0 2px 4px rgba(176,37,36,0.2);";
+      btn.textContent = "Muat Ulang Sekarang";
+      btn.addEventListener("click", () => window.location.reload());
+      card.append(badge, heading, desc, btn);
+      wrapper.appendChild(card);
+      root.replaceChildren(wrapper);
     }
   });
 
@@ -127,18 +143,21 @@ try {
 
         if (url.startsWith("/api/") || url.includes("/api/")) {
           const email = getUserEmail();
-          if (email) {
-            config = config || {};
-            if (config.headers instanceof Headers) {
-              config.headers.set("x-user-email", email);
-            } else if (Array.isArray(config.headers)) {
-              config.headers.push(["x-user-email", email]);
-            } else {
-              config.headers = {
-                ...config.headers,
-                "x-user-email": email,
-              };
+          config = config || {};
+          if (config.headers instanceof Headers) {
+            if (!config.headers.has("X-Requested-With")) {
+              config.headers.set("X-Requested-With", "XMLHttpRequest");
             }
+            if (email) config.headers.set("x-user-email", email);
+          } else if (Array.isArray(config.headers)) {
+            config.headers.push(["X-Requested-With", "XMLHttpRequest"]);
+            if (email) config.headers.push(["x-user-email", email]);
+          } else {
+            config.headers = {
+              "X-Requested-With": "XMLHttpRequest",
+              ...config.headers,
+              ...(email ? { "x-user-email": email } : {}),
+            };
           }
         }
       } catch (err) {

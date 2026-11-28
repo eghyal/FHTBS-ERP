@@ -1,0 +1,80 @@
+export type MusicPrivacyMode = "PUBLIC" | "PUBLIC_PASSWORD" | "PRIVATE";
+export type MusicTrackSource = "YOUTUBE" | "DIRECT_AUDIO";
+
+export interface MusicTrack {
+  id?: string;
+  trackSource: MusicTrackSource;
+  externalId: string;
+  title: string;
+  artist: string;
+  album?: string | null;
+  genre?: string | null;
+  artworkUrl?: string | null;
+  streamUrl?: string | null;
+  durationSec: number;
+  addedBy?: string;
+  sortOrder?: number;
+}
+
+export interface MusicListener {
+  username: string;
+  displayName: string;
+  department: string;
+  joinedAt: string;
+}
+
+export interface HydratedMusicRoomState {
+  id: string;
+  name: string;
+  privacyMode: MusicPrivacyMode;
+  ownerUsername: string;
+  hasPassword: boolean;
+  autoplayEnabled: boolean;
+  currentTrack: MusicTrack | null;
+  isPlaying: boolean;
+  playbackPositionSec: number;
+  playbackUpdatedAtMs: number;
+  queue: MusicTrack[];
+  listeners: MusicListener[];
+  listenerCount: number;
+}
+
+export interface MusicRoomSummary {
+  id: string;
+  name: string;
+  privacyMode: MusicPrivacyMode;
+  ownerUsername: string;
+  hasPassword: boolean;
+  autoplayEnabled: boolean;
+  hasJoined: boolean;
+  isDefaultLounge: boolean;
+  isPersonalPrivate: boolean;
+  currentTrack: MusicTrack | null;
+  isPlaying: boolean;
+  listenerCount: number;
+  queueCount: number;
+}
+
+export interface LyricLine {
+  timeSec: number;
+  text: string;
+}
+
+export interface MusicLyricsData {
+  synced: LyricLine[];
+  plain: string | null;
+}
+
+export function formatTrackTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "0:00";
+  const whole = Math.floor(seconds);
+  const mins = Math.floor(whole / 60);
+  const secs = whole % 60;
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
+export function getPrivacyShortLabel(mode: MusicPrivacyMode): string {
+  if (mode === "PUBLIC") return "Public";
+  if (mode === "PUBLIC_PASSWORD") return "Protected";
+  return "Private";
+}

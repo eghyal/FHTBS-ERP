@@ -13,6 +13,19 @@ import {
   ReceiptText,
 } from "lucide-react";
 import { CurrencyInput } from "@/components/ui/CurrencyInput";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
+import { Select } from "@/components/ui/Select";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+  TableEmpty,
+} from "@/components/ui/Table";
 import { formatRupiah } from "@/utils/format";
 import {
   printOfficialPayslip,
@@ -226,8 +239,8 @@ export const HrPayrollTab: React.FC<HrPayrollTabProps> = React.memo(
             <ShieldCheck className="w-4 h-4 text-stone-800 shrink-0" />
             <span>
               {isStandardClosingWindow
-                ? "Jendela Tutup Buku AKTIF (Tgl 15–24)"
-                : "Jendela PRq Terkunci (Hanya Tgl 15–24)"}
+                ? "Closing Window ACTIVE (15th–24th)"
+                : "PRq Window Locked (15th–24th Only)"}
             </span>
           </div>
         </div>
@@ -256,7 +269,7 @@ export const HrPayrollTab: React.FC<HrPayrollTabProps> = React.memo(
                   </div>
                   <p className="text-xs font-medium text-stone-500 mt-0.5">
                     {!canPreparePrq
-                      ? "Kebijakan ERP mengunci pembuatan & pengajuan PRq di luar tanggal 15–24 setiap bulan."
+                      ? "ERP policy restricts PRq creation & submission to the 15th–24th of each month."
                       : "Auto-syncs Attendance, Certified Overtime, Leave Deductions & Income Tax/Social Security"}
                   </p>
                 </div>
@@ -310,128 +323,123 @@ export const HrPayrollTab: React.FC<HrPayrollTabProps> = React.memo(
                 </span>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs font-bold">
-                  <thead>
-                    <tr className="bg-stone-50 border-b border-stone-200 text-[10px] font-black uppercase tracking-wider text-stone-500">
-                      <th className="py-3.5 px-5">Requisition No</th>
-                      <th className="py-3.5 px-4">Period</th>
-                      <th className="py-3.5 px-4 text-right">Gross Payroll</th>
-                      <th className="py-3.5 px-4 text-right">Deductions</th>
-                      <th className="py-3.5 px-4 text-right">Net Disbursement</th>
-                      <th className="py-3.5 px-4 text-center">Status</th>
-                      <th className="py-3.5 px-5 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-stone-100 text-stone-700">
-                    {payrollRequisitions.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="py-12 text-center text-stone-400">
-                          No Payroll Requisition (PRq) documents created yet. Click "Prepare PRq Matrix" to begin.
-                        </td>
-                      </tr>
-                    ) : (
-                      payrollRequisitions.map((prq) => {
-                        const reqNo =
-                          prq.requisition_number || prq.requisition_no || prq.id;
-                        const netAmount =
-                          prq.total_net ?? prq.total_net_pay ?? 0;
-                        return (
-                          <tr
-                            key={prq.id}
-                            className="hover:bg-stone-50/70 transition-colors"
-                          >
-                            <td className="py-3.5 px-5 font-mono tabular-nums font-black text-stone-900">
-                              {reqNo}
-                              <div className="text-[10px] text-stone-400 font-sans font-semibold">
-                                By: @{prq.submitted_by || prq.prepared_by || "HR"}
-                              </div>
-                            </td>
+              <Table unbordered className="min-w-[780px] font-bold">
+                <TableHeader>
+                  <TableRow hoverable={false}>
+                    <TableHead className="pl-5">Requisition No</TableHead>
+                    <TableHead>Period</TableHead>
+                    <TableHead className="text-right">Gross Payroll</TableHead>
+                    <TableHead className="text-right">Deductions</TableHead>
+                    <TableHead className="text-right">Net Disbursement</TableHead>
+                    <TableHead className="text-center">Status</TableHead>
+                    <TableHead className="pr-5 text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {payrollRequisitions.length === 0 ? (
+                    <TableEmpty
+                      colSpan={7}
+                      message='No Payroll Requisition (PRq) documents created yet. Click "Prepare PRq Matrix" to begin.'
+                    />
+                  ) : (
+                    payrollRequisitions.map((prq) => {
+                      const reqNo =
+                        prq.requisition_number || prq.requisition_no || prq.id;
+                      const netAmount =
+                        prq.total_net ?? prq.total_net_pay ?? 0;
+                      const statusVariant =
+                        prq.status === "CONVERTED"
+                          ? "success"
+                          : prq.status === "SUBMITTED"
+                            ? "info"
+                            : prq.status === "REJECTED" ||
+                                prq.status === "CANCELLED"
+                              ? "danger"
+                              : "warning";
+                      return (
+                        <TableRow key={prq.id}>
+                          <TableCell className="pl-5 font-mono font-black text-stone-900">
+                            {reqNo}
+                            <div className="text-[10px] text-stone-400 font-sans font-semibold">
+                              By: @{prq.submitted_by || prq.prepared_by || "HR"}
+                            </div>
+                          </TableCell>
 
-                            <td className="py-3.5 px-4 font-extrabold text-stone-800">
-                              {prq.period_name ||
-                                `${prq.period_month}/${prq.period_year}`}
-                            </td>
+                          <TableCell className="font-extrabold text-stone-800">
+                            {prq.period_name ||
+                              `${prq.period_month}/${prq.period_year}`}
+                          </TableCell>
 
-                            <td className="py-3.5 px-4 text-right font-mono tabular-nums text-stone-800">
-                              {formatRupiah(prq.total_gross || 0)}
-                            </td>
+                          <TableCell className="text-right font-mono font-bold text-stone-800">
+                            {formatRupiah(prq.total_gross || 0)}
+                          </TableCell>
 
-                            <td className="py-3.5 px-4 text-right font-mono tabular-nums text-rose-600">
-                              -{formatRupiah(prq.total_deductions || 0)}
-                            </td>
+                          <TableCell className="text-right font-mono font-bold text-rose-600">
+                            -{formatRupiah(prq.total_deductions || 0)}
+                          </TableCell>
 
-                            <td className="py-3.5 px-4 text-right font-mono tabular-nums font-black text-emerald-700">
-                              {formatRupiah(netAmount)}
-                            </td>
+                          <TableCell className="text-right font-mono font-black text-emerald-700">
+                            {formatRupiah(netAmount)}
+                          </TableCell>
 
-                            <td className="py-3.5 px-4 text-center">
-                              <span
-                                className={`px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider border ${
-                                  prq.status === "CONVERTED"
-                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                    : prq.status === "SUBMITTED"
-                                      ? "bg-blue-50 text-blue-700 border-blue-200"
-                                      : prq.status === "REJECTED" ||
-                                          prq.status === "CANCELLED"
-                                        ? "bg-rose-50 text-rose-700 border-rose-200"
-                                        : "bg-amber-50 text-amber-800 border-amber-200"
-                                }`}
+                          <TableCell className="text-center">
+                            <Badge variant={statusVariant} size="sm">
+                              {prq.status}
+                            </Badge>
+                          </TableCell>
+
+                          <TableCell className="pr-5 text-right">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="xs"
+                                onClick={() => handleViewPrqDetails(prq)}
+                                leftIcon={<Eye className="w-3.5 h-3.5" />}
                               >
-                                {prq.status}
-                              </span>
-                            </td>
+                                Details
+                              </Button>
 
-                            <td className="py-3.5 px-5 text-right">
-                              <div className="flex items-center justify-end gap-1.5">
-                                <button
+                              {(prq.status === "DRAFT" ||
+                                prq.status === "REJECTED") && (
+                                <Button
                                   type="button"
-                                  onClick={() => handleViewPrqDetails(prq)}
-                                  className="px-2.5 py-1.5 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                                  variant="amber_soft"
+                                  size="xs"
+                                  onClick={() => handleEditDraftPrq(prq)}
+                                  leftIcon={<Pencil className="w-3.5 h-3.5" />}
                                 >
-                                  <Eye className="w-3.5 h-3.5" />
-                                  <span>Details</span>
-                                </button>
+                                  Edit
+                                </Button>
+                              )}
 
-                                {(prq.status === "DRAFT" ||
-                                  prq.status === "REJECTED") && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleEditDraftPrq(prq)}
-                                    className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
-                                  >
-                                    <Pencil className="w-3.5 h-3.5" />
-                                    <span>Edit</span>
-                                  </button>
-                                )}
-
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    let details = prq.details;
-                                    if (!details && prq.details_json) {
-                                      try {
-                                        details = JSON.parse(prq.details_json);
-                                      } catch {
-                                        details = [];
-                                      }
+                              <Button
+                                type="button"
+                                variant="primary"
+                                size="xs"
+                                onClick={async () => {
+                                  let details = prq.details;
+                                  if (!details && prq.details_json) {
+                                    try {
+                                      details = JSON.parse(prq.details_json);
+                                    } catch {
+                                      details = [];
                                     }
-                                    printPrqSummaryReport({ ...prq, details });
-                                  }}
-                                  className="px-2.5 py-1.5 bg-stone-900 hover:bg-stone-800 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
-                                >
-                                  <Printer className="w-3.5 h-3.5" />
-                                  <span>PDF</span>
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
+                                  }
+                                  printPrqSummaryReport({ ...prq, details });
+                                }}
+                                leftIcon={<Printer className="w-3.5 h-3.5" />}
+                              >
+                                PDF
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })
+                  )}
+                </TableBody>
+              </Table>
             </div>
           </div>
         )}
@@ -450,93 +458,87 @@ export const HrPayrollTab: React.FC<HrPayrollTabProps> = React.memo(
               </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs font-bold">
-                <thead>
-                  <tr className="bg-stone-50 border-b border-stone-200 text-[10px] font-black uppercase tracking-wider text-stone-500">
-                    <th className="py-3.5 px-5">Employee</th>
-                    <th className="py-3.5 px-4">Division & Rank</th>
-                    <th className="py-3.5 px-4 min-w-[180px]">Basic Salary (IDR)</th>
-                    <th className="py-3.5 px-4 min-w-[180px]">Fixed Allowances (IDR)</th>
-                    <th className="py-3.5 px-4 min-w-[180px]">Fixed Deductions (IDR)</th>
-                    <th className="py-3.5 px-5 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-stone-100 text-stone-700">
-                  {activeUsers.map((u) => {
-                    const draft = getDraftForUser(u.username);
-                    return (
-                      <tr
-                        key={u.username}
-                        className="hover:bg-stone-50/60 transition-colors"
-                      >
-                        <td className="py-3 px-5">
-                          <div className="font-extrabold text-stone-900">
-                            {u.name || u.username}
-                          </div>
-                          <div className="text-[10px] font-mono text-stone-400">
-                            @{u.username}
-                          </div>
-                        </td>
+            <Table unbordered className="min-w-[820px] font-bold">
+              <TableHeader>
+                <TableRow hoverable={false}>
+                  <TableHead className="pl-5">Employee</TableHead>
+                  <TableHead>Division &amp; Rank</TableHead>
+                  <TableHead className="min-w-[180px]">Basic Salary (IDR)</TableHead>
+                  <TableHead className="min-w-[180px]">Fixed Allowances (IDR)</TableHead>
+                  <TableHead className="min-w-[180px]">Fixed Deductions (IDR)</TableHead>
+                  <TableHead className="pr-5 text-right">Action</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {activeUsers.map((u) => {
+                  const draft = getDraftForUser(u.username);
+                  return (
+                    <TableRow key={u.username}>
+                      <TableCell className="pl-5">
+                        <div className="font-extrabold text-stone-900">
+                          {u.name || u.username}
+                        </div>
+                        <div className="text-[10px] font-mono text-stone-400">
+                          @{u.username}
+                        </div>
+                      </TableCell>
 
-                        <td className="py-3 px-4">
-                          <span className="px-2 py-0.5 bg-stone-100 text-stone-800 rounded text-[10px] font-black">
-                            {u.role || "STAFF"}
-                          </span>
-                          <span className="text-[10px] text-stone-400 ml-1.5">
-                            • {u.level || "STAFF"}
-                          </span>
-                        </td>
+                      <TableCell>
+                        <Badge variant="neutral" size="sm">
+                          {u.role || "STAFF"}
+                        </Badge>
+                        <span className="text-[10px] text-stone-400 ml-1.5 font-semibold">
+                          • {u.level || "STAFF"}
+                        </span>
+                      </TableCell>
 
-                        <td className="py-3 px-4">
-                          <CurrencyInput
-                            value={draft.basic_salary}
-                            onChange={(val) =>
-                              updateDraftField(u.username, "basic_salary", val)
-                            }
-                            prefix="Rp "
-                          />
-                        </td>
+                      <TableCell>
+                        <CurrencyInput
+                          value={draft.basic_salary}
+                          onChange={(val) =>
+                            updateDraftField(u.username, "basic_salary", val)
+                          }
+                          prefix="Rp "
+                        />
+                      </TableCell>
 
-                        <td className="py-3 px-4">
-                          <CurrencyInput
-                            value={draft.allowances}
-                            onChange={(val) =>
-                              updateDraftField(u.username, "allowances", val)
-                            }
-                            prefix="Rp "
-                          />
-                        </td>
+                      <TableCell>
+                        <CurrencyInput
+                          value={draft.allowances}
+                          onChange={(val) =>
+                            updateDraftField(u.username, "allowances", val)
+                          }
+                          prefix="Rp "
+                        />
+                      </TableCell>
 
-                        <td className="py-3 px-4">
-                          <CurrencyInput
-                            value={draft.deductions}
-                            onChange={(val) =>
-                              updateDraftField(u.username, "deductions", val)
-                            }
-                            prefix="Rp "
-                          />
-                        </td>
+                      <TableCell>
+                        <CurrencyInput
+                          value={draft.deductions}
+                          onChange={(val) =>
+                            updateDraftField(u.username, "deductions", val)
+                          }
+                          prefix="Rp "
+                        />
+                      </TableCell>
 
-                        <td className="py-3 px-5 text-right">
-                          <button
-                            type="button"
-                            disabled={savingUser === u.username}
-                            onClick={() => onSaveRow(u.username)}
-                            className="px-3.5 py-2 bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-                          >
-                            <Save className="w-3.5 h-3.5" />
-                            <span>
-                              {savingUser === u.username ? "Saving..." : "Save"}
-                            </span>
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                      <TableCell className="pr-5 text-right">
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          isLoading={savingUser === u.username}
+                          onClick={() => onSaveRow(u.username)}
+                          leftIcon={<Save className="w-3.5 h-3.5" />}
+                        >
+                          {savingUser === u.username ? "Saving..." : "Save"}
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
           </div>
         )}
 
@@ -553,80 +555,58 @@ export const HrPayrollTab: React.FC<HrPayrollTabProps> = React.memo(
                 </h4>
               </div>
 
-              <form onSubmit={onSubmitAdhoc} className="space-y-3 text-xs font-bold">
-                <div>
-                  <label className="text-[10px] uppercase text-stone-500 block mb-1">
-                    Employee
-                  </label>
-                  <select
-                    required
-                    value={adhocUser}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setAdhocUser(val);
-                      if (val) {
-                        const d = getDraftForUser(val);
-                        if (d.basic_salary > 0) setAdhocBasic(d.basic_salary);
-                        if (d.allowances > 0) setAdhocAllow(d.allowances);
-                        if (d.deductions > 0) setAdhocDed(d.deductions);
-                      }
-                    }}
-                    className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-stone-800 outline-none"
-                  >
-                    <option value="">Select Employee...</option>
-                    {activeUsers.map((u) => (
-                      <option key={u.username} value={u.username}>
-                        {u.name || u.username} (@{u.username})
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <form onSubmit={onSubmitAdhoc} className="space-y-3">
+                <Select
+                  label="Employee"
+                  required
+                  value={adhocUser}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setAdhocUser(val);
+                    if (val) {
+                      const d = getDraftForUser(val);
+                      if (d.basic_salary > 0) setAdhocBasic(d.basic_salary);
+                      if (d.allowances > 0) setAdhocAllow(d.allowances);
+                      if (d.deductions > 0) setAdhocDed(d.deductions);
+                    }
+                  }}
+                >
+                  <option value="">Select Employee...</option>
+                  {activeUsers.map((u) => (
+                    <option key={u.username} value={u.username}>
+                      {u.name || u.username} (@{u.username})
+                    </option>
+                  ))}
+                </Select>
 
-                <div>
-                  <label className="text-[10px] uppercase text-stone-500 block mb-1">
-                    Payroll Period Label
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={adhocPeriod}
-                    onChange={(e) => setAdhocPeriod(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-stone-800 outline-none"
-                  />
-                </div>
+                <Input
+                  label="Payroll Period Label"
+                  type="text"
+                  required
+                  value={adhocPeriod}
+                  onChange={(e) => setAdhocPeriod(e.target.value)}
+                />
 
-                <div>
-                  <label className="text-[10px] uppercase text-stone-500 block mb-1">
-                    Basic Salary
-                  </label>
-                  <CurrencyInput
-                    value={adhocBasic}
-                    onChange={setAdhocBasic}
-                    prefix="Rp "
-                  />
-                </div>
+                <CurrencyInput
+                  label="Basic Salary"
+                  value={adhocBasic}
+                  onChange={setAdhocBasic}
+                  prefix="Rp "
+                />
 
-                <div>
-                  <label className="text-[10px] uppercase text-stone-500 block mb-1">
-                    Allowances & Overtime (+)
-                  </label>
-                  <CurrencyInput
-                    value={adhocAllow}
-                    onChange={setAdhocAllow}
-                    prefix="Rp "
-                  />
-                </div>
+                <CurrencyInput
+                  label="Allowances & Overtime (+)"
+                  value={adhocAllow}
+                  onChange={setAdhocAllow}
+                  prefix="Rp "
+                />
 
-                <div>
-                  <label className="text-[10px] uppercase text-stone-500 block mb-1">
-                    Deductions (-)
-                  </label>
-                  <CurrencyInput
-                    value={adhocDed}
-                    onChange={setAdhocDed}
-                    prefix="Rp "
-                  />
-                </div>
+                <CurrencyInput
+                  label="Deductions (-)"
+                  value={adhocDed}
+                  onChange={setAdhocDed}
+                  prefix="Rp "
+                />
 
                 <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex justify-between items-center">
                   <span className="text-[10px] uppercase font-black text-emerald-800">
@@ -637,13 +617,17 @@ export const HrPayrollTab: React.FC<HrPayrollTabProps> = React.memo(
                   </span>
                 </div>
 
-                <button
+                <Button
                   type="submit"
-                  disabled={isGeneratingAdhoc || !adhocUser}
-                  className="w-full py-2.5 bg-stone-900 hover:bg-stone-800 text-white rounded-xl text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-50"
+                  variant="primary"
+                  size="md"
+                  fullWidth
+                  isLoading={isGeneratingAdhoc}
+                  disabled={!adhocUser}
+                  className="uppercase tracking-wider"
                 >
                   {isGeneratingAdhoc ? "Publishing..." : "Publish Official Payslip"}
-                </button>
+                </Button>
               </form>
             </div>
 
@@ -654,68 +638,63 @@ export const HrPayrollTab: React.FC<HrPayrollTabProps> = React.memo(
                 </h4>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs font-bold">
-                  <thead>
-                    <tr className="bg-stone-50 border-b border-stone-200 text-[10px] font-black uppercase tracking-wider text-stone-500">
-                      <th className="py-3.5 px-4">Employee</th>
-                      <th className="py-3.5 px-4">Period</th>
-                      <th className="py-3.5 px-4 text-right">Basic</th>
-                      <th className="py-3.5 px-4 text-right">Allowances</th>
-                      <th className="py-3.5 px-4 text-right">Deductions</th>
-                      <th className="py-3.5 px-4 text-right">Net Salary</th>
-                      <th className="py-3.5 px-4 text-right">Slip PDF</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-stone-100 text-stone-700">
-                    {payslips.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="py-12 text-center text-stone-400">
-                          No payslips issued yet.
-                        </td>
-                      </tr>
-                    ) : (
-                      payslips.map((p) => (
-                        <tr key={p.id} className="hover:bg-stone-50/70">
-                          <td className="py-3.5 px-4">
-                            <div className="font-extrabold text-stone-900">
-                              {p.employee_name || p.employee_username}
-                            </div>
-                            <div className="text-[10px] font-mono text-stone-400">
-                              @{p.employee_username}
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-4 font-extrabold text-stone-800">
-                            {p.period_month}
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-mono tabular-nums">
-                            {formatRupiah(p.basic_salary)}
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-mono tabular-nums text-emerald-700">
-                            +{formatRupiah(p.allowances)}
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-mono tabular-nums text-rose-600">
-                            -{formatRupiah(p.deductions)}
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-mono tabular-nums font-black text-stone-900">
-                            {formatRupiah(p.net_salary)}
-                          </td>
-                          <td className="py-3.5 px-4 text-right">
-                            <button
-                              type="button"
-                              onClick={() => printOfficialPayslip(p)}
-                              className="px-2.5 py-1.5 bg-stone-100 hover:bg-stone-200 text-stone-800 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Printer className="w-3.5 h-3.5 text-stone-700" />
-                              <span>Print Slip</span>
-                            </button>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
+              <Table unbordered className="min-w-[740px] font-bold">
+                <TableHeader>
+                  <TableRow hoverable={false}>
+                    <TableHead>Employee</TableHead>
+                    <TableHead>Period</TableHead>
+                    <TableHead className="text-right">Basic</TableHead>
+                    <TableHead className="text-right">Allowances</TableHead>
+                    <TableHead className="text-right">Deductions</TableHead>
+                    <TableHead className="text-right">Net Salary</TableHead>
+                    <TableHead className="text-right">Slip PDF</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {payslips.length === 0 ? (
+                    <TableEmpty colSpan={7} message="No payslips issued yet." />
+                  ) : (
+                    payslips.map((p) => (
+                      <TableRow key={p.id}>
+                        <TableCell>
+                          <div className="font-extrabold text-stone-900">
+                            {p.employee_name || p.employee_username}
+                          </div>
+                          <div className="text-[10px] font-mono text-stone-400">
+                            @{p.employee_username}
+                          </div>
+                        </TableCell>
+                        <TableCell className="font-extrabold text-stone-800">
+                          {p.period_month}
+                        </TableCell>
+                        <TableCell className="text-right font-mono font-bold">
+                          {formatRupiah(p.basic_salary)}
+                        </TableCell>
+                        <TableCell className="text-right font-mono font-bold text-emerald-700">
+                          +{formatRupiah(p.allowances)}
+                        </TableCell>
+                        <TableCell className="text-right font-mono font-bold text-rose-600">
+                          -{formatRupiah(p.deductions)}
+                        </TableCell>
+                        <TableCell className="text-right font-mono font-black text-stone-900">
+                          {formatRupiah(p.net_salary)}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="xs"
+                            onClick={() => printOfficialPayslip(p)}
+                            leftIcon={<Printer className="w-3.5 h-3.5" />}
+                          >
+                            Print Slip
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
             </div>
           </div>
         )}

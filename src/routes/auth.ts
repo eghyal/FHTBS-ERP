@@ -115,10 +115,12 @@ router.post(["/api/auth/login", "/login"], async (req, res) => {
       sameSite: isHttps ? "none" : "lax",
       path: "/",
       maxAge: 24 * 60 * 60 * 1000,
-    });
+      ...(isHttps ? { partitioned: true } : {}),
+    } as any);
 
     delete user.hashed_password;
-    res.json({ success: true, user, token });
+    const dailyAuthKey = getDailyAuthKey(user.username);
+    res.json({ success: true, user, token, dailyAuthKey });
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: "Login failed" });
@@ -144,7 +146,8 @@ router.get(["/api/auth/me", "/me"], (req, res) => {
       .status(401)
       .json({ error: "Session invalid or account suspended" });
   }
-  res.json({ success: true, user });
+  const dailyAuthKey = getDailyAuthKey(user.username);
+  res.json({ success: true, user, dailyAuthKey });
 });
 
 router.post(["/api/auth/register", "/register"], async (req, res) => {

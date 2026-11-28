@@ -42,6 +42,7 @@ import {
   TableHead,
   TableCell,
   Tabs,
+  Loader,
 } from "@/components/ui";
 import { lazy, Suspense, useMemo } from "react";
 import { IntegrityReconciliationWidget } from "@/components/erp/IntegrityReconciliationWidget";
@@ -161,15 +162,6 @@ export default function DataCenter() {
         actions={
           <div className="flex items-center gap-2">
             <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => navigate("/import")}
-              leftIcon={<Database className="w-3.5 h-3.5" />}
-            >
-              <span className="hidden md:inline">Import Master Data</span>
-              <span className="md:hidden">Import</span>
-            </Button>
-            <Button
               variant="primary"
               size="sm"
               onClick={() => setIsScannerOpen(true)}
@@ -195,14 +187,14 @@ export default function DataCenter() {
           },
           {
             id: "integrity",
-            label: "Integritas Akuntansi & Stok",
+            label: "Accounting & Stock Integrity",
             icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />,
             badge: "AUDIT",
           },
           {
             id: "backup",
             label: "Cadangan PITR & Snapshot",
-            icon: <Cloud className="w-3.5 h-3.5 text-indigo-600" />,
+            icon: <Cloud className="w-3.5 h-3.5 text-stone-700" />,
             badge: "LAYER-2",
           },
         ]}
@@ -887,7 +879,7 @@ export default function DataCenter() {
                                               <div className="bg-stone-50/50 rounded-2xl p-4 border border-stone-100 flex flex-col justify-between">
                                                 <div>
                                                   <div className="flex items-center gap-2 mb-3">
-                                                    <div className="w-5.5 h-5.5 rounded-lg bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 shrink-0">
+                                                    <div className="w-5.5 h-5.5 rounded-lg bg-stone-100 border border-stone-200 flex items-center justify-center text-stone-700 shrink-0">
                                                       <ClipboardList className="w-3.5 h-3.5" />
                                                     </div>
                                                     <h4 className="text-[9px] font-bold uppercase tracking-widest text-stone-400">
@@ -912,7 +904,7 @@ export default function DataCenter() {
                                                           className={cn(
                                                             "bg-white border rounded-2xl p-3.5 shadow-3xs cursor-pointer select-none transition-all",
                                                             isDocExpanded
-                                                              ? "border-blue-400 ring-2 ring-blue-900/[0.02]"
+                                                              ? "border-stone-500 ring-2 ring-stone-900/5"
                                                               : "border-stone-200/80 hover:border-stone-300",
                                                           )}
                                                         >
@@ -1384,7 +1376,7 @@ export default function DataCenter() {
 
       <AnimatePresence>
         {isScannerOpen && (
-          <Suspense fallback={<div className="fixed inset-0 z-[100] flex items-center justify-center bg-stone-900/50"><div className="w-12 h-12 border-4 border-white border-t-transparent rounded-full animate-spin"></div></div>}>
+          <Suspense fallback={<Loader fullScreen text="Loading Scanner..." />}>
             <ScannerModal
               isOpen={isScannerOpen}
               onScan={handleScanSuccess}

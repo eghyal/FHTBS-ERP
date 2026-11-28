@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from "react";
 import { X, Plus, Minus, ShoppingBag, ShieldCheck, Truck, ArrowRight, ChevronLeft, ChevronRight, Image as ImageIcon, Package } from "lucide-react";
 import { ShopProduct } from "@/types/shop";
 import { formatIDR } from "@/lib/utils";
+import { Modal } from "@/components/ui/Modal";
 
 interface ProductDetailModalProps {
   product: ShopProduct | null;
@@ -72,17 +73,19 @@ export function ProductDetailModal({
     }
   }, [allImages.length, selectedImageIndex]);
 
-  if (!product) return null;
-
   const currentImage = allImages[selectedImageIndex] || allImages[0] || "";
   const isCurrentBroken = !currentImage || Boolean(brokenMap[currentImage]);
-  const hasDiscount = product.promo_price > 0 && product.promo_price < product.unit_price;
-  const unitPrice = hasDiscount ? product.promo_price : product.unit_price;
-  const isB2B =
-    product.availability_type === "MAKE_TO_ORDER" ||
-    (product.availability_type === "AUTO" && unitPrice <= 0);
+  const hasDiscount = Boolean(
+    product && product.promo_price > 0 && product.promo_price < product.unit_price
+  );
+  const unitPrice = product ? (hasDiscount ? product.promo_price : product.unit_price) : 0;
+  const isB2B = Boolean(
+    product &&
+      (product.availability_type === "MAKE_TO_ORDER" ||
+        (product.availability_type === "AUTO" && unitPrice <= 0))
+  );
   const totalPrice = unitPrice * qty;
-  const totalWeight = (product.weight_kg || 2.5) * qty;
+  const totalWeight = (product?.weight_kg || 2.5) * qty;
 
   const handleIncrement = () => setQty((prev) => prev + 1);
   const handleDecrement = () => setQty((prev) => (prev > 1 ? prev - 1 : 1));
@@ -96,38 +99,40 @@ export function ProductDetailModal({
   };
 
   const handleAdd = () => {
+    if (!product) return;
     onAddToCart(product, Math.max(1, qty));
     onClose();
   };
 
   const handleBuyNow = () => {
+    if (!product) return;
     onInstantBuy(product, Math.max(1, qty));
     onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 md:p-6 overflow-hidden">
-      {/* Backdrop */}
-      <div
-        className="fixed inset-0 bg-stone-900/40 backdrop-blur-xs transition-opacity duration-200"
-        onClick={onClose}
-      />
+    <Modal
+      isOpen={Boolean(product)}
+      onClose={onClose}
+      uiTheme="erp"
+      hideCloseButton
+      maxWidth="3xl"
+      className="rounded-t-2xl sm:rounded-3xl overflow-hidden"
+      contentClassName="p-0 relative"
+    >
+      {product && (
+        <div className="relative">
+          {/* Close Button */}
+          <button
+            type="button"
+            onClick={onClose}
+            className="absolute top-3.5 right-3.5 z-30 p-1.5 text-stone-400 hover:text-stone-700 bg-white/90 hover:bg-stone-100 rounded-xl backdrop-blur-xs border border-stone-200/60 transition-colors cursor-pointer shadow-xs"
+            aria-label="Tutup detail produk"
+          >
+            <X className="w-4 h-4" />
+          </button>
 
-      {/* Main Window */}
-      <div
-        className="relative bg-white rounded-2xl sm:rounded-3xl max-w-5xl w-full max-h-[92dvh] overflow-y-auto shadow-2xl border border-stone-200 flex flex-col z-10 animate-in zoom-in-95 duration-150"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Close Button */}
-        <button
-          onClick={onClose}
-          className="absolute top-3.5 right-3.5 z-30 p-1.5 text-stone-400 hover:text-stone-700 bg-white/90 hover:bg-stone-100 rounded-xl backdrop-blur-xs border border-stone-200/60 transition-colors cursor-pointer shadow-xs"
-          aria-label="Tutup detail produk"
-        >
-          <X className="w-4 h-4" />
-        </button>
-
-        <div className="grid grid-cols-1 md:grid-cols-12 min-h-full">
+          <div className="grid grid-cols-1 md:grid-cols-12 min-h-full">
           {/* Left Column: Product Image Carousel & Thumbnails (5 cols) */}
           <div className="md:col-span-5 bg-stone-50 p-4 sm:p-5 flex flex-col justify-between border-b md:border-b-0 md:border-r border-stone-100">
             <div className="space-y-3">
@@ -452,6 +457,7 @@ export function ProductDetailModal({
           </div>
         </div>
       </div>
-    </div>
+      )}
+    </Modal>
   );
 }

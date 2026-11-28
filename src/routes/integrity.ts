@@ -9,6 +9,7 @@ import {
 } from "../db/postgresClient.ts";
 import { supabaseServerClient } from "../db/postgresBridge.ts";
 import crypto from "crypto";
+import { evaluateIsa95ValueStreamAudit } from "../services/isa95GateService.ts";
 
 export const integrityRouter = Router();
 
@@ -211,73 +212,56 @@ integrityRouter.get("/api/integrity/health-check", requireRole(["FC", "ADMIN", "
 });
 
 /**
+ * GET /api/integrity/isa95-audit
+ * Live 6-stage ISA-95 / APICS End-to-End Manufacturing Value Stream Compliance Audit
+ */
+integrityRouter.get(
+  "/api/integrity/isa95-audit",
+  requireRole(["PPIC", "FC", "ADMIN", "SUPERADMIN", "BOD", "DIRECTOR", "WAREHOUSE", "QA_QC", "PURCHASING", "PRODUCTION", "FINANCE", "ENGINEERING"]),
+  (_req, res) => {
+    try {
+      const audit = evaluateIsa95ValueStreamAudit(db);
+      res.json({
+        success: true,
+        audit,
+      });
+    } catch (err: any) {
+      res.status(500).json({
+        success: false,
+        error: err?.message || "Failed to run ISA-95 value stream audit",
+      });
+    }
+  }
+);
+
+/**
  * POST /api/integrity/auto-repair
- * FC-Only automated repair for stock discrepancies & unbalanced journal lines
+ * FC-Only automated repair for unbalanced journal lines (Stock adjustments are strictly governed via Lean STO)
  */
 integrityRouter.post("/api/integrity/auto-repair", requireRole(["FC", "SUPERADMIN"]), (req: AuthenticatedRequest, res) => {
   try {
     const actor = getActor(req);
     const report = performStockAndGlIntegrityCheck();
-    let repairedStockCount = 0;
     let repairedGlCount = 0;
-    const nowIso = new Date().toISOString();
 
     db.transaction(() => {
-      // 1. Repair stock discrepancies: align inventory table with canonical stock_movements
-      for (const item of report.stockIntegrity.discrepancies) {
-        // Correct inventory.physical_qty and free_stock
-        db.prepare(`
-          INSERT INTO inventory (item_id, physical_qty, free_stock, allocated_stock, available_qty)
-          VALUES (?, ?, ?, ?, ?)
-          ON CONFLICT(item_id) DO UPDATE SET
-            physical_qty = excluded.physical_qty,
-            free_stock = excluded.free_stock,
-            available_qty = excluded.available_qty
-        `).run(
-          item.item_id,
-          item.calculated_movement_qty,
-          item.calculated_movement_qty - item.allocated_stock,
-          item.allocated_stock,
-          item.calculated_movement_qty - item.allocated_stock
-        );
-
-        // Record a corrective movement trail
-        const adjId = "STK-REPAIR-" + Date.now() + "-" + crypto.randomBytes(2).toString("hex").toUpperCase();
-        db.prepare(`
-          INSERT INTO stock_movements (
-            id, item_id, type, qty, reference_id, recorded_by, created_at
-          ) VALUES (?, ?, 'ADJUSTMENT', ?, 'AUTO_REPAIR_HEALTH_CHECK', ?, ?)
-        `).run(
-          adjId,
-          item.item_id,
-          -item.variance,
-          actor,
-          nowIso
-        );
-
-        repairedStockCount++;
-      }
-
-      // 2. Repair unbalanced journal entries: balance lines to prevent accounting drift
+      // Repair unbalanced journal entries only; physical vs ERP stock discrepancies are governed via Lean STO
       for (const gl of report.generalLedgerIntegrity.unbalancedJournals) {
         const diff = Math.round((gl.line_debit_sum - gl.line_credit_sum) * 100) / 100;
         if (Math.abs(diff) > 0.01) {
           const lineId = "JEL-REPAIR-" + Date.now() + "-" + crypto.randomBytes(2).toString("hex").toUpperCase();
           if (diff > 0) {
-            // Debit exceeds credit, post credit line to suspense account 9999
             db.prepare(`
               INSERT INTO journal_entry_lines (id, entry_id, account_code, account_name, debit, credit, memo)
               VALUES (?, ?, '9999', 'Selisih Rekonsiliasi Otomatis (Suspense)', 0, ?, 'Auto-repair double entry balancing')
             `).run(lineId, gl.id, diff);
           } else {
-            // Credit exceeds debit, post debit line
             db.prepare(`
               INSERT INTO journal_entry_lines (id, entry_id, account_code, account_name, debit, credit, memo)
               VALUES (?, ?, '9999', 'Selisih Rekonsiliasi Otomatis (Suspense)', ?, 0, 'Auto-repair double entry balancing')
             `).run(lineId, gl.id, Math.abs(diff));
           }
 
-          // Update header totals
           const maxVal = Math.max(gl.line_debit_sum, gl.line_credit_sum);
           db.prepare(`
             UPDATE journal_entries SET total_debit = ?, total_credit = ? WHERE id = ?
@@ -292,16 +276,16 @@ integrityRouter.post("/api/integrity/auto-repair", requireRole(["FC", "SUPERADMI
       actor,
       "INTEGRITY_AUTO_REPAIR",
       "SYSTEM",
-      "ALL",
-      `Executed Automated Integrity Repair: ${repairedStockCount} stock items corrected, ${repairedGlCount} GL entries balanced.`
+      "GL_ONLY",
+      `Executed GL Integrity Repair: ${repairedGlCount} GL entries balanced (Stock adjustments delegated to Lean STO).`
     );
 
     const updatedReport = performStockAndGlIntegrityCheck();
 
     res.json({
       success: true,
-      message: `Berhasil menjalankan perbaikan integritas: ${repairedStockCount} saldo gudang diselaraskan, ${repairedGlCount} entri jurnal diseimbangkan.`,
-      repairedStockCount,
+      message: `Perbaikan jurnal GL selesai (${repairedGlCount} entri jurnal diseimbangkan). Untuk selisih stok fisik, gunakan alur Stock Taking Opname (STO).`,
+      repairedStockCount: 0,
       repairedGlCount,
       updatedReport,
     });

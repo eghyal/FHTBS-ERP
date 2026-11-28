@@ -64,6 +64,74 @@ export interface DeepOSINTDossier {
   authority_level?: "DECISION_MAKER" | "INFLUENCER" | "BUYER" | "EVALUATOR";
 }
 
+export interface OsintModuleResult {
+  moduleId: string;
+  platform: string;
+  category: "DEVELOPER" | "SOCIAL" | "CREATOR" | "BUSINESS" | "EMAIL_INFRA" | "CORPORATE_WEB";
+  vector: "USERNAME" | "EMAIL" | "DOMAIN" | "PIVOT";
+  target: string;
+  verdict: "FOUND" | "NOT_FOUND" | "RATE_LIMITED" | "ERROR";
+  httpStatus?: number;
+  profileUrl?: string;
+  latencyMs: number;
+  summary: string;
+  metadata?: {
+    displayName?: string;
+    bio?: string;
+    avatarUrl?: string;
+    company?: string;
+    location?: string;
+    followers?: number;
+    publicRepos?: number;
+    verifiedLinks?: string[];
+    mailProvider?: string;
+    mxRecords?: string[];
+    hasSpf?: boolean;
+    hasDmarc?: boolean;
+    websiteTitle?: string;
+    websiteDescription?: string;
+  };
+}
+
+export interface EmailInfraReport {
+  email: string;
+  domain: string;
+  isCorporate: boolean;
+  isFreeMail: boolean;
+  isDisposable: boolean;
+  hasValidMx: boolean;
+  mailProvider: string;
+  mxRecords: string[];
+  hasSpf: boolean;
+  hasDmarc: boolean;
+  trustScore: number;
+}
+
+export interface UserScannerReport {
+  scanId: string;
+  scannedAt: string;
+  durationMs: number;
+  targets: {
+    usernames: string[];
+    email?: string;
+    domain?: string;
+    pivotedHandles: string[];
+  };
+  emailInfra?: EmailInfraReport;
+  results: OsintModuleResult[];
+  summary: {
+    totalChecked: number;
+    foundCount: number;
+    notFoundCount: number;
+    errorOrLimitedCount: number;
+    categoriesMatched: string[];
+    discoveredAvatarUrl?: string;
+    discoveredCompany?: string;
+    discoveredLocation?: string;
+    discoveredBio?: string;
+  };
+}
+
 export interface LeadScoreBreakdown {
   dimensions?: {
     behavioral_intent: number;
@@ -73,6 +141,7 @@ export interface LeadScoreBreakdown {
   };
   explanation?: string[];
   deep_osint?: DeepOSINTDossier;
+  osint_report?: UserScannerReport;
 }
 
 export interface PotentialCustomer {

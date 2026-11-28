@@ -58,10 +58,10 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = React.mem
   return (
     <div className="space-y-4">
       {/* 1. Modern App Greeting & Role Card */}
-      <div className="bg-stone-900 text-white rounded-3xl p-4 shadow-md relative overflow-hidden">
+      <div className="bg-emerald-700 border border-emerald-600/80 text-white rounded-3xl p-4 shadow-md relative overflow-hidden">
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-0.5 min-w-0">
-            <div className="flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-stone-400">
+            <div className="flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-white/90">
               <span>{role}</span>
               <span>·</span>
               <span>{isExecutive ? "EXECUTIVE" : user?.level || "STAFF"}</span>
@@ -69,7 +69,7 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = React.mem
             <h1 className="text-base font-bold tracking-tight text-white truncate">
               Hi, {user?.name || user?.username}
             </h1>
-            <p className="text-xs text-stone-300 truncate">
+            <p className="text-xs text-white/90 truncate">
               {isManager ? profile.managerFocusId : profile.staffFocusId}
             </p>
           </div>
@@ -77,22 +77,23 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = React.mem
           <button
             type="button"
             onClick={fetchMonitorData}
-            className="w-9 h-9 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white shrink-0 transition-colors cursor-pointer"
+            className="w-11 h-11 rounded-2xl bg-black/15 hover:bg-black/25 border border-white/25 flex items-center justify-center text-white shrink-0 transition-colors cursor-pointer"
             title="Refresh"
+            aria-label="Refresh"
           >
             <RefreshCw
-              className={cn("w-4 h-4", isLoading && "animate-spin")}
+              className={cn("w-4 h-4 text-white", isLoading && "animate-spin")}
             />
           </button>
         </div>
 
-        <div className="mt-3.5 pt-3 border-t border-white/15 flex items-center justify-between gap-2">
+        <div className="mt-3.5 pt-3 border-t border-white/20 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => setActiveMode("ROLE_HUB")}
-            className="min-h-[36px] px-3.5 rounded-xl bg-white hover:bg-stone-100 text-stone-900 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
+            className="min-h-[40px] px-3.5 rounded-xl bg-white hover:bg-white/90 text-emerald-900 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
           >
-            <Zap className="w-3.5 h-3.5 text-stone-900" />
+            <Zap className="w-3.5 h-3.5 shrink-0" />
             <span>Open {profile.hubLabelEn}</span>
           </button>
 
@@ -104,9 +105,9 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = React.mem
                 "View your Daily 6-Digit Authorization Key, mobile role capabilities, or switch to Desktop Mode.",
               )
             }
-            className="min-h-[36px] px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="min-h-[40px] px-3 rounded-xl bg-black/15 hover:bg-black/25 border border-white/25 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
           >
-            <Monitor className="w-3.5 h-3.5 text-[#FFD700]" />
+            <Monitor className="w-3.5 h-3.5 text-amber-300 shrink-0" />
             <span>System Info</span>
           </button>
         </div>

@@ -3,11 +3,15 @@ import db from "../../db/database.ts";
 import { requireRole } from "../../middleware/auth.ts";
 import { logAudit } from "../../utils/audit.ts";
 import { syncProcurementTaskGantt } from "../../utils/ganttUtils.ts";
-import { postGoodsReceiptJournal, assertAccountingPeriodOpen } from "../../utils/accountingBridge.ts";
+import { postGoodsReceiptJournal, assertAccountingPeriodOpen, resolveOpexCoaMeta } from "../../utils/accountingBridge.ts";
 import { syncProjectMaterialAndWakeProcesses } from "../production/utils.ts";
 import { cacheService } from "../../services/cacheService.ts";
 import { outboxService } from "../../services/outboxService.ts";
 import { reconcileWaveAndPlanLifecycleByPo } from "./procurementPlanRoutes.ts";
+import {
+  resolveGrnReceivingDisposition,
+  assertGrnEligibleForPutaway,
+} from "../../services/isa95GateService.ts";
 
 export function registerGrnInventoryRoutes(purchasingRouter: Router) {
   const ensureGrnItemSplitColumns = () => {
@@ -60,39 +64,22 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
         const grnId = "GRN-" + Math.random().toString(36).substr(2, 9).toUpperCase();
         const isReissue = rejected_grn_doc || poCheck.status === "REJECTED" ? 1 : 0;
 
-        // Compute aggregate passed & rejected across items to derive accurate GRN disposition
-        let totalDeliveredBatch = 0;
-        let totalPassedBatch = 0;
-        let totalRejectedBatch = 0;
-        for (const item of items || []) {
-          const deliv = Math.max(0, Number(item.qty_received || 0));
-          const rej =
-            item.qty_rejected !== undefined
-              ? Math.max(0, Math.min(deliv, Number(item.qty_rejected || 0)))
-              : qc_status === "REJECTED"
-                ? deliv
-                : 0;
-          const pass =
-            item.qty_passed !== undefined
-              ? Math.max(0, Math.min(deliv, Number(item.qty_passed)))
-              : Math.max(0, deliv - rej);
-          totalDeliveredBatch += deliv;
-          totalPassedBatch += pass;
-          totalRejectedBatch += rej;
-        }
+        // ISA-95 Gate 3a: Non-QA_QC receiving automatically enters IQC Quarantine (PENDING_QC, iqc_verified=0)
+        const actorRole = String((req as any).userRole || (req as any).user?.role || "").toUpperCase();
+        const disposition = resolveGrnReceivingDisposition({
+          actorRole,
+          requestedStatus: qc_status,
+          qcCertified: (req.body as any)?.qc_certified,
+          items: items || [],
+        });
 
-        let effectiveQcStatus = qc_status || "PASSED";
-        if (totalDeliveredBatch > 0) {
-          if (totalPassedBatch === 0 && totalRejectedBatch > 0) {
-            effectiveQcStatus = "REJECTED";
-          } else if (totalPassedBatch > 0 && totalRejectedBatch > 0) {
-            effectiveQcStatus = "CONDITIONAL";
-          }
-        }
+        const effectiveQcStatus = disposition.dbQcStatus;
+        const effectiveDisplayStatus = disposition.effectiveDisplayStatus;
+        const iqcVerified = disposition.iqcVerified;
 
         const insertGrn = db.prepare(`
-        INSERT INTO grns (id, po_id, received_date, engineering_user, qc_user, qc_status, remarks, rejected_grn_doc, is_reissue)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO grns (id, po_id, received_date, engineering_user, qc_user, qc_status, iqc_verified, qc_inspected_at, remarks, rejected_grn_doc, is_reissue)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
         const insertGrnItem = db.prepare(`
         INSERT INTO grn_items (id, grn_id, item_id, dimension, spec, qty_received, qty_passed, qty_rejected, batch_lot_number)
@@ -103,34 +90,32 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
         );
 
         const transaction = db.transaction(() => {
-          for (const item of items) {
-            const qtyRec = Math.max(0, Number(item.qty_received || 0));
-            const qtyRej =
-              item.qty_rejected !== undefined
-                ? Math.max(0, Math.min(qtyRec, Number(item.qty_rejected || 0)))
-                : effectiveQcStatus === "REJECTED"
-                  ? qtyRec
-                  : 0;
-            const qtyPass =
-              item.qty_passed !== undefined
-                ? Math.max(0, Math.min(qtyRec, Number(item.qty_passed)))
-                : Math.max(0, qtyRec - qtyRej);
+          for (let idx = 0; idx < (items || []).length; idx++) {
+            const item = items[idx];
+            const norm = disposition.normalizedItems[idx];
+            const qtyRec = norm ? norm.qty_received : Math.max(0, Number(item.qty_received || 0));
+            const qtyPass = norm ? norm.qty_passed : 0;
 
-            if (qtyPass > 0) {
-              const orderedRow = db.prepare("SELECT COALESCE(SUM(qty), 0) as total FROM pr_items WHERE po_id = ? AND item_id = ?").get(po_id, item.item_id) as any;
-              const prevRecRow = db.prepare(`
-                SELECT COALESCE(SUM(COALESCE(gi.qty_passed, CASE WHEN g.qc_status = 'REJECTED' THEN 0 ELSE gi.qty_received END)), 0) as total
-                FROM grn_items gi
-                JOIN grns g ON gi.grn_id = g.id
-                WHERE g.po_id = ? AND gi.item_id = ? AND g.qc_status IN ('PASSED', 'CONDITIONAL')
-              `).get(po_id, item.item_id) as any;
+            const orderedRow = db.prepare("SELECT COALESCE(SUM(qty), 0) as total FROM pr_items WHERE po_id = ? AND item_id = ?").get(po_id, item.item_id) as any;
+            const prevRecRow = db.prepare(`
+              SELECT COALESCE(SUM(
+                CASE
+                  WHEN COALESCE(g.iqc_verified, 1) = 0 THEN gi.qty_received
+                  WHEN g.qc_status = 'REJECTED' THEN 0
+                  ELSE COALESCE(gi.qty_passed, gi.qty_received)
+                END
+              ), 0) as total
+              FROM grn_items gi
+              JOIN grns g ON gi.grn_id = g.id
+              WHERE g.po_id = ? AND gi.item_id = ? AND (COALESCE(g.iqc_verified, 1) = 0 OR g.qc_status IN ('PASSED', 'CONDITIONAL'))
+            `).get(po_id, item.item_id) as any;
 
-              const orderedQty = orderedRow ? Number(orderedRow.total) : 0;
-              const prevRecQty = prevRecRow ? Number(prevRecRow.total) : 0;
+            const orderedQty = orderedRow ? Number(orderedRow.total) : 0;
+            const prevRecQty = prevRecRow ? Number(prevRecRow.total) : 0;
+            const incomingCheckedQty = iqcVerified === 1 ? qtyPass : qtyRec;
 
-              if (orderedQty > 0 && (prevRecQty + qtyPass) > orderedQty) {
-                throw new Error(`Over-receiving rejected! Item [${item.item_id}]: Ordered ${orderedQty}, Already Passed ${prevRecQty}, Incoming Passed ${qtyPass} (Exceeds PO Quantity).`);
-              }
+            if (orderedQty > 0 && incomingCheckedQty > 0 && (prevRecQty + incomingCheckedQty) > orderedQty + 0.0001) {
+              throw new Error(`Over-receiving rejected! Item [${item.item_id}]: Ordered ${orderedQty}, Already Received/Pending IQC ${prevRecQty}, Incoming ${incomingCheckedQty} (Exceeds PO Quantity).`);
             }
           }
 
@@ -139,25 +124,23 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
             po_id,
             received_date,
             engineering_user || (req as any).user?.name || (req as any).user?.username || "Authorized Staff",
-            qc_user || engineering_user || (req as any).user?.name || (req as any).user?.username || "Authorized Staff",
+            iqcVerified === 1
+              ? (qc_user || engineering_user || (req as any).user?.name || (req as any).user?.username || "QA_QC Inspector")
+              : null,
             effectiveQcStatus,
+            iqcVerified,
+            iqcVerified === 1 ? new Date().toISOString() : null,
             remarks || null,
             rejected_grn_doc || null,
             isReissue,
           );
 
-          for (const item of items) {
-            const qtyRec = Math.max(0, Number(item.qty_received || 0));
-            const qtyRej =
-              item.qty_rejected !== undefined
-                ? Math.max(0, Math.min(qtyRec, Number(item.qty_rejected || 0)))
-                : effectiveQcStatus === "REJECTED"
-                  ? qtyRec
-                  : 0;
-            const qtyPass =
-              item.qty_passed !== undefined
-                ? Math.max(0, Math.min(qtyRec, Number(item.qty_passed)))
-                : Math.max(0, qtyRec - qtyRej);
+          for (let idx = 0; idx < (items || []).length; idx++) {
+            const item = items[idx];
+            const norm = disposition.normalizedItems[idx];
+            const qtyRec = norm ? norm.qty_received : Math.max(0, Number(item.qty_received || 0));
+            const qtyPass = norm ? norm.qty_passed : 0;
+            const qtyRej = norm ? norm.qty_rejected : 0;
 
             const grnItemId =
               "GRI-" + Math.random().toString(36).substr(2, 9).toUpperCase();
@@ -185,7 +168,7 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
               `SELECT gi.item_id, SUM(COALESCE(gi.qty_passed, CASE WHEN g.qc_status = 'REJECTED' THEN 0 ELSE gi.qty_received END)) as received_qty
                FROM grn_items gi
                JOIN grns g ON gi.grn_id = g.id
-               WHERE g.po_id = ? AND g.qc_status IN ('PASSED', 'CONDITIONAL')
+               WHERE g.po_id = ? AND COALESCE(g.iqc_verified, 1) = 1 AND g.qc_status IN ('PASSED', 'CONDITIONAL')
                GROUP BY gi.item_id`
             )
             .all(po_id) as { item_id: string, received_qty: number }[];
@@ -210,13 +193,15 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
             }
           });
 
-          let newStatus = "ISSUED";
-          if (poItems.length > 0 && allItemsFullyReceived) {
-            newStatus = "RECEIVED";
-          } else if (anyItemReceived) {
-            newStatus = "PARTIAL";
-          } else if (effectiveQcStatus === "REJECTED" && totalReceivedGlobal === 0) {
-            newStatus = "REJECTED";
+          let newStatus = poCheck.status === "PARTIAL" ? "PARTIAL" : "ISSUED";
+          if (iqcVerified === 1) {
+            if (poItems.length > 0 && allItemsFullyReceived) {
+              newStatus = "RECEIVED";
+            } else if (anyItemReceived) {
+              newStatus = "PARTIAL";
+            } else if (effectiveQcStatus === "REJECTED" && totalReceivedGlobal === 0) {
+              newStatus = "REJECTED";
+            }
           }
 
           updatePoStatus.run(newStatus, po_id);
@@ -230,9 +215,10 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
             {
               id: grnId,
               po_id,
-              qc_status: effectiveQcStatus,
+              qc_status: effectiveDisplayStatus,
+              iqc_verified: iqcVerified,
               received_date: nowIso.split("T")[0],
-              status: "COMPLETED",
+              status: iqcVerified === 1 ? "COMPLETED" : "PENDING_QC",
               created_at: nowIso
             },
             "BOTH"
@@ -251,7 +237,7 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
           );
 
           try {
-            if (qc_status === "PASSED" || newStatus === "RECEIVED") {
+            if (iqcVerified === 1 && (effectiveQcStatus === "PASSED" || newStatus === "RECEIVED")) {
               db.prepare(`
                 UPDATE general_requests
                 SET status = 'COMPLETED',
@@ -262,7 +248,7 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
                    OR pr_id IN (SELECT pr_id FROM pr_items WHERE po_id = ?)
                    OR id IN (SELECT general_request_id FROM purchase_requests WHERE id IN (SELECT pr_id FROM pr_items WHERE po_id = ?))
               `).run(grnId, po_id, po_id, po_id);
-            } else if (newStatus === "PARTIAL") {
+            } else if (iqcVerified === 1 && newStatus === "PARTIAL") {
               db.prepare(`
                 UPDATE general_requests
                 SET status = 'PARTIAL_RECEIVED',
@@ -288,7 +274,7 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
           "COMPLETE_GRN",
           "GRN",
           po_id,
-          `GRN completed for PO ${po_id}. Status: ${effectiveQcStatus}`,
+          `GRN ${grnId} recorded for PO ${po_id}. IQC Status: ${effectiveDisplayStatus} (Verified: ${iqcVerified === 1 ? "YES" : "PENDING_QC"})`,
         );
 
         try {
@@ -299,7 +285,7 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
             syncProcurementTaskGantt(pr_id);
             
             const reqData = db.prepare("SELECT project_id FROM purchase_requests WHERE id = ?").get(pr_id) as any;
-            if (reqData && reqData.project_id) {
+            if (reqData && reqData.project_id && iqcVerified === 1) {
               syncProjectMaterialAndWakeProcesses(
                 reqData.project_id, 
                 (req.headers["x-user-email"] as string) || "SYSTEM_GRN"
@@ -310,7 +296,16 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
           console.error("Post-GRN Gantt sync failed:", err);
         }
 
-        res.json({ success: true, grn_id: grnId, qc_status: effectiveQcStatus });
+        res.json({
+          success: true,
+          grn_id: grnId,
+          qc_status: effectiveDisplayStatus,
+          iqc_verified: iqcVerified === 1,
+          message:
+            iqcVerified === 1
+              ? `GRN ${grnId} tersertifikasi IQC (${effectiveDisplayStatus}) dan siap diproses Warehouse.`
+              : `GRN ${grnId} diterima ke Karantina IQC (PENDING_QC). QA/QC wajib menginspeksi di Incoming Material sebelum Warehouse Putaway.`,
+        });
       } catch (error: any) {
         console.error(error);
         res.status(500).json({ error: error?.message || "Failed to complete GRN" });
@@ -328,6 +323,9 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
             `
         SELECT 
           g.*,
+          COALESCE(g.iqc_verified, 1) as iqc_verified,
+          CASE WHEN COALESCE(g.iqc_verified, 1) = 0 THEN 'PENDING_QC' ELSE g.qc_status END as qc_status,
+          g.qc_status as raw_qc_status,
           po.po_number,
           po.supplier_name
         FROM grns g
@@ -377,6 +375,9 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
             `
         SELECT 
           g.*,
+          COALESCE(g.iqc_verified, 1) as iqc_verified,
+          CASE WHEN COALESCE(g.iqc_verified, 1) = 0 THEN 'PENDING_QC' ELSE g.qc_status END as qc_status,
+          g.qc_status as raw_qc_status,
           CASE WHEN g.inventory_updated_at IS NOT NULL THEN 1 ELSE 0 END as intake_completed,
           po.po_number,
           po.supplier_name,
@@ -395,8 +396,8 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
           .prepare(
             `
         SELECT gi.*,
-               COALESCE(gi.qty_passed, CASE WHEN g.qc_status = 'REJECTED' THEN 0 ELSE gi.qty_received END) as effective_qty_passed,
-               COALESCE(gi.qty_rejected, CASE WHEN g.qc_status = 'REJECTED' THEN gi.qty_received ELSE 0 END) as effective_qty_rejected,
+               CASE WHEN COALESCE(g.iqc_verified, 1) = 0 THEN 0 ELSE COALESCE(gi.qty_passed, CASE WHEN g.qc_status = 'REJECTED' THEN 0 ELSE gi.qty_received END) END as effective_qty_passed,
+               CASE WHEN COALESCE(g.iqc_verified, 1) = 0 THEN 0 ELSE COALESCE(gi.qty_rejected, CASE WHEN g.qc_status = 'REJECTED' THEN gi.qty_received ELSE 0 END) END as effective_qty_rejected,
                i.item_code,
                i.name as item_name,
                i.uom,
@@ -424,11 +425,12 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
 
   purchasingRouter.post(
     "/api/purchasing/grn/:id/qc-inspect",
-    requireRole(["QA_QC", "ENGINEERING", "FC", "ADMIN", "SUPERADMIN"]),
+    requireRole(["QA_QC", "FC", "ADMIN", "SUPERADMIN"]),
     (req, res) => {
       try {
+        ensureGrnItemSplitColumns();
         const { id } = req.params;
-        const { qc_status, remarks } = req.body;
+        const { qc_status, remarks, items: itemSplits } = req.body;
         const validStatuses = ["PASSED", "CONDITIONAL", "REJECTED"];
         const normalizedStatus = String(qc_status || "").trim().toUpperCase();
         if (!validStatuses.includes(normalizedStatus)) {
@@ -444,16 +446,110 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
         }
 
         const inspector = (req as any).username || (req as any).userEmail || "QA_QC Inspector";
-        db.prepare(
-          `UPDATE grns
-           SET qc_status = ?,
-               qc_user = ?,
-               remarks = COALESCE(?, remarks)
-           WHERE id = ?`
-        ).run(normalizedStatus, inspector, remarks || null, id);
+        const existingItems = db.prepare("SELECT * FROM grn_items WHERE grn_id = ?").all(id) as any[];
+        const splitMap = new Map<string, { qty_passed?: number; qty_rejected?: number }>();
+        if (Array.isArray(itemSplits)) {
+          for (const sp of itemSplits) {
+            if (sp?.id) splitMap.set(String(sp.id), sp);
+            if (sp?.item_id) splitMap.set(String(sp.item_id), sp);
+          }
+        }
+
+        let derivedStatus: "PASSED" | "CONDITIONAL" | "REJECTED" = normalizedStatus as any;
+
+        db.transaction(() => {
+          let sumPassed = 0;
+          let sumRejected = 0;
+
+          for (const gi of existingItems) {
+            const qtyRec = Math.max(0, Number(gi.qty_received || 0));
+            const override = splitMap.get(String(gi.id)) || splitMap.get(String(gi.item_id));
+            let nextPass = 0;
+            let nextRej = 0;
+
+            if (override && (override.qty_passed !== undefined || override.qty_rejected !== undefined)) {
+              nextRej = Math.max(0, Math.min(qtyRec, Number(override.qty_rejected ?? 0)));
+              nextPass =
+                override.qty_passed !== undefined
+                  ? Math.max(0, Math.min(qtyRec - nextRej, Number(override.qty_passed)))
+                  : Math.max(0, qtyRec - nextRej);
+            } else if (normalizedStatus === "REJECTED") {
+              nextPass = 0;
+              nextRej = qtyRec;
+            } else {
+              nextPass = qtyRec;
+              nextRej = 0;
+            }
+
+            sumPassed += nextPass;
+            sumRejected += nextRej;
+            db.prepare("UPDATE grn_items SET qty_passed = ?, qty_rejected = ? WHERE id = ?").run(
+              nextPass,
+              nextRej,
+              gi.id,
+            );
+          }
+
+          if (existingItems.length > 0) {
+            if (sumPassed === 0 && sumRejected > 0) derivedStatus = "REJECTED";
+            else if (sumPassed > 0 && sumRejected > 0) derivedStatus = "CONDITIONAL";
+            else if (sumPassed > 0 && sumRejected === 0) derivedStatus = "PASSED";
+          }
+
+          db.prepare(
+            `UPDATE grns
+             SET qc_status = ?,
+                 iqc_verified = 1,
+                 qc_inspected_at = CURRENT_TIMESTAMP,
+                 qc_user = ?,
+                 remarks = COALESCE(?, remarks)
+             WHERE id = ?`
+          ).run(derivedStatus, inspector, remarks || null, id);
+
+          // Recompute PO receiving status strictly from IQC-verified passed quantities
+          if (grn.po_id) {
+            const poItems = db
+              .prepare("SELECT item_id, SUM(qty) as ordered_qty FROM pr_items WHERE po_id = ? GROUP BY item_id")
+              .all(grn.po_id) as { item_id: string; ordered_qty: number }[];
+            const passedGrnItems = db
+              .prepare(
+                `SELECT gi.item_id, SUM(COALESCE(gi.qty_passed, CASE WHEN g.qc_status = 'REJECTED' THEN 0 ELSE gi.qty_received END)) as received_qty
+                 FROM grn_items gi
+                 JOIN grns g ON gi.grn_id = g.id
+                 WHERE g.po_id = ? AND COALESCE(g.iqc_verified, 1) = 1 AND g.qc_status IN ('PASSED', 'CONDITIONAL')
+                 GROUP BY gi.item_id`,
+              )
+              .all(grn.po_id) as { item_id: string; received_qty: number }[];
+
+            const recMap = new Map(passedGrnItems.map((r) => [r.item_id, r.received_qty]));
+            let allFull = poItems.length > 0;
+            let anyPassed = false;
+            for (const pi of poItems) {
+              const q = recMap.get(pi.item_id) || 0;
+              if (q < pi.ordered_qty - 0.0001) allFull = false;
+              if (q > 0) anyPassed = true;
+            }
+
+            let nextPoStatus = "ISSUED";
+            if (allFull) nextPoStatus = "RECEIVED";
+            else if (anyPassed) nextPoStatus = "PARTIAL";
+            else if (derivedStatus === "REJECTED") nextPoStatus = "REJECTED";
+
+            db.prepare("UPDATE purchase_orders SET status = ? WHERE id = ?").run(nextPoStatus, grn.po_id);
+          }
+        })();
 
         if (grn.po_id) {
           reconcileWaveAndPlanLifecycleByPo(grn.po_id);
+          try {
+            const prs = db.prepare("SELECT DISTINCT pr_id FROM pr_items WHERE po_id = ?").all(grn.po_id) as { pr_id: string }[];
+            for (const { pr_id } of prs) {
+              const reqData = db.prepare("SELECT project_id FROM purchase_requests WHERE id = ?").get(pr_id) as any;
+              if (reqData?.project_id) {
+                syncProjectMaterialAndWakeProcesses(reqData.project_id, inspector);
+              }
+            }
+          } catch (_) {}
         }
 
         logAudit(
@@ -461,13 +557,14 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
           "QC_INSPECT_GRN",
           "GRN",
           id,
-          `QA/QC updated GRN ${id} disposition to ${normalizedStatus}`
+          `QA/QC released IQC quarantine on GRN ${id} with disposition ${derivedStatus}`
         );
 
         res.json({
           success: true,
           id,
-          qc_status: normalizedStatus,
+          qc_status: derivedStatus,
+          iqc_verified: true,
           qc_user: inspector,
         });
       } catch (err: any) {
@@ -482,25 +579,24 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
     requireRole(["WAREHOUSE", "FC", "ADMIN"]),
     (req, res) => {
       try {
+        ensureGrnItemSplitColumns();
         const { grn_id } = req.body;
 
         const grn = db
           .prepare("SELECT * FROM grns WHERE id = ?")
           .get(grn_id) as any;
-        if (!grn) return res.status(404).json({ error: "GRN not found" });
-        if (String(grn.qc_status || "").toUpperCase() === "REJECTED") {
-          return res.status(400).json({
-            error: `Warehouse Intake Blocked: GRN [${grn_id}] was REJECTED by QA/QC and cannot be intaken into physical inventory. Please issue a replacement GRN.`,
+        const items = grn
+          ? (db.prepare("SELECT * FROM grn_items WHERE grn_id = ?").all(grn_id) as any[])
+          : [];
+
+        // ISA-95 Gate 3b: Strictly block Putaway on PENDING_QC, REJECTED, or 0 passed quantity
+        const putawayGate = assertGrnEligibleForPutaway(grn, items);
+        if (!putawayGate.allowed) {
+          return res.status(putawayGate.code === "ISA95_GRN_NOT_FOUND" ? 404 : 400).json({
+            error: putawayGate.error,
+            code: putawayGate.code,
           });
         }
-        if (grn.inventory_updated_at)
-          return res
-            .status(400)
-            .json({ error: "GRN already intaken into inventory" });
-
-        const items = db
-          .prepare("SELECT * FROM grn_items WHERE grn_id = ?")
-          .all(grn_id) as any[];
 
         const updateInventory = db.prepare(
           `INSERT INTO inventory (item_id, physical_qty, reserved_qty, available_qty, free_stock, allocated_stock) 
@@ -719,7 +815,7 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
         const poRow = grn.po_id
           ? (db
               .prepare(
-                "SELECT po_number, supplier_name FROM purchase_orders WHERE id = ? OR po_number = ?",
+                "SELECT id, po_number, supplier_name, expense_coa_code FROM purchase_orders WHERE id = ? OR po_number = ?",
               )
               .get(grn.po_id, grn.po_id) as any)
           : null;
@@ -735,12 +831,43 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
             WHERE gi.grn_id = ?
           `).get(grn.po_id, grn_id) as { total_val: number };
 
+          const linkedGeneralPr = grn.po_id
+            ? (db.prepare(`
+                SELECT pr.project_id, pr.category
+                FROM pr_items pri
+                JOIN purchase_requests pr ON pri.pr_id = pr.id
+                WHERE pri.po_id = ?
+                ORDER BY CASE WHEN pr.project_id IN ('GENERAL', 'CONSUMABLE', 'TRANSPORTATION', 'OTHERS') THEN 0 ELSE 1 END
+                LIMIT 1
+              `).get(grn.po_id) as { project_id?: string; category?: string } | undefined)
+            : undefined;
+
+          let debitAccount: { code: string; name: string } | undefined;
+          const isGeneralPr = linkedGeneralPr && ["GENERAL", "CONSUMABLE", "TRANSPORTATION", "OTHERS"].includes(String(linkedGeneralPr.project_id || "").toUpperCase());
+          const explicitCoa = poRow?.expense_coa_code ? String(poRow.expense_coa_code).trim() : "";
+
+          if (explicitCoa && explicitCoa !== "1104") {
+            const coaRow = db.prepare("SELECT code, name FROM chart_of_accounts WHERE code = ?").get(explicitCoa) as any;
+            const meta = resolveOpexCoaMeta(explicitCoa);
+            debitAccount = { code: coaRow?.code || meta.code, name: coaRow?.name || meta.name };
+          } else if (isGeneralPr && explicitCoa !== "1104") {
+            // Check whether items in this GRN are explicitly flagged as project raw materials vs non-stock OPEX (Sparepart/R&D/GA)
+            const meta = resolveOpexCoaMeta(linkedGeneralPr?.category);
+            const coaRow = db.prepare("SELECT code, name FROM chart_of_accounts WHERE code = ?").get(meta.code) as any;
+            debitAccount = { code: coaRow?.code || meta.code, name: coaRow?.name || meta.name };
+            if (poRow?.id) {
+              db.prepare("UPDATE purchase_orders SET expense_coa_code = COALESCE(expense_coa_code, ?) WHERE id = ?").run(debitAccount.code, poRow.id);
+            }
+          }
+
           const grnValue = Number(grnValRow?.total_val || 0);
           if (grnValue > 0) {
             postGoodsReceiptJournal(db, {
               grn_id,
               po_number: poNumber,
               total_inventory_cost: grnValue,
+              debit_account: debitAccount,
+              entry_date: grn.received_date ? `${String(grn.received_date).slice(0, 10)}T12:00:00.000Z` : undefined,
               user: (req.headers["x-user-email"] as string) || "WAREHOUSE",
             });
           }

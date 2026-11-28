@@ -91,7 +91,7 @@ export interface ManpowerStats {
 
 const SKILL_TIERS = [
   { value: "MASTER", label: "Master Craftsman", badgeColor: "bg-amber-50 text-amber-800 border-amber-200" },
-  { value: "SENIOR", label: "Senior Operator", badgeColor: "bg-blue-50 text-blue-700 border-blue-200" },
+  { value: "SENIOR", label: "Senior Operator", badgeColor: "bg-stone-100 text-stone-800 border-stone-300" },
   { value: "JUNIOR", label: "Junior Operator", badgeColor: "bg-emerald-50 text-emerald-700 border-emerald-200" },
   { value: "APPRENTICE", label: "Apprentice / Trainee", badgeColor: "bg-stone-100 text-stone-700 border-stone-200" }
 ];
@@ -426,13 +426,20 @@ export function ManPower() {
   const handleExportRosterPdf = async () => {
     setIsExportingRoster(true);
     try {
+      const esc = (val: unknown) =>
+        String(val ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
       const printNode = document.createElement("div");
       printNode.innerHTML = `
         <div style="font-family: Arial, sans-serif; padding: 24px; color: #1c1917;">
           <div style="border-bottom: 2px solid #000; padding-bottom: 12px; margin-bottom: 20px;">
             <h1 style="font-size: 20px; font-weight: bold; margin: 0; text-transform: uppercase;">PT. FABRIKASI INDONESIA JAYA</h1>
-            <p style="font-size: 14px; margin: 4px 0 0 0; color: #44403c;">PRODUCTION MANPOWER & OPERATOR PROFILE DIRECTORY</p>
-            <p style="font-size: 11px; margin: 2px 0 0 0; color: #78716c;">Document Date: ${new Date().toLocaleDateString("en-US", { dateStyle: "long" })} | Total Personnel: ${manpowerList.length}</p>
+            <p style="font-size: 14px; margin: 4px 0 0 0; color: #44403c;">PRODUCTION MANPOWER &amp; OPERATOR PROFILE DIRECTORY</p>
+            <p style="font-size: 11px; margin: 2px 0 0 0; color: #78716c;">Document Date: ${esc(new Date().toLocaleDateString("en-US", { dateStyle: "long" }))} | Total Personnel: ${manpowerList.length}</p>
           </div>
 
           <table style="width: 100%; border-collapse: collapse; font-size: 11px; margin-top: 15px;">
@@ -452,11 +459,11 @@ export function ManPower() {
                   (op, idx) => `
                 <tr style="border-bottom: 1px solid #e7e5e4;">
                   <td style="padding: 6px 8px; border: 1px solid #e7e5e4; text-align: center;">${idx + 1}</td>
-                  <td style="padding: 6px 8px; border: 1px solid #e7e5e4; font-family: monospace; font-weight: bold;">${op.nik}</td>
-                  <td style="padding: 6px 8px; border: 1px solid #e7e5e4; font-weight: bold;">${op.name}</td>
-                  <td style="padding: 6px 8px; border: 1px solid #e7e5e4;">${op.role_title}</td>
-                  <td style="padding: 6px 8px; border: 1px solid #e7e5e4; text-align: center; font-weight: bold;">${op.skill_level}</td>
-                  <td style="padding: 6px 8px; border: 1px solid #e7e5e4; font-size: 10px;">${(op.certifications || []).join(", ") || "-"}</td>
+                  <td style="padding: 6px 8px; border: 1px solid #e7e5e4; font-family: monospace; font-weight: bold;">${esc(op.nik)}</td>
+                  <td style="padding: 6px 8px; border: 1px solid #e7e5e4; font-weight: bold;">${esc(op.name)}</td>
+                  <td style="padding: 6px 8px; border: 1px solid #e7e5e4;">${esc(op.role_title)}</td>
+                  <td style="padding: 6px 8px; border: 1px solid #e7e5e4; text-align: center; font-weight: bold;">${esc(op.skill_level)}</td>
+                  <td style="padding: 6px 8px; border: 1px solid #e7e5e4; font-size: 10px;">${esc((op.certifications || []).join(", ") || "-")}</td>
                 </tr>
               `
                 )
@@ -490,7 +497,7 @@ export function ManPower() {
   }, [manpowerList]);
 
   return (
-    <div className="p-4 md:p-6 space-y-6 max-w-7xl mx-auto pb-24">
+    <div className="space-y-5 pb-20 animate-in fade-in duration-300">
       {/* HEADER SECTION */}
       <PageHeader
         title="Production Manpower Profiles"
@@ -502,15 +509,14 @@ export function ManPower() {
               <Button
                 onClick={handleSyncHris}
                 disabled={isSyncingHris}
-                variant="secondary"
+                variant="amber_soft"
                 size="sm"
-                className="rounded-xl text-xs font-bold border-amber-200 bg-amber-50/70 hover:bg-amber-100 text-amber-800 h-9 px-3 gap-1.5 shadow-2xs"
                 title="Sync staff from HRIS"
               >
                 <Users className={cn("w-3.5 h-3.5", isSyncingHris && "animate-spin")} />
                 <span>{isSyncingHris ? "Syncing..." : "Sync HRIS"}</span>
                 {hrisCandidates.length > 0 && (
-                  <span className="ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] bg-amber-200/80 text-amber-900 font-mono">
+                  <span className="ml-0.5 px-1.5 py-0.2 rounded-md text-[10px] bg-amber-200/80 text-amber-900 font-mono tabular-nums">
                     {hrisCandidates.length}
                   </span>
                 )}
@@ -522,7 +528,7 @@ export function ManPower() {
                 onClick={() => setShowResetConfirm(true)}
                 variant="secondary"
                 size="sm"
-                className="rounded-xl text-xs font-bold border-stone-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-stone-600 h-9 px-3 gap-1.5 shadow-2xs transition-colors"
+                className="hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700"
                 title="Reset manpower to standard default"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
@@ -535,7 +541,6 @@ export function ManPower() {
               disabled={isExportingRoster || manpowerList.length === 0}
               variant="secondary"
               size="sm"
-              className="rounded-xl text-xs font-bold border-stone-200 bg-white hover:bg-stone-100 text-stone-700 h-9 px-3 gap-1.5 shadow-2xs"
               title="Export workforce profiles PDF"
             >
               <FileText className="w-3.5 h-3.5 text-stone-500" />
@@ -545,11 +550,11 @@ export function ManPower() {
             <Button
               type="button"
               onClick={loadData}
-              variant="outline"
-              size="icon"
+              variant="secondary"
+              size="icon-sm"
               title="Refresh Data"
             >
-              <RefreshCw className={cn("w-4 h-4", isLoading && "animate-spin")} />
+              <RefreshCw className={cn("w-3.5 h-3.5", isLoading && "animate-spin")} />
             </Button>
 
             {canManage && (
@@ -557,7 +562,7 @@ export function ManPower() {
                 onClick={handleOpenAdd}
                 size="sm"
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="w-3.5 h-3.5" />
                 <span>Add Operator</span>
               </Button>
             )}

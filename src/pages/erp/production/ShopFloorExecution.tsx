@@ -321,7 +321,7 @@ export function ShopFloorExecution() {
           label="Running WOT Sub-Lots"
           value={kpi.running_wots_count || 0}
           subtitle={`${kpi.queued_wots_count || 0} sub-lots queued at stations`}
-          icon={<Activity className="w-4 h-4 text-blue-600" />}
+          icon={<Activity className="w-4 h-4 text-stone-700" />}
         />
         <StatCard
           label="In-Process WIP Units"
@@ -374,7 +374,7 @@ export function ShopFloorExecution() {
                 : "text-stone-600 hover:text-stone-900 hover:bg-white/60"
             )}
           >
-            <Layers className="w-4 h-4 text-blue-600" />
+            <Layers className="w-4 h-4 text-stone-700" />
             <span>Station WIP Ledger</span>
           </button>
 

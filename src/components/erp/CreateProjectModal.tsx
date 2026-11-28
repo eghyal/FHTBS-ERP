@@ -582,7 +582,7 @@ export function CreateProjectModal({
                               setShowAuthorizeModal(true);
                             }
                           }}
-                          className="text-xs font-bold text-blue-700 hover:text-blue-900 underline shrink-0"
+                          className="text-xs font-bold text-stone-800 hover:text-stone-950 underline shrink-0"
                         >
                           Authorize Quotation ({quotations.filter((q) => q.status === "PENDING").length} Pending)
                         </button>
@@ -590,7 +590,7 @@ export function CreateProjectModal({
                     </div>
                   )}
 
-                  <p className="text-[9px] text-blue-700 font-bold mt-1.5 uppercase tracking-wider ml-1">
+                  <p className="text-[9px] text-stone-600 font-bold mt-1.5 uppercase tracking-wider ml-1">
                     Selecting an authorized Quotation automatically populates customer details, project title, official quantity, and work order line items.
                   </p>
 
@@ -600,7 +600,7 @@ export function CreateProjectModal({
                         <div className="flex items-center gap-2 font-semibold text-stone-800">
                           <span>ATP/CTP Capacity Engine</span>
                           <span aria-hidden="true">·</span>
-                          <span className="font-mono font-bold text-indigo-700">
+                          <span className="font-mono font-bold text-stone-800">
                             Mode: {atpCtpInfo.recommended_mode}
                           </span>
                           <span aria-hidden="true">·</span>

@@ -21,12 +21,21 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Button } from "@/components/ui/Button";
 import { CurrencyInput } from "@/components/ui/CurrencyInput";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from "@/components/ui/Table";
 import { formatRupiah } from "@/utils/format";
 import { apiFetch } from "@/utils/api";
 import {
   ERP_DEPARTMENT_OPTIONS,
   normalizeDepartmentToRole,
 } from "@/constants/rbac";
+import { PTKP_OPTIONS, WORK_CENTERS } from "@/constants/hris";
 
 interface HrDirectoryTabProps {
   users: any[];
@@ -40,26 +49,6 @@ interface HrDirectoryTabProps {
 const DEPARTMENTS = ERP_DEPARTMENT_OPTIONS.map((d) => d.value);
 
 const LEVELS = ["STAFF", "SUPERVISOR", "MANAGER", "DIRECTOR"];
-
-const PTKP_OPTIONS = [
-  "TK/0",
-  "TK/1",
-  "TK/2",
-  "TK/3",
-  "K/0",
-  "K/1",
-  "K/2",
-  "K/3",
-];
-
-const WORK_CENTERS = [
-  { id: "", label: "Non-Production / Office" },
-  { id: "WC-CUT", label: "WC-CUT — Cutting & Batching" },
-  { id: "WC-FAB", label: "WC-FAB — Molding & Vibro Press" },
-  { id: "WC-FIN", label: "WC-FIN — Curing & Finishing" },
-  { id: "WC-ASSY", label: "WC-ASSY — Palletizing & Yard" },
-  { id: "WC-QC", label: "WC-QC — Quality Control Lab" },
-];
 
 export const HrDirectoryTab: React.FC<HrDirectoryTabProps> = React.memo(
   ({ users, salaries, kpis, currentUser, showToast, onRefresh }) => {
@@ -353,7 +342,7 @@ export const HrDirectoryTab: React.FC<HrDirectoryTabProps> = React.memo(
                     onClick={() => setDeptFilter(dept)}
                     className={`w-full px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer flex flex-col gap-1.5 ${
                       isActive
-                        ? "bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md"
+                        ? "bg-emerald-600 text-white shadow-md"
                         : "bg-white/65 hover:bg-white text-[#32353E] border border-white"
                     }`}
                   >
@@ -421,7 +410,7 @@ export const HrDirectoryTab: React.FC<HrDirectoryTabProps> = React.memo(
                       </span>
                     )}
                     {spotlightEmployee.contract_type && (
-                      <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-extrabold">
+                      <span className="px-2 py-0.5 rounded bg-stone-100 text-stone-700 border border-stone-200 text-[10px] font-extrabold">
                         {spotlightEmployee.contract_type}
                       </span>
                     )}
@@ -520,7 +509,7 @@ export const HrDirectoryTab: React.FC<HrDirectoryTabProps> = React.memo(
                           <span className="text-[#8E929F] font-semibold">
                             Work Center:
                           </span>
-                          <span className="font-mono font-extrabold text-teal-700">
+                          <span className="font-mono font-extrabold text-emerald-700">
                             {spotlightEmployee.work_center_id}
                           </span>
                         </div>
@@ -642,7 +631,7 @@ export const HrDirectoryTab: React.FC<HrDirectoryTabProps> = React.memo(
                     <div>
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3.5">
-                          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500/15 to-teal-500/15 border border-emerald-300/40 text-emerald-800 font-extrabold text-sm flex items-center justify-center uppercase shrink-0">
+                          <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-extrabold text-sm flex items-center justify-center uppercase shrink-0">
                             {String(emp.name || emp.username || "U").slice(
                               0,
                               2,
@@ -656,7 +645,7 @@ export const HrDirectoryTab: React.FC<HrDirectoryTabProps> = React.memo(
                                 </span>
                               )}
                               {emp.contract_type && (
-                                <span className="px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 text-[9px] font-extrabold">
+                                <span className="px-1.5 py-0.2 rounded bg-stone-100 text-stone-700 text-[9px] font-extrabold">
                                   {emp.contract_type}
                                 </span>
                               )}
@@ -699,7 +688,7 @@ export const HrDirectoryTab: React.FC<HrDirectoryTabProps> = React.memo(
                               {emp.role || "STAFF"}
                             </span>
                             {emp.work_center_id && (
-                              <span className="px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 font-mono text-[10px] font-bold">
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-mono text-[10px] font-bold">
                                 {emp.work_center_id}
                               </span>
                             )}
@@ -738,79 +727,77 @@ export const HrDirectoryTab: React.FC<HrDirectoryTabProps> = React.memo(
             </div>
           ) : (
             <div className="hris-glass-panel rounded-[28px] overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-white/60 border-b border-stone-200/70 text-[10px] font-extrabold uppercase tracking-wider text-[#646876]">
-                      <th className="py-3.5 px-4">Personnel &amp; ID</th>
-                      <th className="py-3.5 px-4">Division &amp; Contract</th>
-                      <th className="py-3.5 px-4 text-right">Base Salary</th>
-                      <th className="py-3.5 px-4 text-right">Allowances</th>
-                      <th className="py-3.5 px-4 text-center">KPI</th>
-                      <th className="py-3.5 px-4 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-stone-200/50">
-                    {filteredUsers.map((emp) => {
-                      const uKey = String(emp.username || "").toLowerCase();
-                      const sal = salaryMap.get(uKey);
-                      const kpiScore = kpiMap.get(uKey);
-                      return (
-                        <tr
-                          key={emp.id || emp.username}
-                          onClick={() => setSelectedUsername(emp.username)}
-                          className="hover:bg-white/80 transition-colors cursor-pointer"
-                        >
-                          <td className="py-3.5 px-4">
-                            <div className="font-extrabold text-[#121318]">
-                              {emp.name || emp.username}
-                            </div>
-                            <div className="text-[11px] text-[#8E929F] font-mono">
-                              {emp.employee_no ? `${emp.employee_no} · ` : ""}@
-                              {emp.username}
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <span className="px-2.5 py-0.5 rounded-lg bg-stone-100 font-bold text-[#121318] text-[11px]">
-                              {emp.role || "STAFF"}
-                            </span>
-                            <span className="ml-1.5 text-[11px] text-[#646876] font-semibold">
-                              {emp.contract_type || emp.level || "STAFF"}
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-extrabold text-[#121318] tabular-nums">
-                            {sal?.basic_salary
-                              ? formatRupiah(sal.basic_salary)
-                              : "-"}
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-semibold text-[#646876] tabular-nums">
-                            {sal?.allowances
-                              ? formatRupiah(sal.allowances)
-                              : "Rp 0"}
-                          </td>
-                          <td className="py-3.5 px-4 text-center font-extrabold text-amber-600 tabular-nums">
-                            {kpiScore !== undefined
-                              ? `${Number(kpiScore).toFixed(1)}★`
-                              : "-"}
-                          </td>
-                          <td className="py-3.5 px-4 text-right">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleOpenEdit(emp);
-                              }}
-                              className="px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-[#121318] text-[#121318] hover:text-white font-bold text-[11px] transition-colors cursor-pointer"
-                            >
-                              Edit
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              <Table unbordered wrapperClassName="bg-transparent" className="min-w-[680px]">
+                <TableHeader className="bg-white/60 border-stone-200/70">
+                  <TableRow hoverable={false}>
+                    <TableHead className="px-4 text-[#646876]">Personnel &amp; ID</TableHead>
+                    <TableHead className="px-4 text-[#646876]">Division &amp; Contract</TableHead>
+                    <TableHead className="px-4 text-right text-[#646876]">Base Salary</TableHead>
+                    <TableHead className="px-4 text-right text-[#646876]">Allowances</TableHead>
+                    <TableHead className="px-4 text-center text-[#646876]">KPI</TableHead>
+                    <TableHead className="px-4 text-right text-[#646876]">Action</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody className="bg-transparent divide-stone-200/50">
+                  {filteredUsers.map((emp) => {
+                    const uKey = String(emp.username || "").toLowerCase();
+                    const sal = salaryMap.get(uKey);
+                    const kpiScore = kpiMap.get(uKey);
+                    return (
+                      <TableRow
+                        key={emp.id || emp.username}
+                        onClick={() => setSelectedUsername(emp.username)}
+                        className="hover:bg-white/80 cursor-pointer"
+                      >
+                        <TableCell className="py-3.5 px-4">
+                          <div className="font-extrabold text-[#121318]">
+                            {emp.name || emp.username}
+                          </div>
+                          <div className="text-[11px] text-[#8E929F] font-mono">
+                            {emp.employee_no ? `${emp.employee_no} · ` : ""}@
+                            {emp.username}
+                          </div>
+                        </TableCell>
+                        <TableCell className="py-3.5 px-4">
+                          <span className="px-2.5 py-0.5 rounded-lg bg-stone-100 font-bold text-[#121318] text-[11px]">
+                            {emp.role || "STAFF"}
+                          </span>
+                          <span className="ml-1.5 text-[11px] text-[#646876] font-semibold">
+                            {emp.contract_type || emp.level || "STAFF"}
+                          </span>
+                        </TableCell>
+                        <TableCell className="py-3.5 px-4 text-right font-extrabold text-[#121318]">
+                          {sal?.basic_salary
+                            ? formatRupiah(sal.basic_salary)
+                            : "-"}
+                        </TableCell>
+                        <TableCell className="py-3.5 px-4 text-right font-semibold text-[#646876]">
+                          {sal?.allowances
+                            ? formatRupiah(sal.allowances)
+                            : "Rp 0"}
+                        </TableCell>
+                        <TableCell className="py-3.5 px-4 text-center font-extrabold text-amber-600">
+                          {kpiScore !== undefined
+                            ? `${Number(kpiScore).toFixed(1)}★`
+                            : "-"}
+                        </TableCell>
+                        <TableCell className="py-3.5 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenEdit(emp);
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-[#121318] text-[#121318] hover:text-white font-bold text-[11px] transition-colors cursor-pointer"
+                          >
+                            Edit
+                          </button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
             </div>
           )}
         </div>

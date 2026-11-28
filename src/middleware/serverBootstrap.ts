@@ -12,10 +12,15 @@ import {
 import { runFullMigration } from "../db/migrator.ts";
 import { startOutboxWorker } from "../services/outboxService.ts";
 import { initShopCatalogAndSeed } from "../db/shopSeed.ts";
+import { attachTeamSocketHandlers } from "../services/teamSocketHub.ts";
+import { startTeamSlaWorker } from "../services/teamSchedulerEngine.ts";
+
+import { isOriginAllowed } from "./securityHardening.ts";
 
 const EXACT_PUBLIC_API_PATHS = new Set([
   "/api/health",
   "/api/time",
+  "/api/security/csp-report",
   "/api/auth/login",
   "/api/auth/register",
   "/api/auth/exchange-token",
@@ -33,7 +38,6 @@ const PUBLIC_API_PREFIXES = [
   "/api/shop",
   "/api/media",
   "/api/public",
-  "/api/supabase",
 ];
 
 const SIGNED_WORKSPACE_GATEWAY_REGEX =
@@ -99,7 +103,18 @@ export function globalApiErrorHandler(
 
 export function attachSocketServer(httpServer: HttpServer): SocketIOServer {
   const io = new SocketIOServer(httpServer, {
-    cors: { origin: "*" },
+    transports: ["websocket", "polling"],
+    pingInterval: 10000,
+    pingTimeout: 12000,
+    perMessageDeflate: false,
+    httpCompression: false,
+    cors: {
+      origin: (origin, cb) => {
+        if (isOriginAllowed(origin)) return cb(null, true);
+        return cb(new Error("Origin not allowed by Socket.IO CORS policy"));
+      },
+      credentials: true,
+    },
   });
   (global as any).io = io;
 
@@ -113,25 +128,20 @@ export function attachSocketServer(httpServer: HttpServer): SocketIOServer {
         ? socket.handshake.headers.cookie.match(/auth_token=([^;]+)/)?.[1]
         : null);
 
-    if (rawToken) {
-      try {
-        const decoded = jwt.verify(rawToken, JWT_SECRET);
-        (socket as any).user = decoded;
-        return next();
-      } catch {
-        (socket as any).user = null;
-        return next();
-      }
+    if (!rawToken) {
+      return next(new Error("Authentication required for real-time ERP channel"));
     }
-    next();
+
+    try {
+      const decoded = jwt.verify(rawToken, JWT_SECRET);
+      (socket as any).user = decoded;
+      return next();
+    } catch {
+      return next(new Error("Invalid or expired real-time session token"));
+    }
   });
 
-  io.on("connection", (socket) => {
-    console.log("[Socket.io] Client connected:", socket.id);
-    socket.on("disconnect", () => {
-      console.log("[Socket.io] Client disconnected:", socket.id);
-    });
-  });
+  attachTeamSocketHandlers(io);
 
   return io;
 }
@@ -146,7 +156,14 @@ export function runServerStartupTasks(): void {
 
     initPostgresDb()
       .then(async () => {
-        if (process.env.AUTO_REHYDRATE_FROM_SUPABASE !== "false") {
+        const {
+          hasCloudWriteCredentials,
+        } = await import("../db/postgresBridge.ts");
+
+        if (
+          process.env.AUTO_REHYDRATE_FROM_SUPABASE !== "false" &&
+          hasCloudWriteCredentials()
+        ) {
           const rehydrated = await rehydrateSqliteFromSupabase();
           if (rehydrated.success && rehydrated.totalRestoredRows > 0) {
             console.log(
@@ -164,9 +181,7 @@ export function runServerStartupTasks(): void {
         }
 
         try {
-          const { db: sqliteDb, seedMasterBaseline } = await import(
-            "../db/database.ts"
-          );
+          const { db: sqliteDb } = await import("../db/database.ts");
           sqliteDb
             .prepare(`
               DELETE FROM production_manpower
@@ -175,7 +190,6 @@ export function runServerStartupTasks(): void {
               )
             `)
             .run();
-          seedMasterBaseline(sqliteDb);
         } catch {}
 
         startPostgresDeltaSyncWorker(15000);
@@ -188,17 +202,32 @@ export function runServerStartupTasks(): void {
       });
 
     startOutboxWorker(6000);
+    startTeamSlaWorker(60000);
 
-    import("../routes/integrity.ts")
-      .then(({ performStockAndGlIntegrityCheck, ensureBackupTableExists }) => {
-        ensureBackupTableExists().catch(() => {});
-        try {
-          const initialAudit = performStockAndGlIntegrityCheck();
-          console.log(
-            `[IntegrityEngine] Stock Health: ${initialAudit.stockIntegrity.isHealthy ? "OPTIMAL (0 Discrepancy)" : initialAudit.stockIntegrity.discrepancyCount + " Discrepancies"} | GL Health: ${initialAudit.generalLedgerIntegrity.isHealthy ? "BALANCED (Debit = Kredit)" : "Variance: " + initialAudit.generalLedgerIntegrity.variance}`,
-          );
-        } catch {}
-      })
-      .catch(() => {});
-  }, 500);
+    import("../services/kbbiEngine.ts")
+      .then(({ initKbbiEngine }) => initKbbiEngine())
+      .catch((err) => {
+        console.warn("[KBBI-V] Startup initialization notice:", err?.message);
+      });
+
+    setTimeout(() => {
+      import("../db/database.ts")
+        .then(({ runSqliteWalCheckpoint }) => {
+          runSqliteWalCheckpoint("PASSIVE");
+        })
+        .catch(() => {});
+
+      import("../routes/integrity.ts")
+        .then(({ performStockAndGlIntegrityCheck, ensureBackupTableExists }) => {
+          ensureBackupTableExists().catch(() => {});
+          try {
+            const initialAudit = performStockAndGlIntegrityCheck();
+            console.log(
+              `[IntegrityEngine] Stock Health: ${initialAudit.stockIntegrity.isHealthy ? "OPTIMAL (0 Discrepancy)" : initialAudit.stockIntegrity.discrepancyCount + " Discrepancies"} | GL Health: ${initialAudit.generalLedgerIntegrity.isHealthy ? "BALANCED (Debit = Kredit)" : "Variance: " + initialAudit.generalLedgerIntegrity.variance}`,
+            );
+          } catch {}
+        })
+        .catch(() => {});
+    }, 2500);
+  }, 400);
 }

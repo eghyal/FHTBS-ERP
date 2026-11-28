@@ -15,6 +15,7 @@ import {
 import { CartItem, CheckoutFormState } from "@/types/shop";
 import { formatIDR } from "@/lib/utils";
 import { getDetailsByPostalCode } from "./OrderSuccessModal";
+import { Modal } from "@/components/ui/Modal";
 
 interface CheckoutModalProps {
   isOpen: boolean;
@@ -186,8 +187,6 @@ export function CheckoutModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  if (!isOpen) return null;
-
   const shippingCost =
     formData.delivery_method === "PICKUP" ? 0 : deliveryDistance * 10000;
   const grandTotal = subtotal + shippingCost;
@@ -335,39 +334,38 @@ export function CheckoutModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 md:p-6 overflow-hidden">
-      {/* Backdrop */}
-      <div
-        className="fixed inset-0 bg-stone-900/40 backdrop-blur-xs transition-opacity duration-200"
-        onClick={onClose}
-      />
-
-      {/* Main Window */}
-      <div
-        className="relative bg-white rounded-2xl sm:rounded-3xl max-w-5xl w-full max-h-[92dvh] overflow-y-auto shadow-2xl border border-stone-200 flex flex-col z-10 animate-in zoom-in-95 duration-150"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="p-4 sm:p-5 border-b border-stone-100 flex items-center justify-between sticky top-0 bg-white/95 backdrop-blur-md z-20">
-          <div>
-            <h2 className="text-base sm:text-lg font-bold text-stone-900 tracking-tight leading-none">
-              Penyelesaian Pesanan
-            </h2>
-            <p className="text-[11px] text-stone-500 mt-1">
-              Lengkapi data pengiriman dan pilih metode pembayaran resmi Paving Joss
-            </p>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 text-stone-400 hover:text-stone-700 hover:bg-stone-100 rounded-xl transition-colors cursor-pointer"
-            aria-label="Tutup form checkout"
-          >
-            <X className="w-4 h-4" />
-          </button>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      uiTheme="erp"
+      hideCloseButton
+      maxWidth="3xl"
+      className="rounded-t-2xl sm:rounded-3xl overflow-hidden"
+      contentClassName="p-0 flex flex-col overflow-hidden"
+    >
+      {/* Header */}
+      <div className="p-4 sm:p-5 border-b border-stone-100 flex items-center justify-between bg-white shrink-0">
+        <div>
+          <h2 className="text-base sm:text-lg font-bold text-stone-900 tracking-tight leading-none">
+            Penyelesaian Pesanan
+          </h2>
+          <p className="text-[11px] text-stone-500 mt-1">
+            Lengkapi data pengiriman dan pilih metode pembayaran resmi Paving Joss
+          </p>
         </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="p-1.5 text-stone-400 hover:text-stone-700 hover:bg-stone-100 rounded-xl transition-colors cursor-pointer"
+          aria-label="Tutup form checkout"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
 
+      <div className="flex-1 overflow-y-auto custom-scrollbar">
         {errorMsg && (
-          <div className="mx-4 sm:mx-6 mt-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium rounded-xl animate-bounce">
+          <div className="mx-4 sm:mx-6 mt-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium rounded-xl">
             {errorMsg}
           </div>
         )}
@@ -859,6 +857,6 @@ export function CheckoutModal({
           </div>
         </form>
       </div>
-    </div>
+    </Modal>
   );
 }

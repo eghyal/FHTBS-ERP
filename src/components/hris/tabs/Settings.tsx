@@ -83,10 +83,10 @@ export const HrSettingsTab: React.FC<HrSettingsTabProps> = React.memo(
 
     const previewTitle =
       cmsData?.hero_title ||
-      "Bangun Masa Depan Infrastruktur Beton Pracetak";
+      "Build the Future of Precast Concrete Infrastructure";
     const previewSubtitle =
       cmsData?.hero_subtitle ||
-      "Bergabunglah bersama CV Batu Emas Group (Paving Joss) dan wujudkan keunggulan manufaktur presisi tinggi.";
+      "Join CV Batu Emas Group (Paving Joss) and advance high-precision manufacturing excellence.";
 
     return (
       <div className="space-y-6 animate-in fade-in duration-200">
@@ -123,7 +123,7 @@ export const HrSettingsTab: React.FC<HrSettingsTabProps> = React.memo(
                     onChange={(e) =>
                       setCmsData({ ...cmsData, hero_title: e.target.value })
                     }
-                    placeholder="Bangun Masa Depan Infrastruktur Beton Pracetak"
+                    placeholder="Build the Future of Precast Concrete Infrastructure"
                     className="w-full px-4 py-3 bg-white/90 border border-white rounded-2xl text-[#121318] outline-none focus:border-[#F25730]"
                   />
                 </div>
@@ -138,7 +138,7 @@ export const HrSettingsTab: React.FC<HrSettingsTabProps> = React.memo(
                     onChange={(e) =>
                       setCmsData({ ...cmsData, hero_subtitle: e.target.value })
                     }
-                    placeholder="Bergabunglah bersama CV Batu Emas Group (Paving Joss)..."
+                    placeholder="Join CV Batu Emas Group (Paving Joss)..."
                     className="w-full px-4 py-3 bg-white/90 border border-white rounded-2xl text-[#121318] outline-none focus:border-[#F25730]"
                   />
                 </div>
@@ -181,7 +181,7 @@ export const HrSettingsTab: React.FC<HrSettingsTabProps> = React.memo(
 
               <div className="relative z-10 max-w-xl space-y-4">
                 <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] font-bold text-emerald-300">
-                  SDM &amp; Budaya Kerja · Portal Karir
+                  People &amp; Culture · Careers Portal
                 </span>
                 <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight text-white">
                   {previewTitle}
@@ -191,10 +191,10 @@ export const HrSettingsTab: React.FC<HrSettingsTabProps> = React.memo(
                 </p>
                 <div className="pt-2 flex items-center gap-3">
                   <span className="px-4 py-2 rounded-xl bg-[#F25730] text-white text-xs font-bold">
-                    Lihat Lowongan Tersedia
+                    View Open Positions
                   </span>
                   <span className="px-4 py-2 rounded-xl bg-white/10 text-white/80 text-xs font-semibold">
-                    Lacak Status Lamaran
+                    Track Application Status
                   </span>
                 </div>
               </div>

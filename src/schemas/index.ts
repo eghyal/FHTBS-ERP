@@ -41,10 +41,28 @@ export const InvoicePaymentSchema = z.object({
 export const ExpenseTransactionSchema = z.object({
   pin: z.string().min(1, "Daily authorization PIN is required"),
   amount: z.number().positive("Expense amount must be greater than 0"),
-  category: z.enum(["CONSUMABLE", "TRANSPORTATION", "OTHERS"], {
-    message: "Expense category must be CONSUMABLE, TRANSPORTATION, or OTHERS",
-  }),
+  category: z.enum(
+    ["UTILITIES", "UNEXPECTED", "CONSUMABLE", "TRANSPORTATION", "MAINTENANCE", "RND", "OTHERS"],
+    {
+      message:
+        "Expense category must be UTILITIES, UNEXPECTED, CONSUMABLE, TRANSPORTATION, MAINTENANCE, RND, or OTHERS",
+    }
+  ),
+  coa_code: z.string().optional(),
+  department: z.string().optional().default("FINANCE"),
+  title: z.string().optional().default(""),
+  expense_date: z.string().optional(),
+  posting_date: z.string().optional(),
   payment_method: z.string().optional().default("BANK TRANSFER"),
+  payment_source: z.enum(["BANK_1101", "PETTY_CASH_1109", "ACCRUAL_2107"]).optional().default("BANK_1101"),
+  settlement_mode: z.enum(["IMMEDIATE_CASH", "ACCRUE_2107"]).optional().default("IMMEDIATE_CASH"),
+  dpp_amount: z.number().min(0).optional(),
+  vat_in_amount: z.number().min(0).optional().default(0),
+  wht_amount: z.number().min(0).optional().default(0),
+  tax_scheme: z.string().optional().default("NON_PKP"),
+  vendor_name: z.string().optional().default(""),
+  invoice_number: z.string().optional().default(""),
+  attachment_url: z.string().optional().default(""),
   notes: z.string().optional().default(""),
 });
 

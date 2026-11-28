@@ -452,25 +452,6 @@ export const ScannerModal = ({
                 className="w-full h-full"
                 style={{ width: "100%", height: "100%" }}
               ></div>
-              <style
-                dangerouslySetInnerHTML={{
-                  __html: `
-                #reader video {
-                  object-fit: cover !important;
-                  width: 100% !important;
-                  height: 100% !important;
-                  border-radius: 0 !important;
-                }
-                #reader #reader__scan_region {
-                  background: #fafaf9 !important;
-                  height: 100% !important;
-                }
-                #reader #reader__dashboard_section_csr {
-                  display: none !important; 
-                }
-              `,
-                }}
-              />
 
               {status === "SCANNING" && (
                 <div className="absolute inset-0 pointer-events-none z-10 flex flex-col items-center justify-center bg-stone-900/15">

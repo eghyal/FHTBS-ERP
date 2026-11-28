@@ -1,6 +1,8 @@
 import { Router } from "express";
 import db from "../../db/database.ts";
 import { requireRole } from "../../middleware/auth.ts";
+import { verifyFcBodOverride } from "../../utils/auth.ts";
+import { logAudit } from "../../utils/audit.ts";
 import { calculateFractionalBomRemaining } from "./helpers.ts";
 
 export function registerMrpProcurementRoutes(router: Router) {
@@ -218,25 +220,10 @@ export function registerMrpProcurementRoutes(router: Router) {
         )
         .all(...itemIds) as any[];
 
-      const otherCommitments = db
-        .prepare(
-          `
-      SELECT item_id, SUM(qty) as allocated
-      FROM stock_movements
-      WHERE type IN ('ALLOCATION', 'GRN_ALLOCATION', 'GRN') AND project_id != ? AND project_id IS NOT NULL AND item_id IN (${placeholders})
-      GROUP BY item_id
-    `,
-        )
-        .all(projectId, ...itemIds) as any[];
-      const otherCommitMap = new Map(
-        otherCommitments.map((c) => [c.item_id, c.allocated]),
-      );
-
+      // inventory.free_stock is already net of all active allocations across projects;
+      // subtracting other projects' stock_movements again caused double-subtraction & false 0 stock.
       const invMap = new Map(
-        inventory.map((i) => {
-          const otherComm = otherCommitMap.get(i.item_id) || 0;
-          return [i.item_id, Math.max(0, i.free_stock - otherComm)];
-        }),
+        inventory.map((i) => [i.item_id, Math.max(0, Number(i.free_stock) || 0)]),
       );
 
       const todayIso = new Date().toISOString().split("T")[0];
@@ -274,11 +261,12 @@ export function registerMrpProcurementRoutes(router: Router) {
 
         const receivedQty = bom.consumed || 0;
 
+        // remainingToBuild already deducts consumed units; do NOT subtract receivedQty a second time.
         const shortage = Math.max(
           0,
-          remainingToBuild - (allocated + stock + ordered + receivedQty),
+          Number((remainingToBuild - (allocated + stock + ordered)).toFixed(4)),
         );
-        const can_allocate = Math.min(stock, shortage);
+        const can_allocate = Math.min(stock, Math.max(0, remainingToBuild - (allocated + ordered)));
 
         const fractionAllocated = bopAllocMap.get(bom.bom_id) || 0;
         const planMeta = planItemScheduleMap.get(String(bom.item_id)) || null;
@@ -643,19 +631,32 @@ export function registerMrpProcurementRoutes(router: Router) {
               activeSupply.map((s) => [s.item_id, s.total_qty]),
             );
 
+            const existingAllocRows = db
+              .prepare(
+                `
+              SELECT item_id, SUM(qty) as total_alloc
+              FROM stock_movements
+              WHERE project_id IN (${pPlaceholders}) AND type IN ('ALLOCATION', 'GRN_ALLOCATION', 'GRN')
+              GROUP BY item_id
+            `,
+              )
+              .all(...projectIds) as any[];
+            const existingAllocMap = new Map(
+              existingAllocRows.map((a) => [a.item_id, Number(a.total_alloc) || 0]),
+            );
+
             for (const bom of bomRows) {
               const required = bom.total_required;
               const consumed = bom.total_consumed;
               const trueRemaining = bom.true_remaining;
               const stock = invMap.get(bom.item_id) || 0;
+              const existingAlloc = existingAllocMap.get(bom.item_id) || 0;
               const pipeSupply = supplyMap.get(bom.item_id) || 0;
 
               const remainingToBuild = trueRemaining !== undefined ? trueRemaining : Math.max(0, required - consumed);
+              const uncoveredNeed = Math.max(0, remainingToBuild - (existingAlloc + pipeSupply));
 
-              const stockToAllocate = Math.min(
-                stock,
-                Math.max(0, remainingToBuild - pipeSupply),
-              );
+              const stockToAllocate = Math.min(stock, uncoveredNeed);
               if (stockToAllocate > 0) {
                 const info = db
                   .prepare(
@@ -694,6 +695,18 @@ export function registerMrpProcurementRoutes(router: Router) {
                 } else {
                    throw new Error(`Concurrency error: Not enough stock to allocate for item ${bom.item_id}. Please refresh and try again.`);
                 }
+              }
+
+              const netShortage = Math.max(0, Number((uncoveredNeed - stockToAllocate).toFixed(4)));
+              if (netShortage > 0) {
+                itemsToPr.push({
+                  item_id: bom.item_id,
+                  dimension: bom.dimension,
+                  spec: bom.spec,
+                  unit_price: bom.unit_price,
+                  qty_to_order: netShortage,
+                  expected_delivery_date: expected_delivery_date || null,
+                });
               }
             }
           }
@@ -812,22 +825,56 @@ export function registerMrpProcurementRoutes(router: Router) {
     }
   });
 
-  router.post("/api/projects/:id/work-orders", (req, res) => {
+  router.post(
+    "/api/projects/:id/work-orders",
+    requireRole(["PPIC", "PRODUCTION", "ENGINEERING", "FC", "BOD", "DIRECTOR", "ADMIN", "SUPERADMIN"]),
+    (req, res) => {
     try {
       const projectId = req.params.id;
       const project = db
-        .prepare("SELECT status, qty FROM projects WHERE id = ?")
+        .prepare("SELECT status, qty, bom_status, bop_status FROM projects WHERE id = ?")
         .get(projectId) as any;
-      if (
-        project &&
-        (project.status === "FINISHED" || project.status === "CLOSED")
-      ) {
+      if (!project) {
+        return res.status(404).json({ error: "Project not found." });
+      }
+      if (project.status === "FINISHED" || project.status === "CLOSED") {
         return res.status(400).json({
           error: "Cannot create Work Order for a finished or closed project.",
         });
       }
 
-      const { items } = req.body;
+      const { items, override_reason, pin, auth_pin } = req.body || {};
+      const userIdentifier = (req.headers["x-user-email"] as string) || (req as any).username || "USER";
+      const missingGates: string[] = [];
+      if (project.bom_status !== "AUTHORIZED") missingGates.push("Authorized BOM");
+      if (project.bop_status !== "AUTHORIZED") missingGates.push("Authorized BOP");
+
+      if (missingGates.length > 0) {
+        if (!override_reason) {
+          return res.status(400).json({
+            error: `Strict sequential gate: Cannot create Work Order without ${missingGates.join(" and ")}.`,
+            requires_fc_bod_override: true,
+          });
+        }
+        const ov = verifyFcBodOverride({
+          userIdentifier,
+          userRole: (req as any).userRole,
+          userLevel: (req as any).userLevel,
+          pin: pin || auth_pin,
+          reason: override_reason,
+          gateName: `Work Order Prerequisite (${missingGates.join(", ")})`,
+        });
+        if (!ov.ok) {
+          return res.status(ov.status || 403).json({ error: ov.error });
+        }
+        logAudit(
+          userIdentifier,
+          "FC_BOD_GATE_OVERRIDE",
+          "PROJECT",
+          projectId,
+          `Overrode ${missingGates.join(" & ")} gate when creating Work Order. Reason: ${ov.reason}`,
+        );
+      }
 
       const woId = "WO-" + Math.random().toString(36).substr(2, 9);
       const wotId = "WOT-" + woId;
@@ -911,25 +958,58 @@ export function registerMrpProcurementRoutes(router: Router) {
           let prNumber = null;
           let itemsToPr = [];
 
-          const boms = db
+          const rawBoms = db
             .prepare(
               `
         SELECT 
+          b.id as bom_id,
           b.item_id, 
-          MAX(b.dimension) as dimension, 
-          MAX(b.spec) as spec, 
-          MAX(i.unit_price) as unit_price,
-          SUM(b.required_qty * COALESCE(p.qty, 1)) as total_required,
-          COALESCE(SUM(bic.qty_consumed), 0) as total_consumed
+          b.dimension, 
+          b.spec, 
+          COALESCE(i.unit_price, b.unit_price, 0) as unit_price,
+          b.required_qty as unit_required_qty,
+          COALESCE(p.qty, 1) as project_qty,
+          (b.required_qty * COALESCE(p.qty, 1)) as total_required,
+          COALESCE(bic.qty_consumed, 0) as total_consumed,
+          b.target_project_id
         FROM boms b
         JOIN items i ON b.item_id = i.id
         JOIN projects p ON b.project_id = p.id
         LEFT JOIN bom_item_consumption bic ON b.id = bic.bom_id
         WHERE b.project_id = ?
-        GROUP BY b.item_id
       `,
             )
             .all(projectId) as any[];
+
+          const bomAggMap = new Map<string, any>();
+          for (const rb of rawBoms) {
+            const fracRem = calculateFractionalBomRemaining(
+              db,
+              projectId,
+              rb.bom_id,
+              rb.total_required,
+              rb.total_consumed,
+              rb.project_qty,
+              rb.unit_required_qty,
+            );
+            if (!bomAggMap.has(rb.item_id)) {
+              bomAggMap.set(rb.item_id, {
+                item_id: rb.item_id,
+                dimension: rb.dimension,
+                spec: rb.spec,
+                unit_price: rb.unit_price,
+                total_required: 0,
+                total_consumed: 0,
+                true_remaining: 0,
+                target_project_id: rb.target_project_id,
+              });
+            }
+            const agg = bomAggMap.get(rb.item_id);
+            agg.total_required += Number(rb.total_required) || 0;
+            agg.total_consumed += Number(rb.total_consumed) || 0;
+            agg.true_remaining += fracRem;
+          }
+          const boms = Array.from(bomAggMap.values());
 
           let invMap = new Map();
           if (boms.length > 0) {
@@ -940,8 +1020,20 @@ export function registerMrpProcurementRoutes(router: Router) {
                 `SELECT item_id, free_stock FROM inventory WHERE item_id IN (${placeholders})`,
               )
               .all(...itemIds) as any[];
-            invMap = new Map(inventory.map((i) => [i.item_id, i.free_stock]));
+            invMap = new Map(inventory.map((i) => [i.item_id, Math.max(0, Number(i.free_stock) || 0)]));
           }
+
+          const existingProjectAllocRows = db
+            .prepare(
+              `SELECT item_id, SUM(qty) as total_alloc
+               FROM stock_movements
+               WHERE project_id = ? AND type IN ('ALLOCATION', 'GRN_ALLOCATION', 'GRN')
+               GROUP BY item_id`,
+            )
+            .all(projectId) as any[];
+          const existingProjectAllocMap = new Map(
+            existingProjectAllocRows.map((a) => [a.item_id, Number(a.total_alloc) || 0]),
+          );
 
           const currentProjectSupply = db
             .prepare(
@@ -973,16 +1065,13 @@ export function registerMrpProcurementRoutes(router: Router) {
               const consumed = bom.total_consumed;
               const trueRemaining = bom.true_remaining;
               const stock = invMap.get(bom.item_id) || 0;
+              const existingAlloc = existingProjectAllocMap.get(bom.item_id) || 0;
               const pipeSupply = projectSupplyMap.get(bom.item_id) || 0;
 
-              const remainingToBuild = typeof trueRemaining !== 'undefined' ? trueRemaining : Math.max(0, required - consumed);
+              const remainingToBuild = typeof trueRemaining === 'number' ? trueRemaining : Math.max(0, required - consumed);
+              const uncoveredNeed = Math.max(0, remainingToBuild - (existingAlloc + pipeSupply));
 
-              let shortage = Math.max(
-                0,
-                remainingToBuild - (stock + pipeSupply),
-              );
-
-              const stockToAllocate = Math.min(stock, Math.max(0, remainingToBuild - pipeSupply));
+              const stockToAllocate = Math.min(stock, uncoveredNeed);
               if (stockToAllocate > 0) {
                 const info = db.prepare(
                   "UPDATE inventory SET free_stock = free_stock - ?, allocated_stock = COALESCE(allocated_stock, 0) + ? WHERE item_id = ? AND free_stock >= ?"
@@ -1003,6 +1092,7 @@ export function registerMrpProcurementRoutes(router: Router) {
                 ).run(labelId, bom.item_id, stockToAllocate, stockToAllocate, projectId);
               }
 
+              const shortage = Math.max(0, Number((uncoveredNeed - stockToAllocate).toFixed(4)));
               if (shortage > 0) {
                 itemsToPr.push({
                   item_id: bom.item_id,
