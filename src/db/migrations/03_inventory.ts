@@ -47,8 +47,22 @@ export function runInventoryAndScmMigrations(db: any) {
         manufacturer TEXT,
         machine_specifications TEXT,
         alternative_machine_ids TEXT DEFAULT '[]',
+        assigned_operator TEXT,
+        tracking_type TEXT NOT NULL DEFAULT 'bulk',
         barcode TEXT,
+        is_published_shop INTEGER DEFAULT 0,
+        shop_image_url TEXT,
+        shop_gallery_urls TEXT DEFAULT '[]',
+        shop_promo_price REAL DEFAULT 0,
+        shop_weight_kg REAL DEFAULT 2.5,
+        shop_badge TEXT,
+        shop_featured INTEGER DEFAULT 0,
+        shop_availability_type TEXT DEFAULT 'AUTO',
+        shop_lead_time_days INTEGER DEFAULT 3,
+        shop_moq REAL DEFAULT 1,
+        shop_specs TEXT,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         deleted_at DATETIME
       );
 
@@ -201,7 +215,7 @@ export function runInventoryAndScmMigrations(db: any) {
         id TEXT PRIMARY KEY,
         item_id TEXT NOT NULL,
         project_id TEXT,
-        type TEXT CHECK (type IN ('ALLOCATION', 'GRN', 'CONSUMPTION', 'ADJUSTMENT', 'RELEASE', 'GRN_ALLOCATION', 'RETURN')),
+        type TEXT CHECK (type IN ('ALLOCATION', 'GRN', 'CONSUMPTION', 'ADJUSTMENT', 'RELEASE', 'GRN_ALLOCATION', 'RETURN', 'TRANSFER', 'SCRAP', 'DISPOSE')),
         qty REAL NOT NULL,
         reference_id TEXT,
         recorded_by TEXT,
@@ -468,6 +482,30 @@ export function runInventoryAndScmMigrations(db: any) {
     safeExec(db, "ALTER TABLE procurement_plan_items ADD COLUMN is_critical_path INTEGER DEFAULT 0;");
     safeExec(db, "ALTER TABLE procurement_plan_items ADD COLUMN process_allocation_fraction REAL DEFAULT 1;");
     safeExec(db, "ALTER TABLE procurement_plan_items ADD COLUMN station_need_date TEXT;");
+    safeExec(db, "ALTER TABLE items ADD COLUMN lot_sizing_policy TEXT DEFAULT 'MOQ_MULTIPLE';");
+    safeExec(db, "ALTER TABLE items ADD COLUMN order_multiple REAL DEFAULT 1;");
+    safeExec(db, "ALTER TABLE items ADD COLUMN fixed_lot_qty REAL DEFAULT 0;");
+    safeExec(db, "ALTER TABLE item_supplier_prices ADD COLUMN is_preferred INTEGER DEFAULT 0;");
+    safeExec(db, "ALTER TABLE item_supplier_prices ADD COLUMN order_multiple REAL DEFAULT 1;");
+    safeExec(db, "ALTER TABLE item_supplier_prices ADD COLUMN lot_sizing_policy TEXT;");
+    safeExec(db, "ALTER TABLE procurement_plan_waves ADD COLUMN feasible_order_date TEXT;");
+    safeExec(db, "ALTER TABLE procurement_plan_waves ADD COLUMN feasible_arrival_date TEXT;");
+    safeExec(db, "ALTER TABLE procurement_plan_waves ADD COLUMN bottleneck_delay_days INTEGER DEFAULT 0;");
+    safeExec(db, "ALTER TABLE procurement_plan_waves ADD COLUMN is_expedite_required INTEGER DEFAULT 0;");
+    safeExec(db, "ALTER TABLE procurement_plan_items ADD COLUMN feasible_delivery_date TEXT;");
+    safeExec(db, "ALTER TABLE procurement_plan_items ADD COLUMN delay_gap_days INTEGER DEFAULT 0;");
+    safeExec(db, "ALTER TABLE procurement_plan_items ADD COLUMN is_expedite_required INTEGER DEFAULT 0;");
+    safeExec(db, "ALTER TABLE procurement_plan_items ADD COLUMN lot_sizing_policy TEXT DEFAULT 'MOQ_MULTIPLE';");
+    safeExec(db, "ALTER TABLE procurement_plan_items ADD COLUMN safety_stock_qty REAL DEFAULT 0;");
+    safeExec(db, "ALTER TABLE procurement_plan_items ADD COLUMN open_po_credit_qty REAL DEFAULT 0;");
+    safeExec(db, "ALTER TABLE procurement_plan_items ADD COLUMN contention_shortfall_qty REAL DEFAULT 0;");
+    safeExec(db, "ALTER TABLE procurement_plan_items ADD COLUMN nettable_free_stock_qty REAL DEFAULT 0;");
+    safeExec(db, "ALTER TABLE pr_items ADD COLUMN feasible_delivery_date TEXT;");
+    safeExec(db, "ALTER TABLE pr_items ADD COLUMN target_need_date TEXT;");
+    safeExec(db, "ALTER TABLE pr_items ADD COLUMN delay_gap_days INTEGER DEFAULT 0;");
+    safeExec(db, "ALTER TABLE pr_items ADD COLUMN is_expedite_required INTEGER DEFAULT 0;");
+    safeExec(db, "ALTER TABLE pr_items ADD COLUMN consolidated_sources_json TEXT;");
+    safeExec(db, "ALTER TABLE pr_items ADD COLUMN lot_sizing_policy TEXT;");
 
     // Add revision notes for Revise feature
     safeExec(db, "ALTER TABLE purchase_requests ADD COLUMN revision_note TEXT;");

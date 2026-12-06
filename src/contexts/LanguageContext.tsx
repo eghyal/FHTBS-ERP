@@ -33,6 +33,7 @@ const dictionary: Record<string, Record<Language, string>> = {
   "Man Power": { en: "Man Power", id: "Tenaga Kerja" },
   Warehouse: { en: "Warehouse", id: "Gudang" },
   "Warehouse Inventory": { en: "Warehouse Inventory", id: "Inventaris Gudang" },
+  "Warehouse Explorer": { en: "Warehouse Explorer", id: "Penjelajah Gudang" },
   Outbound: { en: "Outbound", id: "Barang Keluar" },
   "Delivery Manifests": { en: "Delivery Manifests", id: "Manifes Pengiriman" },
   "Account Receivables (Piutang)": {

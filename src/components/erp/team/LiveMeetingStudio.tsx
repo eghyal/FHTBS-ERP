@@ -31,11 +31,11 @@ import { useShare } from "@/contexts/ShareContext";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { cn } from "@/lib/utils";
+import { UserAvatar } from "@/components/shared/UserAvatar";
 import {
   ERP_DEPARTMENT_OPTIONS,
   normalizeDepartmentToRole,
 } from "@/constants/rbac";
-import { getColorHash } from "@/pages/erp/core/forumTypes";
 import { resolveMeetingBannerUrl } from "./meetingBanners";
 import {
   type TeamMeeting,
@@ -299,6 +299,7 @@ export const LiveMeetingStudio: React.FC<LiveMeetingStudioProps> = ({
           username: uname,
           name: found?.name || uname,
           role: found?.role || "",
+          avatar_url: found?.avatar_url || null,
         };
       }),
     [selectedCoHosts, directory],
@@ -541,14 +542,13 @@ export const LiveMeetingStudio: React.FC<LiveMeetingStudioProps> = ({
                       key={member.username}
                       className="inline-flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-lg bg-stone-50 border border-stone-200/80 text-xs text-stone-800"
                     >
-                      <span
-                        className={cn(
-                          "w-5 h-5 rounded-full border flex items-center justify-center text-[9px] font-bold shrink-0",
-                          getColorHash(member.username),
-                        )}
-                      >
-                        {member.username.slice(0, 2).toUpperCase()}
-                      </span>
+                      <UserAvatar
+                        src={member.avatar_url}
+                        name={member.name}
+                        username={member.username}
+                        size="xs"
+                        rounded="full"
+                      />
                       <span className="font-medium truncate max-w-[160px]">{member.name}</span>
                       <button
                         type="button"
@@ -742,7 +742,17 @@ export const LiveMeetingStudio: React.FC<LiveMeetingStudioProps> = ({
 
                     <div className="grid grid-cols-2 gap-2 text-[11px] text-stone-600 pt-2.5 border-t border-stone-100">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <Crown className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                        {checkedRoom.host_avatar_url ? (
+                          <UserAvatar
+                            src={checkedRoom.host_avatar_url}
+                            name={checkedRoom.host_name}
+                            username={checkedRoom.host_username}
+                            size="xs"
+                            rounded="full"
+                          />
+                        ) : (
+                          <Crown className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                        )}
                         <span className="truncate">Host: {checkedRoom.host_name}</span>
                       </div>
                       <div className="flex items-center gap-1.5 min-w-0">
@@ -1075,14 +1085,13 @@ export const LiveMeetingStudio: React.FC<LiveMeetingStudioProps> = ({
                       {isSelected && <Check className="w-3.5 h-3.5" />}
                     </div>
 
-                    <div
-                      className={cn(
-                        "w-9 h-9 rounded-full border flex items-center justify-center font-bold text-xs shrink-0",
-                        getColorHash(u.username),
-                      )}
-                    >
-                      {u.username.slice(0, 2).toUpperCase()}
-                    </div>
+                    <UserAvatar
+                      src={u.avatar_url}
+                      name={u.name}
+                      username={u.username}
+                      size="md"
+                      rounded="full"
+                    />
 
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-stone-900 truncate">

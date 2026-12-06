@@ -8,7 +8,7 @@ import {
   ShieldCheck,
   RefreshCw,
 } from "lucide-react";
-import { Badge, Button } from "@/components/ui";
+import { Button } from "@/components/ui";
 
 export interface WaveBottleneckMetric {
   waveNumber: number;
@@ -88,27 +88,33 @@ export const WaveBottleneckInsightPanel: React.FC<
           </div>
 
           <div className="space-y-0.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="default" size="sm" className="font-mono">
-                Live Bottleneck Insight
-              </Badge>
-              <Badge
-                variant={isDelayed ? "danger" : isCompressed ? "warning" : "success"}
-                size="sm"
+            <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums">
+              <span className="font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+                Live Material Prep Insight
+              </span>
+              <span aria-hidden="true" className="text-stone-300 dark:text-stone-700">·</span>
+              <span
+                className={`font-bold uppercase tracking-wider ${
+                  isDelayed
+                    ? "text-rose-700 dark:text-rose-400"
+                    : isCompressed
+                      ? "text-amber-700 dark:text-amber-400"
+                      : "text-emerald-700 dark:text-emerald-400"
+                }`}
               >
                 {isDelayed
                   ? `MATERIAL STARVATION RISK (+${maxDelay}d LATE)`
                   : isCompressed
-                  ? "LEAD-TIME BUFFER COMPRESSED"
-                  : "OPTIMAL PROCUREMENT ALIGNMENT"}
-              </Badge>
+                    ? "PREP & QC BUFFER COMPRESSED"
+                    : "OPTIMAL PROCUREMENT ALIGNMENT"}
+              </span>
             </div>
             <h3 className="text-sm font-bold text-stone-900 dark:text-stone-100 tracking-tight">
               {isDelayed
-                ? `${criticalList.length} station(s) face delayed delivery pushing past BOP scheduled start.`
+                ? `${criticalList.length} material wave(s) face delayed QC-ready delivery past Production Plan floor need.`
                 : isCompressed
-                ? `Materials arrive on schedule, but ${warningList.length} wave(s) have thin safety buffers.`
-                : "All material delivery dates align seamlessly with vendor lead times and station start dates."}
+                  ? `Vendor ETAs clear lead time, but ${warningList.length} wave(s) have thin GRN/QC staging buffers.`
+                  : "All material preparation dates align seamlessly with vendor lead times, GRN/QC buffers, and floor start dates."}
             </h3>
           </div>
         </div>
@@ -190,8 +196,8 @@ export const WaveBottleneckInsightPanel: React.FC<
           </div>
           <p className="text-[11px] text-stone-600 dark:text-stone-400 leading-normal">
             {criticalList.length > 0
-              ? `Wave ${criticalList.map((c) => `W${c.waveNumber}`).join(", ")} requires lead time adjustment.`
-              : "All fabrication stations receive material buffers ahead of scheduled start."}
+              ? `Wave ${criticalList.map((c) => `W${c.waveNumber}`).join(", ")} requires order release or vendor lead-time adjustment.`
+              : "All material waves clear vendor lead time and GRN/QC buffers ahead of floor need."}
           </p>
         </div>
 
@@ -230,11 +236,11 @@ export const WaveBottleneckInsightPanel: React.FC<
                   <span className="text-rose-700 dark:text-rose-400">+{Math.abs(m.slackDays)}d Late</span>
                 </div>
                 <div className="text-[11px] text-stone-600 dark:text-stone-400 truncate">
-                  Station: <strong className="text-stone-800 dark:text-stone-200">{m.stationFocus}</strong>
+                  Wave: <strong className="text-stone-800 dark:text-stone-200">{m.stationFocus}</strong>
                 </div>
                 <div className="text-[11px] font-mono text-stone-500 dark:text-stone-400 flex justify-between pt-1 border-t border-stone-100 dark:border-stone-800">
-                  <span>Feasible Deliv: {m.effectiveArrivalDate}</span>
-                  <span>BOP Need: {m.bopStartDate}</span>
+                  <span>QC Ready ETA: {m.effectiveArrivalDate}</span>
+                  <span>Floor Need: {m.bopStartDate}</span>
                 </div>
               </div>
             ))}

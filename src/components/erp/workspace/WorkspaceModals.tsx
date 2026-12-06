@@ -23,7 +23,6 @@ import { ReviseDocModal } from "@/components/erp/ReviseDocModal";
 import { PdfPreviewWrapper } from "@/components/shared/PdfPreviewWrapper";
 import { DocumentSheetRenderer } from "@/components/erp/workspace/BlockRenderer";
 import { extractTierFromRole } from "@/components/erp/workspace/studio/config";
-import { getDailyAuthKey } from "@/utils/auth";
 import {
   compareDocumentVersions,
   exportBlocksToHtml,
@@ -548,26 +547,6 @@ export const WorkspaceModals = React.memo(function WorkspaceModals({
         }
       >
         <div className="space-y-3">
-          {user?.username && (
-            <div className="p-3 rounded-xl bg-stone-100 border border-stone-200 flex items-center justify-between text-xs">
-              <div>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 block">
-                  {isId
-                    ? "Kunci Otorisasi Harian Anda (Aktif Hari Ini)"
-                    : "Your Active Daily Auth Key"}
-                </span>
-                <span className="text-[11px] text-stone-600">
-                  {isId
-                    ? "Ketik 6 digit kunci di bawah pada kolom verifikasi untuk mengesahkan dokumen."
-                    : "Enter this 6-digit daily key below to digitally sign and release."}
-                </span>
-              </div>
-              <span className="px-3 py-1.5 rounded-lg bg-white border border-stone-300 font-mono text-sm font-black tracking-widest text-stone-900 select-all">
-                {getDailyAuthKey(user.username)}
-              </span>
-            </div>
-          )}
-
           <div>
             <label className="text-[10px] font-bold uppercase tracking-wider text-stone-500 block mb-1">
               {isId

@@ -58,6 +58,7 @@ import { BopPublishVersionModal } from "./bop/BopPublishVersionModal";
 import {
   computeBopCpmAndBottlenecks,
   validateBopRouting,
+  DEFAULT_STANDARD_PROCESS_CT_MINUTES,
 } from "@/utils/bopGraph";
 import { cn } from "@/lib/utils";
 import {
@@ -280,12 +281,8 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
 
   // Live Topological CPM, Bottleneck & Strict Pre-Flight Validation (Memoized)
   const cpmAnalysis = useMemo(
-    () =>
-      computeBopCpmAndBottlenecks(steps, stations, {
-        targetOrderQty: Number(effectiveProject?.qty || 0),
-        availableShiftMinutes: 480,
-      }),
-    [steps, stations, effectiveProject?.qty],
+    () => computeBopCpmAndBottlenecks(steps, stations),
+    [steps, stations],
   );
 
   const bopValidation = useMemo(
@@ -435,6 +432,12 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
                 );
                 return {
                   ...d,
+                  cycle_time_minutes:
+                    String(d.node_type || "PROCESS").toUpperCase() === "PRODUCT"
+                      ? 0
+                      : Number(d.cycle_time_minutes) > 0
+                        ? Number(d.cycle_time_minutes)
+                        : DEFAULT_STANDARD_PROCESS_CT_MINUTES,
                   procurement_summary: serverMatch?.procurement_summary || d.procurement_summary || null,
                   station_id: matchedDraftSt ? matchedDraftSt.id : ""
                 };
@@ -518,7 +521,17 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
           try {
             const parsedDraft = JSON.parse(savedDraft);
             if (Array.isArray(parsedDraft) && parsedDraft.length > 0) {
-              const filteredDraft = parsedDraft.filter((d: any) => !isGhostProcurementStep(d));
+              const filteredDraft = parsedDraft
+                .filter((d: any) => !isGhostProcurementStep(d))
+                .map((d: any) => {
+                  const typeUpper = String(d.step_type || "PROCESS").toUpperCase();
+                  const ct = Number(d.cycle_time_minutes) || 0;
+                  return {
+                    ...d,
+                    cycle_time_minutes:
+                      typeUpper === "PROCESS" && ct <= 0 ? DEFAULT_STANDARD_PROCESS_CT_MINUTES : ct,
+                  };
+                });
               resetHistory(filteredDraft);
               setHasUnsavedChanges(true);
               
@@ -640,6 +653,8 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
         qc_criteria: "",
         notes: "",
         expected_yield_rate: 100,
+        cycle_time_minutes:
+          type === "PROCESS" ? DEFAULT_STANDARD_PROCESS_CT_MINUTES : 0,
         station_id: defaultStationId,
       };
 
@@ -679,6 +694,8 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
         qc_criteria: "",
         notes: "",
         expected_yield_rate: 100,
+        cycle_time_minutes:
+          type === "PROCESS" ? DEFAULT_STANDARD_PROCESS_CT_MINUTES : 0,
         station_id: defaultStationId,
       };
 
@@ -788,6 +805,8 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
         qc_criteria: "",
         notes: "",
         expected_yield_rate: 100,
+        cycle_time_minutes:
+          type === "PROCESS" ? DEFAULT_STANDARD_PROCESS_CT_MINUTES : 0,
         station_id: defaultStationId,
       };
 
@@ -957,6 +976,12 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
         qc_criteria: s.qc_criteria || "Standard QC criteria",
         notes: s.notes || "",
         expected_yield_rate: 100,
+        cycle_time_minutes:
+          (s.node_type || "PROCESS") === "PRODUCT"
+            ? 0
+            : Number(s.cycle_time_minutes) > 0
+              ? Number(s.cycle_time_minutes)
+              : DEFAULT_STANDARD_PROCESS_CT_MINUTES,
         station_id: stations.length > 0 ? stations[idx % stations.length].id : "",
       };
     });
@@ -1326,7 +1351,11 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
           shift_mode: Number(s.shift_mode) || 1,
           manpower_allocated: Number(s.manpower_allocated) || 1,
           standard_hours: Number(s.standard_hours) || 0,
-          cycle_time_minutes: Number(s.cycle_time_minutes) || 0,
+          cycle_time_minutes: isProdNode
+            ? 0
+            : Number(s.cycle_time_minutes) > 0
+              ? Number(s.cycle_time_minutes)
+              : DEFAULT_STANDARD_PROCESS_CT_MINUTES,
           predecessor_ids: predList,
           sop_instruction: s.sop_instruction || s.notes || "",
           qc_criteria: isProdNode ? (s.qc_criteria || "") : "",
@@ -1970,6 +1999,7 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
         >
           {/* Left Pane: Node Chart (Flowchart Canvas) */}
           <div
+            data-lenis-prevent=""
             style={{
               width: !isFullscreen
                 ? "55%"

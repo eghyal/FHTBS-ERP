@@ -38,12 +38,28 @@ import {
   ChatNotificationToast,
   type ChatNotificationData,
 } from "@/components/layouts/header/ChatNotificationToast";
+import { ScopedLenisProvider } from "@/contexts/SmoothScrollContext";
+
+let sharedNotificationAudioCtx: AudioContext | null = null;
+
+function getSharedNotificationAudioCtx(): AudioContext | null {
+  if (typeof window === "undefined") return null;
+  const AudioCtxCtor =
+    window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtxCtor) return null;
+  if (!sharedNotificationAudioCtx || sharedNotificationAudioCtx.state === "closed") {
+    sharedNotificationAudioCtx = new AudioCtxCtor();
+  }
+  return sharedNotificationAudioCtx;
+}
 
 function playNotificationSound() {
   try {
-    const audioCtx = new (
-      window.AudioContext || (window as any).webkitAudioContext
-    )();
+    const audioCtx = getSharedNotificationAudioCtx();
+    if (!audioCtx) return;
+    if (audioCtx.state === "suspended") {
+      audioCtx.resume().catch(() => {});
+    }
     const playTone = (
       freq: number,
       type: OscillatorType,
@@ -106,6 +122,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
   const desktopNavWrapperRef = useRef<HTMLDivElement>(null);
   const desktopNavRef = useRef<HTMLElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
   const isFirstMountRef = useRef(true);
   const [canScrollDesktopLeft, setCanScrollDesktopLeft] = useState(false);
   const [canScrollDesktopRight, setCanScrollDesktopRight] = useState(false);
@@ -511,13 +528,15 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             setChatNotification({
               id: msgId,
               sender: data.latest_message.sender_username,
+              senderName: data.latest_message.sender_name || data.latest_message.sender_username,
+              avatarUrl: data.latest_message.sender_avatar_url || null,
               content: data.latest_message.content || "Sent an attachment",
               visible: true,
             });
 
             addNotification(
               "CHAT",
-              `New Message: ${data.latest_message.sender_username}`,
+              `New Message: ${data.latest_message.sender_name || data.latest_message.sender_username}`,
               data.latest_message.content || "Sent an attachment",
               "/team",
             );
@@ -641,7 +660,12 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <div className="h-screen bg-stone-50 text-stone-900 font-sans selection:bg-stone-200 selection:text-stone-900 flex flex-col overflow-hidden">
+    <ScopedLenisProvider
+      wrapperRef={mainRef}
+      active={!isMobileViewport || isForceDesktopMode}
+      refreshKey={`${location.pathname}${location.search}`}
+    >
+      <div className="h-screen bg-stone-50 text-stone-900 font-sans selection:bg-stone-200 selection:text-stone-900 flex flex-col overflow-hidden">
       <header className="shrink-0 border-b border-stone-200 bg-white/95 backdrop-blur-xl z-50 sticky top-0 relative shadow-2xs">
         <div className="w-full px-3 sm:px-6 md:px-10 h-[50px] sm:h-[56px] md:h-[62px] flex items-center justify-between gap-3 relative z-10">
           {/* Column 1: Brand Logo */}
@@ -1126,6 +1150,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       />
 
       <main
+        ref={mainRef}
         className="flex-1 overflow-y-auto overflow-x-hidden w-full"
         onClick={handleMainClick}
         onClickCapture={handleMainClickCapture}
@@ -1190,6 +1215,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       )}
 
       <OfflineIndicator />
-    </div>
+      </div>
+    </ScopedLenisProvider>
   );
 }

@@ -109,10 +109,10 @@ export default function ProcurementPlan() {
   }, [activeTab, setActiveTab]);
 
   return (
-    <div className="space-y-5 pb-20 animate-in fade-in duration-300">
+    <div className="space-y-4 pb-16 animate-in fade-in duration-300">
       <PageHeader
-        title="Procurement Plan & MRP"
-        subtitle="Material wave scheduling, live MRP netting & unified Purchase Request control"
+        title="Procurement Plan"
+        subtitle="Plan material order dates, align schedules with Production Plan, and issue Master PRs"
         icon={<Waves className="w-5 h-5" />}
         actions={
           activeTab === "pr-registry" ? (
@@ -137,12 +137,12 @@ export default function ProcurementPlan() {
           items={[
             {
               id: "waves",
-              label: "MRP Wave Plans",
+              label: "Wave Planner",
               icon: <Waves />,
             },
             {
               id: "pr-registry",
-              label: "PR Registry & MRP Netting",
+              label: "PR Registry",
               icon: <ClipboardList />,
               count: prRegistryCount !== null ? prRegistryCount : undefined,
             },

@@ -45,7 +45,9 @@ export const InteractiveWaveGanttCanvas: React.FC<
   masterEndDate,
   earliestFeasibleStart,
   isLocked = false,
+  unlockButtonLabel,
   onActivateStrategyPlanning,
+  onDeactivateStrategyPlanning,
   onWaveDateChange,
   onBatchWaveDateChange,
   onLiveBottleneckMetricsUpdate,
@@ -82,7 +84,7 @@ export const InteractiveWaveGanttCanvas: React.FC<
   const [timeScalePreset, setTimeScalePreset] = useState<TimeScalePreset>("MONTH");
   const [interactionMode, setInteractionMode] = useState<"PAN" | "SELECT">("PAN");
   const [wheelZoomEnabled, setWheelZoomEnabled] = useState<boolean>(true);
-  const [showMinimap, setShowMinimap] = useState<boolean>(true);
+  const [showMinimap, setShowMinimap] = useState<boolean>(false);
   const [expandedWaveNums, setExpandedWaveNums] = useState<Record<number, boolean>>({});
   const [showConnectors, setShowConnectors] = useState<boolean>(true);
   const [showCashflowStrip, setShowCashflowStrip] = useState<boolean>(true);
@@ -691,6 +693,9 @@ export const InteractiveWaveGanttCanvas: React.FC<
       const matchWaveHeader =
         `w${w.wave_number}`.includes(q) ||
         `wave ${w.wave_number}`.includes(q) ||
+        (w.supplier_name || "").toLowerCase().includes(q) ||
+        (w.material_summary || "").toLowerCase().includes(q) ||
+        (w.order_window_label || "").toLowerCase().includes(q) ||
         (w.station_focus || "").toLowerCase().includes(q) ||
         (w.bop_process_summary || "").toLowerCase().includes(q) ||
         (w.wot_lot_range || "").toLowerCase().includes(q);
@@ -1079,7 +1084,9 @@ export const InteractiveWaveGanttCanvas: React.FC<
         optimalCount={optimalCount}
         criticalCount={criticalCount}
         warningCount={warningCount}
+        unlockButtonLabel={unlockButtonLabel}
         onActivateStrategyPlanning={onActivateStrategyPlanning}
+        onDeactivateStrategyPlanning={onDeactivateStrategyPlanning}
         onAutoRealignSchedule={handleAutoRealignWithHistory}
         onSavePlan={onSavePlan}
         isSaving={isSaving}

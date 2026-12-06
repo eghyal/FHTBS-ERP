@@ -11,10 +11,8 @@ import {
   Copy,
   X,
   Zap,
-  Key,
-  Eye,
-  EyeOff,
-  Check,
+  KeyRound,
+  ChevronRight,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { useAuth } from "@/contexts/AuthContext";
@@ -24,7 +22,6 @@ import {
   getRoleMonitoringProfile,
   hasGodMode,
 } from "@/utils/pbac";
-import { getDailyAuthKey } from "@/utils/auth";
 import { copyToClipboard } from "@/utils/clipboard";
 import { useToast } from "@/contexts/ToastContext";
 
@@ -45,12 +42,10 @@ export const DesktopModeNoticeContent: React.FC<DesktopModeContentProps> = ({
   isModal = false,
   onClose,
 }) => {
-  const { user } = useAuth();
+  const { user, openProfileModal } = useAuth();
   const navigate = useNavigate();
   const { showToast } = useToast();
   const { enableForceDesktopMode, closeDesktopNotice } = useMobileMonitoring();
-  const [showAuthKey, setShowAuthKey] = useState(false);
-  const [copiedKey, setCopiedKey] = useState(false);
 
   const roleProfile = getRoleMonitoringProfile(user?.role || "SALES");
   const isExecutive = hasGodMode(user);
@@ -64,17 +59,6 @@ export const DesktopModeNoticeContent: React.FC<DesktopModeContentProps> = ({
     const ok = await copyToClipboard(window.location.href);
     if (ok) {
       showToast("Link copied for PC/Laptop", "success");
-    }
-  };
-
-  const handleCopyAuthKey = async () => {
-    if (!user) return;
-    const key = getDailyAuthKey(user.username);
-    const ok = await copyToClipboard(key);
-    if (ok) {
-      setCopiedKey(true);
-      showToast("Daily PIN copied", "success");
-      setTimeout(() => setCopiedKey(false), 2000);
     }
   };
 
@@ -134,45 +118,32 @@ export const DesktopModeNoticeContent: React.FC<DesktopModeContentProps> = ({
           </span>
         </div>
 
-        {/* Daily 6-Digit Auth Key in System Info */}
+        {/* Profile & 6-Digit Daily Auth PIN */}
         {user && (
-          <div className="bg-stone-50 border border-stone-200/80 rounded-2xl p-3 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              if (onClose) onClose();
+              closeDesktopNotice();
+              openProfileModal("pin");
+            }}
+            className="w-full bg-stone-50 hover:bg-stone-100/80 border border-stone-200/80 rounded-2xl p-3 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+          >
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-stone-900 text-[#FFD700] flex items-center justify-center shrink-0">
-                <Key className="w-4 h-4" />
+              <div className="w-9 h-9 rounded-xl bg-stone-900 text-white flex items-center justify-center shrink-0">
+                <KeyRound className="w-4 h-4" />
               </div>
               <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
-                  Daily 6-Digit Auth Key (PIN)
+                <div className="text-xs font-bold text-stone-900">
+                  Profile &amp; Auth PIN
                 </div>
-                <div className="text-xs font-mono font-black text-stone-900 mt-0.5 tracking-widest">
-                  {showAuthKey ? getDailyAuthKey(user.username) : "••••••"}
+                <div className="text-[11px] text-stone-500 mt-0.5">
+                  {user.has_daily_pin ? "6-digit PIN active" : "PIN not set"}
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setShowAuthKey((v) => !v)}
-                className="w-8 h-8 rounded-xl bg-white border border-stone-200 flex items-center justify-center text-stone-600 cursor-pointer"
-                title={showAuthKey ? "Hide PIN" : "Show PIN"}
-              >
-                {showAuthKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-              </button>
-              <button
-                type="button"
-                onClick={handleCopyAuthKey}
-                className="w-8 h-8 rounded-xl bg-white border border-stone-200 flex items-center justify-center text-stone-600 cursor-pointer"
-                title="Copy Daily PIN"
-              >
-                {copiedKey ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" />
-                )}
-              </button>
-            </div>
-          </div>
+            <ChevronRight className="w-4 h-4 text-stone-400 shrink-0" />
+          </button>
         )}
 
         {desktopFeatures && desktopFeatures.length > 0 ? (

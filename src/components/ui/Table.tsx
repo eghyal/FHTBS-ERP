@@ -5,12 +5,24 @@ export interface TableProps extends React.HTMLAttributes<HTMLTableElement> {
   wrapperClassName?: string;
   compact?: boolean;
   unbordered?: boolean;
+  preventLenis?: boolean;
 }
 
 export const Table = memo(
   React.forwardRef<HTMLTableElement, TableProps>(
-    ({ className, wrapperClassName, compact = false, unbordered = false, ...props }, ref) => (
+    (
+      {
+        className,
+        wrapperClassName,
+        compact = false,
+        unbordered = false,
+        preventLenis = false,
+        ...props
+      },
+      ref,
+    ) => (
       <div
+        data-lenis-prevent={preventLenis ? "" : undefined}
         className={cn(
           "relative w-full overflow-x-auto custom-scrollbar bg-white",
           !unbordered && "rounded-2xl border border-stone-200/80 shadow-2xs",

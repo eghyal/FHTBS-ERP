@@ -30,11 +30,14 @@ interface CreatePoModalProps {
   getSupplierTotalAndPrices: (
     sup: any,
     items: any[],
+    customPrices?: Record<string, number>,
   ) => { total: number; breakdown: Record<string, number> };
   selectedItemsDetails: any[];
   validSuppliers: any[];
   handlePoTaxCategoryChange: (category: string) => void;
   isSubmitting: boolean;
+  customItemPrices: Record<string, number>;
+  setCustomItemPrices: React.Dispatch<React.SetStateAction<Record<string, number>>>;
 }
 
 export const CreatePoModal = memo(function CreatePoModal({
@@ -55,7 +58,28 @@ export const CreatePoModal = memo(function CreatePoModal({
   validSuppliers,
   handlePoTaxCategoryChange,
   isSubmitting,
+  customItemPrices,
+  setCustomItemPrices,
 }: CreatePoModalProps) {
+  const activeItems = revisingPo ? (revisingPo.items || []) : selectedItemsDetails;
+  const selectedSupplier = validSuppliers.find((s) => s.id === poForm.supplier_id);
+  const { total: currentDpp, breakdown: supplierBreakdown } = selectedSupplier
+    ? getSupplierTotalAndPrices(selectedSupplier, activeItems, customItemPrices)
+    : { total: 0, breakdown: {} };
+
+  const missingPriceItems = activeItems.filter((p: any) => {
+    const pId = p.pr_item_id || p.id;
+    const custom = customItemPrices[pId] ?? customItemPrices[p.item_id];
+    const unitPrice =
+      custom && custom > 0
+        ? custom
+        : (supplierBreakdown[p.item_id] ?? (p.unit_price > 0 ? p.unit_price : 0));
+    return !unitPrice || unitPrice <= 0;
+  });
+
+  const isSupplierBlocked = !revisingPo && !poForm.supplier_id;
+  const hasMissingPrices = !revisingPo && Boolean(poForm.supplier_id) && missingPriceItems.length > 0;
+
   return (
     <Modal
       isOpen={isOpen}
@@ -111,7 +135,7 @@ export const CreatePoModal = memo(function CreatePoModal({
             <div className="text-sm font-bold text-stone-900 leading-tight">
               Batch creation for{" "}
               <span className="text-stone-900 uppercase tracking-widest">
-                {revisingPo ? revisingPo.items?.length : selectedPrItems.size}{" "}
+                {activeItems.length}{" "}
                 items
               </span>
             </div>
@@ -120,20 +144,20 @@ export const CreatePoModal = memo(function CreatePoModal({
             <div className="text-[10px] text-stone-400 font-bold uppercase tracking-widest mb-1.5 text-right">
               Est. Aggregate Value
             </div>
-            <div className="text-sm font-bold text-emerald-600 font-mono">
-              {formatIDR(
-                revisingPo
-                  ? (revisingPo.items || []).reduce(
-                      (sum: number, i: any) =>
-                        sum + i.qty * (i.unit_price || 0),
-                      0,
-                    )
-                  : pendingPrs
-                      .filter((p) => selectedPrItems.has(p.pr_item_id))
-                      .reduce(
-                        (sum, p) => sum + p.qty * (p.unit_price || 0),
-                        0,
-                      ),
+            <div className="text-sm font-bold font-mono">
+              {missingPriceItems.length > 0 ? (
+                <div className="space-y-0.5">
+                  <span className="text-amber-700 text-xs font-sans font-bold">
+                    Estimasi Belum Lengkap
+                  </span>
+                  <div className="text-[10px] text-stone-500 font-sans">
+                    {missingPriceItems.length} item belum memiliki harga riil
+                  </div>
+                </div>
+              ) : (
+                <span className="text-emerald-600 font-mono">
+                  {formatIDR(currentDpp)}
+                </span>
               )}
             </div>
           </div>
@@ -178,6 +202,20 @@ export const CreatePoModal = memo(function CreatePoModal({
             Vendor Proposals (Ranked by Matrix Score)
           </label>
 
+          {isSupplierBlocked && (
+            <div className="p-3.5 mb-3 bg-amber-50/90 border border-amber-300 rounded-xl flex items-start gap-3 text-amber-900">
+              <AlertTriangle className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
+              <div className="text-xs space-y-0.5">
+                <div className="font-bold uppercase tracking-wider text-[11px] text-amber-800">
+                  Pembuatan PO Diblokir: Supplier Belum Dipilih
+                </div>
+                <div className="text-[11px] text-stone-600 leading-relaxed">
+                  Sesuai kebijakan pengadaan, PO tidak dapat dibuat tanpa supplier aktif terseleksi. Pilih salah satu vendor rekanan di bawah ini untuk melanjutkan penerbitan PO.
+                </div>
+              </div>
+            </div>
+          )}
+
           {isFetchingSuppliers ? (
             <div className="py-8 text-center bg-stone-50 border border-stone-200 rounded-xl">
               <span className="inline-block animate-spin rounded-full h-4 w-4 border-2 border-dashed border-stone-400 mr-2 align-middle"></span>
@@ -202,7 +240,8 @@ export const CreatePoModal = memo(function CreatePoModal({
                 const isSelected = poForm.supplier_id === rec.id;
                 const { total } = getSupplierTotalAndPrices(
                   rec,
-                  selectedItemsDetails,
+                  activeItems,
+                  customItemPrices,
                 );
                 return (
                   <div
@@ -251,13 +290,22 @@ export const CreatePoModal = memo(function CreatePoModal({
                         </div>
                         <div>
                           <span className="block text-[7px] uppercase tracking-widest text-stone-400 font-sans mb-1 font-bold">
-                            Logistics & Lead-Time
+                            Lead Time &amp; Preference
                           </span>
-                          <span className="font-bold text-stone-700">
-                            {(rec as any).proximityKm} km dist
+                          <span className="font-bold text-stone-700 font-mono tabular-nums">
+                            ~{(rec as any).leadTimeDays ?? 4}wd Lead Time
                           </span>{" "}
-                          <span className="text-[8px] text-stone-400">
-                            (~{(rec as any).leadTimeDays}d ETA)
+                          <span
+                            className={cn(
+                              "text-[8px]",
+                              Number((rec as any).preferredMatchCount || 0) > 0
+                                ? "text-emerald-700 font-bold"
+                                : "text-stone-400"
+                            )}
+                          >
+                            {Number((rec as any).preferredMatchCount || 0) > 0
+                              ? `· Preferred (${(rec as any).preferredMatchCount})`
+                              : "· Standard"}
                           </span>
                         </div>
                         <div>
@@ -307,82 +355,127 @@ export const CreatePoModal = memo(function CreatePoModal({
           )}
 
           {poForm.supplier_id && (
-            <div className="mt-3 bg-stone-50 border border-stone-200/60 rounded-xl p-4 transition-all">
-              <div className="text-[10px] text-stone-500 font-extrabold uppercase tracking-widest mb-2.5">
-                Selected Supplier Itemized Prices
+            <div className="mt-3 bg-stone-50 border border-stone-200/60 rounded-xl p-4 transition-all space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="text-[10px] text-stone-500 font-extrabold uppercase tracking-widest">
+                  Selected Supplier Itemized Prices
+                </div>
+                {hasMissingPrices && (
+                  <span className="text-[10px] text-rose-700 font-bold uppercase tracking-wider flex items-center gap-1 font-mono">
+                    <AlertCircle className="w-3.5 h-3.5" />
+                    {missingPriceItems.length} Item Perlu Harga Riil
+                  </span>
+                )}
               </div>
-              <div className="space-y-2">
-                {revisingPo
-                  ? (revisingPo.items || []).map((p: any) => {
-                      const sup = validSuppliers.find(
-                        (s) => s.id === poForm.supplier_id,
-                      );
-                      const breakdown = sup
-                        ? getSupplierTotalAndPrices(
-                            sup,
-                            revisingPo.items || [],
-                          ).breakdown
-                        : {};
-                      const unitPrice =
-                        breakdown[p.item_id] ?? p.unit_price ?? 0;
-                      return (
-                        <div
-                          key={p.id}
-                          className="flex justify-between items-center text-xs"
-                        >
-                          <span className="text-stone-600 font-medium">
-                            {p.item_name}{" "}
-                            <span className="font-mono text-stone-400 text-[10px]">
-                              ({p.qty} {p.uom || "qty"})
-                            </span>
+
+              {hasMissingPrices && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-800 space-y-1">
+                  <div className="font-bold flex items-center gap-1.5 text-[11px] uppercase tracking-wider">
+                    <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
+                    Penetapan Harga Riil Diperlukan
+                  </div>
+                  <p className="text-[11px] text-rose-700 leading-relaxed">
+                    Seluruh proses pengadaan melarang asumsi atau harga dummy Rp 0. Masukkan harga penawaran riil yang disepakati dari vendor untuk item berlabel di bawah ini sebelum merilis PO.
+                  </p>
+                </div>
+              )}
+
+              <div className="space-y-3 divide-y divide-stone-200/60">
+                {activeItems.map((p: any) => {
+                  const pId = p.pr_item_id || p.id;
+                  const custom = customItemPrices[pId] ?? customItemPrices[p.item_id];
+                  const catalogPrice = supplierBreakdown[p.item_id] ?? (p.unit_price > 0 ? p.unit_price : 0);
+                  const effectivePrice = (custom && custom > 0) ? custom : catalogPrice;
+                  const isUnpriced = !effectivePrice || effectivePrice <= 0;
+
+                  return (
+                    <div
+                      key={pId}
+                      className={cn(
+                        "pt-2.5 first:pt-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs",
+                        isUnpriced && "bg-amber-50/60 p-2.5 rounded-lg border border-amber-300"
+                      )}
+                    >
+                      <div className="space-y-0.5">
+                        <div className="text-stone-900 font-semibold flex items-center gap-2">
+                          <span className="font-mono text-stone-600 text-xs">
+                            {p.item_code}
                           </span>
-                          <div className="text-right">
-                            <span className="font-mono font-bold text-stone-900">
-                              {formatIDR(unitPrice)} / {p.uom || "unit"}
-                            </span>
-                            <span className="block text-[10px] text-stone-400 font-medium font-mono">
-                              Subtotal: {formatIDR(p.qty * unitPrice)}
-                            </span>
-                          </div>
+                          <span>{p.item_name}</span>
+                          <span className="font-mono text-stone-400 text-[10px]">
+                            ({p.qty} {p.uom || "unit"})
+                          </span>
                         </div>
-                      );
-                    })
-                  : pendingPrs
-                      .filter((p) => selectedPrItems.has(p.pr_item_id))
-                      .map((p) => {
-                        const sup = validSuppliers.find(
-                          (s) => s.id === poForm.supplier_id,
-                        );
-                        const breakdown = sup
-                          ? getSupplierTotalAndPrices(
-                              sup,
-                              selectedItemsDetails,
-                            ).breakdown
-                          : {};
-                        const unitPrice =
-                          breakdown[p.item_id] ?? p.unit_price ?? 0;
-                        return (
-                          <div
-                            key={p.pr_item_id}
-                            className="flex justify-between items-center text-xs"
-                          >
-                            <span className="text-stone-600 font-medium">
-                              {p.item_name}{" "}
-                              <span className="font-mono text-stone-400 text-[10px]">
-                                ({p.qty} {p.uom || "qty"})
-                              </span>
+                        {p.spec && (
+                          <div className="text-[11px] text-stone-500 truncate max-w-md">
+                            {p.spec}
+                          </div>
+                        )}
+                        {isUnpriced && (
+                          <div className="text-[10px] font-bold text-amber-700 uppercase tracking-wider flex items-center gap-1">
+                            <AlertCircle className="w-3 h-3 text-amber-600" />
+                            Belum Ada Harga Resmi (Wajib Isi Harga Penawaran)
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-3 self-end sm:self-center shrink-0">
+                        {isUnpriced || custom !== undefined ? (
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] font-bold text-stone-600 uppercase tracking-wider">
+                              Harga Riil:
                             </span>
-                            <div className="text-right">
-                              <span className="font-mono font-bold text-stone-900">
-                                {formatIDR(unitPrice)} / {p.uom || "unit"}
+                            <div className="relative">
+                              <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] font-mono text-stone-400">
+                                Rp
                               </span>
-                              <span className="block text-[10px] text-stone-400 font-medium font-mono">
-                                Subtotal: {formatIDR(p.qty * unitPrice)}
-                              </span>
+                              <input
+                                type="number"
+                                min="1"
+                                placeholder="Harga Satuan"
+                                value={custom || ""}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  const num = val === "" ? 0 : parseFloat(val);
+                                  setCustomItemPrices((prev) => ({
+                                    ...prev,
+                                    [pId]: isNaN(num) ? 0 : num,
+                                  }));
+                                }}
+                                className={cn(
+                                  "w-36 pl-8 pr-2 py-1 text-xs font-mono font-bold bg-white border rounded focus:outline-none tabular-nums",
+                                  isUnpriced
+                                    ? "border-amber-400 focus:border-amber-600 ring-1 ring-amber-300"
+                                    : "border-stone-300 focus:border-stone-900"
+                                )}
+                              />
                             </div>
                           </div>
-                        );
-                      })}
+                        ) : (
+                          <div className="text-right">
+                            <span className="font-mono font-bold text-stone-900 tabular-nums">
+                              {formatIDR(effectivePrice)} / {p.uom || "unit"}
+                            </span>
+                            <span className="block text-[10px] text-stone-400 font-medium font-mono tabular-nums">
+                              Subtotal: {formatIDR(p.qty * effectivePrice)}
+                            </span>
+                          </div>
+                        )}
+
+                        {effectivePrice > 0 && (custom !== undefined || isUnpriced) && (
+                          <div className="text-right min-w-[100px]">
+                            <span className="block text-[10px] text-stone-400 font-medium font-mono">
+                              Subtotal:
+                            </span>
+                            <span className="font-mono font-bold text-stone-900 tabular-nums text-xs">
+                              {formatIDR(p.qty * effectivePrice)}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -519,7 +612,8 @@ export const CreatePoModal = memo(function CreatePoModal({
                 const { total: calculatedDpp } = sup
                   ? getSupplierTotalAndPrices(
                       sup,
-                      revisingPo ? (revisingPo.items || []) : selectedItemsDetails,
+                      activeItems,
+                      customItemPrices,
                     )
                   : { total: 0 };
 
@@ -629,8 +723,26 @@ export const CreatePoModal = memo(function CreatePoModal({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={isSubmitting}>
-              {isSubmitting ? "Processing..." : revisingPo ? "Save PO Revision" : "Issue PO"}
+            <Button
+              type="submit"
+              disabled={isSubmitting || isSupplierBlocked || hasMissingPrices}
+              title={
+                isSupplierBlocked
+                  ? "Pilih supplier terlebih dahulu"
+                  : hasMissingPrices
+                    ? "Lengkapi harga riil semua item sebelum merilis PO"
+                    : "Rilis Purchase Order"
+              }
+            >
+              {isSubmitting
+                ? "Processing..."
+                : isSupplierBlocked
+                  ? "Pilih Supplier Dulu"
+                  : hasMissingPrices
+                    ? "Lengkapi Harga Riil"
+                    : revisingPo
+                      ? "Save PO Revision"
+                      : "Issue PO"}
             </Button>
           </div>
         </div>

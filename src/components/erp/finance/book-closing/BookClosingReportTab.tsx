@@ -333,6 +333,8 @@ export const BookClosingReportTab: React.FC<BookClosingReportTabProps> = React.m
                   date={new Date().toLocaleDateString("en-US")}
                   referenceNumber={reportData.snapshot_id || `CLOSE-${periodKey}`}
                   documentId={reportData.snapshot_id || periodKey}
+                  docType="BOOK_CLOSING"
+                  signerIdentifier={reportData.sealed_by || reportData.closed_by || reportData.verified_by}
                   isDraft={!reportData.is_sealed_snapshot}
                   signatureStatus={reportData.is_sealed_snapshot ? "signed" : "unsigned"}
                 >

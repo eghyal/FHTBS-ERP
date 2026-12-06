@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   X,
   User,
@@ -10,6 +10,7 @@ import {
   ArrowRight,
   Sparkles,
   CheckCircle2,
+  Package,
 } from "lucide-react";
 import {
   authenticateWithGoogleStore,
@@ -18,7 +19,7 @@ import {
 import { ShopProduct } from "@/types/shop";
 import { formatIDR } from "@/lib/utils";
 import { getVisitorSessionId } from "@/lib/tracker";
-import { isCorporateBusinessEmail } from "@/lib/scoutIntelligence";
+import { isCorporateBusinessEmail } from "@/lib/emailDomainUtils";
 import { Modal } from "@/components/ui/Modal";
 
 export interface PendingAuthAction {
@@ -52,6 +53,11 @@ export function CustomerAuthModal({
   const [company, setCompany] = useState("");
   const [consentTerms, setConsentTerms] = useState(true);
   const [consentProfiling, setConsentProfiling] = useState(true);
+  const [pendingImgError, setPendingImgError] = useState(false);
+
+  useEffect(() => {
+    setPendingImgError(false);
+  }, [pendingProduct?.product?.id, isOpen]);
 
   const isViewDetailAction = pendingProduct?.actionType === "VIEW_DETAIL";
   const isOpenOrdersAction = pendingProduct?.actionType === "OPEN_ORDERS";
@@ -341,14 +347,25 @@ export function CustomerAuthModal({
           {pendingProduct?.product && (
             <div className="p-2.5 rounded-xl bg-stone-50 border border-stone-200 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
-                <img
-                  src={
-                    pendingProduct.product.image_url ||
-                    "https://images.unsplash.com/photo-1590069261209-f8e9b8642343?w=800&auto=format&fit=crop&q=80"
-                  }
-                  alt={pendingProduct.product.name}
-                  className="w-10 h-10 rounded-lg object-cover border border-stone-200 shrink-0 bg-white"
-                />
+                {pendingProduct.product.image_url && !pendingImgError ? (
+                  <img
+                    src={pendingProduct.product.image_url}
+                    alt={pendingProduct.product.name}
+                    onError={() => setPendingImgError(true)}
+                    className="w-10 h-10 rounded-lg object-cover border border-stone-200 shrink-0 bg-white"
+                  />
+                ) : (
+                  <div
+                    className={`w-10 h-10 rounded-lg border flex items-center justify-center shrink-0 ${
+                      pendingProduct.product.category === "Paket Bundling Proyek" ||
+                      pendingProduct.product.item_code?.startsWith("BND-")
+                        ? "bg-red-50 border-red-200/80 text-[#b02524]"
+                        : "bg-stone-100 border-stone-200 text-stone-500"
+                    }`}
+                  >
+                    <Package className="w-4 h-4" strokeWidth={1.75} />
+                  </div>
+                )}
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-stone-900 truncate">
                     {pendingProduct.product.name}

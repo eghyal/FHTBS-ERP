@@ -266,6 +266,10 @@ export default function Customers() {
       );
       if (res.ok) {
         setDeleteConfirm(null);
+        if (selectedProfileCustomer?.id === id) {
+          setSelectedProfileCustomer(null);
+          setCustomerDetails(null);
+        }
         fetchCustomersAndLeads();
         showToast("Customer profile deleted successfully", "success");
       } else {

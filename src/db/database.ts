@@ -1,8 +1,10 @@
 import Database from "better-sqlite3";
 import path from "path";
 import fs from "fs";
+import bcrypt from "bcrypt";
 import { safeExec, runAllMigrations, runPostTableMigrations } from "./migrations/runner.ts";
 import { initAttendanceDb } from "./migrations/06_hris.ts";
+import { registerServerDailyPinHooks } from "../utils/auth.ts";
 
 // Tentukan direktori penyimpanan lokal untuk database (agar data aman dari script/kode)
 const dbDirectory = process.env.DB_DIR || path.join(process.cwd(), "data");
@@ -766,11 +768,9 @@ export function runSqliteWalCheckpoint(
 // Auto-initialize schema & tables on module load
 try {
   initDb();
-  try {
-    db.prepare("ALTER TABLE projects ADD COLUMN factory_factor REAL DEFAULT 85").run();
-  } catch {
-    // column might already exist
-  }
+  safeExec(db, "ALTER TABLE projects ADD COLUMN factory_factor REAL DEFAULT 85;");
+  safeExec(db, "ALTER TABLE users ADD COLUMN avatar_url TEXT;");
+  safeExec(db, "ALTER TABLE users ADD COLUMN daily_auth_pin_hash TEXT;");
   const hookedCount = installHybridCdcTriggers(db);
   setCdcTriggerSuppression(false, db);
   console.log(
@@ -779,6 +779,45 @@ try {
 } catch (e) {
   console.error("[Database] Auto-initialize database error:", e);
 }
+
+registerServerDailyPinHooks({
+  verify: (identifier, pin) => {
+    const cleanPin = String(pin || "").trim();
+    if (!/^\d{6}$/.test(cleanPin) || !identifier) return false;
+    try {
+      const cleanId = String(identifier).trim().toLowerCase();
+      const shortId = cleanId.includes("@") ? cleanId.split("@")[0] : cleanId;
+      const row = db
+        .prepare(
+          `SELECT daily_auth_pin_hash FROM users
+           WHERE LOWER(TRIM(username)) = ? OR LOWER(TRIM(username)) = ?
+           LIMIT 1`,
+        )
+        .get(cleanId, shortId) as { daily_auth_pin_hash?: string | null } | undefined;
+      if (!row || !row.daily_auth_pin_hash) return false;
+      return bcrypt.compareSync(cleanPin, row.daily_auth_pin_hash);
+    } catch {
+      return false;
+    }
+  },
+  hasPin: (identifier) => {
+    if (!identifier) return false;
+    try {
+      const cleanId = String(identifier).trim().toLowerCase();
+      const shortId = cleanId.includes("@") ? cleanId.split("@")[0] : cleanId;
+      const row = db
+        .prepare(
+          `SELECT daily_auth_pin_hash FROM users
+           WHERE LOWER(TRIM(username)) = ? OR LOWER(TRIM(username)) = ?
+           LIMIT 1`,
+        )
+        .get(cleanId, shortId) as { daily_auth_pin_hash?: string | null } | undefined;
+      return Boolean(row && row.daily_auth_pin_hash);
+    } catch {
+      return false;
+    }
+  },
+});
 
 export { db, safeExec, runPostTableMigrations };
 export default db;

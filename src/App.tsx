@@ -20,6 +20,7 @@ import { ToastProvider } from "./contexts/ToastContext";
 import { ShareProvider } from "./contexts/ShareContext";
 import { NotificationProvider } from "./contexts/NotificationContext";
 import { LanguageProvider } from "./contexts/LanguageContext";
+import { LenisRootProvider } from "./contexts/SmoothScrollContext";
 import { AttendanceReminder } from "@/components/shared/AttendanceReminder";
 import { useOfflineSyncStore } from "@/stores/offlineSyncStore";
 
@@ -93,6 +94,7 @@ const Customers = lazyRetry(() => import("./pages/erp/sales/Customers"));
 const Deliveries = lazyRetry(() => import("./pages/erp/sales/Deliveries"));
 const Pricing = lazyRetry(() => import("./pages/erp/procurement/Pricing"));
 const Warehouse = lazyRetry(() => import("./pages/erp/inventory/Warehouse"));
+const WarehouseExplorer = lazyRetry(() => import("./components/erp/warehouse/FileManagerPage"));
 const Vendors = lazyRetry(() => import("./pages/erp/procurement/Vendors"));
 const Logs = lazyRetry(() => import("./pages/erp/admin/Logs"));
 const Login = lazyRetry(() => import("./pages/auth/Login"));
@@ -124,7 +126,6 @@ const GeneralRequest = lazyRetry(() => import("./pages/erp/production/GeneralReq
 const Operational = lazyRetry(() => import("./pages/erp/hr/Operational"));
 const DocumentWorkspace = lazyRetry(() => import("./pages/general/Workspace").then(m => ({ default: m.DocumentWorkspace })));
 const PublicCmsAdmin = lazyRetry(() => import("./pages/erp/admin/PublicCmsAdmin"));
-const VerifyDocument = lazyRetry(() => import("./pages/public/VerifyDocument"));
 
 import HrLayout from "@/components/layouts/HrLayout";
 import { Action, hasGodMode, hasPermission } from "./utils/pbac";
@@ -218,10 +219,9 @@ function AnimatedRoutes() {
   const location = useLocation();
   const { user, isAuthChecking } = useAuth();
 
-  const isPublicOrAuthRoute =
-    ["/", "/careers", "/shop", "/login", "/hr-login", "/verify"].includes(
-      location.pathname,
-    ) || location.pathname.startsWith("/verify/");
+  const isPublicOrAuthRoute = ["/", "/careers", "/shop", "/login", "/hr-login"].includes(
+    location.pathname,
+  );
   const isHrRoute =
     location.pathname === "/hr" ||
     location.pathname.startsWith("/hr/") ||
@@ -234,8 +234,12 @@ function AnimatedRoutes() {
       : "erp-shell";
 
   return (
-    <AnimatePresence mode="wait">
-      <Routes location={location} key={shellKey}>
+    <LenisRootProvider
+      active={isPublicOrAuthRoute}
+      routeKey={location.pathname}
+    >
+      <AnimatePresence mode="wait">
+        <Routes location={location} key={shellKey}>
         {/* Unauthenticated / Public Routes */}
         <Route
           path="/"
@@ -243,26 +247,6 @@ function AnimatedRoutes() {
             <Suspense fallback={<Loader fullScreen text="Loading..." />}>
               <PageWrapper>
                 <PublicHome />
-              </PageWrapper>
-            </Suspense>
-          }
-        />
-        <Route
-          path="/verify"
-          element={
-            <Suspense fallback={<Loader fullScreen text="Loading Verification Portal..." />}>
-              <PageWrapper>
-                <VerifyDocument />
-              </PageWrapper>
-            </Suspense>
-          }
-        />
-        <Route
-          path="/verify/:sealCode"
-          element={
-            <Suspense fallback={<Loader fullScreen text="Verifying Signature Seal..." />}>
-              <PageWrapper>
-                <VerifyDocument />
               </PageWrapper>
             </Suspense>
           }
@@ -779,6 +763,19 @@ function AnimatedRoutes() {
                         }
                       />
                       <Route
+                        path="/warehouse/explorer"
+                        element={
+                          <ProtectedRoute
+                            requiredAction={Action.VIEW_WAREHOUSE}
+                            allowedRoles={["WAREHOUSE", "QA_QC", "FC", "ADMIN"]}
+                          >
+                            <PageWrapper>
+                              <WarehouseExplorer />
+                            </PageWrapper>
+                          </ProtectedRoute>
+                        }
+                      />
+                      <Route
                         path="/customers"
                         element={
                           <ProtectedRoute
@@ -1029,6 +1026,7 @@ function AnimatedRoutes() {
         />
       </Routes>
     </AnimatePresence>
+    </LenisRootProvider>
   );
 }
 
@@ -1037,11 +1035,6 @@ function PageTitleManager() {
 
   useEffect(() => {
     const { pathname } = location;
-
-    if (pathname === "/verify" || pathname.startsWith("/verify/")) {
-      document.title = "Verify Document Seal - Paving Joss";
-      return;
-    }
 
     // Public routes: /, /login, /hr-login, /careers, /careers/*, /shop, /shop/*
     if (
@@ -1103,6 +1096,7 @@ import {
 } from "./contexts/MeetingSessionContext";
 import { MusicPlayerProvider } from "./contexts/MusicPlayerContext";
 import { GlobalMusicMiniBar } from "./components/erp/music/GlobalMusicMiniBar";
+import { UserProfileHost } from "./components/auth/UserProfileHost";
 
 export default function App() {
   return (
@@ -1124,6 +1118,7 @@ export default function App() {
                             <AttendanceReminder />
                             <FloatingMeetingHost />
                             <GlobalMusicMiniBar />
+                            <UserProfileHost />
                           </ShareProvider>
                         </MusicPlayerProvider>
                       </MeetingSessionProvider>

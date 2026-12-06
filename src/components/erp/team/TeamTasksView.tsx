@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/Table";
 import { ERP_DEPARTMENT_OPTIONS } from "@/constants/rbac";
 import { cn } from "@/lib/utils";
+import { UserAvatar } from "@/components/shared/UserAvatar";
 import { formatShortDateTime, type TeamActionTask } from "./teamTypes";
 
 interface TeamTasksViewProps {
@@ -551,11 +552,22 @@ export function TeamTasksView({
                       )}
                     </TableCell>
                     <TableCell className="whitespace-nowrap">
-                      <div className="font-medium text-stone-900 dark:text-stone-100">
-                        {t.assignee_name || t.assignee_username}
-                      </div>
-                      <div className="text-[11px] text-stone-500 dark:text-stone-400">
-                        {t.department}
+                      <div className="flex items-center gap-2.5">
+                        <UserAvatar
+                          src={t.assignee_avatar_url}
+                          name={t.assignee_name}
+                          username={t.assignee_username}
+                          size="sm"
+                          rounded="full"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-medium text-stone-900 dark:text-stone-100 truncate">
+                            {t.assignee_name || t.assignee_username}
+                          </div>
+                          <div className="text-[11px] text-stone-500 dark:text-stone-400 truncate">
+                            {t.department}
+                          </div>
+                        </div>
                       </div>
                     </TableCell>
                     <TableCell className="whitespace-nowrap">
@@ -673,8 +685,17 @@ export function TeamTasksView({
                         <div className="text-xs font-semibold text-stone-900 dark:text-stone-100 leading-snug">
                           {t.title}
                         </div>
-                        <div className="flex items-center justify-between text-[11px] text-stone-500 dark:text-stone-400 pt-1.5 border-t border-stone-100 dark:border-stone-800">
-                          <span className="truncate">@{t.assignee_username}</span>
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-stone-500 dark:text-stone-400 pt-1.5 border-t border-stone-100 dark:border-stone-800">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <UserAvatar
+                              src={t.assignee_avatar_url}
+                              name={t.assignee_name}
+                              username={t.assignee_username}
+                              size="xs"
+                              rounded="full"
+                            />
+                            <span className="truncate">{t.assignee_name || `@${t.assignee_username}`}</span>
+                          </div>
                           {renderDeadline(t)}
                         </div>
                       </div>
@@ -718,7 +739,16 @@ export function TeamTasksView({
                 <p className="text-stone-600">{editingTask.description}</p>
               )}
               <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-stone-500">
-                <span>@{editingTask.assignee_username}</span>
+                <span className="inline-flex items-center gap-1.5">
+                  <UserAvatar
+                    src={editingTask.assignee_avatar_url}
+                    name={editingTask.assignee_name}
+                    username={editingTask.assignee_username}
+                    size="xs"
+                    rounded="full"
+                  />
+                  <span>@{editingTask.assignee_username}</span>
+                </span>
                 <span>·</span>
                 <span>{editingTask.department}</span>
                 <span>·</span>

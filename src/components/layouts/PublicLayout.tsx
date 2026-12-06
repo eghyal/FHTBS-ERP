@@ -6,9 +6,11 @@ import {
   ChevronDown,
   Database,
   Users,
-  ShoppingBag,
   ArrowRight,
-  Sparkles,
+  Home,
+  Store,
+  Briefcase,
+  ShieldCheck,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -303,34 +305,31 @@ export function PublicTopExperience({
         }
       `}</style>
 
-      {/* 1. TOP ANNOUNCEMENT BAR (Light Gray Background, Plus Jakarta Sans + ASCII, Running Ticker + Soft Seamless Edge Blending) */}
+      {/* 1. TOP ANNOUNCEMENT BAR (Mineral Stone Strip, Crisp Mono Event Tag & Readable Ticker) */}
       {cms.announcement_enabled && combinedAnnouncementText && (
         <div
-          className="text-stone-800 border-b border-stone-200/45 py-2.5 px-3 sm:px-6 overflow-hidden relative z-20"
+          className="text-stone-800 border-b border-stone-200/80 py-2 px-3 sm:px-6 overflow-hidden relative z-20"
           style={{
             fontFamily:
               "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif",
             background: sceneThemeActive
-              ? `linear-gradient(180deg, #F5F5F4 0%, ${surfaceTint}95 100%)`
-              : "linear-gradient(180deg, #F5F5F4 0%, #FAF9F6 100%)",
+              ? `linear-gradient(180deg, #F5F5F4 0%, ${surfaceTint}85 100%)`
+              : "#F5F5F4",
           }}
         >
           <div className="max-w-[1400px] mx-auto flex items-center justify-between gap-4 relative">
             {eventActive && cms.event_name && (
-              <div className="public-glass-badge hidden sm:inline-flex items-center gap-2 px-2.5 py-1 rounded-md shrink-0 z-20">
+              <div className="hidden sm:inline-flex items-center border-r border-stone-300/90 pr-3.5 shrink-0 z-20">
                 <span
-                  className="public-glass-accent-blur -left-2 -top-2 w-8 h-8"
-                  style={{ backgroundColor: primaryColor }}
-                  aria-hidden="true"
-                />
-                <span className="font-mono text-[11px] font-extrabold tracking-widest uppercase text-stone-800 relative z-10">
-                  [EVENT]
+                  className="font-mono text-[11px] font-bold tracking-[0.14em] uppercase"
+                  style={{ color: badgeTextColor }}
+                >
+                  {cms.event_name}
                 </span>
               </div>
             )}
 
             <div className="flex-1 overflow-hidden relative">
-              {/* Left & Right Seamless Edge Gradient Masks */}
               <div
                 className="pointer-events-none absolute inset-y-0 left-0 w-8 bg-gradient-to-r from-[#F5F5F4] to-transparent z-10"
                 aria-hidden="true"
@@ -348,10 +347,10 @@ export function PublicTopExperience({
                   >
                     {segments.map((seg, idx) => (
                       <div key={idx} className="inline-flex items-center">
-                        <span className="mx-3.5 font-mono text-sm md:text-[15px] font-semibold select-none text-stone-400">
+                        <span className="mx-3.5 font-mono text-xs md:text-[13px] font-medium select-none text-stone-400">
                           {seg.separator}
                         </span>
-                        <span className="text-[13px] md:text-[14px] font-bold tracking-tight text-stone-800 whitespace-nowrap">
+                        <span className="text-xs md:text-[13px] font-semibold tracking-tight text-stone-800 whitespace-nowrap">
                           {seg.text}
                         </span>
                       </div>
@@ -368,7 +367,7 @@ export function PublicTopExperience({
                 }
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs md:text-[13px] font-extrabold text-white shadow-2xs transition-transform hover:scale-[1.02] shrink-0 z-20"
+                className="public-focus-ring inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold text-white transition-opacity hover:opacity-90 shrink-0 z-20 whitespace-nowrap"
                 style={{ backgroundColor: primaryColor }}
               >
                 <span>{cms.announcement_cta_label}</span>
@@ -507,80 +506,134 @@ export function PublicHeader({
       )}
 
       <header
-        className="backdrop-blur-xl border-b border-stone-200/40 sticky top-0 z-50 flex-none h-[72px] transition-colors duration-300"
+        className="backdrop-blur-md border-b border-stone-200/90 sticky top-0 z-50 flex-none h-[72px] transition-colors duration-300"
         style={{
           background:
             eventActive && cms.event_ornament_url
-              ? `linear-gradient(180deg, ${activeSurfaceTint}CC 0%, rgba(255,255,255,0.86) 100%)`
-              : "rgba(255, 255, 255, 0.88)",
+              ? `linear-gradient(180deg, ${activeSurfaceTint}BA 0%, rgba(255,255,255,0.92) 100%)`
+              : "rgba(255, 255, 255, 0.92)",
         }}
       >
-        <div className="container mx-auto px-4 lg:px-8 h-full flex justify-between items-center max-w-[1400px] relative z-10">
+        {/* 3-Zone Top Bar Contract: Brand — Nav Links — 1 Primary Action */}
+        <div className="container mx-auto px-4 lg:px-8 h-full flex justify-between items-center gap-6 lg:gap-8 max-w-[1400px] relative z-10">
+          {/* Zone 1: Brand Identity */}
           <Link
             to="/"
-            className="flex items-center gap-2.5 hover:opacity-90 transition-opacity"
+            className="public-focus-ring flex items-center gap-2.5 hover:opacity-90 transition-opacity shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b02524]/30"
           >
             <img
               src="/logo.png"
               alt="Paving Joss Logo"
-              className="h-8 md:h-10 w-auto object-contain"
+              className="h-8 md:h-9 w-auto object-contain shrink-0"
               referrerPolicy="no-referrer"
               crossOrigin="anonymous"
             />
-            <div className="flex items-center gap-2">
-              <span className="text-xl md:text-2xl font-extrabold text-stone-800 tracking-tight">
-                Paving Joss
+            <span className="font-sans text-lg md:text-[21px] font-extrabold text-stone-900 tracking-[-0.03em] leading-none whitespace-nowrap">
+              Paving Joss
+            </span>
+            {eventActive && cms.event_name && (
+              <span
+                className="hidden xl:inline-flex items-center border-l border-stone-300 pl-3 ml-1 text-[10px] font-mono font-semibold uppercase tracking-[0.14em] leading-none whitespace-nowrap"
+                style={{ color: activeBadgeText }}
+              >
+                {cms.event_name}
               </span>
-              {eventActive && cms.event_name && (
-                <span className="public-glass-badge hidden lg:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider text-stone-800">
-                  <span
-                    className="public-glass-accent-blur -left-2 -top-2 w-8 h-8"
-                    style={{ backgroundColor: activeAccent }}
-                    aria-hidden="true"
-                  />
-                  <Sparkles className="w-2.5 h-2.5 text-stone-500 relative z-10" />
-                  <span className="relative z-10">{cms.event_name}</span>
-                </span>
-              )}
-            </div>
+            )}
           </Link>
-          <nav className="hidden md:flex items-center gap-6">
+
+          {/* Zone 2: Clean Horizontal Navigation Links with Icons */}
+          <nav
+            aria-label="Navigasi utama"
+            className="hidden md:flex items-center gap-7 lg:gap-8 font-sans"
+          >
             <Link
               to="/"
-              className={`text-sm font-semibold transition-colors ${location.pathname === "/" ? "text-[#b02524]" : "text-stone-600 hover:text-[#b02524]"}`}
+              data-active={location.pathname === "/" ? "true" : "false"}
+              className={cn(
+                "public-nav-link public-focus-ring relative inline-flex items-center gap-2 py-1.5 px-1 text-[13.5px] whitespace-nowrap shrink-0 transition-all rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b02524]/30 group",
+                location.pathname === "/"
+                  ? "text-[#b02524] font-semibold after:content-[''] after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[2px] after:bg-[#b02524] after:rounded-full"
+                  : "text-stone-600 font-medium hover:text-stone-950",
+              )}
             >
-              Beranda
+              <Home
+                className={cn(
+                  "w-4 h-4 shrink-0 transition-colors",
+                  location.pathname === "/"
+                    ? "text-[#b02524]"
+                    : "text-stone-400 group-hover:text-stone-700",
+                )}
+              />
+              <span>Beranda</span>
             </Link>
             <Link
               to="/careers"
-              className={`text-sm font-semibold transition-colors ${location.pathname === "/careers" ? "text-[#b02524] font-bold" : "text-stone-600 hover:text-[#b02524]"}`}
+              data-active={location.pathname === "/careers" ? "true" : "false"}
+              className={cn(
+                "public-nav-link public-focus-ring relative inline-flex items-center gap-2 py-1.5 px-1 text-[13.5px] whitespace-nowrap shrink-0 transition-all rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b02524]/30 group",
+                location.pathname === "/careers"
+                  ? "text-[#b02524] font-semibold after:content-[''] after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[2px] after:bg-[#b02524] after:rounded-full"
+                  : "text-stone-600 font-medium hover:text-stone-950",
+              )}
             >
-              Karir
+              <Briefcase
+                className={cn(
+                  "w-4 h-4 shrink-0 transition-colors",
+                  location.pathname === "/careers"
+                    ? "text-[#b02524]"
+                    : "text-stone-400 group-hover:text-stone-700",
+                )}
+              />
+              <span>Karir</span>
             </Link>
             <Link
               to="/shop"
-              className={`text-sm font-semibold transition-colors flex items-center gap-1.5 ${location.pathname === "/shop" ? "text-[#b02524] font-bold" : "text-stone-600 hover:text-[#b02524]"}`}
+              data-active={location.pathname === "/shop" ? "true" : "false"}
+              className={cn(
+                "public-nav-link public-focus-ring relative inline-flex items-center gap-2 py-1.5 px-1 text-[13.5px] whitespace-nowrap shrink-0 transition-all rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b02524]/30 group",
+                location.pathname === "/shop"
+                  ? "text-[#b02524] font-semibold after:content-[''] after:absolute after:inset-x-0 after:-bottom-0.5 after:h-[2px] after:bg-[#b02524] after:rounded-full"
+                  : "text-stone-600 font-medium hover:text-stone-950",
+              )}
             >
-              <ShoppingBag className="w-4 h-4 text-[#b02524]" />
+              <Store
+                className={cn(
+                  "w-4 h-4 shrink-0 transition-colors",
+                  location.pathname === "/shop"
+                    ? "text-[#b02524]"
+                    : "text-stone-400 group-hover:text-stone-700",
+                )}
+              />
               <span>Toko Pabrik</span>
             </Link>
+          </nav>
 
+          {/* Zone 3: Primary Action + Mobile Trigger */}
+          <div className="flex items-center gap-2 shrink-0">
             <div
-              className="relative ml-2"
+              className="hidden md:block relative"
               onMouseEnter={handleMouseEnter}
               onMouseLeave={handleMouseLeave}
             >
               <button
                 type="button"
                 onClick={() => setIsOpOpen((prev) => !prev)}
+                aria-expanded={isOpOpen}
+                aria-haspopup="menu"
                 className={cn(
-                  "flex items-center gap-2 px-4 py-2 border rounded-lg text-xs font-bold uppercase tracking-wider transition-all cursor-pointer",
+                  "public-focus-ring flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-semibold tracking-normal transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 border select-none",
                   isOpOpen
-                    ? "bg-stone-100 border-stone-300 text-stone-900 shadow-inner"
-                    : "bg-stone-50 hover:bg-stone-100 border-stone-200 text-stone-800",
+                    ? "bg-stone-100 border-stone-300 text-stone-900 shadow-xs"
+                    : "bg-white hover:bg-stone-50 border-stone-200 hover:border-stone-300 text-stone-700 hover:text-stone-950 shadow-2xs",
                 )}
               >
-                Operasional
+                <ShieldCheck
+                  className={cn(
+                    "w-4 h-4 shrink-0 transition-colors",
+                    isOpOpen ? "text-[#b02524]" : "text-stone-500",
+                  )}
+                />
+                <span className="font-sans font-semibold">Portal Operasional</span>
                 <ChevronDown
                   className={cn(
                     "w-3.5 h-3.5 text-stone-400 transition-transform duration-200",
@@ -589,135 +642,137 @@ export function PublicHeader({
                 />
               </button>
 
-              {/* Invisible padding bridge so hover isn't lost */}
               <div
                 className={cn(
-                  "absolute top-full right-0 pt-2 w-64 transition-all duration-200 z-50",
+                  "absolute top-full right-0 pt-2 w-48 transition-all duration-150 z-50",
                   isOpOpen
                     ? "opacity-100 pointer-events-auto translate-y-0"
-                    : "opacity-0 pointer-events-none translate-y-2",
+                    : "opacity-0 pointer-events-none -translate-y-1",
                 )}
               >
-                <div className="bg-white border border-stone-200/80 rounded-xl shadow-[0_20px_50px_rgba(0,0,0,0.1)] flex flex-col p-2 gap-1 relative overflow-hidden">
-                  <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#b02524] to-stone-200" />
+                <div
+                  role="menu"
+                  className="bg-white/95 backdrop-blur-md border border-stone-200/90 rounded-xl shadow-lg shadow-stone-900/5 p-1.5 flex flex-col gap-0.5"
+                >
                   <Link
                     to="/login"
+                    role="menuitem"
                     onClick={() => setIsOpOpen(false)}
-                    className="flex items-center gap-3 px-3 py-3 hover:bg-stone-50 rounded-lg transition-all group/link mt-1"
+                    className="public-focus-ring flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-stone-700 hover:text-stone-950 hover:bg-stone-50 transition-colors group/link"
                   >
-                    <div className="w-10 h-10 rounded-lg bg-rose-50 border border-rose-200/80 flex items-center justify-center group-hover/link:bg-white group-hover/link:shadow-sm transition-all group-hover/link:-translate-y-0.5">
-                      <Database className="w-4.5 h-4.5 text-[#b02524]" />
-                    </div>
-                    <div className="flex flex-col">
-                      <span className="text-[12px] font-bold uppercase tracking-widest text-stone-900">
-                        Portal ERP
-                      </span>
-                      <span className="text-[10px] text-stone-500 font-medium">
-                        Perencanaan Sumber Daya Pabrik
-                      </span>
-                    </div>
+                    <Database className="w-4 h-4 text-stone-400 group-hover/link:text-[#b02524] transition-colors shrink-0" />
+                    <span className="font-sans">Portal ERP</span>
                   </Link>
-                  <div className="h-px bg-stone-100 mx-2" />
+
+                  <div className="h-px bg-stone-100 my-0.5" />
+
                   <Link
                     to="/hr-login"
+                    role="menuitem"
                     onClick={() => setIsOpOpen(false)}
-                    className="flex items-center gap-3 px-3 py-3 hover:bg-emerald-50/50 rounded-lg transition-all group/link"
+                    className="public-focus-ring flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-stone-700 hover:text-stone-950 hover:bg-stone-50 transition-colors group/link"
                   >
-                    <div className="w-10 h-10 rounded-lg bg-emerald-50 border border-emerald-200/80 flex items-center justify-center group-hover/link:bg-white group-hover/link:shadow-sm transition-all group-hover/link:-translate-y-0.5">
-                      <Users className="w-4.5 h-4.5 text-emerald-600" />
-                    </div>
-                    <div className="flex flex-col">
-                      <span className="text-[12px] font-bold uppercase tracking-widest text-emerald-800">
-                        Portal SDM
-                      </span>
-                      <span className="text-[10px] text-emerald-600/80 font-medium">
-                        Sistem Manajemen Personalia &amp; HR
-                      </span>
-                    </div>
+                    <Users className="w-4 h-4 text-stone-400 group-hover/link:text-emerald-700 transition-colors shrink-0" />
+                    <span className="font-sans">Portal SDM</span>
                   </Link>
                 </div>
               </div>
             </div>
-          </nav>
-          <button
-            onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-            className="md:hidden inline-flex items-center justify-center p-2 text-stone-600 hover:text-[#b02524] hover:bg-stone-100 rounded-lg transition-colors"
-            aria-label="Buka menu navigasi"
-            aria-expanded={isMobileMenuOpen}
-          >
-            {isMobileMenuOpen ? (
-              <X className="w-6 h-6" />
-            ) : (
-              <Menu className="w-6 h-6" />
-            )}
-          </button>
+
+            <button
+              type="button"
+              onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+              className="public-focus-ring md:hidden inline-flex items-center justify-center min-w-[44px] min-h-[44px] text-stone-700 hover:text-stone-950 hover:bg-stone-100 rounded-lg transition-colors"
+              aria-label="Buka menu navigasi"
+              aria-expanded={isMobileMenuOpen}
+            >
+              {isMobileMenuOpen ? (
+                <X className="w-5 h-5" />
+              ) : (
+                <Menu className="w-5 h-5" />
+              )}
+            </button>
+          </div>
         </div>
 
-        {/* Seamless Bottom Gradient Bridge + Ambient Scene Glow into Public Page */}
+        {/* Seamless Bottom Gradient Bridge into Public Page */}
         <div
-          className="pointer-events-none absolute inset-x-0 top-full h-16 z-0"
+          className="pointer-events-none absolute inset-x-0 top-full h-12 z-0"
           style={{
             background:
               location.pathname === "/careers"
-                ? "linear-gradient(180deg, rgba(0,0,0,0.12) 0%, rgba(0,0,0,0) 100%)"
+                ? "linear-gradient(180deg, rgba(0,0,0,0.08) 0%, rgba(0,0,0,0) 100%)"
                 : sceneThemeActive
-                  ? `linear-gradient(180deg, ${activeSurfaceTint}BF 0%, ${activeSurfaceTint}52 46%, rgba(245,245,244,0) 100%)`
-                  : "linear-gradient(180deg, rgba(255,255,255,0.78) 0%, rgba(255,241,242,0.34) 42%, rgba(245,245,244,0) 100%)",
+                  ? `linear-gradient(180deg, ${activeSurfaceTint}80 0%, rgba(250,249,246,0) 100%)`
+                  : "linear-gradient(180deg, rgba(255,255,255,0.6) 0%, rgba(250,249,246,0) 100%)",
           }}
           aria-hidden="true"
         />
 
-        {/* Mobile Menu Dropdown (Anchored cleanly below sticky header) */}
+        {/* Mobile Menu Dropdown */}
         {isMobileMenuOpen && (
           <div className="md:hidden absolute top-full inset-x-0 z-50 px-3 pt-2">
-            <nav className="bg-white/95 backdrop-blur-xl border border-stone-200/80 rounded-2xl shadow-[0_18px_40px_rgba(0,0,0,0.1)] p-3 flex flex-col gap-1">
+            <nav
+              aria-label="Navigasi seluler"
+              className="bg-white border border-stone-200 rounded-xl shadow-lg p-3 flex flex-col gap-1"
+            >
               <Link
                 to="/"
                 onClick={() => setIsMobileMenuOpen(false)}
-                className={`px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors flex items-center justify-between ${location.pathname === "/" ? "bg-rose-50 text-[#b02524] font-bold" : "text-stone-600 hover:bg-stone-50"}`}
+                className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-sm font-sans font-medium transition-colors flex items-center gap-3 ${
+                  location.pathname === "/"
+                    ? "bg-stone-100 text-[#b02524] font-semibold"
+                    : "text-stone-700 hover:bg-stone-50"
+                }`}
               >
+                <Home className="w-4 h-4 shrink-0 text-stone-500" />
                 <span>Beranda</span>
               </Link>
               <Link
                 to="/careers"
                 onClick={() => setIsMobileMenuOpen(false)}
-                className={`px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors flex items-center justify-between ${location.pathname === "/careers" ? "bg-rose-50 text-[#b02524] font-bold" : "text-stone-600 hover:bg-stone-50"}`}
+                className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-sm font-sans font-medium transition-colors flex items-center gap-3 ${
+                  location.pathname === "/careers"
+                    ? "bg-stone-100 text-[#b02524] font-semibold"
+                    : "text-stone-700 hover:bg-stone-50"
+                }`}
               >
+                <Briefcase className="w-4 h-4 shrink-0 text-stone-500" />
                 <span>Karir</span>
               </Link>
               <Link
                 to="/shop"
                 onClick={() => setIsMobileMenuOpen(false)}
-                className={`px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors flex items-center gap-2.5 ${location.pathname === "/shop" ? "bg-rose-50 text-[#b02524] font-bold" : "text-stone-600 hover:bg-stone-50"}`}
+                className={`px-3.5 py-2.5 min-h-[44px] rounded-xl text-sm font-sans font-medium transition-colors flex items-center gap-3 ${
+                  location.pathname === "/shop"
+                    ? "bg-stone-100 text-[#b02524] font-semibold"
+                    : "text-stone-700 hover:bg-stone-50"
+                }`}
               >
-                <ShoppingBag className="w-4 h-4 text-[#b02524] shrink-0" />
+                <Store className="w-4 h-4 shrink-0 text-stone-500" />
                 <span>Toko Pabrik</span>
               </Link>
 
-              <div className="mt-2 pt-2.5 border-t border-stone-100">
-                <span className="text-[10px] font-bold text-stone-400 uppercase tracking-widest px-1.5 mb-2 block">
-                  Portal Operasional Internal
+              <div className="mt-2 pt-2.5 border-t border-stone-200">
+                <span className="px-1 mb-2 text-[10px] font-mono font-medium text-stone-400 uppercase tracking-wider block">
+                  Portal Operasional
                 </span>
                 <div className="grid grid-cols-2 gap-2">
                   <Link
                     to="/login"
                     onClick={() => setIsMobileMenuOpen(false)}
-                    className="px-3 py-2.5 flex items-center justify-center gap-2 bg-[#b02524] hover:bg-[#8e1d1c] text-white rounded-xl transition-colors"
+                    className="public-focus-ring min-h-[44px] px-3 py-2.5 flex items-center justify-center gap-2 bg-stone-50 hover:bg-stone-100 border border-stone-200 text-stone-700 hover:text-stone-950 rounded-lg text-xs font-medium transition-colors"
                   >
-                    <Database className="w-4 h-4 opacity-90 shrink-0" />
-                    <span className="text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
-                      Portal ERP
-                    </span>
+                    <Database className="w-4 h-4 text-stone-400 shrink-0" />
+                    <span>Portal ERP</span>
                   </Link>
                   <Link
                     to="/hr-login"
                     onClick={() => setIsMobileMenuOpen(false)}
-                    className="px-3 py-2.5 flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl transition-colors"
+                    className="public-focus-ring min-h-[44px] px-3 py-2.5 flex items-center justify-center gap-2 bg-stone-50 hover:bg-stone-100 border border-stone-200 text-stone-700 hover:text-stone-950 rounded-lg text-xs font-medium transition-colors"
                   >
-                    <Users className="w-4 h-4 opacity-90 shrink-0" />
-                    <span className="text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
-                      Portal SDM
-                    </span>
+                    <Users className="w-4 h-4 text-stone-400 shrink-0" />
+                    <span>Portal SDM</span>
                   </Link>
                 </div>
               </div>
@@ -799,32 +854,46 @@ export function PublicFooter({
     copyright || cmsFooter?.footer_copyright || "Paving Joss - CV. Batu Emas Group";
 
   return (
-    <footer className="bg-white text-stone-800 flex-none h-[60px] md:h-[72px] flex items-center border-t border-stone-200 z-10 relative">
-      <div className="container mx-auto px-4 lg:px-8 flex flex-col md:flex-row justify-between items-center max-w-[1400px] w-full gap-2">
-        <div className="flex flex-row gap-4 md:gap-8 items-center text-[11px] md:text-sm font-medium text-stone-600">
+    <footer className="bg-white text-stone-800 flex-none border-t border-stone-200/90 z-10 relative py-8 md:py-10 font-sans">
+      <div className="container mx-auto px-4 lg:px-8 max-w-[1400px] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-6">
+        <div className="space-y-1.5">
+          <Link
+            to="/"
+            className="public-focus-ring inline-flex items-center gap-2.5 hover:opacity-90 transition-opacity rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b02524]/30"
+          >
+            <img
+              src="/logo.png"
+              alt="Paving Joss Logo"
+              className="h-6 w-auto object-contain shrink-0"
+              referrerPolicy="no-referrer"
+              crossOrigin="anonymous"
+            />
+            <span className="font-sans text-lg font-extrabold text-stone-900 tracking-[-0.03em] leading-none">
+              Paving Joss
+            </span>
+          </Link>
+          <p className="text-xs text-stone-500 leading-relaxed">
+            &copy; {currentYear} {resolvedCopyright} · Beton Pracetak &amp; Infrastruktur
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 text-xs font-mono tabular-nums text-stone-600">
           <a
             href={`mailto:${resolvedEmail}`}
-            className="hover:text-[#b02524] transition-colors flex items-center gap-2"
+            className="public-focus-ring hover:text-[#b02524] transition-colors inline-flex items-center gap-2 min-h-[36px] rounded-sm whitespace-nowrap"
           >
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-              <path d="M20 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z" />
-            </svg>
-            <span className="hidden sm:inline">{resolvedEmail}</span>
-            <span className="sm:hidden">Email</span>
+            <span>{resolvedEmail}</span>
           </a>
+          <span aria-hidden="true" className="text-stone-300">
+            ·
+          </span>
           <a
             href={resolvedTelHref}
-            className="hover:text-[#b02524] transition-colors flex items-center gap-2"
+            className="public-focus-ring hover:text-[#b02524] transition-colors inline-flex items-center gap-2 min-h-[36px] rounded-sm whitespace-nowrap"
           >
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-              <path d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24c1.12.37 2.33.57 3.57.57c.55 0 1 .45 1 1V20c0 .55-.45 1-1 1c-9.39 0-17-7.61-17-17c0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1c0 1.25.2 2.45.57 3.57c.11.35.03.74-.25 1.02l-2.2 2.2z" />
-            </svg>
-            {resolvedPhone}
+            <span>{resolvedPhone}</span>
           </a>
         </div>
-        <p className="text-[10px] md:text-xs font-semibold text-stone-500 tracking-wider">
-          &copy; {currentYear} {resolvedCopyright}
-        </p>
       </div>
     </footer>
   );

@@ -481,17 +481,6 @@ export interface DocBlock {
     approvedDate?: string;
     stampUrl?: string;
   };
-  signatureSeal?: {
-    sealCode: string;
-    signerFingerprint: string;
-    signerName: string;
-    signerRole: string;
-    signerDepartment?: string;
-    contentSha256: string;
-    issuedAt: string;
-    documentVersion?: number;
-    hmacShort?: string;
-  };
   secondarySignatoryName?: string;
   secondarySignatoryTitle?: string;
   footnotes?: DocFootnote[];

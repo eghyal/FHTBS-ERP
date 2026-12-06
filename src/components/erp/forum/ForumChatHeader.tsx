@@ -16,6 +16,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
 import { useMeetingSession } from "@/contexts/MeetingSessionContext";
+import { UserAvatar } from "@/components/shared/UserAvatar";
 import {
   type Thread,
   type Message,
@@ -110,18 +111,26 @@ export const ForumChatHeader = React.memo(function ForumChatHeader({
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
-          <div
-            className={cn(
-              "w-9 h-9 sm:w-10 sm:h-10 rounded-xl border flex items-center justify-center text-xs font-bold shrink-0 shadow-2xs",
-              getColorHash(getThreadTitle(selectedThread)),
-            )}
-          >
-            {selectedThread.is_group ? (
+          {selectedThread.is_group ? (
+            <div
+              className={cn(
+                "w-9 h-9 sm:w-10 sm:h-10 rounded-xl border flex items-center justify-center text-xs font-bold shrink-0 shadow-2xs",
+                getColorHash(getThreadTitle(selectedThread)),
+              )}
+            >
               <Users className="w-4 h-4" />
-            ) : (
-              getThreadTitle(selectedThread).substring(0, 2).toUpperCase()
-            )}
-          </div>
+            </div>
+          ) : (
+            <UserAvatar
+              src={peer?.avatar_url}
+              name={peer?.name || getThreadTitle(selectedThread)}
+              username={peer?.username}
+              size="md"
+              rounded="xl"
+              className="w-9 h-9 sm:w-10 sm:h-10 shadow-2xs"
+              fallbackClassName={getColorHash(getThreadTitle(selectedThread))}
+            />
+          )}
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <h3 className="font-extrabold text-stone-900 text-xs sm:text-sm tracking-tight leading-tight truncate">

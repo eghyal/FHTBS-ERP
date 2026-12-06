@@ -13,7 +13,6 @@ import {
   createStrictCorsMiddleware,
   csrfOriginGuardMiddleware,
   authRateLimiter,
-  verifyRateLimiter,
   sensitiveWriteRateLimiter,
   generalApiRateLimiter,
   createSecurityRouter,
@@ -36,6 +35,7 @@ import { hrAttendanceRouter } from "./src/routes/attendance.ts";
 import { hrRouter } from "./src/routes/hr.ts";
 import { router as hrPayrollRouter } from "./src/routes/payroll.ts";
 import { inventoryRouter } from "./src/routes/inventory.ts";
+import { warehouseLocationsRouter } from "./src/routes/warehouse/locations.ts";
 import migrationRouter from "./src/routes/migration.ts";
 import { router as productionRouter } from "./src/routes/production.ts";
 import { router as projectsRouter } from "./src/routes/projects.ts";
@@ -53,6 +53,7 @@ import { mobileRouter } from "./src/routes/mobile.ts";
 import { teamRouter } from "./src/routes/team.ts";
 import { musicRouter } from "./src/routes/music.ts";
 import { calendarRouter } from "./src/routes/calendar.ts";
+import { qrsigRouter } from "./src/routes/qrsig.ts";
 
 process.on("unhandledRejection", (reason: any) => {
   console.warn(
@@ -105,7 +106,6 @@ app.use(cookieParser());
 app.use("/api/auth/login", authRateLimiter);
 app.use("/api/auth/register", authRateLimiter);
 app.use("/api/mobile/auth/login", authRateLimiter);
-app.use("/api/public/verify-document", verifyRateLimiter);
 app.use("/api/upload", sensitiveWriteRateLimiter);
 app.use("/api/supabase", sensitiveWriteRateLimiter);
 app.use("/api/migration", sensitiveWriteRateLimiter);
@@ -326,6 +326,7 @@ app.use(forumRouter);
 app.use(hrAttendanceRouter);
 app.use(hrRouter);
 app.use(hrPayrollRouter);
+app.use(warehouseLocationsRouter);
 app.use(inventoryRouter);
 app.use("/api", migrationRouter);
 app.use(productionRouter);
@@ -343,6 +344,7 @@ app.use(mobileRouter);
 app.use(teamRouter);
 app.use(musicRouter);
 app.use(calendarRouter);
+app.use(qrsigRouter);
 
 app.use("/api", (_req, res) => {
   res.status(404).json({ error: "API endpoint not found" });

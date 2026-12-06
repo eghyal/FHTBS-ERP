@@ -69,7 +69,6 @@ export function PotentialCustomersFilters({
           <option value="NEW_INTENT">New Intent</option>
           <option value="SCOUTED">Scouted</option>
           <option value="CONTACTED">Contacted</option>
-          <option value="CONVERTED">Converted</option>
           <option value="DROPPED">Dropped</option>
         </Select>
 

@@ -56,6 +56,14 @@ import {
 } from "@/components/erp/bopTypes";
 import { cn } from "@/lib/utils";
 import { SPEED_FACTOR_OPTIONS } from "@/constants/production";
+import { DEFAULT_FACTORY_HOLIDAYS, type ShiftConfig } from "@/utils/calendarEngine";
+import { addWorkingHoursToDate } from "@/utils/scheduleEngine";
+import {
+  evaluatePpicTaktAndCapacity,
+  signedWorkingDaysDeltaIso,
+  countInclusiveWorkingDays,
+  formatLocalDateIso,
+} from "@/utils/taktEngine";
 
 interface ProductionSetupAndMasterProps {
   projectId: string;
@@ -728,11 +736,24 @@ export const ProductionSetupAndMaster: React.FC<ProductionSetupAndMasterProps> =
     );
 
     const pipeliningHoursSaved = Math.max(0, Number((unpipelinedBatchHours - baseNetHours).toFixed(1)));
-    const baseDays = Math.max(1, Math.ceil(baseNetHours / dailyShiftHrs));
 
-    // Evaluate step-level & macro contention with concurrent ongoing projects (Orchestra + Load Duet)
-    const plannedStartMs = new Date(startDate || new Date().toISOString().slice(0, 10)).getTime();
-    const preliminaryEndMs = plannedStartMs + baseDays * 86400000;
+    const shiftConfig: ShiftConfig = {
+      hoursPerDay: dailyShiftHrs,
+      shiftStartHour: 8,
+      shiftEndHour: 17,
+      lunchStartHour: 12,
+      lunchEndHour: 13,
+      workOnSaturday: false,
+      holidays: DEFAULT_FACTORY_HOLIDAYS,
+    };
+
+    const normalizedStartIso = /^\d{4}-\d{2}-\d{2}/.test(String(startDate || ""))
+      ? String(startDate).slice(0, 10)
+      : formatLocalDateIso(new Date());
+    const [sy, sm, sd] = normalizedStartIso.split("-").map((n) => parseInt(n, 10));
+    const plannedStartLocal = new Date(sy, (sm || 1) - 1, sd || 1, 8, 0, 0, 0);
+    const plannedStartMs = plannedStartLocal.getTime();
+    const preliminaryEndMs = addWorkingHoursToDate(plannedStartLocal, baseNetHours, shiftConfig).getTime();
 
     const selectedMachineIds = Array.from(
       new Set(processConfigs.flatMap((c) => c.assigned_machine_ids).filter(Boolean))
@@ -847,11 +868,16 @@ export const ProductionSetupAndMaster: React.FC<ProductionSetupAndMasterProps> =
     );
 
     const totalEstimatedHours = Number((baseNetHours + contentionHours).toFixed(1));
-    const totalEstimatedDays = Math.max(1, Math.ceil(totalEstimatedHours / dailyShiftHrs));
-
-    const finishDateObj = new Date(plannedStartMs);
-    finishDateObj.setDate(finishDateObj.getDate() + totalEstimatedDays);
-    const estimatedFinishDate = finishDateObj.toISOString().slice(0, 10);
+    const estimatedFinishLocal = addWorkingHoursToDate(
+      plannedStartLocal,
+      totalEstimatedHours,
+      shiftConfig
+    );
+    const estimatedFinishDate = formatLocalDateIso(estimatedFinishLocal);
+    const totalEstimatedDays = Math.max(
+      1,
+      countInclusiveWorkingDays(normalizedStartIso, estimatedFinishDate, shiftConfig)
+    );
 
     const rawDeadline =
       project?.ntp_deadline ||
@@ -874,13 +900,36 @@ export const ProductionSetupAndMaster: React.FC<ProductionSetupAndMasterProps> =
         ? new Date("2026-03-01").getTime()
         : fixedAnchorDate.getTime();
       const fixedDeadlineObj = new Date(baseAnchorMs + 21 * 86400000);
-      ntpDeadlineDate = fixedDeadlineObj.toISOString().slice(0, 10);
+      ntpDeadlineDate = formatLocalDateIso(fixedDeadlineObj);
     }
 
-    const deadlineMs = new Date(`${ntpDeadlineDate}T00:00:00`).getTime();
-    const finishMs = new Date(`${estimatedFinishDate}T00:00:00`).getTime();
-    const varianceDays = Math.round((deadlineMs - finishMs) / 86400000);
-    const isDelayed = varianceDays < 0;
+    const varianceDays = signedWorkingDaysDeltaIso(
+      estimatedFinishDate,
+      ntpDeadlineDate,
+      shiftConfig
+    );
+    const isDelayed = varianceDays < 0 || estimatedFinishDate > ntpDeadlineDate;
+
+    // Evaluate True Net Shift Time PPIC Takt Time vs Bottleneck Effective Cycle Time
+    const taktSummary = evaluatePpicTaktAndCapacity({
+      startDate: normalizedStartIso,
+      dueDate: ntpDeadlineDate,
+      targetOrderQty: targetQty,
+      shiftHours: dailyShiftHrs,
+      workOnSaturday: false,
+      holidays: DEFAULT_FACTORY_HOLIDAYS,
+      processes: processConfigs.map((cfg) => {
+        const stObj = stations.find(
+          (st: any) => st.id === cfg.station_id || st.station_code === cfg.station_id
+        );
+        return {
+          id: cfg.id,
+          processName: cfg.process_name,
+          stationName: stObj ? `${stObj.station_code} — ${stObj.station_name}` : cfg.station_id,
+          effectiveCtMinutes: stepEffectiveCtMins[cfg.id] || 15,
+        };
+      }),
+    });
 
     // IPQC / QC Workload & Bottleneck Calculation
     const qcGateSteps = processConfigs.filter(
@@ -961,6 +1010,7 @@ export const ProductionSetupAndMaster: React.FC<ProductionSetupAndMasterProps> =
       lfWotHrs,
       floatWotHrs,
       isCriticalMap,
+      taktSummary,
     };
   }, [
     project,
@@ -973,6 +1023,7 @@ export const ProductionSetupAndMaster: React.FC<ProductionSetupAndMasterProps> =
     factoryFactor,
     processConfigs,
     stationClusters,
+    stations,
     concurrentProjects,
   ]);
 
@@ -2079,82 +2130,176 @@ export const ProductionSetupAndMaster: React.FC<ProductionSetupAndMasterProps> =
         className={cn(
           "rounded-2xl border p-6 transition-all space-y-4",
           scheduleInsight.isDelayed
-            ? "bg-rose-50/50 border-rose-300"
-            : "bg-white border-stone-900"
+            ? "bg-rose-50/50 dark:bg-rose-950/20 border-rose-300 dark:border-rose-800"
+            : "bg-white dark:bg-stone-900 border-stone-900 dark:border-stone-700"
         )}
       >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-3 flex-1">
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-stone-500 flex-wrap">
-              <Activity className="w-4 h-4 text-stone-800" />
-              <span>Schedule Feasibility</span>
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400 flex-wrap">
+              <Activity className="w-4 h-4 text-stone-800 dark:text-stone-200" />
+              <span>Schedule Feasibility &amp; Takt Diagnostics</span>
               <span>·</span>
               <span
                 className={cn(
                   "font-mono tabular-nums",
-                  scheduleInsight.isDelayed ? "text-rose-700" : "text-emerald-700"
+                  scheduleInsight.isDelayed
+                    ? "text-rose-700 dark:text-rose-400"
+                    : "text-emerald-700 dark:text-emerald-400"
                 )}
               >
                 {scheduleInsight.isDelayed
-                  ? `DELAYED (${Math.abs(scheduleInsight.varianceDays)} DAYS LATE)`
-                  : `ON TRACK (+${scheduleInsight.varianceDays} DAYS BUFFER)`}
+                  ? `DELAYED (${Math.abs(scheduleInsight.varianceDays)} WORKING DAYS LATE)`
+                  : `ON TRACK (+${scheduleInsight.varianceDays} WORKING DAYS BUFFER)`}
               </span>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-1">
               <div>
-                <span className="text-[11px] text-stone-500 block">Single-WOT Critical Path</span>
-                <span className="text-base font-bold font-mono tabular-nums text-stone-900">
+                <span className="text-[11px] text-stone-500 dark:text-stone-400 block">
+                  Single-WOT Critical Path
+                </span>
+                <span className="text-base font-bold font-mono tabular-nums text-stone-900 dark:text-stone-100">
                   {scheduleInsight.singleWotCriticalHours}h / WOT
                 </span>
-                <span className="text-[11px] text-stone-500 block font-mono tabular-nums">
+                <span className="text-[11px] text-stone-500 dark:text-stone-400 block font-mono tabular-nums">
                   {scheduleInsight.totalLots} WOTs × {lotSize} {project?.uom || "UNIT"}
                 </span>
               </div>
 
               <div>
-                <span className="text-[11px] text-stone-500 block">
+                <span className="text-[11px] text-stone-500 dark:text-stone-400 block">
                   Estimated Completion
                 </span>
                 <span
                   className={cn(
                     "text-base font-bold font-mono tabular-nums",
-                    scheduleInsight.isDelayed ? "text-rose-700" : "text-emerald-700"
+                    scheduleInsight.isDelayed
+                      ? "text-rose-700 dark:text-rose-400"
+                      : "text-emerald-700 dark:text-emerald-400"
                   )}
                 >
                   {scheduleInsight.estimatedFinishDate}
                 </span>
-                <span className="text-[11px] text-stone-500 block font-mono tabular-nums">
-                  {scheduleInsight.totalEstimatedDays} days ({scheduleInsight.totalEstimatedHours}h)
+                <span className="text-[11px] text-stone-500 dark:text-stone-400 block font-mono tabular-nums">
+                  {scheduleInsight.totalEstimatedDays} working days ({scheduleInsight.totalEstimatedHours}h)
                 </span>
               </div>
 
               <div>
-                <span className="text-[11px] text-stone-500 block">NTP Deadline</span>
-                <span className="text-base font-bold font-mono tabular-nums text-stone-900">
+                <span className="text-[11px] text-stone-500 dark:text-stone-400 block">
+                  NTP Deadline
+                </span>
+                <span className="text-base font-bold font-mono tabular-nums text-stone-900 dark:text-stone-100">
                   {scheduleInsight.ntpDeadlineDate}
                 </span>
-                <span className="text-[11px] text-stone-500 block font-mono tabular-nums">
+                <span className="text-[11px] text-stone-500 dark:text-stone-400 block font-mono tabular-nums">
                   Overlap Saved: -{scheduleInsight.pipeliningHoursSaved}h
                 </span>
               </div>
 
               <div>
-                <span className="text-[11px] text-stone-500 block">
-                  Schedule Variance
+                <span className="text-[11px] text-stone-500 dark:text-stone-400 block">
+                  Working Day Variance
                 </span>
                 <span
                   className={cn(
                     "text-base font-bold font-mono tabular-nums",
-                    scheduleInsight.isDelayed ? "text-rose-700" : "text-emerald-700"
+                    scheduleInsight.isDelayed
+                      ? "text-rose-700 dark:text-rose-400"
+                      : "text-emerald-700 dark:text-emerald-400"
                   )}
                 >
                   {scheduleInsight.isDelayed
                     ? `${scheduleInsight.varianceDays} Days`
                     : `+${scheduleInsight.varianceDays} Days`}
                 </span>
-                <span className="text-[11px] text-stone-500 block font-mono tabular-nums">
+                <span className="text-[11px] text-stone-500 dark:text-stone-400 block font-mono tabular-nums">
                   FF: {factoryFactor}% · Shift: {shiftHours}h/d
+                </span>
+              </div>
+            </div>
+
+            {/* PPIC Takt Time vs Bottleneck Cycle Time Diagnostics */}
+            <div className="rounded-xl bg-stone-50 dark:bg-stone-800/60 border border-stone-200 dark:border-stone-700 p-3.5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400 block">
+                  PPIC Takt Time
+                </span>
+                <span className="text-sm font-bold font-mono tabular-nums text-stone-900 dark:text-stone-100">
+                  {scheduleInsight.taktSummary.taktTimeMinutes !== null
+                    ? `${scheduleInsight.taktSummary.taktTimeMinutes}m / pc`
+                    : "Window Elapsed"}
+                </span>
+                <span className="text-[10px] font-mono tabular-nums text-stone-500 dark:text-stone-400 block">
+                  {scheduleInsight.taktSummary.workingDaysInWindow} work days ·{" "}
+                  {scheduleInsight.taktSummary.netAvailableShiftMinutes.toLocaleString()}m net
+                </span>
+              </div>
+
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400 block">
+                  Bottleneck Eff. CT
+                </span>
+                <span
+                  className={cn(
+                    "text-sm font-bold font-mono tabular-nums",
+                    scheduleInsight.taktSummary.taktStatus === "CAPACITY_DEFICIT"
+                      ? "text-rose-700 dark:text-rose-400"
+                      : scheduleInsight.taktSummary.taktStatus === "TIGHT"
+                      ? "text-amber-700 dark:text-amber-400"
+                      : "text-stone-900 dark:text-stone-100"
+                  )}
+                >
+                  {scheduleInsight.taktSummary.bottleneckEffectiveCtMinutes}m / pc
+                </span>
+                <span className="text-[10px] font-mono text-stone-500 dark:text-stone-400 block truncate">
+                  {scheduleInsight.taktSummary.bottleneckProcessName ||
+                    scheduleInsight.taktSummary.bottleneckStationName ||
+                    "Routing Bottleneck"}
+                </span>
+              </div>
+
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400 block">
+                  Takt Utilization
+                </span>
+                <span
+                  className={cn(
+                    "text-sm font-bold font-mono tabular-nums",
+                    scheduleInsight.taktSummary.taktStatus === "CAPACITY_DEFICIT"
+                      ? "text-rose-700 dark:text-rose-400"
+                      : scheduleInsight.taktSummary.taktStatus === "TIGHT"
+                      ? "text-amber-700 dark:text-amber-400"
+                      : "text-emerald-700 dark:text-emerald-400"
+                  )}
+                >
+                  {scheduleInsight.taktSummary.taktUtilizationPct}% ·{" "}
+                  {scheduleInsight.taktSummary.taktStatus === "CAPACITY_DEFICIT"
+                    ? "DEFICIT"
+                    : scheduleInsight.taktSummary.taktStatus === "TIGHT"
+                    ? "TIGHT"
+                    : "OPTIMAL"}
+                </span>
+                <span className="text-[10px] font-mono tabular-nums text-stone-500 dark:text-stone-400 block">
+                  {scheduleInsight.taktSummary.taktMarginMinutes !== null
+                    ? scheduleInsight.taktSummary.taktMarginMinutes >= 0
+                      ? `+${scheduleInsight.taktSummary.taktMarginMinutes}m headroom`
+                      : `${scheduleInsight.taktSummary.taktMarginMinutes}m deficit/pc`
+                    : "Adjust start/deadline"}
+                </span>
+              </div>
+
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400 block">
+                  Daily Pace vs Line Cap
+                </span>
+                <span className="text-sm font-bold font-mono tabular-nums text-stone-900 dark:text-stone-100">
+                  {scheduleInsight.taktSummary.requiredDailyOutputUnits} req /{" "}
+                  {scheduleInsight.taktSummary.lineCapacityUnitsPerDay} cap u/d
+                </span>
+                <span className="text-[10px] font-mono tabular-nums text-stone-500 dark:text-stone-400 block">
+                  Min Shift Req: {scheduleInsight.taktSummary.minRequiredShiftHoursPerDay}h/d
                 </span>
               </div>
             </div>
@@ -2250,40 +2395,84 @@ export const ProductionSetupAndMaster: React.FC<ProductionSetupAndMasterProps> =
           </div>
         </div>
 
-        {scheduleInsight.isDelayed && (
-          <div className="p-3.5 rounded-xl bg-white border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-xs text-rose-950">
-              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-              <span>
-                Schedule exceeds NTP deadline by{" "}
-                <strong className="font-mono">{Math.abs(scheduleInsight.varianceDays)} day(s)</strong>.
-              </span>
+        {(scheduleInsight.isDelayed || scheduleInsight.taktSummary.taktStatus !== "OPTIMAL") && (
+          <div
+            className={cn(
+              "p-3.5 rounded-xl bg-white dark:bg-stone-900 border flex flex-col sm:flex-row sm:items-center justify-between gap-3",
+              scheduleInsight.isDelayed || scheduleInsight.taktSummary.taktStatus === "CAPACITY_DEFICIT"
+                ? "border-rose-200 dark:border-rose-800"
+                : "border-amber-200 dark:border-amber-800"
+            )}
+          >
+            <div className="flex items-start sm:items-center gap-2 text-xs text-stone-900 dark:text-stone-100">
+              <AlertTriangle
+                className={cn(
+                  "w-4 h-4 shrink-0 mt-0.5 sm:mt-0",
+                  scheduleInsight.isDelayed || scheduleInsight.taktSummary.taktStatus === "CAPACITY_DEFICIT"
+                    ? "text-rose-600 dark:text-rose-400"
+                    : "text-amber-600 dark:text-amber-400"
+                )}
+              />
+              <div className="space-y-0.5">
+                {scheduleInsight.isDelayed && (
+                  <div>
+                    Schedule exceeds NTP deadline by{" "}
+                    <strong className="font-mono tabular-nums text-rose-700 dark:text-rose-400">
+                      {Math.abs(scheduleInsight.varianceDays)} working day(s)
+                    </strong>
+                    .
+                  </div>
+                )}
+                <div className="text-stone-600 dark:text-stone-300">
+                  <strong className="font-mono">
+                    Takt Advisory ({scheduleInsight.taktSummary.taktUtilizationPct}% util):
+                  </strong>{" "}
+                  {scheduleInsight.taktSummary.recommendedMitigation}
+                </div>
+              </div>
             </div>
             {!isInputsDisabled && (
               <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                {lotSize > scheduleInsight.recommendedLotSize && (
+                {lotSize > scheduleInsight.recommendedLotSize && scheduleInsight.isDelayed && (
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
                     onClick={() => setLotSize(scheduleInsight.recommendedLotSize)}
-                    className="h-8 px-3 border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-900 text-xs font-bold"
+                    className="h-8 px-3 border-rose-300 dark:border-rose-700 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 text-rose-900 dark:text-rose-200 text-xs font-bold"
                   >
                     <Sliders className="w-3.5 h-3.5 mr-1.5" />
                     Set Lot Size to {scheduleInsight.recommendedLotSize}
                   </Button>
                 )}
-                {shiftHours < 16 && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => setShiftHours((prev) => Math.min(24, prev + 4))}
-                    className="h-8 px-3 bg-stone-900 hover:bg-stone-800 text-white text-xs font-bold"
-                  >
-                    <Zap className="w-3.5 h-3.5 mr-1.5" />
-                    +4h Overtime ({Math.min(24, shiftHours + 4)}h/day)
-                  </Button>
-                )}
+                {scheduleInsight.taktSummary.minRequiredShiftHoursPerDay > shiftHours &&
+                  scheduleInsight.taktSummary.minRequiredShiftHoursPerDay <= 24 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() =>
+                        setShiftHours(
+                          Math.min(24, Math.ceil(scheduleInsight.taktSummary.minRequiredShiftHoursPerDay))
+                        )
+                      }
+                      className="h-8 px-3 bg-stone-900 dark:bg-stone-100 hover:bg-stone-800 dark:hover:bg-stone-200 text-white dark:text-stone-900 text-xs font-bold"
+                    >
+                      <Zap className="w-3.5 h-3.5 mr-1.5" />
+                      Match Takt ({Math.min(24, Math.ceil(scheduleInsight.taktSummary.minRequiredShiftHoursPerDay))}h/d)
+                    </Button>
+                  )}
+                {shiftHours < 16 &&
+                  scheduleInsight.taktSummary.minRequiredShiftHoursPerDay <= shiftHours && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => setShiftHours((prev) => Math.min(24, prev + 4))}
+                      className="h-8 px-3 bg-stone-900 dark:bg-stone-100 hover:bg-stone-800 dark:hover:bg-stone-200 text-white dark:text-stone-900 text-xs font-bold"
+                    >
+                      <Zap className="w-3.5 h-3.5 mr-1.5" />
+                      +4h Overtime ({Math.min(24, shiftHours + 4)}h/day)
+                    </Button>
+                  )}
               </div>
             )}
           </div>

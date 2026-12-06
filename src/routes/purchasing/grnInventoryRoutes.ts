@@ -1,6 +1,7 @@
 import { Router } from "express";
 import db from "../../db/database.ts";
 import { requireRole } from "../../middleware/auth.ts";
+import { hasUserDailyPin, isValidDailyAuthKey } from "../../utils/auth.ts";
 import { logAudit } from "../../utils/audit.ts";
 import { syncProcurementTaskGantt } from "../../utils/ganttUtils.ts";
 import { postGoodsReceiptJournal, assertAccountingPeriodOpen, resolveOpexCoaMeta } from "../../utils/accountingBridge.ts";
@@ -10,8 +11,13 @@ import { outboxService } from "../../services/outboxService.ts";
 import { reconcileWaveAndPlanLifecycleByPo } from "./procurementPlanRoutes.ts";
 import {
   resolveGrnReceivingDisposition,
-  assertGrnEligibleForPutaway,
 } from "../../services/isa95GateService.ts";
+import {
+  intakeGrnToLocations,
+  returnStockWithLocation,
+  consumeStockWithLocation,
+} from "../../services/warehouse/ledgerLocationService.ts";
+import { WarehouseDomainError } from "../../services/warehouse/locationService.ts";
 
 export function registerGrnInventoryRoutes(purchasingRouter: Router) {
   const ensureGrnItemSplitColumns = () => {
@@ -45,7 +51,24 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
           remarks,
           rejected_grn_doc,
           items,
+          pin,
         } = req.body;
+
+        const actor =
+          (req as any).user?.username ||
+          (req.headers["x-user-email"] as string) ||
+          "";
+        if (pin !== undefined) {
+          if (!hasUserDailyPin(actor)) {
+            return res.status(400).json({
+              code: "DAILY_PIN_NOT_SET",
+              error: "Daily Auth PIN is not set. Please configure your 6-digit PIN in profile settings.",
+            });
+          }
+          if (!pin || !isValidDailyAuthKey(actor, pin)) {
+            return res.status(400).json({ error: "Invalid authorization PIN" });
+          }
+        }
 
         const poCheck = db.prepare("SELECT status FROM purchase_orders WHERE id = ?").get(po_id) as any;
         if (!poCheck) {
@@ -580,235 +603,25 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
     (req, res) => {
       try {
         ensureGrnItemSplitColumns();
-        const { grn_id } = req.body;
+        const { grn_id, target_location_id, from_location_id, serial_numbers } = req.body;
 
-        const grn = db
-          .prepare("SELECT * FROM grns WHERE id = ?")
-          .get(grn_id) as any;
-        const items = grn
-          ? (db.prepare("SELECT * FROM grn_items WHERE grn_id = ?").all(grn_id) as any[])
-          : [];
-
-        // ISA-95 Gate 3b: Strictly block Putaway on PENDING_QC, REJECTED, or 0 passed quantity
-        const putawayGate = assertGrnEligibleForPutaway(grn, items);
-        if (!putawayGate.allowed) {
-          return res.status(putawayGate.code === "ISA95_GRN_NOT_FOUND" ? 404 : 400).json({
-            error: putawayGate.error,
-            code: putawayGate.code,
-          });
-        }
-
-        const updateInventory = db.prepare(
-          `INSERT INTO inventory (item_id, physical_qty, reserved_qty, available_qty, free_stock, allocated_stock) 
-           VALUES (?, ?, 0, ?, ?, 0) 
-           ON CONFLICT(item_id) DO UPDATE SET 
-             physical_qty = COALESCE(inventory.physical_qty, 0) + excluded.physical_qty,
-             available_qty = COALESCE(inventory.available_qty, 0) + excluded.available_qty,
-             free_stock = COALESCE(inventory.free_stock, 0) + excluded.free_stock`,
-        );
-        const insertMovement = db.prepare(
-          "INSERT INTO stock_movements (id, item_id, project_id, type, qty, reference_id) VALUES (?, ?, ?, ?, ?, ?)",
-        );
-        const insertLabel = db.prepare(
-          "INSERT INTO inventory_labels (id, item_id, grn_id, original_qty, current_qty, project_id) VALUES (?, ?, ?, ?, ?, ?)",
-        );
-
-        const createdLabels: any[] = [];
         assertAccountingPeriodOpen(db);
-        db.transaction(() => {
-          const updGrn = db.prepare(
-            "UPDATE grns SET inventory_updated_at = CURRENT_TIMESTAMP WHERE id = ? AND inventory_updated_at IS NULL",
-          ).run(grn_id);
-          if (updGrn.changes === 0) {
-            throw new Error("GRN already intaken into inventory.");
-          }
 
-          db.prepare(`
-            UPDATE notice_to_down_processes
-            SET status = 'RESOLVED', resumed_at = CURRENT_TIMESTAMP, reason_detail = reason_detail || ' [AUTO-RESOLVED by Warehouse Scan]'
-            WHERE reason_category = 'MATERIAL_SHORTAGE' AND status = 'ACTIVE'
-            AND project_id IN (
-              SELECT project_id FROM purchase_orders WHERE id = ?
-            )
-          `).run(grn.po_id);
-
-          for (const item of items) {
-            const prevReceivedResult = db
-              .prepare(
-                `
-            SELECT COALESCE(SUM(COALESCE(gi.qty_passed, CASE WHEN g.qc_status = 'REJECTED' THEN 0 ELSE gi.qty_received END)), 0) as total
-            FROM grn_items gi
-            JOIN grns g ON gi.grn_id = g.id
-            WHERE g.po_id = ? AND gi.item_id = ? AND g.id != ? AND g.qc_status IN ('PASSED', 'CONDITIONAL')
-          `,
-              )
-              .get(grn.po_id, item.item_id, grn_id) as { total: number };
-
-            let remainingToSkip = prevReceivedResult.total;
-            let remainingQty =
-              item.qty_passed !== undefined && item.qty_passed !== null
-                ? Number(item.qty_passed)
-                : Number(item.qty_received || 0);
-
-            const prItems = db
-              .prepare(
-                `
-            SELECT pri.id, pri.qty, pr.project_id 
-            FROM pr_items pri
-            JOIN purchase_requests pr ON pri.pr_id = pr.id
-            WHERE pri.po_id = ? AND pri.item_id = ?
-            ORDER BY pr.created_at ASC
-          `,
-              )
-              .all(grn.po_id, item.item_id) as {
-              id: string;
-              qty: number;
-              project_id: string;
-            }[];
-
-            for (const prItem of prItems) {
-              if (remainingQty <= 0) break;
-
-              let prItemRemainingQty = prItem.qty;
-              if (remainingToSkip > 0) {
-                const skipAmount = Math.min(
-                  remainingToSkip,
-                  prItemRemainingQty,
-                );
-                prItemRemainingQty -= skipAmount;
-                remainingToSkip -= skipAmount;
-              }
-
-              if (prItemRemainingQty > 0) {
-                const allocateQty = Math.min(
-                  remainingQty,
-                  prItemRemainingQty,
-                );
-                const labelId =
-                  "LBL-" +
-                  Math.random().toString(36).substr(2, 9).toUpperCase();
-
-                const isProjectSpecific =
-                  Boolean(prItem.project_id) &&
-                  !["GENERAL", "CONSUMABLE", "TRANSPORTATION", "OTHERS"].includes(
-                    String(prItem.project_id).toUpperCase(),
-                  );
-
-                if (isProjectSpecific) {
-                  db.prepare(
-                    `INSERT INTO inventory (item_id, physical_qty, reserved_qty, available_qty, free_stock, allocated_stock)
-                     VALUES (?, ?, ?, 0, 0, ?)
-                     ON CONFLICT(item_id) DO UPDATE SET
-                       physical_qty = COALESCE(inventory.physical_qty, 0) + excluded.physical_qty,
-                       reserved_qty = COALESCE(inventory.reserved_qty, 0) + excluded.reserved_qty,
-                       allocated_stock = COALESCE(inventory.allocated_stock, 0) + excluded.allocated_stock`,
-                  ).run(item.item_id, allocateQty, allocateQty, allocateQty);
-
-                  db.prepare(
-                    `INSERT INTO inventory_reservations (id, item_id, project_id, spk_id, qty, status)
-                     VALUES (?, ?, ?, ?, ?, 'ACTIVE')`,
-                  ).run(
-                    `RES-GRN-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
-                    item.item_id,
-                    prItem.project_id,
-                    grn_id,
-                    allocateQty,
-                  );
-                } else {
-                  updateInventory.run(item.item_id, allocateQty, allocateQty, allocateQty);
-                }
-
-                insertMovement.run(
-                  "MOV-" + Math.random().toString(36).substr(2, 9),
-                  item.item_id,
-                  prItem.project_id || null,
-                  isProjectSpecific ? "GRN_ALLOCATION" : "GRN",
-                  allocateQty,
-                  grn_id,
-                );
-                insertLabel.run(
-                  labelId,
-                  item.item_id,
-                  grn_id,
-                  allocateQty,
-                  allocateQty,
-                  prItem.project_id || null,
-                );
-                createdLabels.push({
-                  id: labelId,
-                  item_id: item.item_id,
-                  qty: allocateQty,
-                  project_id: prItem.project_id || null,
-                });
-                remainingQty -= allocateQty;
-              }
-            }
-
-            if (remainingQty > 0) {
-              updateInventory.run(item.item_id, remainingQty, remainingQty, remainingQty);
-              insertMovement.run(
-                "MOV-" + Math.random().toString(36).substr(2, 9),
-                item.item_id,
-                null,
-                "GRN",
-                remainingQty,
-                grn_id,
-              );
-              const labelId =
-                "LBL-" +
-                Math.random().toString(36).substr(2, 9).toUpperCase();
-              insertLabel.run(
-                labelId,
-                item.item_id,
-                grn_id,
-                remainingQty,
-                remainingQty,
-                null,
-              );
-              createdLabels.push({
-                id: labelId,
-                item_id: item.item_id,
-                qty: remainingQty,
-                project_id: null,
-              });
-            }
-          }
-
-          try {
-            const linkedPrIds = db
-              .prepare("SELECT DISTINCT pr_id FROM pr_items WHERE po_id = ?")
-              .all(grn.po_id) as { pr_id: string }[];
-
-            for (const { pr_id } of linkedPrIds) {
-              const unreceivedItems = db
-                .prepare(
-                  `SELECT COUNT(*) as cnt
-                   FROM pr_items pri
-                   LEFT JOIN purchase_orders po ON pri.po_id = po.id
-                   WHERE pri.pr_id = ?
-                     AND (pri.po_id IS NULL OR po.status NOT IN ('RECEIVED', 'FINISHED'))`,
-                )
-                .get(pr_id) as { cnt: number };
-
-              if ((unreceivedItems?.cnt || 0) === 0) {
-                db.prepare(
-                  "UPDATE purchase_requests SET status = 'RECEIVED' WHERE id = ?",
-                ).run(pr_id);
-              }
-            }
-
-            db.prepare(`
-              UPDATE general_requests
-              SET status = 'COMPLETED',
-                  grn_id = ?,
-                  received_at = COALESCE(received_at, CURRENT_TIMESTAMP),
-                  updated_at = CURRENT_TIMESTAMP
-              WHERE po_id = ? 
-                 OR pr_id IN (SELECT pr_id FROM pr_items WHERE po_id = ?)
-                 OR id IN (SELECT general_request_id FROM purchase_requests WHERE id IN (SELECT pr_id FROM pr_items WHERE po_id = ?))
-            `).run(grn_id, grn.po_id, grn.po_id, grn.po_id);
-          } catch (_) {}
-        })();
+        const actorEmail = (req.headers["x-user-email"] as string) || "WAREHOUSE";
+        const { grn, createdLabels } = intakeGrnToLocations(
+          {
+            grn_id,
+            target_location_id,
+            from_location_id,
+            recorded_by: {
+              id: (req as any).userId || actorEmail,
+              username: actorEmail,
+              role: (req as any).userRole || (req as any).user?.role || "WAREHOUSE",
+            },
+            serial_numbers,
+          },
+          db,
+        );
 
         cacheService.invalidateNamespace("items");
 
@@ -868,7 +681,7 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
               total_inventory_cost: grnValue,
               debit_account: debitAccount,
               entry_date: grn.received_date ? `${String(grn.received_date).slice(0, 10)}T12:00:00.000Z` : undefined,
-              user: (req.headers["x-user-email"] as string) || "WAREHOUSE",
+              user: actorEmail,
             });
           }
         } catch (accErr) {
@@ -943,6 +756,9 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
           received_date: grn.received_date || new Date().toISOString(),
         });
       } catch (error: any) {
+        if (error instanceof WarehouseDomainError) {
+          return res.status(error.status).json({ error: error.message, code: error.code });
+        }
         console.error(error);
         res
           .status(500)
@@ -992,64 +808,36 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
     requireRole(["PRODUCTION", "PPIC", "WAREHOUSE", "QA_QC", "FC", "ADMIN"]),
     (req, res) => {
       try {
-        const { item_id, qty, project_id, recorded_by } = req.body;
+        const {
+          item_id,
+          qty,
+          project_id,
+          recorded_by,
+          from_location_id,
+          to_location_id,
+          reason_code,
+        } = req.body;
 
-        const transaction = db.transaction(() => {
-          if (project_id) {
-            const project = db
-              .prepare("SELECT status FROM projects WHERE id = ?")
-              .get(project_id) as { status: string } | undefined;
-            if (project && project.status === "FINISHED") {
-              throw new Error("Cannot return items for a finished project.");
-            }
-          }
-
-          db.prepare(
-            `UPDATE inventory
-             SET free_stock = COALESCE(free_stock, 0) + ?,
-                 available_qty = COALESCE(available_qty, 0) + ?,
-                 physical_qty = COALESCE(physical_qty, 0) + ?
-             WHERE item_id = ?`,
-          ).run(qty, qty, qty, item_id);
-
-          const movId = "MOV-" + Math.random().toString(36).substr(2, 9);
-          db.prepare(
-            "INSERT INTO stock_movements (id, item_id, project_id, type, qty, recorded_by) VALUES (?, ?, ?, ?, ?, ?)",
-          ).run(
-            movId,
+        returnStockWithLocation(
+          {
             item_id,
-            project_id || null,
-            "RETURN",
-            qty,
-            recorded_by || "SHOP_FLOOR",
-          );
+            qty: Number(qty),
+            project_id,
+            recorded_by,
+            from_location_id,
+            to_location_id,
+            reason_code,
+          },
+          db,
+        );
 
-          if (project_id) {
-            const bom = db
-              .prepare(
-                "SELECT id FROM boms WHERE project_id = ? AND item_id = ?",
-              )
-              .get(project_id, item_id) as { id: string } | undefined;
-            if (bom) {
-              db.prepare(
-                "UPDATE bom_item_consumption SET qty_consumed = MAX(0, qty_consumed - ?), updated_at = CURRENT_TIMESTAMP WHERE bom_id = ?",
-              ).run(qty, bom.id);
-              
-              db.prepare(
-                "UPDATE boms SET received_by_production = MAX(0, COALESCE(received_by_production, 0) - ?) WHERE id = ?",
-              ).run(qty, bom.id);
-            }
-          }
-        });
-
-        transaction();
         cacheService.invalidateNamespace("items");
         res.json({ success: true });
       } catch (err: any) {
         console.error(err);
         res
-          .status(400)
-          .json({ error: err.message || "Failed to return item" });
+          .status(err instanceof WarehouseDomainError ? err.status : 400)
+          .json({ error: err.message || "Failed to return item", code: err?.code });
       }
     },
   );
@@ -1059,140 +847,29 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
     requireRole(["PRODUCTION", "PPIC", "WAREHOUSE", "FC", "ADMIN"]),
     (req, res) => {
       try {
-        const { item_id, qty, project_id, recorded_by } = req.body;
+        const {
+          item_id,
+          qty,
+          project_id,
+          recorded_by,
+          from_location_id,
+          to_location_id,
+          reason_code,
+        } = req.body;
 
-        const transaction = db.transaction(() => {
-          if (project_id) {
-            const project = db
-              .prepare("SELECT id, name, qty, status FROM projects WHERE id = ?")
-              .get(project_id) as { id: string; name: string; qty: number; status: string } | undefined;
-            if (!project) {
-              throw new Error("Target project not found.");
-            }
-            if (project.status === "FINISHED") {
-              throw new Error("Cannot consume items for a finished project.");
-            }
-
-            const bom = db
-              .prepare(
-                `SELECT b.id, b.required_qty, COALESCE(i.name, i.item_code, b.item_id) as item_name, COALESCE(i.uom, 'PCS') as uom
-                 FROM boms b
-                 LEFT JOIN items i ON (b.item_id = i.id OR b.item_id = i.item_code)
-                 WHERE b.project_id = ? AND (b.item_id = ? OR b.item_id = (SELECT item_code FROM items WHERE id = ?))`
-              )
-              .get(project_id, item_id, item_id) as { id: string; required_qty: number; item_name: string; uom: string } | undefined;
-
-            if (!bom) {
-              throw new Error(
-                `Item is not allocated in the Bill of Materials (BOM) for Project ${project.name || project_id}. Checkout is restricted.`
-              );
-            }
-
-            const spkQty = Number(project.qty) || 1;
-            const totalSpkRequired = Number(bom.required_qty) * spkQty;
-            const bic = db
-              .prepare("SELECT qty_consumed FROM bom_item_consumption WHERE bom_id = ?")
-              .get(bom.id) as { qty_consumed: number } | undefined;
-            const currentConsumed = Number(bic?.qty_consumed || 0);
-            const remainingAllowed = Math.max(0, totalSpkRequired - currentConsumed);
-
-            if (qty > remainingAllowed) {
-              throw new Error(
-                `Checkout of ${qty} ${bom.uom} exceeds SPK engineering limit! Total SPK required: ${totalSpkRequired} ${bom.uom} (BOM ${bom.required_qty} × ${spkQty} SPK Qty), already consumed: ${currentConsumed} ${bom.uom}. Maximum remaining allowed: ${remainingAllowed} ${bom.uom}.`
-              );
-            }
-          }
-
-          const inv = db
-            .prepare("SELECT COALESCE(free_stock, 0) as free_stock, COALESCE(allocated_stock, 0) as allocated_stock FROM inventory WHERE item_id = ?")
-            .get(item_id) as { free_stock: number; allocated_stock: number } | undefined;
-
-          if (!inv) {
-            throw new Error(`Insufficient stock for item ${item_id}`);
-          }
-
-          let remainingQtyToConsume = qty;
-
-          if (project_id) {
-            const labelAllocations = db.prepare(
-              "SELECT SUM(current_qty) as total FROM inventory_labels WHERE item_id = ? AND project_id = ?"
-            ).get(item_id, project_id) as { total: number };
-            
-            const allocAvailable = Math.min(inv.allocated_stock, labelAllocations?.total || 0);
-            
-            if (allocAvailable > 0) {
-              const toConsumeFromAlloc = Math.min(allocAvailable, remainingQtyToConsume);
-              db.prepare(
-                `UPDATE inventory
-                 SET allocated_stock = MAX(0, COALESCE(allocated_stock, 0) - ?),
-                     reserved_qty = MAX(0, COALESCE(reserved_qty, 0) - ?),
-                     physical_qty = MAX(0, COALESCE(physical_qty, 0) - ?)
-                 WHERE item_id = ?`
-              ).run(toConsumeFromAlloc, toConsumeFromAlloc, toConsumeFromAlloc, item_id);
-              
-              const labels = db.prepare(
-                 "SELECT id, current_qty FROM inventory_labels WHERE item_id = ? AND project_id = ? AND current_qty > 0 ORDER BY created_at ASC"
-              ).all(item_id, project_id) as any[];
-              
-              let labelDeduct = toConsumeFromAlloc;
-              for (const lbl of labels) {
-                 if (labelDeduct <= 0) break;
-                 const deduct = Math.min(lbl.current_qty, labelDeduct);
-                 db.prepare("UPDATE inventory_labels SET current_qty = current_qty - ? WHERE id = ?").run(deduct, lbl.id);
-                 labelDeduct -= deduct;
-              }
-              
-              remainingQtyToConsume -= toConsumeFromAlloc;
-            }
-          }
-
-          if (remainingQtyToConsume > 0) {
-            const info = db.prepare(
-              `UPDATE inventory
-               SET free_stock = free_stock - ?,
-                   available_qty = MAX(0, COALESCE(available_qty, free_stock) - ?),
-                   physical_qty = MAX(0, COALESCE(physical_qty, free_stock) - ?)
-               WHERE item_id = ? AND free_stock >= ?`
-            ).run(remainingQtyToConsume, remainingQtyToConsume, remainingQtyToConsume, item_id, remainingQtyToConsume);
-            if (info.changes === 0) {
-              throw new Error(`Insufficient stock for item ${item_id}`);
-            }
-          }
-
-          const movId = "MOV-" + Math.random().toString(36).substr(2, 9);
-          db.prepare(
-            "INSERT INTO stock_movements (id, item_id, project_id, type, qty, recorded_by) VALUES (?, ?, ?, ?, ?, ?)",
-          ).run(
-            movId,
+        consumeStockWithLocation(
+          {
             item_id,
-            project_id || null,
-            "CONSUMPTION",
-            -qty,
-            recorded_by || "SHOP_FLOOR",
-          );
+            qty: Number(qty),
+            project_id,
+            recorded_by,
+            from_location_id,
+            to_location_id,
+            reason_code,
+          },
+          db,
+        );
 
-          if (project_id) {
-            const bom = db
-              .prepare(
-                "SELECT id FROM boms WHERE project_id = ? AND (item_id = ? OR item_id = (SELECT item_code FROM items WHERE id = ?))",
-              )
-              .get(project_id, item_id, item_id) as { id: string } | undefined;
-            if (bom) {
-              const bicId = "BIC-" + Math.random().toString(36).substr(2, 9);
-              db.prepare(`
-                INSERT INTO bom_item_consumption (id, bom_id, qty_consumed, updated_at)
-                VALUES (?, ?, ?, CURRENT_TIMESTAMP)
-                ON CONFLICT(bom_id) DO UPDATE SET qty_consumed = qty_consumed + excluded.qty_consumed, updated_at = CURRENT_TIMESTAMP
-              `).run(bicId, bom.id, qty);
-              
-              db.prepare(
-                "UPDATE boms SET received_by_production = COALESCE(received_by_production, 0) + ? WHERE id = ?",
-              ).run(qty, bom.id);
-            }
-          }
-        });
-
-        transaction();
         cacheService.invalidateNamespace("items");
         if (project_id) {
           try {
@@ -1212,8 +889,8 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
       } catch (error: any) {
         console.error(error);
         res
-          .status(400)
-          .json({ error: error.message || "Failed to consume item" });
+          .status(error instanceof WarehouseDomainError ? error.status : 400)
+          .json({ error: error.message || "Failed to consume item", code: error?.code });
       }
     },
   );

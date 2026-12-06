@@ -16,6 +16,7 @@ export interface LivePeerState {
   username: string;
   displayName: string;
   department: string;
+  avatarUrl?: string | null;
   role: "HOST" | "CO_HOST" | "PARTICIPANT";
   audioEnabled: boolean;
   videoEnabled: boolean;
@@ -29,6 +30,7 @@ export interface WaitingPeerState {
   username: string;
   displayName: string;
   department: string;
+  avatarUrl?: string | null;
   requestedAt: string;
   audioEnabled?: boolean;
   videoEnabled?: boolean;
@@ -60,6 +62,7 @@ export interface DirectCallPeerProfile {
   username: string;
   name: string;
   department: string;
+  avatarUrl?: string | null;
 }
 
 export interface DirectCallRuntime {
@@ -362,7 +365,7 @@ export function getActiveRoomsSummary(): Array<{
   roomCode: string;
   peerCount: number;
   recordingActive: boolean;
-  peers: Array<{ username: string; displayName: string; department: string }>;
+  peers: Array<{ username: string; displayName: string; department: string; avatarUrl?: string | null }>;
 }> {
   const list = [];
   for (const room of activeRooms.values()) {
@@ -376,6 +379,7 @@ export function getActiveRoomsSummary(): Array<{
         username: p.username,
         displayName: p.displayName,
         department: p.department,
+        avatarUrl: p.avatarUrl || null,
       })),
     });
   }
@@ -578,13 +582,14 @@ export function attachTeamSocketHandlers(io: SocketIOServer) {
     const username: string = String(authUser.username || "").trim();
     if (!username) return;
 
-    // Fetch clean display name & department from DB
+    // Fetch clean display name, department & avatar from DB
     const dbUser = db
-      .prepare("SELECT username, name, role FROM users WHERE username = ?")
-      .get(username) as { username: string; name?: string; role?: string } | undefined;
+      .prepare("SELECT username, name, role, avatar_url FROM users WHERE LOWER(TRIM(username)) = LOWER(TRIM(?))")
+      .get(username) as { username: string; name?: string; role?: string; avatar_url?: string | null } | undefined;
 
     const displayName = dbUser?.name || authUser.name || username;
     const department = String(dbUser?.role || authUser.role || "GENERAL").toUpperCase();
+    const avatarUrl = dbUser?.avatar_url || null;
 
     // Register personal notification & direct message channel
     socket.join(`user:${username}`);
@@ -756,6 +761,7 @@ export function attachTeamSocketHandlers(io: SocketIOServer) {
             username,
             displayName,
             department,
+            avatarUrl,
             requestedAt: new Date().toISOString(),
             audioEnabled: payload?.audioEnabled !== false,
             videoEnabled: payload?.videoEnabled !== false,
@@ -770,6 +776,7 @@ export function attachTeamSocketHandlers(io: SocketIOServer) {
           username,
           displayName,
           department,
+          avatarUrl,
           role: verifiedRole,
           audioEnabled: payload?.audioEnabled !== false,
           videoEnabled: payload?.videoEnabled !== false,
@@ -797,6 +804,7 @@ export function attachTeamSocketHandlers(io: SocketIOServer) {
             username: wp.username,
             displayName: wp.displayName,
             department: wp.department,
+            avatarUrl: wp.avatarUrl || null,
             role: "PARTICIPANT",
             audioEnabled: wp.audioEnabled !== false,
             videoEnabled: wp.videoEnabled !== false,
@@ -1194,6 +1202,7 @@ export function attachTeamSocketHandlers(io: SocketIOServer) {
         roomCode: room.roomCode,
         senderUsername: username,
         senderName: displayName,
+        senderAvatarUrl: avatarUrl,
         department,
         content,
         createdAt: new Date().toISOString(),
@@ -1243,6 +1252,7 @@ function admitSocketToRoom(
     username: string;
     displayName: string;
     department: string;
+    avatarUrl?: string | null;
     role: "HOST" | "CO_HOST" | "PARTICIPANT";
     audioEnabled: boolean;
     videoEnabled: boolean;
@@ -1265,6 +1275,7 @@ function admitSocketToRoom(
     username: peerInfo.username,
     displayName: peerInfo.displayName,
     department: peerInfo.department,
+    avatarUrl: peerInfo.avatarUrl || null,
     role: peerInfo.role,
     audioEnabled: peerInfo.audioEnabled,
     videoEnabled: peerInfo.videoEnabled,

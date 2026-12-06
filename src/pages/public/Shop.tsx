@@ -51,15 +51,17 @@ import {
   ShopCmsConfig,
   ShopBundleItem,
 } from "@/constants/cmsDefaults";
-import {
-  getLatestCmsSnapshot,
-  recordServerCmsSnapshot,
-  subscribeToCmsUpdates,
-} from "@/utils/cmsLiveSync";
+import { getLatestCmsSnapshot, recordServerCmsSnapshot, subscribeToCmsUpdates } from "@/utils/cmsLiveSync";
 import { subscribeToCatalogUpdates } from "@/utils/shopLiveSync";
+import { gsap, useGSAP } from "@/lib/gsap";
+import { GsapReveal, KpiCounter, ParallaxLayer, useStaggerBatch } from "@/components/motion/GsapMotion";
 
 export default function Shop() {
   const { showToast } = useToast();
+  const shopHeroRef = useRef<HTMLElement | null>(null);
+  const bundlesGridRef = useRef<HTMLDivElement | null>(null);
+  const productsGridRef = useRef<HTMLDivElement | null>(null);
+  const infoSectionsRef = useRef<HTMLElement | null>(null);
 
   // Customer authentication state
   const [customer, setCustomer] = useState<any | null>(() => {
@@ -133,8 +135,13 @@ export default function Shop() {
   // Contact Person & Project RFQ Modal State
   const [isContactModalOpen, setIsContactModalOpen] = useState(false);
   const [selectedProductForContact, setSelectedProductForContact] = useState<ShopProduct | null>(null);
+  const [contactImgError, setContactImgError] = useState(false);
   const [rfqSubmitting, setRfqSubmitting] = useState(false);
   const [rfqResult, setRfqResult] = useState<any>(null);
+
+  useEffect(() => {
+    setContactImgError(false);
+  }, [selectedProductForContact]);
   const [rfqForm, setRfqForm] = useState({
     customer_name: "",
     company: "",
@@ -647,6 +654,49 @@ export default function Shop() {
         ? "from-emerald-900 via-emerald-800 to-teal-950 text-white"
         : "from-[#b02524] via-[#961f1e] to-stone-900 text-white";
 
+  useGSAP(
+    () => {
+      const mm = gsap.matchMedia();
+      mm.add(
+        {
+          reduce: "(prefers-reduced-motion: reduce)",
+          motion: "(prefers-reduced-motion: no-preference)",
+        },
+        (context) => {
+          if (context.conditions?.reduce) {
+            gsap.set(".shop-hero-stagger", { clearProps: "all" });
+            return;
+          }
+          gsap.from(".shop-hero-stagger", {
+            autoAlpha: 0,
+            y: 16,
+            duration: 0.55,
+            stagger: 0.07,
+            ease: "power3.out",
+            clearProps: "transform,opacity,visibility",
+          });
+        },
+      );
+      return () => mm.revert();
+    },
+    { scope: shopHeroRef },
+  );
+
+  useStaggerBatch(bundlesGridRef, {
+    selector: "[data-gsap-card]",
+    deps: [shopCms.show_bundles, shopCms.bundles?.length],
+  });
+
+  useStaggerBatch(productsGridRef, {
+    selector: "[data-gsap-card]",
+    deps: [isLoading, products.length, selectedCategory, sortBy],
+  });
+
+  useStaggerBatch(infoSectionsRef, {
+    selector: "[data-gsap-card]",
+    deps: [shopCms.show_info_sections, shopCms.fleets?.length, shopCms.faqs?.length],
+  });
+
   return (
     <div className="min-h-screen bg-[#faf9f6] text-stone-900 flex flex-col font-sans antialiased">
       {/* Unified Light-Gray ASCII Marquee Top Bar + Annual Event Ornament Banner & Scene Theme */}
@@ -676,6 +726,7 @@ export default function Shop() {
 
       {/* Sleek, Clean & Simple Header with Continuous Seamless Atmospheric Gradient Blend */}
       <section
+        ref={shopHeroRef}
         className="border-b border-stone-200/40 py-5 sm:py-7 relative overflow-hidden"
         style={{
           background: sceneThemeActive
@@ -683,9 +734,17 @@ export default function Shop() {
             : "radial-gradient(ellipse 95% 100% at 50% 0%, rgba(176, 37, 36, 0.05) 0%, rgba(255, 241, 242, 0.52) 48%, #faf9f6 100%)",
         }}
       >
+        <ParallaxLayer
+          speed={-22}
+          ariaHidden
+          className="pointer-events-none absolute -top-12 right-8 w-72 h-72 rounded-full opacity-55"
+          style={{
+            background: `radial-gradient(circle at center, ${activeSurfaceTint} 0%, transparent 72%)`,
+          }}
+        />
         <div className="max-w-[1280px] mx-auto px-3 sm:px-6 lg:px-8 relative z-10">
           {/* Catalog Section Label */}
-          <div className="flex items-center gap-2 mb-2 sm:mb-3">
+          <div className="shop-hero-stagger flex items-center gap-2 mb-2 sm:mb-3">
             <span className="public-glass-badge inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider text-stone-800">
               <span
                 className="public-glass-accent-blur -left-1 top-1/2 -translate-y-1/2 w-12 h-7"
@@ -698,7 +757,7 @@ export default function Shop() {
           </div>
 
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4">
-            <div>
+            <div className="shop-hero-stagger">
               <h1 className="text-xl sm:text-3xl font-black text-stone-900 tracking-tight">
                 {shopCms.header_title}
               </h1>
@@ -706,7 +765,7 @@ export default function Shop() {
                 {shopCms.header_subtitle}
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2.5 text-xs">
+            <div className="shop-hero-stagger flex flex-wrap items-center gap-2.5 text-xs">
               <div className="public-glass-stat-card inline-flex items-center gap-2.5 font-bold text-stone-800 px-3.5 py-2 rounded-xl">
                 <span
                   className="public-glass-accent-blur left-1 top-1/2 -translate-y-1/2 w-10 h-8 bg-emerald-500"
@@ -789,10 +848,11 @@ export default function Shop() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div ref={bundlesGridRef} className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {shopCms.bundles.map((bundle, idx) => (
                   <div
                     key={bundle.id || idx}
+                    data-gsap-card
                     className="bg-white rounded-2xl border border-stone-200/90 p-5 shadow-2xs hover:shadow-md transition-all flex flex-col justify-between gap-4"
                   >
                     <div className="space-y-2">
@@ -881,7 +941,7 @@ export default function Shop() {
           {/* Sort Selector & Product Count */}
           <div className="flex items-center justify-between md:justify-end gap-3 sm:gap-4 w-full md:w-auto shrink-0">
             <span className="text-xs font-medium text-stone-500">
-              Menampilkan <span className="font-bold font-mono tabular-nums text-stone-900">{products.length}</span> Produk
+              Menampilkan <KpiCounter value={products.length} className="font-bold font-mono text-stone-900" /> Produk
             </span>
 
             <div className="relative flex items-center">
@@ -998,27 +1058,34 @@ export default function Shop() {
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
+          <div
+            ref={productsGridRef}
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6"
+          >
             {products.map((product) => (
-              <ProductCard
-                key={product.id}
-                product={product}
-                isAuthenticated={!!customer}
-                onAddToCart={handleAddToCart}
-                onViewDetail={handleViewDetail}
-                onContactSales={(p) => handleOpenRfqModal(p)}
-              />
+              <div key={product.id} data-gsap-card className="h-full">
+                <ProductCard
+                  product={product}
+                  isAuthenticated={!!customer}
+                  onAddToCart={handleAddToCart}
+                  onViewDetail={handleViewDetail}
+                  onContactSales={(p) => handleOpenRfqModal(p)}
+                />
+              </div>
             ))}
           </div>
         )}
 
         {/* Delivery Fleet Guide, Quality Guarantees & FAQ Section (CMS Controlled) */}
         {shopCms.show_info_sections && (
-          <section className="mt-12 sm:mt-16 pt-10 border-t border-stone-200/80 space-y-10">
+          <section
+            ref={infoSectionsRef}
+            className="mt-12 sm:mt-16 pt-10 border-t border-stone-200/80 space-y-10"
+          >
             {/* Fleet Guide */}
             {Array.isArray(shopCms.fleets) && shopCms.fleets.length > 0 && (
               <div>
-                <div className="mb-5">
+                <GsapReveal y={18} className="mb-5">
                   <h2 className="text-lg sm:text-xl font-black text-stone-900 tracking-tight flex items-center gap-2">
                     <Truck className="w-5 h-5 text-[#b02524]" />
                     <span>{shopCms.fleet_section_title}</span>
@@ -1026,12 +1093,13 @@ export default function Shop() {
                   <p className="text-xs sm:text-sm text-stone-500 mt-1">
                     {shopCms.fleet_section_subtitle}
                   </p>
-                </div>
+                </GsapReveal>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                   {shopCms.fleets.map((fl, i) => (
                     <div
                       key={fl.id || i}
+                      data-gsap-card
                       className="bg-white rounded-2xl border border-stone-200/90 p-4 shadow-2xs space-y-2"
                     >
                       <h3 className="text-sm font-black text-stone-900">
@@ -1059,6 +1127,7 @@ export default function Shop() {
                   {shopCms.quality_guarantees.map((q, i) => (
                     <div
                       key={q.id || i}
+                      data-gsap-card
                       className="bg-stone-900 text-white rounded-2xl p-5 space-y-2"
                     >
                       <div className="flex items-center gap-2 text-emerald-400 font-bold text-xs">
@@ -1087,6 +1156,7 @@ export default function Shop() {
                   {shopCms.faqs.map((faq, i) => (
                     <div
                       key={faq.id || i}
+                      data-gsap-card
                       className="bg-white rounded-2xl border border-stone-200/90 p-5 space-y-1.5 shadow-2xs"
                     >
                       <h3 className="text-sm font-black text-stone-900">
@@ -1156,11 +1226,25 @@ export default function Shop() {
           {/* Selected Product Pill if opened from a specific product */}
           {selectedProductForContact && (
             <div className="flex items-center gap-3 p-3 bg-stone-50 border border-stone-200/80 rounded-2xl">
-              <img
-                src={selectedProductForContact.image_url || "https://images.unsplash.com/photo-1584463623578-3062b88137f4?w=800&auto=format&fit=crop&q=80"}
-                alt={selectedProductForContact.name}
-                className="w-12 h-12 rounded-xl object-cover border border-stone-200 shrink-0"
-              />
+              {selectedProductForContact.image_url && !contactImgError ? (
+                <img
+                  src={selectedProductForContact.image_url}
+                  alt={selectedProductForContact.name}
+                  onError={() => setContactImgError(true)}
+                  className="w-12 h-12 rounded-xl object-cover border border-stone-200 shrink-0"
+                />
+              ) : (
+                <div
+                  className={`w-12 h-12 rounded-xl border flex items-center justify-center shrink-0 ${
+                    selectedProductForContact.category === "Paket Bundling Proyek" ||
+                    selectedProductForContact.item_code?.startsWith("BND-")
+                      ? "bg-red-50 border-red-200/80 text-[#b02524]"
+                      : "bg-stone-100 border-stone-200 text-stone-500"
+                  }`}
+                >
+                  <Package className="w-5 h-5" strokeWidth={1.75} />
+                </div>
+              )}
               <div className="min-w-0 flex-1">
                 <div className="text-[10px] font-mono text-stone-400 font-bold">
                   {selectedProductForContact.item_code}

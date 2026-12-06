@@ -752,10 +752,10 @@ export function getRoleMonitoringProfile(role: Role): RoleMonitoringProfile {
     },
     PPIC: {
       role: "PPIC",
-      hubLabelId: "PPIC Hub",
-      hubLabelEn: "PPIC Hub",
-      titleId: "PPIC & MRP Hub",
-      titleEn: "PPIC & MRP Hub",
+      hubLabelId: "Production Plan",
+      hubLabelEn: "Production Plan",
+      titleId: "Production Plan",
+      titleEn: "Production Plan",
       subtitleId: "Master schedule, Work Order release & material readiness",
       subtitleEn: "Master schedule, Work Order release & material readiness",
       staffFocusId: "Material readiness and Work Order schedules.",
@@ -949,6 +949,12 @@ export function canAccessErpRoute(
   }
   if (cleanPath === "/vendors") {
     return checkRoleAndAction(["PURCHASING"], Action.VIEW_VENDORS);
+  }
+  if (cleanPath === "/warehouse/explorer") {
+    return checkRoleAndAction(
+      ["WAREHOUSE", "QA_QC", "FC", "ADMIN"],
+      Action.VIEW_WAREHOUSE,
+    );
   }
   if (cleanPath === "/warehouse") {
     return checkRoleAndAction(undefined, Action.VIEW_WAREHOUSE);

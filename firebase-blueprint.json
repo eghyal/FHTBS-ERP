@@ -264,6 +264,60 @@
         "error_log": { "type": "string" }
       },
       "required": ["id", "table_name", "status"]
+    },
+    "WarehouseLocation": {
+      "title": "WarehouseLocation",
+      "description": "Hierarchical warehouse location nodes (warehouse, zone, rack, bin, staging, quarantine, wip, incoming)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "parent_id": { "type": "string" },
+        "code": { "type": "string" },
+        "name": { "type": "string" },
+        "location_type": { "type": "string", "enum": ["warehouse", "zone", "rack", "bin", "staging", "quarantine", "wip", "incoming"] },
+        "is_active": { "type": "number" },
+        "capacity_notes": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" },
+        "deleted_at": { "type": "string" }
+      },
+      "required": ["id", "code", "name", "location_type"]
+    },
+    "ItemInstance": {
+      "title": "ItemInstance",
+      "description": "Serialized physical asset unit tracked by serial number and location",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "item_id": { "type": "string" },
+        "serial_number": { "type": "string" },
+        "asset_code": { "type": "string" },
+        "location_id": { "type": "string" },
+        "status": { "type": "string", "enum": ["available", "reserved", "quarantine", "in_transit", "consumed", "scrapped", "disposed"] },
+        "reason_code": { "type": "string" },
+        "reference_no": { "type": "string" },
+        "acquired_at": { "type": "string" },
+        "disposed_at": { "type": "string" },
+        "deleted_at": { "type": "string" }
+      },
+      "required": ["id", "item_id", "serial_number", "location_id", "status"]
+    },
+    "WarehouseLayout": {
+      "title": "WarehouseLayout",
+      "description": "2D/3D spatial grid floorplan and rack tier elevation blueprint per warehouse",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "warehouse_id": { "type": "string" },
+        "name": { "type": "string" },
+        "grid_cols": { "type": "number" },
+        "grid_rows": { "type": "number" },
+        "cell_size_m": { "type": "number" },
+        "default_rack_levels": { "type": "number" },
+        "updated_by": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["id", "warehouse_id", "grid_cols", "grid_rows"]
     }
   },
   "firestore": {
@@ -330,6 +384,18 @@
     "/migration_logs/{batchId}": {
       "schema": { "$ref": "#/entities/MigrationLog" },
       "description": "Database migration batch logs"
+    },
+    "/locations/{locationId}": {
+      "schema": { "$ref": "#/entities/WarehouseLocation" },
+      "description": "Hierarchical warehouse locations and storage bins"
+    },
+    "/item_instances/{instanceId}": {
+      "schema": { "$ref": "#/entities/ItemInstance" },
+      "description": "Serialized physical item instances and machine/tool units"
+    },
+    "/warehouse_layouts/{layoutId}": {
+      "schema": { "$ref": "#/entities/WarehouseLayout" },
+      "description": "3D warehouse floorplan grid blueprints and rack elevation tier configurations"
     }
   }
 }

@@ -29,7 +29,6 @@ const PUBLIC_OR_HIDDEN_PATHS = new Set([
   "/contact",
   "/portfolio",
   "/track",
-  "/verify",
   "/privacy",
   "/terms",
 ]);
@@ -41,6 +40,7 @@ export const GlobalMusicMiniBar: React.FC = () => {
 
   const {
     activeRoom,
+    isHost,
     currentPositionSec,
     detectedDurationSec,
     muted,
@@ -70,7 +70,6 @@ export const GlobalMusicMiniBar: React.FC = () => {
   if (
     normalizedPath === "/overview" ||
     PUBLIC_OR_HIDDEN_PATHS.has(normalizedPath) ||
-    normalizedPath.startsWith("/verify") ||
     normalizedPath.startsWith("/track")
   ) {
     return null;
@@ -155,8 +154,16 @@ export const GlobalMusicMiniBar: React.FC = () => {
 
           <button
             type="button"
+            disabled={!isHost}
             onClick={togglePlayPause}
-            className="w-7 h-7 rounded-lg bg-stone-900 text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            title={
+              !isHost
+                ? `Only room host (${activeRoom?.hostUsername || activeRoom?.ownerUsername}) can control playback`
+                : activeRoom?.isPlaying
+                  ? "Pause music"
+                  : "Play music"
+            }
+            className="w-7 h-7 rounded-lg bg-stone-900 text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 inline-flex items-center justify-center transition-colors disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shrink-0"
             aria-label={activeRoom?.isPlaying ? "Pause music" : "Play music"}
           >
             {activeRoom?.isPlaying && !duckedForCall ? (
@@ -168,8 +175,14 @@ export const GlobalMusicMiniBar: React.FC = () => {
 
           <button
             type="button"
+            disabled={!isHost}
             onClick={nextTrack}
-            className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-100 dark:hover:text-stone-100 dark:hover:bg-stone-800 transition-colors cursor-pointer shrink-0"
+            title={
+              !isHost
+                ? `Only room host (${activeRoom?.hostUsername || activeRoom?.ownerUsername}) can skip tracks`
+                : "Next track"
+            }
+            className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-100 dark:hover:text-stone-100 dark:hover:bg-stone-800 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
             aria-label="Next track"
           >
             <SkipForward className="w-3.5 h-3.5" />

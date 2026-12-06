@@ -4,7 +4,6 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { useShare } from "@/contexts/ShareContext";
 import { apiFetch } from "@/utils/api";
-import { getDailyAuthKey } from "@/utils/auth";
 import {
   FileText,
   Plus,
@@ -273,9 +272,13 @@ export default function Quotations() {
     }
   };
 
-  const handleRevise = async (note: string) => {
+  const handleRevise = async (note: string, submittedPin?: string) => {
     if (!note.trim()) {
       showToast("Validation Failed: Revision note is required.", "error");
+      return;
+    }
+    if (!submittedPin || !/^\d{6}$/.test(submittedPin)) {
+      showToast("Please enter your 6-digit Daily Auth PIN.", "error");
       return;
     }
     setIsSubmitting(true);
@@ -285,7 +288,7 @@ export default function Quotations() {
         {
           method: "POST",
           body: JSON.stringify({
-            pin: getDailyAuthKey(user?.username),
+            pin: submittedPin,
             revision_note: note,
           }),
         },
@@ -1402,6 +1405,7 @@ Best regards,`;
         partnerName={selectedQuoToAuth?.customer_name}
         amount={selectedQuoToAuth?.amount}
         isSubmitting={isSubmitting}
+        requirePin
         onRevise={handleRevise}
       />
 

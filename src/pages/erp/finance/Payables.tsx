@@ -3,7 +3,6 @@ import { apiFetch } from "@/utils/api";
 import { useToast } from "@/contexts/ToastContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { getDailyAuthKey } from "@/utils/auth";
 import { AuthorizeDocModal } from "@/components/erp/AuthorizeDocModal";
 import { ConfirmModal } from "@/components/shared/ConfirmModal";
 import { PageHeader } from "@/components/shared/PageHeader";
@@ -46,6 +45,9 @@ import { motion, AnimatePresence } from "motion/react";
 import { PrintTemplate } from "@/components/erp/PrintTemplate";
 import { PdfPreviewWrapper } from "@/components/shared/PdfPreviewWrapper";
 import { generatePDF } from "@/lib/pdfGenerator";
+import { SignatureIdentityBlock } from "@/components/shared/SignatureIdentityBlock";
+import { QrSigStampCard } from "@/components/shared/QrSigBadge";
+import { useUserDirectory, resolveSignerIdentity } from "@/utils/signatureIdentity";
 
 export default function Payables() {
   const [payables, setPayables] = useState<any[]>([]);
@@ -56,6 +58,7 @@ export default function Payables() {
     id: string;
     amount: number;
   }>({ isOpen: false, id: "", amount: 0 });
+  const [voidPin, setVoidPin] = useState("");
   const [showPayModal, setShowPayModal] = useState(false);
   const [selectedPO, setSelectedPO] = useState<any>(null);
   const [authPin, setAuthPin] = useState("");
@@ -75,8 +78,9 @@ export default function Payables() {
   const docRef = useRef<HTMLDivElement>(null);
 
   const { showToast } = useToast();
-  const { user } = useAuth();
+  const { user, requireDailyPin } = useAuth();
   const { language, t } = useLanguage();
+  const directory = useUserDirectory();
 
   const exportPayablePdf = async () => {
     if (!docRef.current || !selectedPayableForDoc) return;
@@ -115,14 +119,18 @@ export default function Payables() {
 
   const handleVoidPayment = async () => {
     if (!confirmVoid.id) return;
+    if (!requireDailyPin("Void Payment")) return;
+    if (!/^\d{6}$/.test(voidPin)) {
+      showToast("Please enter your 6-digit Daily Auth PIN to void this payment.", "error");
+      return;
+    }
     try {
-      const authPin = getDailyAuthKey(user?.username);
       const res = await apiFetch(
         `/api/finance/payables/${confirmVoid.id}/void`,
         {
           method: "PUT",
           body: JSON.stringify({
-            pin: authPin,
+            pin: voidPin,
             notes: "Voided by user via UI",
           }),
         },
@@ -131,6 +139,7 @@ export default function Payables() {
 
       if (res.ok) {
         showToast("Payment voided successfully", "success");
+        setVoidPin("");
         setConfirmVoid({ isOpen: false, id: "", amount: 0 });
         fetchPayables();
       } else {
@@ -142,8 +151,10 @@ export default function Payables() {
   };
 
   const handleVerifyBill = async () => {
-    if (!selectedPO || !authPin) {
-      showToast("Authorization PIN is required for invoice verification", "error");
+    if (!selectedPO) return;
+    if (!requireDailyPin("Vendor Bill Verification")) return;
+    if (!/^\d{6}$/.test(authPin)) {
+      showToast("Please enter your 6-digit Daily Auth PIN to verify this bill.", "error");
       return;
     }
     if (!vendorInvoiceNumber || !vendorInvoiceNumber.trim()) {
@@ -201,7 +212,12 @@ export default function Payables() {
 
   const handlePayPO = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedPO || !authPin) return;
+    if (!selectedPO) return;
+    if (!requireDailyPin("Payable Payment")) return;
+    if (!/^\d{6}$/.test(authPin)) {
+      showToast("Please enter a valid 6-digit Daily Auth PIN.", "error");
+      return;
+    }
     setIsSubmitting(true);
     try {
       const res = await apiFetch(
@@ -273,8 +289,26 @@ export default function Payables() {
         title="Void Payment"
         message={`Are you sure you want to void this payment? This will reverse the transaction and update the ledger. Amount to reverse: ${confirmVoid.amount}`}
         onConfirm={handleVoidPayment}
-        onCancel={() => setConfirmVoid({ isOpen: false, id: "", amount: 0 })}
-      />
+        onCancel={() => {
+          setVoidPin("");
+          setConfirmVoid({ isOpen: false, id: "", amount: 0 });
+        }}
+      >
+        <div className="space-y-1.5">
+          <label className="text-[11px] font-semibold text-stone-700 block">
+            6-Digit Daily Auth PIN
+          </label>
+          <Input
+            type="password"
+            inputMode="numeric"
+            maxLength={6}
+            value={voidPin}
+            onChange={(e) => setVoidPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+            placeholder="Enter 6-digit PIN"
+            className="font-mono text-center tracking-[0.4em]"
+          />
+        </div>
+      </ConfirmModal>
 
       <PageHeader
         title={t("Account Payables")}
@@ -584,6 +618,8 @@ export default function Payables() {
                               variant="danger_soft"
                               onClick={(e) => {
                                 e.stopPropagation();
+                                if (!requireDailyPin("Void Payment")) return;
+                                setVoidPin("");
                                 setConfirmVoid({
                                   isOpen: true,
                                   id: po.id,
@@ -806,10 +842,11 @@ export default function Payables() {
                   </p>
                   <input
                     type="password"
+                    inputMode="numeric"
                     maxLength={6}
                     required
                     value={authPin}
-                    onChange={(e) => setAuthPin(e.target.value.toUpperCase())}
+                    onChange={(e) => setAuthPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
                     placeholder="Enter 6-digit PIN"
                     className="w-full text-sm placeholder:text-stone-400 font-mono tracking-[0.5em] px-4 py-2.5 rounded-xl border border-stone-200 focus:border-emerald-500 focus:ring-emerald-500 transition-shadow bg-white outline-none"
                   />
@@ -887,121 +924,142 @@ export default function Payables() {
         >
           <div className="flex-1 min-h-0 w-full bg-stone-100/80 p-3 sm:p-6 custom-scrollbar overflow-y-auto">
             <PdfPreviewWrapper>
-              <PrintTemplate
-                ref={docRef}
-                documentTitleId="DISBURSEMENT VOUCHER"
-                documentTitleEn="DISBURSEMENT VOUCHER"
-                documentNameId="ACCOUNTS PAYABLE DISBURSEMENT"
-                documentNameEn="ACCOUNTS PAYABLE DISBURSEMENT"
-                date={
-                  selectedPayableForDoc.created_at
-                    ? new Date(selectedPayableForDoc.created_at).toLocaleDateString("en-US", {
-                        day: "2-digit",
-                        month: "long",
-                        year: "numeric",
-                      })
-                    : new Date().toLocaleDateString("en-US")
-                }
-                referenceNumber={selectedPayableForDoc.po_number || ""}
-                documentId={selectedPayableForDoc.po_number || selectedPayableForDoc.id || ""}
-              >
-                <div className="bg-white p-8 text-sm text-black flex flex-col h-full justify-between">
-                  <div>
-                    {/* Voucher Header Info (60:40 Ratio) */}
-                    <div className="mb-6 p-4 bg-white rounded-lg border border-stone-200 grid grid-cols-5 gap-8">
-                      <div className="col-span-3">
-                        <div className="text-[10px] text-stone-500 uppercase tracking-widest font-black mb-1">
-                          PAID TO (SUPPLIER)
-                        </div>
-                        <div className="text-base font-black text-stone-900 tracking-tight leading-tight uppercase mb-1">
-                          {selectedPayableForDoc.supplier_name || "SUPPLIER / VENDOR"}
-                        </div>
-                        <div className="text-xs text-stone-600 font-medium">
-                          Reference PO No.: <span className="font-mono font-bold text-stone-900">{selectedPayableForDoc.po_number}</span>
-                        </div>
-                      </div>
+              {(() => {
+                const payableSigner = resolveSignerIdentity({
+                  rawSigner:
+                    selectedPayableForDoc.authorized_by ||
+                    selectedPayableForDoc.approved_by ||
+                    selectedPayableForDoc.created_by,
+                  explicitRole: "FINANCE",
+                  explicitLevel: "MANAGER",
+                  fallbackName: "Finance Manager",
+                  fallbackTitle: "Finance Manager",
+                  directory,
+                  currentUser: user,
+                });
 
-                      <div className="col-span-2 text-right flex flex-col items-end justify-center">
-                        <div className="text-[10px] text-stone-500 uppercase tracking-widest font-black mb-1">
-                          METHOD & STATUS
-                        </div>
-                        <div className="text-sm font-black text-emerald-600 uppercase tracking-wider">
-                          DISBURSED & PAID
-                        </div>
-                        <div className="text-xs text-stone-600 font-semibold mt-1">
-                          Method: <span className="font-bold text-stone-900">{selectedPayableForDoc.payment_method || "BANK TRANSFER"}</span>
-                        </div>
-                      </div>
-                    </div>
+                return (
+                  <PrintTemplate
+                    ref={docRef}
+                    documentTitleId="DISBURSEMENT VOUCHER"
+                    documentTitleEn="DISBURSEMENT VOUCHER"
+                    documentNameId="ACCOUNTS PAYABLE DISBURSEMENT"
+                    documentNameEn="ACCOUNTS PAYABLE DISBURSEMENT"
+                    date={
+                      selectedPayableForDoc.created_at
+                        ? new Date(selectedPayableForDoc.created_at).toLocaleDateString("en-US", {
+                            day: "2-digit",
+                            month: "long",
+                            year: "numeric",
+                          })
+                        : new Date().toLocaleDateString("en-US")
+                    }
+                    referenceNumber={selectedPayableForDoc.po_number || ""}
+                    documentId={selectedPayableForDoc.po_number || selectedPayableForDoc.id || ""}
+                    docType="PAYABLE"
+                    signerIdentifier={payableSigner.username || payableSigner.name}
+                  >
+                    <div className="bg-white p-8 text-sm text-black flex flex-col h-full justify-between">
+                      <div>
+                        {/* Voucher Header Info (60:40 Ratio) */}
+                        <div className="mb-6 p-4 bg-white rounded-lg border border-stone-200 grid grid-cols-5 gap-8">
+                          <div className="col-span-3">
+                            <div className="text-[10px] text-stone-500 uppercase tracking-widest font-black mb-1">
+                              PAID TO (SUPPLIER)
+                            </div>
+                            <div className="text-base font-black text-stone-900 tracking-tight leading-tight uppercase mb-1">
+                              {selectedPayableForDoc.supplier_name || "SUPPLIER / VENDOR"}
+                            </div>
+                            <div className="text-xs text-stone-600 font-medium">
+                              Reference PO No.: <span className="font-mono font-bold text-stone-900">{selectedPayableForDoc.po_number}</span>
+                            </div>
+                          </div>
 
-                    {/* Transaction Details */}
-                    <div className="mb-6">
-                      <div className="text-xl text-stone-900 uppercase tracking-widest font-black mb-4 ml-1">
-                        Disbursement Details
-                      </div>
-                      <table className="w-full text-left">
-                        <thead>
-                          <tr className="border-b border-stone-300 bg-white">
-                            <th className="py-3 px-3 font-extrabold text-stone-900 uppercase tracking-wider text-sm w-12 text-center">
-                              No
-                            </th>
-                            <th className="py-3 px-3 font-extrabold text-stone-900 uppercase tracking-wider text-sm">
-                              Payment Description
-                            </th>
-                            <th className="py-3 px-3 font-extrabold text-stone-900 text-right uppercase tracking-wider text-sm w-48">
-                              Amount (IDR)
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-stone-150">
-                          <tr>
-                            <td className="py-4 px-3 text-center font-bold text-stone-900 text-sm tabular-nums">1</td>
-                            <td className="py-4 px-3 text-base font-black text-stone-900 uppercase tracking-tight">
-                              Purchase Order Settlement #{selectedPayableForDoc.po_number} ({selectedPayableForDoc.supplier_name})
-                            </td>
-                            <td className="py-4 px-3 text-right text-stone-900 font-mono font-black text-base whitespace-nowrap">
-                              {formatIDR(selectedPayableForDoc.total_amount)}
-                            </td>
-                          </tr>
-                        </tbody>
-                      </table>
+                          <div className="col-span-2 text-right flex flex-col items-end justify-center">
+                            <div className="text-[10px] text-stone-500 uppercase tracking-widest font-black mb-1">
+                              METHOD & STATUS
+                            </div>
+                            <div className="text-sm font-black text-emerald-600 uppercase tracking-wider">
+                              DISBURSED & PAID
+                            </div>
+                            <div className="text-xs text-stone-600 font-semibold mt-1">
+                              Method: <span className="font-bold text-stone-900">{selectedPayableForDoc.payment_method || "BANK TRANSFER"}</span>
+                            </div>
+                          </div>
+                        </div>
 
-                      <div className="mt-6 flex justify-end">
-                        <div className="w-[440px] space-y-2">
-                          <div className="flex justify-between items-center pt-3 border-t-2 border-stone-900 px-3 font-black text-base uppercase tracking-wider gap-3">
-                            <span className="text-stone-900 whitespace-nowrap">TOTAL DISBURSED</span>
-                            <span className="font-mono text-base tracking-tight text-emerald-700 whitespace-nowrap">
-                              {formatIDR(selectedPayableForDoc.total_amount)}
-                            </span>
+                        {/* Transaction Details */}
+                        <div className="mb-6">
+                          <div className="text-xl text-stone-900 uppercase tracking-widest font-black mb-4 ml-1">
+                            Disbursement Details
+                          </div>
+                          <table className="w-full text-left">
+                            <thead>
+                              <tr className="border-b border-stone-300 bg-white">
+                                <th className="py-3 px-3 font-extrabold text-stone-900 uppercase tracking-wider text-sm w-12 text-center">
+                                  No
+                                </th>
+                                <th className="py-3 px-3 font-extrabold text-stone-900 uppercase tracking-wider text-sm">
+                                  Payment Description
+                                </th>
+                                <th className="py-3 px-3 font-extrabold text-stone-900 text-right uppercase tracking-wider text-sm w-48">
+                                  Amount (IDR)
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-stone-150">
+                              <tr>
+                                <td className="py-4 px-3 text-center font-bold text-stone-900 text-sm tabular-nums">1</td>
+                                <td className="py-4 px-3 text-base font-black text-stone-900 uppercase tracking-tight">
+                                  Purchase Order Settlement #{selectedPayableForDoc.po_number} ({selectedPayableForDoc.supplier_name})
+                                </td>
+                                <td className="py-4 px-3 text-right text-stone-900 font-mono font-black text-base whitespace-nowrap">
+                                  {formatIDR(selectedPayableForDoc.total_amount)}
+                                </td>
+                              </tr>
+                            </tbody>
+                          </table>
+
+                          <div className="mt-6 flex justify-end">
+                            <div className="w-[440px] space-y-2">
+                              <div className="flex justify-between items-center pt-3 border-t-2 border-stone-900 px-3 font-black text-base uppercase tracking-wider gap-3">
+                                <span className="text-stone-900 whitespace-nowrap">TOTAL DISBURSED</span>
+                                <span className="font-mono text-base tracking-tight text-emerald-700 whitespace-nowrap">
+                                  {formatIDR(selectedPayableForDoc.total_amount)}
+                                </span>
+                              </div>
+                            </div>
                           </div>
                         </div>
                       </div>
-                    </div>
-                  </div>
 
-                  {/* Finance Manager Signature */}
-                  <div className="flex justify-end pt-6 border-t border-stone-200 mt-8 w-full">
-                    <div className="flex flex-col items-center w-64 text-center">
-                      <div className="text-[9px] text-stone-900 uppercase tracking-widest font-bold mb-2">
-                        Approve by Finance Manager
-                      </div>
-                      <div className="h-14 flex items-center justify-center w-full mb-1">
-                        <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 px-3 py-1.5 rounded-lg">
-                          <QrCode className="w-6 h-6 text-emerald-600" />
-                          <div className="text-left">
-                            <div className="text-[9px] font-black text-emerald-800 uppercase">Validated Securely</div>
-                            <div className="text-[8px] font-mono text-emerald-700">Digital Approval PIN</div>
+                      {/* Standardized Finance Manager Signature */}
+                      <div className="flex justify-end pt-6 border-t border-stone-200 mt-8 w-full">
+                        <div className="flex flex-col items-center w-64 text-center">
+                          <div className="text-[9px] text-stone-900 uppercase tracking-widest font-bold mb-2">
+                            Approve by Finance Manager
                           </div>
+                          <div className="h-14 flex items-center justify-center w-full mb-1">
+                            <QrSigStampCard
+                              docType="PAYABLE"
+                              docId={selectedPayableForDoc.po_number || selectedPayableForDoc.id || ""}
+                              signerIdentifier={payableSigner.username || payableSigner.name}
+                              title="Validated Securely"
+                              subtitle="Digital Approval PIN"
+                            />
+                          </div>
+                          <SignatureIdentityBlock
+                            name={payableSigner.name}
+                            departmentLevel={payableSigner.title}
+                            className="w-full mt-1"
+                            withTopBorder={true}
+                          />
                         </div>
                       </div>
-                      <p className="text-[10px] font-black text-stone-900 uppercase mt-1">Finance Manager</p>
-                      <div className="pt-1 flex flex-col justify-center items-center w-full">
-                        <div className="w-28 border-b border-stone-300 mb-1"></div>
-                      </div>
                     </div>
-                  </div>
-                </div>
-              </PrintTemplate>
+                  </PrintTemplate>
+                );
+              })()}
             </PdfPreviewWrapper>
           </div>
         </Modal>

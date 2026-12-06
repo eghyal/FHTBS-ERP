@@ -4,11 +4,8 @@ import {
   ArrowLeft,
   Bell,
   Building2,
-  Check,
   CheckCircle2,
-  Copy,
-  Eye,
-  EyeOff,
+  ChevronRight,
   Factory,
   FileText,
   FolderKanban,
@@ -47,7 +44,6 @@ import {
   hasDesktopPermission,
   hasGodMode,
 } from "@/utils/pbac";
-import { getDailyAuthKey } from "@/utils/auth";
 import { copyToClipboard } from "@/utils/clipboard";
 import {
   DesktopModeNoticeModal,
@@ -69,7 +65,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
   children,
   unreadForumCount = 0,
 }) => {
-  const { user, logout } = useAuth();
+  const { user, logout, openProfileModal } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const { showToast } = useToast();
@@ -89,8 +85,6 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
 
   const [isLauncherOpen, setIsLauncherOpen] = useState(false);
   const [isNotifOpen, setIsNotifOpen] = useState(false);
-  const [showAuthKey, setShowAuthKey] = useState(false);
-  const [copiedKey, setCopiedKey] = useState(false);
 
   const role = user?.role || "SALES";
   const isExecutive = hasGodMode(user);
@@ -130,17 +124,6 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
     if (isForumActive) return "Team";
     if (isEssActive) return "HR Portal";
     return "ERP Mobile";
-  };
-
-  const handleCopyAuthKey = async () => {
-    if (!user) return;
-    const key = getDailyAuthKey(user.username);
-    const ok = await copyToClipboard(key);
-    if (ok) {
-      setCopiedKey(true);
-      showToast("Daily PIN copied", "success");
-      setTimeout(() => setCopiedKey(false), 2000);
-    }
   };
 
   // Categorized modules for the App Launcher Sheet (All English, Touch-Optimized Cards)
@@ -495,6 +478,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
               onClick={() => setIsLauncherOpen(false)}
             />
             <motion.div
+              data-lenis-prevent=""
               initial={{ y: "100%" }}
               animate={{ y: 0 }}
               exit={{ y: "100%" }}
@@ -522,12 +506,27 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
               </div>
 
               {/* User Profile Header (Monochrome Stone-900 Surface Matching Desktop) */}
-              <div className="flex items-center justify-between gap-3 bg-stone-900 text-white p-3.5 rounded-2xl shadow-sm">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsLauncherOpen(false);
+                  openProfileModal("profile");
+                }}
+                className="w-full flex items-center justify-between gap-3 bg-stone-900 text-white p-3.5 rounded-2xl shadow-sm text-left cursor-pointer"
+              >
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-2xl bg-white text-stone-900 font-black text-sm flex items-center justify-center shrink-0">
-                    {(user?.name || user?.username || "U")
-                      .substring(0, 2)
-                      .toUpperCase()}
+                  <div className="w-10 h-10 rounded-2xl bg-white text-stone-900 font-black text-sm flex items-center justify-center shrink-0 overflow-hidden">
+                    {user?.avatar_url ? (
+                      <img
+                        src={user.avatar_url}
+                        alt={user?.name || user?.username || "Avatar"}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      (user?.name || user?.username || "U")
+                        .substring(0, 2)
+                        .toUpperCase()
+                    )}
                   </div>
                   <div className="min-w-0">
                     <div className="text-sm font-bold text-white truncate">
@@ -538,53 +537,34 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
                     </div>
                   </div>
                 </div>
-              </div>
+                <ChevronRight className="w-4 h-4 text-stone-400 shrink-0" />
+              </button>
 
-              {/* Daily Authorization Key Card (Moved to System Info) */}
+              {/* Profile & Daily Auth PIN Link Card */}
               {user && (
-                <div className="bg-stone-50 border border-stone-200/80 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsLauncherOpen(false);
+                    openProfileModal("pin");
+                  }}
+                  className="w-full bg-stone-50 hover:bg-stone-100/80 border border-stone-200/80 rounded-2xl p-3.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-stone-900 text-[#FFD700] flex items-center justify-center shrink-0">
+                    <div className="w-9 h-9 rounded-xl bg-stone-900 text-white flex items-center justify-center shrink-0">
                       <Key className="w-4 h-4" />
                     </div>
                     <div>
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
-                        Daily 6-Digit Auth Key (PIN)
+                      <div className="text-xs font-bold text-stone-900">
+                        Profile &amp; Auth PIN
                       </div>
-                      <div className="text-sm font-mono font-black text-stone-900 mt-0.5 tracking-widest">
-                        {showAuthKey
-                          ? getDailyAuthKey(user.username)
-                          : "••••••"}
+                      <div className="text-[11px] text-stone-500 mt-0.5">
+                        {user.has_daily_pin ? "6-digit PIN active" : "PIN not set"}
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setShowAuthKey((v) => !v)}
-                      className="w-9 h-9 rounded-xl bg-white border border-stone-200 flex items-center justify-center text-stone-600 cursor-pointer"
-                      title={showAuthKey ? "Hide PIN" : "Show PIN"}
-                    >
-                      {showAuthKey ? (
-                        <EyeOff className="w-4 h-4" />
-                      ) : (
-                        <Eye className="w-4 h-4" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleCopyAuthKey}
-                      className="w-9 h-9 rounded-xl bg-white border border-stone-200 flex items-center justify-center text-stone-600 cursor-pointer"
-                      title="Copy Daily PIN"
-                    >
-                      {copiedKey ? (
-                        <Check className="w-4 h-4 text-emerald-600" />
-                      ) : (
-                        <Copy className="w-4 h-4" />
-                      )}
-                    </button>
-                  </div>
-                </div>
+                  <ChevronRight className="w-4 h-4 text-stone-400 shrink-0" />
+                </button>
               )}
 
               {/* Appearance / Dark Mode Toggle Card */}
@@ -708,6 +688,7 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
               onClick={() => setIsNotifOpen(false)}
             />
             <motion.div
+              data-lenis-prevent=""
               initial={{ y: "100%" }}
               animate={{ y: 0 }}
               exit={{ y: "100%" }}

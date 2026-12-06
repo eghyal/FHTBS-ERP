@@ -128,3 +128,108 @@ export const CreateInventoryItemSchema = z.object({
 });
 
 export const UpdateInventoryItemSchema = CreateInventoryItemSchema.partial();
+
+// --- WAREHOUSE LOCATION & ASSET TRACKING SCHEMAS ---
+
+export const WarehouseLocationTypeEnum = z.enum([
+  "warehouse",
+  "zone",
+  "rack",
+  "bin",
+  "staging",
+  "quarantine",
+  "wip",
+  "incoming",
+]);
+
+export const CreateWarehouseLocationSchema = z.object({
+  parent_id: z.string().trim().min(1).nullable().optional(),
+  code: z.string().trim().min(1, "Location code is required").max(50),
+  name: z.string().trim().min(1, "Location name is required").max(120),
+  location_type: WarehouseLocationTypeEnum,
+  capacity_notes: z.string().max(500).nullable().optional(),
+});
+
+export const UpdateWarehouseLocationSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  parent_id: z.string().trim().min(1).nullable().optional(),
+  is_active: z.union([z.boolean(), z.number().int().min(0).max(1)]).optional(),
+  capacity_notes: z.string().max(500).nullable().optional(),
+  location_type: WarehouseLocationTypeEnum.optional(),
+});
+
+export const LocationStockTransferSchema = z
+  .object({
+    item_id: z.string().trim().min(1, "Item ID is required"),
+    from_location_id: z.string().trim().min(1, "Source location is required"),
+    to_location_id: z.string().trim().min(1, "Destination location is required"),
+    qty: z.number().positive("Transfer quantity must be greater than 0"),
+    serial_or_lot_id: z.string().trim().min(1).nullable().optional(),
+    reference_no: z.string().trim().min(1, "Reference number is required"),
+    reason_code: z.string().trim().max(100).nullable().optional(),
+    grn_id: z.string().trim().min(1).nullable().optional(),
+  })
+  .refine((data) => data.from_location_id !== data.to_location_id, {
+    message: "Destination location cannot be the same as source location",
+    path: ["to_location_id"],
+  });
+
+export const StockDisposeSchema = z.object({
+  item_id: z.string().trim().min(1, "Item ID is required"),
+  location_id: z.string().trim().min(1, "Location ID is required"),
+  qty: z.number().positive("Disposal quantity must be greater than 0"),
+  instance_id: z.string().trim().min(1).nullable().optional(),
+  movement_type: z.enum(["SCRAP", "DISPOSE"]),
+  reason_code: z.string().trim().min(1, "Reason code is required").max(100),
+  reference_no: z.string().trim().min(1, "Reference number is required").max(100),
+});
+
+export const RegisterItemInstanceSchema = z.object({
+  item_id: z.string().trim().min(1, "Item ID is required"),
+  serial_number: z.string().trim().min(1, "Serial number is required").max(120),
+  asset_code: z.string().trim().max(80).nullable().optional(),
+  location_id: z.string().trim().min(1).default("LOC-MAIN-STORAGE"),
+  status: z
+    .enum(["available", "reserved", "quarantine", "in_transit", "consumed", "scrapped", "disposed"])
+    .optional()
+    .default("available"),
+  reference_no: z.string().trim().max(120).nullable().optional(),
+});
+
+export const WarehouseLayoutCellInputSchema = z.object({
+  col_x: z.number().int().min(0).max(31),
+  row_y: z.number().int().min(0).max(31),
+  cell_type: z.enum([
+    "empty",
+    "aisle",
+    "pathway",
+    "rack",
+    "incoming",
+    "serviceable",
+    "custom",
+    "gate",
+    "quarantine",
+    "wip",
+    "staging",
+  ]),
+  label: z.string().trim().max(40).nullable().optional(),
+  zone_color: z
+    .string()
+    .trim()
+    .regex(/^#[0-9a-fA-F]{6}$/)
+    .nullable()
+    .optional(),
+  rack_levels: z.number().int().min(1).max(6).optional().default(4),
+  orientation: z.enum(["NS", "EW"]).optional().default("NS"),
+});
+
+export const SaveWarehouseLayoutSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  grid_cols: z.number().int().min(4).max(32),
+  grid_rows: z.number().int().min(4).max(32),
+  cell_size_m: z.number().min(1.2).max(8).optional().default(2.4),
+  default_rack_levels: z.number().int().min(1).max(6).optional().default(4),
+  cells: z.array(WarehouseLayoutCellInputSchema).max(1024),
+});
+
+

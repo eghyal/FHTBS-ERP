@@ -6,7 +6,6 @@ import {
   Lock,
   Maximize2,
   Minimize2,
-  Sparkles,
   Unlock,
   Wand2,
   X,
@@ -25,7 +24,9 @@ interface GanttCommandBarProps {
   optimalCount: number;
   criticalCount: number;
   warningCount: number;
+  unlockButtonLabel?: string;
   onActivateStrategyPlanning?: () => void;
+  onDeactivateStrategyPlanning?: () => void;
   onAutoRealignSchedule?: () => void;
   onSavePlan?: () => void;
   isSaving?: boolean;
@@ -53,13 +54,15 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
   isFullscreen,
   onToggleFullscreen,
   projectName,
-  spkNumber,
+  spkNumber: _spkNumber,
   totalWavesCount,
   visibleWavesCount,
   optimalCount,
   criticalCount,
   warningCount,
+  unlockButtonLabel,
   onActivateStrategyPlanning,
+  onDeactivateStrategyPlanning,
   onAutoRealignSchedule,
   onSavePlan,
   isSaving = false,
@@ -94,41 +97,35 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
             <Compass className="w-4 h-4 text-stone-700 dark:text-stone-300 shrink-0" />
           )}
           <div className="flex items-center gap-2 flex-wrap min-w-0 text-xs">
-            <span className="font-bold text-stone-900 dark:text-stone-100 uppercase tracking-wider whitespace-nowrap">
-              {isLocked ? "Baseline Schedule" : "GANTT Workspace"}
+            <span className="font-bold text-stone-900 dark:text-stone-100 whitespace-nowrap">
+              {isLocked ? "Material Timeline (Locked)" : "Material Timeline"}
             </span>
             {projectName && (
               <>
                 <span className="text-stone-300 dark:text-stone-700">·</span>
-                <span className="font-semibold text-stone-700 dark:text-stone-300 truncate max-w-xs">
+                <span className="font-medium text-stone-700 dark:text-stone-300 truncate max-w-xs">
                   {projectName}
                 </span>
               </>
-            )}
-            {spkNumber && (
-              <span className="font-mono text-[11px] text-stone-500 dark:text-stone-400 tabular-nums">
-                ({spkNumber})
-              </span>
             )}
             <span className="text-stone-300 dark:text-stone-700">·</span>
             <span className="font-mono text-[11px] text-stone-500 dark:text-stone-400 tabular-nums">
               {hasActiveFilter
                 ? `${visibleWavesCount}/${totalWavesCount} Waves`
                 : `${totalWavesCount} Waves`}
-              {!isLocked && (
+              {!isLocked && criticalCount > 0 && (
                 <>
                   {" · "}
-                  <span
-                    className={
-                      criticalCount > 0
-                        ? "text-rose-600 dark:text-rose-400 font-bold"
-                        : warningCount > 0
-                          ? "text-amber-600 dark:text-amber-400 font-bold"
-                          : "text-emerald-700 dark:text-emerald-400"
-                    }
-                  >
-                    {optimalCount}/{totalWavesCount} Optimal
-                    {criticalCount > 0 ? ` (${criticalCount} Late)` : ""}
+                  <span className="text-rose-600 dark:text-rose-400 font-semibold">
+                    {criticalCount} Late
+                  </span>
+                </>
+              )}
+              {!isLocked && criticalCount === 0 && warningCount === 0 && (
+                <>
+                  {" · "}
+                  <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                    {optimalCount}/{totalWavesCount} On Schedule
                   </span>
                 </>
               )}
@@ -144,10 +141,24 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
               size="xs"
               variant="primary"
               onClick={onActivateStrategyPlanning}
-              leftIcon={<Sparkles className="w-3.5 h-3.5" />}
+              leftIcon={<Unlock className="w-3.5 h-3.5" />}
               className="text-xs font-semibold whitespace-nowrap"
             >
-              Make Strategy Planning
+              {unlockButtonLabel || "Unlock Wave Editing"}
+            </Button>
+          )}
+
+          {!isLocked && onDeactivateStrategyPlanning && (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              onClick={onDeactivateStrategyPlanning}
+              leftIcon={<Lock className="w-3.5 h-3.5" />}
+              className="text-xs font-medium whitespace-nowrap"
+              title="Freeze Gantt timeline into read-only baseline view"
+            >
+              Lock View
             </Button>
           )}
 
@@ -214,13 +225,13 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
                 className="no-base-style h-7 px-2.5 text-xs bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-lg font-semibold text-stone-900 dark:text-stone-100 outline-none focus:border-stone-500 cursor-pointer"
               >
                 <option value="BOP_STAGE_AND_WOT_LOT">
-                  BOP Stage &amp; WOT Lot (Balanced)
-                </option>
-                <option value="BOP_PROCESS_SEQUENCE">
-                  BOP Station Sequence (JIT Critical)
+                  Material Window &amp; WOT Batch
                 </option>
                 <option value="WOT_BATCH_CADENCE">
-                  WOT Batch Cadence (Staged Cashflow)
+                  Wave-Consolidated Release
+                </option>
+                <option value="BOP_PROCESS_SEQUENCE">
+                  JIT BOP Process Need
                 </option>
               </select>
             </div>
@@ -295,7 +306,7 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
 
             <div className="flex items-center gap-1.5">
               <span className="text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400 whitespace-nowrap">
-                Handover Target:
+                Prep &amp; QC Buffer:
               </span>
               <div className="inline-flex items-stretch h-7 rounded-md border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-800 overflow-hidden shadow-2xs">
                 <button
@@ -422,15 +433,15 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
             <div className="flex items-center gap-3 text-[11px] text-stone-500 dark:text-stone-400">
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2 rounded-xs bg-emerald-600 inline-block" />
-                <span>Top: Procurement Duration</span>
+                <span>PO Release → ETA</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2 rounded-xs border border-dashed border-emerald-600 bg-emerald-500/15 inline-block" />
-                <span>Mid: Handover Gap</span>
+                <span className="w-2.5 h-2 rounded-xs border border-dashed border-amber-600 bg-amber-500/20 inline-block" />
+                <span>GRN/QC Buffer → Floor Ready</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2 rounded-xs bg-stone-800 dark:bg-stone-300 inline-block" />
-                <span>Bottom: BOP Plan</span>
+                <span>Prod Lot &amp; BOP Need</span>
               </span>
             </div>
           )}

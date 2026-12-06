@@ -3,7 +3,6 @@ import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useToast } from "@/contexts/ToastContext";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { getDailyAuthKey } from "@/utils/auth";
 import { AuthorizeDocModal } from "@/components/erp/AuthorizeDocModal";
 import { InvoicePreviewModal } from "@/components/erp/InvoicePreviewModal";
 import { BankAccountsModal } from "@/components/erp/sales/invoices/BankAccountsModal";
@@ -53,7 +52,7 @@ export default function Invoices() {
   const [quotations, setQuotations] = useState<any[]>([]);
   const [selectedQuoId, setSelectedQuoId] = useState("");
   const { showToast } = useToast();
-  const { user } = useAuth();
+  const { user, requireDailyPin } = useAuth();
   const canViewPrices = canViewDocFinancials(user, "INVOICE");
   const isFinanceAuthorized =
     hasGodMode(user) ||
@@ -87,6 +86,7 @@ export default function Invoices() {
     id: string;
     amount: number;
   }>({ isOpen: false, id: "", amount: 0 });
+  const [voidPin, setVoidPin] = useState("");
   const [showRegisterBankModal, setShowRegisterBankModal] = useState(false);
   const [selectedDn, setSelectedDn] = useState<any>(null);
   const [selectedDnItems, setSelectedDnItems] = useState<any[]>([]);
@@ -144,8 +144,12 @@ export default function Invoices() {
 
   const handleVoidPayment = useCallback(async () => {
     if (!confirmVoid.id) return;
+    if (!requireDailyPin("Void Payment")) return;
+    if (!/^\d{6}$/.test(voidPin)) {
+      showToast("Please enter your 6-digit Daily Auth PIN to void this payment.", "error");
+      return;
+    }
     try {
-      const voidPin = getDailyAuthKey(user?.username);
       const res = await apiFetch(
         `/api/finance/invoices/${confirmVoid.id}/void`,
         {
@@ -160,6 +164,7 @@ export default function Invoices() {
 
       if (res.ok) {
         showToast("Payment voided successfully", "success");
+        setVoidPin("");
         setConfirmVoid({ isOpen: false, id: "", amount: 0 });
         fetchData();
       } else {
@@ -168,7 +173,7 @@ export default function Invoices() {
     } catch {
       showToast("Error voiding payment", "error");
     }
-  }, [confirmVoid.id, user?.username, showToast, fetchData]);
+  }, [confirmVoid.id, voidPin, requireDailyPin, user?.username, showToast, fetchData]);
 
   const handlePayInvoice = useCallback(
     async (submittedPin: string) => {
@@ -485,8 +490,26 @@ export default function Invoices() {
         title="Void Payment"
         message={`Are you sure you want to void this payment? This will reverse the transaction and update the ledger. Amount to reverse: ${confirmVoid.amount}`}
         onConfirm={handleVoidPayment}
-        onCancel={() => setConfirmVoid({ isOpen: false, id: "", amount: 0 })}
-      />
+        onCancel={() => {
+          setVoidPin("");
+          setConfirmVoid({ isOpen: false, id: "", amount: 0 });
+        }}
+      >
+        <div className="space-y-1.5">
+          <label className="text-[11px] font-semibold text-stone-700 block">
+            6-Digit Daily Auth PIN
+          </label>
+          <Input
+            type="password"
+            inputMode="numeric"
+            maxLength={6}
+            value={voidPin}
+            onChange={(e) => setVoidPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+            placeholder="Enter 6-digit PIN"
+            className="font-mono text-center tracking-[0.4em]"
+          />
+        </div>
+      </ConfirmModal>
 
       <ConfirmModal
         isOpen={!!deletingBankId}
@@ -793,6 +816,8 @@ export default function Invoices() {
                                 variant="danger_soft"
                                 onClick={(e) => {
                                   e.stopPropagation();
+                                  if (!requireDailyPin("Void Payment")) return;
+                                  setVoidPin("");
                                   setConfirmVoid({
                                     isOpen: true,
                                     id: inv.id,

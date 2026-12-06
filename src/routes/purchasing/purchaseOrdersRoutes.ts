@@ -23,6 +23,7 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
           supplier_id,
           supplier_name,
           pr_item_ids,
+          item_prices,
           auth_doc_name,
           urgency,
           tax_category,
@@ -35,22 +36,46 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
         } = req.body;
         let { expected_date } = req.body;
 
+        // 1. Strict validation: PO cannot be created without a selected supplier
+        if (!supplier_id || String(supplier_id).trim() === "") {
+          return res.status(400).json({
+            error: "Pembuatan PO diblokir: Supplier wajib dipilih sebelum merilis PO.",
+          });
+        }
+
+        const supRow = db
+          .prepare(
+            "SELECT id, name, status, is_blacklisted, npwp, tax_scheme, payment_terms FROM suppliers WHERE id = ?",
+          )
+          .get(supplier_id) as any;
+
+        if (!supRow) {
+          return res.status(400).json({
+            error: "Pembuatan PO diblokir: Supplier yang dipilih tidak valid atau tidak terdaftar dalam sistem.",
+          });
+        }
+
+        if (supRow.status === "INACTIVE" || Boolean(supRow.is_blacklisted)) {
+          return res.status(400).json({
+            error: `Pembuatan PO diblokir: Supplier "${supRow.name}" berstatus non-aktif atau diblacklist. Pilih supplier aktif lainnya.`,
+          });
+        }
+
+        // 2. Strict validation: At least one PR item must be selected
+        if (!pr_item_ids || !Array.isArray(pr_item_ids) || pr_item_ids.length === 0) {
+          return res.status(400).json({
+            error: "Pembuatan PO diblokir: Tidak ada item PR yang dipilih untuk dibuatkan PO.",
+          });
+        }
+
         const category = tax_category || "GOODS";
         const parsedPpnRate = ppn_rate !== undefined && ppn_rate !== null ? Number(ppn_rate) : 12;
         const parsedPphRate = pph_rate !== undefined && pph_rate !== null ? Number(pph_rate) : (category === "SERVICES" ? 2 : 0);
 
-        let defaultNpwp = supplier_npwp || null;
-        let defaultTaxScheme = tax_scheme || (parsedPpnRate === 0 ? "NON_PKP" : "DPP_NILAI_LAIN");
-        let defaultPaymentTerms = payment_terms || "Net 30 Days";
-
-        if (supplier_id) {
-          const supRow = db.prepare("SELECT npwp, tax_scheme, payment_terms FROM suppliers WHERE id = ?").get(supplier_id) as any;
-          if (supRow) {
-            if (!defaultNpwp && supRow.npwp) defaultNpwp = supRow.npwp;
-            if (!tax_scheme && supRow.tax_scheme) defaultTaxScheme = supRow.tax_scheme;
-            if (!payment_terms && supRow.payment_terms) defaultPaymentTerms = supRow.payment_terms;
-          }
-        }
+        let defaultNpwp = supplier_npwp || supRow.npwp || null;
+        let defaultTaxScheme = tax_scheme || supRow.tax_scheme || (parsedPpnRate === 0 ? "NON_PKP" : "DPP_NILAI_LAIN");
+        let defaultPaymentTerms = payment_terms || supRow.payment_terms || "Net 30 Days";
+        const finalSupplierName = supplier_name || supRow.name;
 
         const poId = "PO-" + Math.random().toString(36).substr(2, 9);
         const poNumber =
@@ -89,7 +114,7 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
             const placeholders = pr_item_ids.map(() => "?").join(",");
             const minDateRow = db
               .prepare(
-                `SELECT MIN(expected_delivery_date) as min_date FROM pr_items WHERE id IN (${placeholders}) AND expected_delivery_date IS NOT NULL`,
+                `SELECT MIN(COALESCE(feasible_delivery_date, expected_delivery_date)) as min_date FROM pr_items WHERE id IN (${placeholders}) AND COALESCE(feasible_delivery_date, expected_delivery_date) IS NOT NULL`,
               )
               .get(...pr_item_ids) as { min_date: string };
             expected_date = minDateRow?.min_date || null;
@@ -98,8 +123,8 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
           insertPo.run(
             poId,
             poNumber,
-            supplier_id || null,
-            supplier_name,
+            supplier_id,
+            finalSupplierName,
             defaultNpwp,
             expected_date || null,
             auth_doc_name || null,
@@ -119,27 +144,81 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
               )
               .get(prItemId) as any;
               
-            if (prItemInfo.po_id) {
-               throw new Error("One or more PR items are already assigned to another PO.");
+            if (!prItemInfo) {
+              const err: any = new Error(`Item PR ID ${prItemId} tidak ditemukan.`);
+              err.statusCode = 400;
+              throw err;
             }
 
-            const supplierPriceRow = db
-              .prepare(
-                "SELECT unit_price FROM item_supplier_prices WHERE item_id = ? AND supplier_id = ?",
-              )
-              .get(prItemInfo.item_id, supplier_id) as
-              { unit_price: number } | undefined;
+            if (prItemInfo.po_id) {
+               const err: any = new Error("Satu atau lebih item PR sudah teralokasi pada PO lain.");
+               err.statusCode = 400;
+               throw err;
+            }
 
-            let finalUnitPrice = supplierPriceRow?.unit_price;
-            if (finalUnitPrice === undefined) {
+            // Price resolution strictly without dummy 0 or mock assumption:
+            let finalUnitPrice: number | undefined | null = undefined;
+
+            // 1. Check if explicit agreed price was submitted in request
+            if (item_prices && typeof item_prices === "object") {
+              const customVal = Number(item_prices[prItemId] ?? item_prices[prItemInfo.item_id]);
+              if (!isNaN(customVal) && customVal > 0) {
+                finalUnitPrice = customVal;
+              }
+            }
+
+            // 2. Check vendor-specific price quote
+            if (finalUnitPrice === undefined || finalUnitPrice === null) {
+              const supplierPriceRow = db
+                .prepare(
+                  "SELECT unit_price FROM item_supplier_prices WHERE item_id = ? AND supplier_id = ? AND unit_price > 0",
+                )
+                .get(prItemInfo.item_id, supplier_id) as
+                { unit_price: number } | undefined;
+              if (supplierPriceRow?.unit_price && supplierPriceRow.unit_price > 0) {
+                finalUnitPrice = supplierPriceRow.unit_price;
+              }
+            }
+
+            // 3. Check catalog master unit price
+            if (finalUnitPrice === undefined || finalUnitPrice === null) {
               const globalItemPrice = db
                 .prepare("SELECT unit_price FROM items WHERE id = ?")
                 .get(prItemInfo.item_id) as { unit_price: number };
-              finalUnitPrice =
-                globalItemPrice?.unit_price ||
-                prItemInfo.requested_price ||
-                0;
+              if (globalItemPrice?.unit_price && globalItemPrice.unit_price > 0) {
+                finalUnitPrice = globalItemPrice.unit_price;
+              }
             }
+
+            // 4. Check PR requested price if already validly filled
+            if (finalUnitPrice === undefined || finalUnitPrice === null) {
+              if (prItemInfo.requested_price && Number(prItemInfo.requested_price) > 0) {
+                finalUnitPrice = Number(prItemInfo.requested_price);
+              }
+            }
+
+            // 5. Strict rejection: No dummy Rp 0 allowed across the procurement chain
+            if (!finalUnitPrice || finalUnitPrice <= 0) {
+              const itemRow = db.prepare("SELECT item_code, name FROM items WHERE id = ?").get(prItemInfo.item_id) as any;
+              const itemLabel = itemRow ? `${itemRow.item_code} (${itemRow.name})` : `Item ID ${prItemInfo.item_id}`;
+              const err: any = new Error(
+                `Pembuatan PO diblokir: Item "${itemLabel}" belum memiliki harga satuan riil. Seluruh proses pengadaan melarang asumsi atau harga dummy. Masukkan harga penawaran riil sebelum membuat PO.`,
+              );
+              err.statusCode = 400;
+              throw err;
+            }
+
+            // Register into item_supplier_prices if missing so system retains the quote
+            try {
+              const existingIsp = db.prepare("SELECT id FROM item_supplier_prices WHERE item_id = ? AND supplier_id = ?").get(prItemInfo.item_id, supplier_id) as any;
+              if (!existingIsp) {
+                const ispId = "ISP-" + Math.random().toString(36).substr(2, 9);
+                db.prepare(`
+                  INSERT INTO item_supplier_prices (id, item_id, supplier_id, unit_price, is_preferred)
+                  VALUES (?, ?, ?, ?, 1)
+                `).run(ispId, prItemInfo.item_id, supplier_id, finalUnitPrice);
+              }
+            } catch (_) {}
 
             updatePrItem.run(poId, prItemId);
 
@@ -250,14 +329,18 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
               syncProcurementTaskGantt(pr_id);
             }
           }
+          reconcileWaveAndPlanLifecycleByPo(poId);
         } catch (err) {
-          console.error("Post-PO Gantt sync failed:", err);
+          console.error("Post-PO Gantt/Wave sync failed:", err);
         }
 
         res.json({ success: true, id: poId, po_number: finalPoNumber });
       } catch (error: any) {
         console.error(error);
-        const statusCode = Number(error?.statusCode) || (String(error?.message || "").includes("HARD STOP") ? 400 : 500);
+        const isBlocked =
+          String(error?.message || "").includes("diblokir") ||
+          String(error?.message || "").includes("HARD STOP");
+        const statusCode = Number(error?.statusCode) || (isBlocked ? 400 : 500);
         res.status(statusCode).json({ error: error?.message || "Failed to create PO" });
       }
     },

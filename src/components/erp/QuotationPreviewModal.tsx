@@ -183,6 +183,8 @@ export const QuotationPreviewModal: React.FC<QuotationPreviewModalProps> = ({
             date={issueDateStr}
             referenceNumber={quotation.quotation_number}
             documentId={quotation.quotation_number || quotation.id}
+            docType="QUOTATION"
+            signerIdentifier={quotation.authorized_by || quotation.approved_by || quotation.created_by}
             isDraft={
               quotation.status !== "APPROVED" && quotation.status !== "PROCESSED"
             }

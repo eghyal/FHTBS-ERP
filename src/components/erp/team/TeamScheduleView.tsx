@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { ERP_DEPARTMENT_OPTIONS } from "@/constants/rbac";
 import { cn } from "@/lib/utils";
+import { UserAvatar } from "@/components/shared/UserAvatar";
 import {
   type TeamMeeting,
   type TeamUserDirectory,
@@ -499,11 +500,23 @@ export function TeamScheduleView({
               Pending Invites ({pendingInvites.length})
             </h4>
             <div className="divide-y divide-stone-100">
-              {pendingInvites.map((m) => (
+              {pendingInvites.map((m) => {
+                const hostPart = m.participants?.find((p) => p.username === m.host_username);
+                const hostDir = directory.find((d) => d.username === m.host_username);
+                const hostAvatar = hostPart?.avatar_url || hostDir?.avatar_url;
+                const hostDisplay = hostPart?.display_name || hostPart?.full_name || hostDir?.name || `@${m.host_username}`;
+                return (
                 <div key={m.id} className="py-2.5 first:pt-0 last:pb-0 space-y-2 text-xs">
                   <div className="font-semibold text-stone-900 truncate">{m.title}</div>
-                  <div className="text-[11px] font-mono tabular-nums text-stone-500">
-                    {formatPlanDate(m.start_time)} · @{m.host_username}
+                  <div className="text-[11px] font-mono tabular-nums text-stone-500 flex items-center gap-1.5">
+                    <UserAvatar
+                      src={hostAvatar}
+                      name={hostDisplay}
+                      username={m.host_username}
+                      size="xs"
+                      rounded="full"
+                    />
+                    <span className="truncate">{formatPlanDate(m.start_time)} · {hostDisplay}</span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <Button
@@ -533,7 +546,8 @@ export function TeamScheduleView({
                     </Button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -763,6 +777,13 @@ export function TeamScheduleView({
                             setInviteeUsernames((prev) => [...prev, emp.username]);
                           }
                         }}
+                      />
+                      <UserAvatar
+                        src={emp.avatar_url}
+                        name={emp.name}
+                        username={emp.username}
+                        size="xs"
+                        rounded="full"
                       />
                       <span className="font-medium text-stone-900 truncate">
                         {emp.name || emp.username}

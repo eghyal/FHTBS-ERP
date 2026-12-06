@@ -24,9 +24,15 @@ import {
   Calendar,
   DollarSign,
   Cloud,
+  ShieldCheck,
+  ShieldAlert,
 } from "lucide-react";
 import { apiFetch } from "@/utils/api";
 import { motion, AnimatePresence } from "motion/react";
+import { useToast } from "@/contexts/ToastContext";
+import type { QrSigVerificationResult } from "@/utils/signatureIdentity";
+import { SignatureIdentityBlock } from "@/components/shared/SignatureIdentityBlock";
+import { UserAvatar } from "@/components/shared/UserAvatar";
 import { PageHeader } from "@/components/shared/PageHeader";
 import {
   Button,
@@ -57,10 +63,12 @@ const ScannerModal = lazy(() =>
 import { cn, formatIDR } from "@/lib/utils";
 
 export default function DataCenter() {
+  const { showToast } = useToast();
   const [query, setQuery] = useState("");
   const [isSearching, setIsSearching] = useState(false);
   const [results, setResults] = useState<any[]>([]);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [qrVerification, setQrVerification] = useState<QrSigVerificationResult | null>(null);
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(
     new Set(),
   );
@@ -89,15 +97,53 @@ export default function DataCenter() {
 
   const performSearch = async (searchTerm: string) => {
     setIsSearching(true);
+    let targetQuery = searchTerm;
+
+    if (searchTerm && searchTerm.includes("QRSIG1.")) {
+      try {
+        const tokenMatch = searchTerm.match(/QRSIG1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/);
+        const tokenToVerify = tokenMatch ? tokenMatch[0] : searchTerm;
+        const verifyRes = await apiFetch("/api/qrsig/verify", {
+          method: "POST",
+          body: JSON.stringify({ token: tokenToVerify }),
+        });
+        if (verifyRes.ok && verifyRes.data) {
+          const result = verifyRes.data as QrSigVerificationResult;
+          setQrVerification(result);
+          if (result.status === "verified") {
+            showToast(
+              `Valid Document e-Signature: ${result.signer?.name || "Authorized"} (${result.signer?.title || "Department Staff"})`,
+              "success",
+            );
+          } else if (result.status === "invalid") {
+            showToast(
+              `Cryptographic signature validation failed: ${result.reason || "Invalid"}`,
+              "error",
+            );
+          } else if (result.status === "unverifiable") {
+            showToast(
+              `Signature unverifiable: ${result.reason || "Unknown key"}`,
+              "warning",
+            );
+          }
+          if (result.doc?.searchQuery) {
+            targetQuery = result.doc.searchQuery;
+          }
+        }
+      } catch (err) {
+        console.error("Verification during search error:", err);
+      }
+    }
+
     try {
       const res = await apiFetch(
-        `/api/datacenter/master-trace?q=${encodeURIComponent(searchTerm)}`,
+        `/api/datacenter/master-trace?q=${encodeURIComponent(targetQuery)}`,
       );
       if (res.ok) {
         const hits = Array.isArray(res.data) ? res.data : res.data?.data || [];
         setResults(hits);
         // Expand all if searching
-        if (searchTerm.length >= 2) {
+        if (targetQuery.length >= 2) {
           const ids = new Set(hits.map((p: any) => p.id));
           setExpandedProjects(ids as any);
         } else {
@@ -127,7 +173,7 @@ export default function DataCenter() {
     return () => clearTimeout(delayDebounceFn);
   }, [query, navigate, location.search]);
 
-  const handleScanSuccess = (decodedText: string) => {
+  const handleScanSuccess = async (decodedText: string) => {
     let finalQuery = decodedText;
     try {
       if (decodedText.startsWith("http")) {
@@ -136,6 +182,40 @@ export default function DataCenter() {
         if (qParam) finalQuery = qParam;
       }
     } catch (e) {}
+
+    try {
+      const verifyRes = await apiFetch("/api/qrsig/verify", {
+        method: "POST",
+        body: JSON.stringify({ token: decodedText }),
+      });
+      if (verifyRes.ok && verifyRes.data) {
+        const result = verifyRes.data as QrSigVerificationResult;
+        setQrVerification(result);
+        if (result.status === "verified") {
+          showToast(
+            `Valid Document e-Signature: ${result.signer?.name || "Authorized"} (${result.signer?.title || "Department Staff"})`,
+            "success",
+          );
+        } else if (result.status === "invalid") {
+          showToast(
+            `Cryptographic signature validation failed: ${result.reason || "Invalid"}`,
+            "error",
+          );
+        } else if (result.status === "unverifiable") {
+          showToast(
+            `Signature unverifiable: ${result.reason || "Missing public key"}`,
+            "warning",
+          );
+        } else if (result.status === "unsigned") {
+          showToast("Scanned item traced in ledger", "info");
+        }
+        if (result.doc?.searchQuery) {
+          finalQuery = result.doc.searchQuery;
+        }
+      }
+    } catch (err) {
+      console.error("QR verification error:", err);
+    }
 
     setQuery(finalQuery);
     navigate(`/data-center?q=${encodeURIComponent(finalQuery)}`, {
@@ -215,7 +295,10 @@ export default function DataCenter() {
           <Input
             type="text"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              if (!e.target.value) setQrVerification(null);
+            }}
             placeholder="Search Project ID, PR, PO, GRN, SKU, or Client..."
             icon={<Search className="w-3.5 h-3.5" />}
             rightIcon={
@@ -224,6 +307,7 @@ export default function DataCenter() {
                   type="button"
                   onClick={() => {
                     setQuery("");
+                    setQrVerification(null);
                     navigate("/data-center");
                   }}
                   className="p-1 hover:bg-stone-100 rounded text-stone-400 hover:text-stone-700 transition-colors cursor-pointer"
@@ -265,6 +349,116 @@ export default function DataCenter() {
           </Button>
         </div>
       </Card>
+
+      {/* Inline Cryptographic e-Signature Verification Banner */}
+      <AnimatePresence>
+        {qrVerification && qrVerification.status !== "unsigned" && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            className={cn(
+              "rounded-2xl border p-4 sm:p-5 transition-all shadow-xs",
+              qrVerification.status === "verified"
+                ? "bg-emerald-50/90 border-emerald-300 text-emerald-950"
+                : qrVerification.status === "invalid"
+                  ? "bg-rose-50/90 border-rose-300 text-rose-950"
+                  : "bg-amber-50/90 border-amber-300 text-amber-950",
+            )}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-start gap-3.5 min-w-0">
+                <div
+                  className={cn(
+                    "w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border shadow-xs",
+                    qrVerification.status === "verified"
+                      ? "bg-emerald-600 text-white border-emerald-700"
+                      : qrVerification.status === "invalid"
+                        ? "bg-rose-600 text-white border-rose-700"
+                        : "bg-amber-500 text-white border-amber-600",
+                  )}
+                >
+                  {qrVerification.status === "verified" ? (
+                    <ShieldCheck className="w-5 h-5" />
+                  ) : (
+                    <ShieldAlert className="w-5 h-5" />
+                  )}
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span
+                      className={cn(
+                        "px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-wider",
+                        qrVerification.status === "verified"
+                          ? "bg-emerald-200/90 text-emerald-900"
+                          : qrVerification.status === "invalid"
+                            ? "bg-rose-200/90 text-rose-900"
+                            : "bg-amber-200/90 text-amber-900",
+                      )}
+                    >
+                      {qrVerification.status === "verified"
+                        ? "Ed25519 Verified Document E-Signature"
+                        : qrVerification.status === "invalid"
+                          ? "Invalid / Tampered E-Signature"
+                          : "Unverifiable Signature Key"}
+                    </span>
+                    <span className="text-[10px] font-mono text-stone-500">
+                      RFC 8032 (QRSig v1)
+                    </span>
+                  </div>
+
+                  <p className="text-xs font-semibold leading-relaxed">
+                    {qrVerification.status === "verified"
+                      ? "Cryptographic signature matches registered signer public key and document content hash."
+                      : qrVerification.reason ||
+                        "Digital signature cryptographic validation did not pass."}
+                  </p>
+
+                  {qrVerification.signer && (
+                    <div className="pt-2 mt-2 border-t border-emerald-200/80 flex items-center gap-3">
+                      <UserAvatar
+                        src={qrVerification.signer.avatar_url}
+                        name={qrVerification.signer.name}
+                        username={qrVerification.signer.username}
+                        size="md"
+                        className="border-emerald-300 shadow-xs"
+                      />
+                      <div className="min-w-0">
+                        <SignatureIdentityBlock
+                          name={qrVerification.signer.name}
+                          departmentLevel={qrVerification.signer.title}
+                          align="left"
+                          withTopBorder={false}
+                          compact
+                        />
+                        <div className="flex items-center gap-2 mt-0.5 text-[9.5px] font-mono text-stone-600 flex-wrap">
+                          {qrVerification.doc?.docRef && (
+                            <span>Doc: <strong>{qrVerification.doc.docRef}</strong></span>
+                          )}
+                          {qrVerification.doc?.slot && (
+                            <span className="uppercase">Role: {qrVerification.doc.slot}</span>
+                          )}
+                          <span>KID: {qrVerification.signer.kid.slice(0, 16)}...</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setQrVerification(null)}
+                className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 hover:bg-stone-200/60 transition-colors cursor-pointer shrink-0"
+                title="Dismiss signature banner"
+                aria-label="Dismiss signature banner"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <div className="space-y-6">
         <AnimatePresence mode="wait">

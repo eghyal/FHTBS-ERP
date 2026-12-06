@@ -85,7 +85,7 @@ export const BomPreviewModal: React.FC<BomPreviewModalProps> = ({
     >
       <div className="flex-1 min-h-0 w-full bg-stone-100/80 p-3 sm:p-6 custom-scrollbar overflow-y-auto">
         <PdfPreviewWrapper>
-<PrintTemplate
+        <PrintTemplate
           ref={printDocRef}
           documentTitleId="BILL OF MATERIALS ESTIMATION"
           documentTitleEn="BILL OF MATERIALS ESTIMATION"
@@ -94,6 +94,8 @@ export const BomPreviewModal: React.FC<BomPreviewModalProps> = ({
           date={issueDateStr}
           referenceNumber={`BOM-${project.id}`}
           documentId={`BOM-${project.id}`}
+          docType="BOM"
+          signerIdentifier={project.bom_authorized_by || project.authorized_by || project.created_by}
           isDraft={project.status === "DRAFT"}
         >
           <div className="grid grid-cols-2 gap-6 mb-10">

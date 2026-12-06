@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
-import { AlertTriangle, RotateCcw } from "lucide-react";
+import { AlertTriangle, RotateCcw, KeyRound, ShieldAlert, ArrowRight } from "lucide-react";
 import { formatIDR } from "@/lib/utils";
+import { useAuth } from "@/contexts/AuthContext";
 
 export interface ReviseDocModalProps {
   isOpen: boolean;
@@ -16,7 +17,8 @@ export interface ReviseDocModalProps {
   amount?: number;
   projectName?: string;
   isSubmitting: boolean;
-  onRevise: (note: string) => Promise<void> | void;
+  requirePin?: boolean;
+  onRevise: (note: string, pin?: string) => Promise<void> | void;
 }
 
 export function ReviseDocModal({
@@ -31,19 +33,40 @@ export function ReviseDocModal({
   amount,
   projectName,
   isSubmitting,
+  requirePin = false,
   onRevise,
 }: ReviseDocModalProps) {
+  const { user, openMissingPinWarning, openProfileModal } = useAuth();
   const [revisionNote, setRevisionNote] = useState("");
+  const [authPin, setAuthPin] = useState("");
+  const hasDailyPin = Boolean(user?.has_daily_pin);
+  const isSixDigitValid = /^\d{6}$/.test(authPin);
 
   useEffect(() => {
     if (!isOpen) {
       setRevisionNote("");
+      setAuthPin("");
+      return;
     }
-  }, [isOpen]);
+    if (requirePin && user && !user.has_daily_pin) {
+      onClose();
+      openMissingPinWarning(`Revise ${docType}`);
+    }
+  }, [isOpen, requirePin, user, docType, onClose, openMissingPinWarning]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!revisionNote.trim()) return;
+    if (requirePin) {
+      if (!hasDailyPin) {
+        onClose();
+        openMissingPinWarning(`Revise ${docType}`);
+        return;
+      }
+      if (!isSixDigitValid) return;
+      await onRevise(revisionNote, authPin);
+      return;
+    }
     await onRevise(revisionNote);
   };
 
@@ -124,7 +147,7 @@ export function ReviseDocModal({
           <div className="flex-1 space-y-2.5">
             <div>
               <h4 className="text-xs font-bold text-stone-900 mb-0.5">
-                Revision Notes & Instructions
+                Revision Notes &amp; Instructions
               </h4>
               <p className="text-[10px] text-stone-500 leading-relaxed font-medium">
                 Provide clear instructions on what needs to be changed before re-submission. This document will be returned to staff for modifications.
@@ -141,6 +164,52 @@ export function ReviseDocModal({
           </div>
         </div>
 
+        {requirePin && !hasDailyPin && (
+          <div className="p-4 border border-amber-200 bg-amber-50/70 rounded-2xl flex items-start gap-3">
+            <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            <div className="flex-1 space-y-2">
+              <p className="text-xs font-semibold text-stone-900">
+                Daily Auth PIN Not Set
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  onClose();
+                  openProfileModal("pin");
+                }}
+                rightIcon={<ArrowRight className="w-3.5 h-3.5" />}
+              >
+                Set Daily Auth PIN
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {requirePin && hasDailyPin && (
+          <div className="p-4 bg-stone-50 border border-stone-200 rounded-2xl space-y-2">
+            <label className="text-[11px] font-semibold text-stone-700 block">
+              6-Digit Daily Auth PIN
+            </label>
+            <div className="relative max-w-xs">
+              <KeyRound className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="password"
+                inputMode="numeric"
+                pattern="\d{6}"
+                maxLength={6}
+                required
+                autoComplete="off"
+                disabled={isSubmitting}
+                value={authPin}
+                onChange={(e) => setAuthPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                placeholder="6-digit numeric PIN"
+                className="w-full pl-10 pr-4 py-2 bg-white border border-stone-200 rounded-xl text-center text-sm font-mono font-bold tracking-[0.4em] text-stone-900 outline-none focus:border-rose-500 focus:ring-4 focus:ring-rose-500/10 placeholder:tracking-normal placeholder:font-sans placeholder:text-stone-400"
+              />
+            </div>
+          </div>
+        )}
+
         {/* Action Controls */}
         <div className="pt-3 border-t border-stone-100 flex flex-wrap items-center justify-end gap-3">
           <Button
@@ -153,7 +222,11 @@ export function ReviseDocModal({
           </Button>
           <Button
             type="submit"
-            disabled={isSubmitting || !revisionNote.trim()}
+            disabled={
+              isSubmitting ||
+              !revisionNote.trim() ||
+              (requirePin && (!hasDailyPin || !isSixDigitValid))
+            }
             className="bg-rose-600 hover:bg-rose-700 text-white shadow-xs"
           >
             {isSubmitting ? "Processing..." : "Submit Revision"}

@@ -100,6 +100,8 @@ export interface AuthenticatedUser {
   level: string;
   name: string;
   status: string;
+  avatar_url?: string | null;
+  has_daily_pin?: boolean;
 }
 
 export interface AuthenticatedRequest extends Request {
@@ -153,18 +155,28 @@ export const populateUserSession = (req: AuthenticatedRequest, res: Response, ne
             decoded.id
               ? db
                   .prepare(
-                    "SELECT id, username, role, level, name, status FROM users WHERE id = ? OR TRIM(username) = ? COLLATE NOCASE"
+                    "SELECT id, username, role, level, name, status, avatar_url, daily_auth_pin_hash FROM users WHERE id = ? OR TRIM(username) = ? COLLATE NOCASE"
                   )
                   .get(decoded.id, lookupUsername)
               : db
                   .prepare(
-                    "SELECT id, username, role, level, name, status FROM users WHERE TRIM(username) = ? COLLATE NOCASE"
+                    "SELECT id, username, role, level, name, status, avatar_url, daily_auth_pin_hash FROM users WHERE TRIM(username) = ? COLLATE NOCASE"
                   )
                   .get(lookupUsername)
           ) as any;
 
           if (user && (user.status === "APPROVED" || !user.status || user.status === "ACTIVE")) {
-            req.user = user;
+            const sanitizedUser: AuthenticatedUser = {
+              id: user.id,
+              username: user.username,
+              role: user.role,
+              level: user.level,
+              name: user.name,
+              status: user.status,
+              avatar_url: user.avatar_url || null,
+              has_daily_pin: Boolean(user.daily_auth_pin_hash),
+            };
+            req.user = sanitizedUser;
             req.userId = user.id;
             req.username = user.username;
             req.userRole = user.role;

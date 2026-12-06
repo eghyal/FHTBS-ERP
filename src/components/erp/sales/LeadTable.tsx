@@ -5,7 +5,6 @@ import {
   Loader2,
   ExternalLink,
   MessageSquare,
-  FileText,
   Clock,
   CheckCircle2,
   ShieldCheck,
@@ -39,7 +38,6 @@ interface PotentialCustomersTableProps {
   onScoutSingle: (id: string) => void;
   scoutingIds: string[];
   onQuickWhatsApp: (customer: PotentialCustomer) => void;
-  onConvertToQuotation: (customer: PotentialCustomer) => void;
   onDeleteProfile: (customer: PotentialCustomer) => void;
 }
 
@@ -52,7 +50,6 @@ export function PotentialCustomersTable({
   onScoutSingle,
   scoutingIds,
   onQuickWhatsApp,
-  onConvertToQuotation,
   onDeleteProfile,
 }: PotentialCustomersTableProps) {
   const isAllSelected = customers.length > 0 && selectedIds.length === customers.length;
@@ -251,16 +248,6 @@ export function PotentialCustomersTable({
                         <MessageSquare className="w-3.5 h-3.5" />
                       </Button>
                     )}
-
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="icon-xs"
-                      onClick={() => onConvertToQuotation(c)}
-                      title="Convert to Official Quotation"
-                    >
-                      <FileText className="w-3.5 h-3.5 text-stone-600" />
-                    </Button>
 
                     <Button
                       type="button"

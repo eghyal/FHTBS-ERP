@@ -116,6 +116,7 @@ export const Modal = memo(function Modal({
             <motion.div
               role="dialog"
               aria-modal="true"
+              data-lenis-prevent=""
               initial={{ opacity: 0, scale: 0.98, y: 24 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.98, y: 24 }}
@@ -174,6 +175,7 @@ export const Modal = memo(function Modal({
                 </div>
               )}
               <div
+                data-lenis-prevent=""
                 className={cn(
                   "overflow-y-auto p-4 sm:p-6 custom-scrollbar flex-1 min-h-0",
                   contentClassName,

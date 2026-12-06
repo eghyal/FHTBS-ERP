@@ -32,6 +32,7 @@ import { useMeetingSession } from "@/contexts/MeetingSessionContext";
 import { useToast } from "@/contexts/ToastContext";
 import { formatClockDuration } from "@/components/erp/team/teamTypes";
 import { canViewDocFinancials, maskPriceText, ConfidentialBadge } from "@/utils/rbacFinancials";
+import { UserAvatar } from "@/components/shared/UserAvatar";
 import {
   type Message,
   type UserDirectory,
@@ -219,14 +220,15 @@ export const ForumMessageStream = React.memo(function ForumMessageStream({
             )}
           >
             {/* Sender Avatar */}
-            <div
-              className={cn(
-                "w-8 h-8 rounded-xl border shadow-2xs flex justify-center items-center shrink-0 font-bold text-[10px]",
-                getColorHash(msg.sender_username),
-              )}
-            >
-              {msg.sender_username.substring(0, 2).toUpperCase()}
-            </div>
+            <UserAvatar
+              src={msg.sender_avatar_url || senderProfile?.avatar_url || (isMine ? user?.avatar_url : null)}
+              name={msg.sender_name || senderProfile?.name || msg.sender_username}
+              username={msg.sender_username}
+              size="sm"
+              rounded="xl"
+              className="w-8 h-8 shadow-2xs"
+              fallbackClassName={getColorHash(msg.sender_username)}
+            />
 
             <div
               className={cn(

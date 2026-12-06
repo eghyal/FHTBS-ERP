@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
-import { CheckCircle2, ShieldCheck, KeyRound, Loader2, Share2 } from "lucide-react";
+import { CheckCircle2, ShieldCheck, KeyRound, Loader2, Share2, ShieldAlert, ArrowRight } from "lucide-react";
 import { formatIDR, cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
 import { useShare } from "@/contexts/ShareContext";
@@ -53,26 +53,38 @@ export function AuthorizeDocModal({
   approvalDescription,
   themeVariant = "emerald",
 }: AuthorizeDocModalProps) {
-  const { user } = useAuth();
+  const { user, openMissingPinWarning, openProfileModal } = useAuth();
   const { shareToForum } = useShare();
   const [authPin, setAuthPin] = useState("");
   const pinInputRef = useRef<HTMLInputElement>(null);
+  const hasDailyPin = Boolean(user?.has_daily_pin);
+  const isSixDigitValid = /^\d{6}$/.test(authPin);
 
   useEffect(() => {
     if (!isOpen) {
       setAuthPin("");
-    } else {
-      setAuthPin("");
-      const timer = setTimeout(() => {
-        pinInputRef.current?.focus();
-      }, 100);
-      return () => clearTimeout(timer);
+      return;
     }
-  }, [isOpen, user?.username]);
+    if (user && !user.has_daily_pin) {
+      onClose();
+      openMissingPinWarning(docType);
+      return;
+    }
+    setAuthPin("");
+    const timer = setTimeout(() => {
+      pinInputRef.current?.focus();
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [isOpen, user, docType, onClose, openMissingPinWarning]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!authPin.trim() || isSubmitting || submitDisabled) return;
+    if (!hasDailyPin) {
+      onClose();
+      openMissingPinWarning(docType);
+      return;
+    }
+    if (!isSixDigitValid || isSubmitting || submitDisabled) return;
     await onAuthorize(authPin);
   };
 
@@ -149,7 +161,7 @@ export function AuthorizeDocModal({
             <Button
               type="submit"
               form="authorize-doc-form"
-              disabled={isSubmitting || !authPin.trim() || submitDisabled}
+              disabled={isSubmitting || !hasDailyPin || !isSixDigitValid || submitDisabled}
               className={cn("flex items-center gap-2", submitVariant)}
             >
               {isSubmitting ? (
@@ -223,46 +235,77 @@ export function AuthorizeDocModal({
         )}
 
         {/* Embedded e-Approval Box */}
-        <div className={cn(
-          "p-5 border rounded-2xl flex items-start gap-4 shadow-3xs",
-          isAmber ? "bg-amber-50/50 border-amber-200/80" : "bg-emerald-50/50 border-emerald-100"
-        )}>
+        {!hasDailyPin ? (
+          <div className="p-5 border border-amber-200 bg-amber-50/70 rounded-2xl flex items-start gap-4">
+            <div className="w-10 h-10 rounded-xl bg-white border border-amber-200 flex items-center justify-center shrink-0 shadow-2xs mt-0.5 text-amber-600">
+              <ShieldAlert className="w-5 h-5" />
+            </div>
+            <div className="flex-1 space-y-2.5">
+              <div>
+                <h4 className="text-xs font-bold text-stone-900 mb-0.5">
+                  Daily Auth PIN Not Set
+                </h4>
+                <p className="text-[11px] text-stone-600 leading-relaxed">
+                  You must set a 6-digit Daily Auth PIN before you can approve or authorize this {docType}.
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  onClose();
+                  openProfileModal("pin");
+                }}
+                rightIcon={<ArrowRight className="w-3.5 h-3.5" />}
+              >
+                Set Daily Auth PIN
+              </Button>
+            </div>
+          </div>
+        ) : (
           <div className={cn(
-            "w-10 h-10 rounded-xl bg-white border flex items-center justify-center shrink-0 shadow-2xs mt-0.5",
-            isAmber ? "border-amber-200" : "border-emerald-200/80"
+            "p-5 border rounded-2xl flex items-start gap-4 shadow-3xs",
+            isAmber ? "bg-amber-50/50 border-amber-200/80" : "bg-emerald-50/50 border-emerald-100"
           )}>
-            <CheckCircle2 className={cn("w-5 h-5", isAmber ? "text-amber-600" : "text-emerald-600")} />
-          </div>
-          <div className="flex-1 space-y-3">
-            <div>
-              <h4 className="text-xs font-bold text-stone-900 mb-0.5">
-                {approvalTitle}
-              </h4>
-              <p className="text-[10px] text-stone-500 leading-relaxed font-medium">
-                {approvalDescription || `Enter your account's 6-digit Daily Auth Key to digitally sign and authorize this ${docType}.`}
-              </p>
+            <div className={cn(
+              "w-10 h-10 rounded-xl bg-white border flex items-center justify-center shrink-0 shadow-2xs mt-0.5",
+              isAmber ? "border-amber-200" : "border-emerald-200/80"
+            )}>
+              <CheckCircle2 className={cn("w-5 h-5", isAmber ? "text-amber-600" : "text-emerald-600")} />
             </div>
+            <div className="flex-1 space-y-3">
+              <div>
+                <h4 className="text-xs font-bold text-stone-900 mb-0.5">
+                  {approvalTitle}
+                </h4>
+                <p className="text-[10px] text-stone-500 leading-relaxed font-medium">
+                  {approvalDescription || `Enter your account's 6-digit Daily Auth PIN to digitally sign and authorize this ${docType}.`}
+                </p>
+              </div>
 
-            <div className="relative max-w-xs">
-              <KeyRound className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                ref={pinInputRef}
-                type="text"
-                maxLength={6}
-                required
-                autoComplete="off"
-                disabled={isSubmitting}
-                value={authPin}
-                onChange={(e) => setAuthPin(e.target.value.toUpperCase())}
-                placeholder="6 digit key"
-                className={cn(
-                  "w-full pl-10 pr-4 py-2.5 bg-white border border-stone-200 rounded-xl text-center text-sm font-mono font-bold tracking-[0.4em] text-stone-900 outline-none transition-all shadow-2xs placeholder:tracking-normal placeholder:font-sans placeholder:text-stone-400 disabled:bg-stone-100 disabled:text-stone-400",
-                  isAmber ? "focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10" : "focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10"
-                )}
-              />
+              <div className="relative max-w-xs">
+                <KeyRound className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  ref={pinInputRef}
+                  type="password"
+                  inputMode="numeric"
+                  pattern="\d{6}"
+                  maxLength={6}
+                  required
+                  autoComplete="off"
+                  disabled={isSubmitting}
+                  value={authPin}
+                  onChange={(e) => setAuthPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  placeholder="6-digit numeric PIN"
+                  className={cn(
+                    "w-full pl-10 pr-4 py-2.5 bg-white border border-stone-200 rounded-xl text-center text-sm font-mono font-bold tracking-[0.4em] text-stone-900 outline-none transition-all shadow-2xs placeholder:tracking-normal placeholder:font-sans placeholder:text-stone-400 disabled:bg-stone-100 disabled:text-stone-400",
+                    isAmber ? "focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10" : "focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10"
+                  )}
+                />
+              </div>
             </div>
           </div>
-        </div>
+        )}
       </form>
     </Modal>
   );

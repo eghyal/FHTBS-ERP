@@ -2522,7 +2522,6 @@ export function generateDocxBinaryBuffer(doc: {
   custom_height_mm?: number;
   status?: string;
   blocks: DocBlock[];
-  securitySeal?: Record<string, any> | null;
 }): { buffer: Uint8Array; sha256: string; size: number } {
   const { widthMm, heightMm, isLandscape } = resolvePresetMillimeters(
     doc.layout_preset,
@@ -2786,26 +2785,6 @@ export function generateDocxBinaryBuffer(doc: {
     2
   );
 
-  const extraSealEntries: Array<{ name: string; content: Uint8Array }> = [];
-  if (doc.securitySeal && typeof doc.securitySeal === 'object') {
-    const sealJson = JSON.stringify(doc.securitySeal, null, 2);
-    extraSealEntries.push({
-      name: 'word/erp_security_seal.json',
-      content: utf8ToBytes(sealJson),
-    });
-    const customPropsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">
-  <property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="ERP_SealCode"><vt:lpwstr>${escapeXml(String(doc.securitySeal.sealCode || ''))}</vt:lpwstr></property>
-  <property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="3" name="ERP_SignerFingerprint"><vt:lpwstr>${escapeXml(String(doc.securitySeal.signerFingerprint || ''))}</vt:lpwstr></property>
-  <property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="4" name="ERP_ContentSha256"><vt:lpwstr>${escapeXml(String(doc.securitySeal.contentSha256 || ''))}</vt:lpwstr></property>
-  <property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="5" name="ERP_HmacSignature"><vt:lpwstr>${escapeXml(String(doc.securitySeal.hmac || ''))}</vt:lpwstr></property>
-</Properties>`;
-    extraSealEntries.push({
-      name: 'docProps/custom.xml',
-      content: utf8ToBytes(customPropsXml),
-    });
-  }
-
   const zipBytes = buildZipStoreArchive([
     { name: '[Content_Types].xml', content: utf8ToBytes(contentTypesXml) },
     { name: '_rels/.rels', content: utf8ToBytes(relsXml) },
@@ -2815,7 +2794,6 @@ export function generateDocxBinaryBuffer(doc: {
     { name: 'word/document.xml', content: utf8ToBytes(documentXml) },
     ...zipEntries,
     { name: 'word/erp_blocks.json', content: utf8ToBytes(canonicalBlocksJson) },
-    ...extraSealEntries,
   ]);
 
   const sha256 = computeSha256Hex(zipBytes);
@@ -3137,7 +3115,6 @@ export function generateDeterministicPdfBuffer(doc: {
   approved_by?: string | null;
   approved_at?: string | null;
   blocks: DocBlock[];
-  securitySeal?: Record<string, any> | null;
 }): { buffer: Uint8Array; sha256: string; size: number; pageSize: { widthPt: number; heightPt: number; orientation: 'portrait' | 'landscape' } } {
   const { widthMm, heightMm, isLandscape } = resolvePresetMillimeters(
     doc.layout_preset,
@@ -3267,14 +3244,6 @@ export function generateDeterministicPdfBuffer(doc: {
       align: 'RIGHT',
     });
   }
-  if (doc.securitySeal?.sealCode) {
-    lines.push({
-      text: `CRYPTOGRAPHIC SEAL: ${doc.securitySeal.sealCode} | FP: ${doc.securitySeal.signerFingerprint || ''} | SHA256: ${String(doc.securitySeal.contentSha256 || '').slice(0, 16)}`,
-      bold: false,
-      size: 7.5,
-      align: 'CENTER',
-    });
-  }
 
   let y = heightPt - 48;
   const marginX = 42;
@@ -3298,10 +3267,8 @@ export function generateDeterministicPdfBuffer(doc: {
   contentOps.push('ET');
   const streamContent = contentOps.join('\n');
 
-  const sealKeywords = doc.securitySeal
-    ? `ERP_SEAL=${doc.securitySeal.sealCode || ''};FP=${doc.securitySeal.signerFingerprint || ''};SHA256=${doc.securitySeal.contentSha256 || ''};HMAC=${doc.securitySeal.hmac || ''}`
-    : `DOC_CODE=${doc.document_code || ''}`;
-  const infoObj = `7 0 obj\n<< /Title (${escapePdfText(doc.title || 'ERP Document')}) /Author (${escapePdfText(doc.approved_by || doc.department || 'Paving Joss ERP')}) /Subject (${escapePdfText(`ERP_DOCUMENT:${doc.document_code}`)}) /Keywords (${escapePdfText(sealKeywords)}) /Producer (Paving Joss ERP Cryptographic Document Engine) >>\nendobj`;
+  const docKeywords = `DOC_CODE=${doc.document_code || ''}`;
+  const infoObj = `7 0 obj\n<< /Title (${escapePdfText(doc.title || 'ERP Document')}) /Author (${escapePdfText(doc.approved_by || doc.department || 'Paving Joss ERP')}) /Subject (${escapePdfText(`ERP_DOCUMENT:${doc.document_code}`)}) /Keywords (${escapePdfText(docKeywords)}) /Producer (Paving Joss ERP Document Engine) >>\nendobj`;
 
   const objects: string[] = [
     '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj',

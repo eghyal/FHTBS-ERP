@@ -16,8 +16,12 @@ import { generatePDF } from "@/lib/pdfGenerator";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
+import { useAuth } from "@/contexts/AuthContext";
 import { SegmentedTabs } from "@/components/ui/Tabs";
 import { PrintTemplate } from "@/components/erp/PrintTemplate";
+import { SignatureIdentityBlock } from "@/components/shared/SignatureIdentityBlock";
+import { QrSigStampCard } from "@/components/shared/QrSigBadge";
+import { useUserDirectory, resolveSignerIdentity } from "@/utils/signatureIdentity";
 
 export const OPERATIONAL_COA_LIST = [
   { key: "UTILITIES", code: "6104", shortLabel: "Utilities", label: "6104 · Utilities (Power, Water & Internet)" },
@@ -158,6 +162,8 @@ export const OperationalVoucherModal = memo(function OperationalVoucherModal({
   const [modalTab, setModalTab] = useState<"SUMMARY" | "PRINT">("SUMMARY");
   const [isExporting, setIsExporting] = useState(false);
   const printRef = useRef<HTMLDivElement>(null);
+  const { user } = useAuth();
+  const directory = useUserDirectory();
 
   const st = String(voucher?.status || "DRAFTED").toUpperCase();
   const badgeMeta = getStatusBadgeMeta(st);
@@ -459,206 +465,274 @@ export const OperationalVoucherModal = memo(function OperationalVoucherModal({
         </div>
       )}
 
-      {voucher && modalTab === "PRINT" && (
-        <div className="overflow-x-auto bg-stone-100/80 rounded-xl p-4 flex justify-center border border-stone-200">
-          <PrintTemplate
-            ref={printRef}
-            documentTitleId="OPERATIONAL EXPENSE VOUCHER"
-            documentTitleEn="OPERATIONAL EXPENSE VOUCHER (HR OPEX)"
-            documentNameId="Direct Operational Expenditure Summary"
-            documentNameEn="Direct Operational Expenditure Summary"
-            date={voucher.expense_date || voucher.posting_date || new Date().toISOString().slice(0, 10)}
-            referenceNumber={voucher.expense_number}
-            documentId={voucher.id}
-            isDraft={isDraftOrRev}
-            signatureStatus={hrSigned ? "signed" : "unsigned"}
-            hideDefaultFooter
-          >
-            <div className="space-y-5 flex-1 flex flex-col justify-between">
-              <div className="space-y-5">
-                {/* Voucher Metadata Grid */}
-                <div className="grid grid-cols-2 gap-4 border border-stone-300 rounded-lg p-3.5 text-xs">
-                  <div className="space-y-1.5">
-                    <div>
-                      <span className="text-stone-500 block text-[10px] uppercase">
-                        Liable Department
-                      </span>
-                      <strong className="text-stone-900">Human Resources (HR Operational)</strong>
-                    </div>
-                    <div>
-                      <span className="text-stone-500 block text-[10px] uppercase">
-                        Vendor / Payee
-                      </span>
-                      <strong className="text-stone-900">{voucher.vendor_name || "—"}</strong>
-                    </div>
-                    <div>
-                      <span className="text-stone-500 block text-[10px] uppercase">
-                        Vendor Invoice / Receipt No.
-                      </span>
-                      <span className="font-mono font-bold text-stone-900">
-                        {voucher.invoice_number || "—"}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="space-y-1.5">
-                    <div>
-                      <span className="text-stone-500 block text-[10px] uppercase">
-                        Document Status &amp; Period
-                      </span>
-                      <strong className="text-stone-900">
-                        {badgeMeta.label.toUpperCase()} ({voucher.period_key || "—"})
-                      </strong>
-                    </div>
-                    <div>
-                      <span className="text-stone-500 block text-[10px] uppercase">
-                        Payment Source / Settlement
-                      </span>
-                      <span className="font-mono font-bold text-stone-900">
-                        {creditAcc.code} · {creditAcc.name}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-stone-500 block text-[10px] uppercase">
-                        Finance GL Journal Reference
-                      </span>
-                      <span className="font-mono font-bold text-stone-900">
-                        {voucher.journal_entry_number || "Pending Finance Posting"}
-                      </span>
-                    </div>
-                  </div>
-                </div>
+      {voucher && modalTab === "PRINT" && (() => {
+        const prepSigner = resolveSignerIdentity({
+          rawSigner: voucher.requested_by,
+          explicitRole: "HR",
+          explicitLevel: "STAFF",
+          fallbackName: "HR Staff",
+          fallbackTitle: "HR Staff",
+          directory,
+          currentUser: user,
+        });
 
-                {/* Purpose Block */}
-                <div className="border border-stone-300 rounded-lg p-3.5 text-xs">
-                  <div className="text-[10px] uppercase text-stone-500 font-bold mb-1">
-                    Expenditure Purpose &amp; Remarks
-                  </div>
-                  <div className="text-sm font-bold text-stone-900">{voucher.title}</div>
-                  {voucher.notes && (
-                    <div className="text-stone-600 mt-1.5 leading-relaxed">{voucher.notes}</div>
-                  )}
-                </div>
+        const hrSigner = resolveSignerIdentity({
+          rawSigner: voucher.dept_authorized_by,
+          explicitRole: "HR",
+          explicitLevel: "MANAGER",
+          fallbackName: "HR Manager",
+          fallbackTitle: "HR Manager",
+          directory,
+          currentUser: user,
+        });
 
-                {/* Accounting Journal & Tax Table */}
-                <div>
-                  <div className="text-[10px] uppercase text-stone-500 font-bold mb-2">
-                    Accounting &amp; Tax Breakdown
+        const finSigner = resolveSignerIdentity({
+          rawSigner: voucher.approved_by,
+          explicitRole: "FINANCE",
+          explicitLevel: "MANAGER",
+          fallbackName: "Finance Manager",
+          fallbackTitle: "Finance Manager",
+          directory,
+          currentUser: user,
+        });
+
+        return (
+          <div className="overflow-x-auto bg-stone-100/80 rounded-xl p-4 flex justify-center border border-stone-200">
+            <PrintTemplate
+              ref={printRef}
+              documentTitleId="OPERATIONAL EXPENSE VOUCHER"
+              documentTitleEn="OPERATIONAL EXPENSE VOUCHER (HR OPEX)"
+              documentNameId="Direct Operational Expenditure Summary"
+              documentNameEn="Direct Operational Expenditure Summary"
+              date={voucher.expense_date || voucher.posting_date || new Date().toISOString().slice(0, 10)}
+              referenceNumber={voucher.expense_number}
+              documentId={voucher.id}
+              docType="VOUCHER"
+              signerIdentifier={hrSigned ? (hrSigner.username || hrSigner.name) : (prepSigner.username || prepSigner.name)}
+              isDraft={isDraftOrRev}
+              signatureStatus={hrSigned ? "signed" : "unsigned"}
+              hideDefaultFooter
+            >
+              <div className="space-y-5 flex-1 flex flex-col justify-between">
+                <div className="space-y-5">
+                  {/* Voucher Metadata Grid */}
+                  <div className="grid grid-cols-2 gap-4 border border-stone-300 rounded-lg p-3.5 text-xs">
+                    <div className="space-y-1.5">
+                      <div>
+                        <span className="text-stone-500 block text-[10px] uppercase">
+                          Liable Department
+                        </span>
+                        <strong className="text-stone-900">Human Resources (HR Operational)</strong>
+                      </div>
+                      <div>
+                        <span className="text-stone-500 block text-[10px] uppercase">
+                          Vendor / Payee
+                        </span>
+                        <strong className="text-stone-900">{voucher.vendor_name || "—"}</strong>
+                      </div>
+                      <div>
+                        <span className="text-stone-500 block text-[10px] uppercase">
+                          Vendor Invoice / Receipt No.
+                        </span>
+                        <span className="font-mono font-bold text-stone-900">
+                          {voucher.invoice_number || "—"}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <div>
+                        <span className="text-stone-500 block text-[10px] uppercase">
+                          Document Status &amp; Period
+                        </span>
+                        <strong className="text-stone-900">
+                          {badgeMeta.label.toUpperCase()} ({voucher.period_key || "—"})
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-stone-500 block text-[10px] uppercase">
+                          Payment Source / Settlement
+                        </span>
+                        <span className="font-mono font-bold text-stone-900">
+                          {creditAcc.code} · {creditAcc.name}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-stone-500 block text-[10px] uppercase">
+                          Finance GL Journal Reference
+                        </span>
+                        <span className="font-mono font-bold text-stone-900">
+                          {voucher.journal_entry_number || "Pending Finance Posting"}
+                        </span>
+                      </div>
+                    </div>
                   </div>
-                  <table className="w-full border-collapse border border-stone-300 text-xs">
-                    <thead>
-                      <tr className="bg-stone-100 border-b border-stone-300 text-left">
-                        <th className="p-2 border-r border-stone-300 w-20">COA</th>
-                        <th className="p-2 border-r border-stone-300">Account Line</th>
-                        <th className="p-2 border-r border-stone-300 text-right w-32">Debit (IDR)</th>
-                        <th className="p-2 text-right w-32">Credit (IDR)</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-stone-200 font-mono tabular-nums">
-                      <tr>
-                        <td className="p-2 border-r border-stone-300 font-bold">
-                          {voucher.coa_code || catMeta.code}
-                        </td>
-                        <td className="p-2 border-r border-stone-300 font-sans">
-                          {catMeta.shortLabel} — Base Expense (Tax Base)
-                        </td>
-                        <td className="p-2 border-r border-stone-300 text-right">
-                          {formatIDR(dppVal)}
-                        </td>
-                        <td className="p-2 text-right">—</td>
-                      </tr>
-                      {vatVal > 0 && (
+
+                  {/* Purpose Block */}
+                  <div className="border border-stone-300 rounded-lg p-3.5 text-xs">
+                    <div className="text-[10px] uppercase text-stone-500 font-bold mb-1">
+                      Expenditure Purpose &amp; Remarks
+                    </div>
+                    <div className="text-sm font-bold text-stone-900">{voucher.title}</div>
+                    {voucher.notes && (
+                      <div className="text-stone-600 mt-1.5 leading-relaxed">{voucher.notes}</div>
+                    )}
+                  </div>
+
+                  {/* Accounting Journal & Tax Table */}
+                  <div>
+                    <div className="text-[10px] uppercase text-stone-500 font-bold mb-2">
+                      Accounting &amp; Tax Breakdown
+                    </div>
+                    <table className="w-full border-collapse border border-stone-300 text-xs">
+                      <thead>
+                        <tr className="bg-stone-100 border-b border-stone-300 text-left">
+                          <th className="p-2 border-r border-stone-300 w-20">COA</th>
+                          <th className="p-2 border-r border-stone-300">Account Line</th>
+                          <th className="p-2 border-r border-stone-300 text-right w-32">Debit (IDR)</th>
+                          <th className="p-2 text-right w-32">Credit (IDR)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-stone-200 font-mono tabular-nums">
                         <tr>
-                          <td className="p-2 border-r border-stone-300 font-bold">1106</td>
+                          <td className="p-2 border-r border-stone-300 font-bold">
+                            {voucher.coa_code || catMeta.code}
+                          </td>
                           <td className="p-2 border-r border-stone-300 font-sans">
-                            Input VAT (11%)
+                            {catMeta.shortLabel} — Base Expense (Tax Base)
                           </td>
                           <td className="p-2 border-r border-stone-300 text-right">
-                            {formatIDR(vatVal)}
+                            {formatIDR(dppVal)}
                           </td>
                           <td className="p-2 text-right">—</td>
                         </tr>
-                      )}
-                      {whtVal > 0 && (
-                        <tr>
-                          <td className="p-2 border-r border-stone-300 font-bold">2108</td>
+                        {vatVal > 0 && (
+                          <tr>
+                            <td className="p-2 border-r border-stone-300 font-bold">1106</td>
+                            <td className="p-2 border-r border-stone-300 font-sans">
+                              Input VAT (11%)
+                            </td>
+                            <td className="p-2 border-r border-stone-300 text-right">
+                              {formatIDR(vatVal)}
+                            </td>
+                            <td className="p-2 text-right">—</td>
+                          </tr>
+                        )}
+                        {whtVal > 0 && (
+                          <tr>
+                            <td className="p-2 border-r border-stone-300 font-bold">2108</td>
+                            <td className="p-2 border-r border-stone-300 font-sans">
+                              Withholding Tax Payable (PPh 23 / 4(2))
+                            </td>
+                            <td className="p-2 border-r border-stone-300 text-right">—</td>
+                            <td className="p-2 text-right">{formatIDR(whtVal)}</td>
+                          </tr>
+                        )}
+                        <tr className="bg-stone-50 font-bold">
+                          <td className="p-2 border-r border-stone-300">{creditAcc.code}</td>
                           <td className="p-2 border-r border-stone-300 font-sans">
-                            Withholding Tax Payable (PPh 23 / 4(2))
+                            {creditAcc.name} (Net Disbursement / Payable)
                           </td>
                           <td className="p-2 border-r border-stone-300 text-right">—</td>
-                          <td className="p-2 text-right">{formatIDR(whtVal)}</td>
+                          <td className="p-2 text-right">{formatIDR(netVal)}</td>
                         </tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Supporting Receipt Verification Note */}
+                  <div className="border border-stone-200 rounded-lg p-3 text-[11px] flex items-center justify-between">
+                    <span className="text-stone-600">
+                      Supporting Receipt Attachment:
+                    </span>
+                    <strong className="font-mono text-stone-900">
+                      {voucher.attachment_url ? "VERIFIED & ATTACHED IN SYSTEM" : "NOT ATTACHED"}
+                    </strong>
+                  </div>
+                </div>
+
+                {/* Standardized Formal 3-Tier Signature Block */}
+                <div className="pt-8 border-t border-stone-300 grid grid-cols-3 gap-6 text-center text-xs">
+                  <div className="flex flex-col justify-between min-h-[110px]">
+                    <div className="text-[10px] uppercase text-stone-500 font-bold mb-2">
+                      Prepared By
+                    </div>
+                    <div className="h-12 flex items-center justify-center mb-1">
+                      <div className="border border-stone-200 bg-stone-50 rounded-lg px-2.5 py-1 text-[8.5px] font-bold text-stone-600 uppercase tracking-wider">
+                        Originator
+                      </div>
+                    </div>
+                    <SignatureIdentityBlock
+                      name={prepSigner.name}
+                      departmentLevel={prepSigner.title}
+                      compact
+                      withTopBorder={true}
+                    />
+                  </div>
+
+                  <div className="flex flex-col justify-between min-h-[110px]">
+                    <div className="text-[10px] uppercase text-stone-500 font-bold mb-2">
+                      HR PIN Authorization
+                    </div>
+                    <div className="h-12 flex items-center justify-center mb-1">
+                      {hrSigned ? (
+                        <QrSigStampCard
+                          docType="VOUCHER"
+                          docId={voucher.expense_number || voucher.id}
+                          slot="HR_AUTH"
+                          signerIdentifier={hrSigner.username || hrSigner.name}
+                          title="HR Authorized"
+                          subtitle="Ed25519 QRSig"
+                          compact
+                        />
+                      ) : (
+                        <div className="border border-dashed border-stone-300 bg-stone-50 rounded-lg px-2.5 py-1 text-[8.5px] font-bold text-stone-400 uppercase tracking-wider">
+                          Pending HR PIN
+                        </div>
                       )}
-                      <tr className="bg-stone-50 font-bold">
-                        <td className="p-2 border-r border-stone-300">{creditAcc.code}</td>
-                        <td className="p-2 border-r border-stone-300 font-sans">
-                          {creditAcc.name} (Net Disbursement / Payable)
-                        </td>
-                        <td className="p-2 border-r border-stone-300 text-right">—</td>
-                        <td className="p-2 text-right">{formatIDR(netVal)}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
+                    </div>
+                    <SignatureIdentityBlock
+                      name={hrSigned ? hrSigner.name : "Pending HR PIN"}
+                      departmentLevel={hrSigner.title}
+                      timestamp={hrSigned && voucher.dept_authorized_at ? String(voucher.dept_authorized_at).slice(0, 10) : null}
+                      compact
+                      withTopBorder={true}
+                    />
+                  </div>
 
-                {/* Supporting Receipt Verification Note */}
-                <div className="border border-stone-200 rounded-lg p-3 text-[11px] flex items-center justify-between">
-                  <span className="text-stone-600">
-                    Supporting Receipt Attachment:
-                  </span>
-                  <strong className="font-mono text-stone-900">
-                    {voucher.attachment_url ? "VERIFIED & ATTACHED IN SYSTEM" : "NOT ATTACHED"}
-                  </strong>
-                </div>
-              </div>
-
-              {/* Formal 3-Tier Signature Block */}
-              <div className="pt-8 border-t border-stone-300 grid grid-cols-3 gap-6 text-center text-xs">
-                <div className="flex flex-col justify-between min-h-[110px]">
-                  <div className="text-[10px] uppercase text-stone-500 font-bold">
-                    Prepared By
-                  </div>
-                  <div className="pt-8">
-                    <div className="border-t border-stone-400 pt-1.5 font-bold font-mono">
-                      @{voucher.requested_by || "hr_staff"}
+                  <div className="flex flex-col justify-between min-h-[110px]">
+                    <div className="text-[10px] uppercase text-stone-500 font-bold mb-2">
+                      Finance Verification &amp; Payment
                     </div>
-                    <div className="text-[9.5px] text-stone-500">HR Operational Staff</div>
-                  </div>
-                </div>
-
-                <div className="flex flex-col justify-between min-h-[110px]">
-                  <div className="text-[10px] uppercase text-stone-500 font-bold">
-                    HR PIN Authorization
-                  </div>
-                  <div className="pt-8">
-                    <div className="border-t border-stone-400 pt-1.5 font-bold font-mono">
-                      {hrSigned ? `@${voucher.dept_authorized_by}` : "Pending HR PIN"}
+                    <div className="h-12 flex items-center justify-center mb-1">
+                      {voucher.approved_by ? (
+                        <QrSigStampCard
+                          docType="VOUCHER"
+                          docId={voucher.expense_number || voucher.id}
+                          slot="FINANCE_VERIF"
+                          signerIdentifier={finSigner.username || finSigner.name}
+                          title="Finance Verified"
+                          subtitle="Ed25519 QRSig"
+                          compact
+                        />
+                      ) : (
+                        <div className="border border-dashed border-stone-300 bg-stone-50 rounded-lg px-2.5 py-1 text-[8.5px] font-bold text-stone-400 uppercase tracking-wider">
+                          Pending Finance
+                        </div>
+                      )}
                     </div>
-                    <div className="text-[9.5px] text-stone-500">
-                      {hrSigned && voucher.dept_authorized_at
-                        ? String(voucher.dept_authorized_at).slice(0, 10)
-                        : "HR Supervisor / Manager"}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-col justify-between min-h-[110px]">
-                  <div className="text-[10px] uppercase text-stone-500 font-bold">
-                    Finance Verification &amp; Payment
-                  </div>
-                  <div className="pt-8">
-                    <div className="border-t border-stone-400 pt-1.5 font-bold font-mono">
-                      {voucher.approved_by ? `@${voucher.approved_by}` : "Pending Finance"}
-                    </div>
-                    <div className="text-[9.5px] text-stone-500">
-                      {voucher.journal_entry_number || "Finance & Accounting"}
-                    </div>
+                    <SignatureIdentityBlock
+                      name={voucher.approved_by ? finSigner.name : "Pending Finance"}
+                      departmentLevel={finSigner.title}
+                      compact
+                      withTopBorder={true}
+                    />
                   </div>
                 </div>
               </div>
-            </div>
-          </PrintTemplate>
-        </div>
-      )}
+            </PrintTemplate>
+          </div>
+        );
+      })()}
     </Modal>
   );
 });

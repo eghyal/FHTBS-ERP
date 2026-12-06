@@ -84,7 +84,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
     allowedRoles: ["PPIC"],
     items: [
       {
-        name: "PPIC Planning Hub",
+        name: "Production Plan",
         path: "/ppic",
         action: Action.PLAN_PRODUCTION_MRP,
       },
@@ -174,6 +174,21 @@ export const NAV_GROUPS: NavGroupConfig[] = [
       {
         name: "Warehouse Inventory",
         path: "/warehouse",
+        action: Action.VIEW_WAREHOUSE,
+      },
+      {
+        name: "Warehouse Explorer",
+        path: "/warehouse/explorer",
+        roles: [
+          "WAREHOUSE",
+          "QA_QC",
+          "FC",
+          "ADMIN",
+          "SUPERADMIN",
+          "BOD",
+          "DIRECTOR",
+          "GOD_MODE",
+        ],
         action: Action.VIEW_WAREHOUSE,
       },
     ],

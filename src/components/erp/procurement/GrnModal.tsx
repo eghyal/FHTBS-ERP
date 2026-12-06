@@ -416,14 +416,15 @@ export const GrnModal = memo(function GrnModal({
               Embedded Smart e-Approval PIN
             </h4>
             <p className="text-[11px] text-stone-500 leading-relaxed mb-2.5">
-              Enter your 6-digit authorization PIN to digitally sign and release this Goods Receiving Note (GRN).
+              Enter your 6-digit numeric Daily Auth PIN to digitally sign and release this Goods Receiving Note (GRN).
             </p>
             <Input
               type="password"
+              inputMode="numeric"
               maxLength={6}
               required
               value={grnAuthPin}
-              onChange={(e) => setGrnAuthPin(e.target.value.toUpperCase())}
+              onChange={(e) => setGrnAuthPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
               placeholder="Enter 6-digit PIN"
               className="font-mono tracking-[0.5em] bg-white"
             />

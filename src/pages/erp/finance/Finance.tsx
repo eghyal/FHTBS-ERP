@@ -16,7 +16,6 @@ import {
   TableHead,
   TableCell,
 } from "@/components/ui/Table";
-import { getDailyAuthKey } from "@/utils/auth";
 import {
   Landmark,
   TrendingUp,
@@ -54,6 +53,9 @@ import { generatePDF } from "@/lib/pdfGenerator";
 import { ProjectHppModal } from "@/components/erp/ProjectHppModal";
 import { ClosingReminderBanner } from "@/components/finance/ClosingReminderBanner";
 import { OpexAndStoHub } from "@/components/finance/OpexAndStoHub";
+import { SignatureIdentityBlock } from "@/components/shared/SignatureIdentityBlock";
+import { QrSigStampCard } from "@/components/shared/QrSigBadge";
+import { useUserDirectory, resolveSignerIdentity } from "@/utils/signatureIdentity";
 const FinanceChart = lazy(() => import("@/components/erp/FinanceChart"));
 
 export default function Finance() {
@@ -80,6 +82,7 @@ export default function Finance() {
   const { showToast } = useToast();
   const { user } = useAuth();
   const { language, t } = useLanguage();
+  const directory = useUserDirectory();
 
   const currentDateNum = new Date().getDate();
   const isTutupBukuWindow = currentDateNum >= 15 && currentDateNum <= 24;
@@ -241,7 +244,7 @@ export default function Finance() {
     // 5. AUDIT & SIGN-OFF METADATA
     csvRows.push(`--- SYSTEM AUTHORIZATION & VERIFICATION ---`);
     csvRows.push(`System Module,ERP Finance Controller Hub`);
-    csvRows.push(`Daily Auth Token,${getDailyAuthKey(user?.username)}`);
+    csvRows.push(`Authorized By,${user?.name || user?.username || "Finance Controller"}`);
     csvRows.push(`Verification,This General Ledger document is verified and audit compliant.`);
     csvRows.push(`========================================================================================`);
 
@@ -824,121 +827,142 @@ export default function Finance() {
         >
           <div className="flex-1 min-h-0 w-full bg-stone-100/80 p-3 sm:p-6 custom-scrollbar overflow-y-auto">
             <PdfPreviewWrapper>
-              <PrintTemplate
-                ref={docRef}
-                documentTitleId="FINANCIAL TRANSACTION VOUCHER"
-                documentTitleEn="FINANCIAL TRANSACTION VOUCHER"
-                documentNameId="CASH JOURNAL VOUCHER"
-                documentNameEn="CASH JOURNAL VOUCHER"
-                date={
-                  selectedTxForDoc.transaction_date
-                    ? new Date(selectedTxForDoc.transaction_date).toLocaleDateString("en-US", {
-                        day: "2-digit",
-                        month: "long",
-                        year: "numeric",
-                      })
-                    : new Date().toLocaleDateString("en-US")
-                }
-                referenceNumber={selectedTxForDoc.id || ""}
-                documentId={selectedTxForDoc.id || ""}
-              >
-                <div className="bg-white p-8 text-sm text-black flex flex-col h-full justify-between">
-                  <div>
-                    {/* Header Subject Area */}
-                    <div className="mb-6 p-4 bg-white rounded-lg border border-stone-200 grid grid-cols-2 gap-8">
-                      <div>
-                        <div className="text-[10px] text-stone-500 uppercase tracking-widest font-black mb-1">
-                          TRANSACTION TYPE & CATEGORY
+            {(() => {
+              const financeSigner = resolveSignerIdentity({
+                rawSigner:
+                  selectedTxForDoc.authorized_by ||
+                  selectedTxForDoc.approved_by ||
+                  selectedTxForDoc.created_by,
+                explicitRole: "FINANCE",
+                explicitLevel: "MANAGER",
+                fallbackName: "Finance Manager",
+                fallbackTitle: "Finance Manager",
+                directory,
+                currentUser: user,
+              });
+
+              return (
+                <PrintTemplate
+                  ref={docRef}
+                  documentTitleId="FINANCIAL TRANSACTION VOUCHER"
+                  documentTitleEn="FINANCIAL TRANSACTION VOUCHER"
+                  documentNameId="CASH JOURNAL VOUCHER"
+                  documentNameEn="CASH JOURNAL VOUCHER"
+                  date={
+                    selectedTxForDoc.transaction_date
+                      ? new Date(selectedTxForDoc.transaction_date).toLocaleDateString("en-US", {
+                          day: "2-digit",
+                          month: "long",
+                          year: "numeric",
+                        })
+                      : new Date().toLocaleDateString("en-US")
+                  }
+                  referenceNumber={selectedTxForDoc.id || ""}
+                  documentId={selectedTxForDoc.id || ""}
+                  docType="FINANCE_TX"
+                  signerIdentifier={financeSigner.username || financeSigner.name}
+                >
+                  <div className="bg-white p-8 text-sm text-black flex flex-col h-full justify-between">
+                    <div>
+                      {/* Header Subject Area */}
+                      <div className="mb-6 p-4 bg-white rounded-lg border border-stone-200 grid grid-cols-2 gap-8">
+                        <div>
+                          <div className="text-[10px] text-stone-500 uppercase tracking-widest font-black mb-1">
+                            TRANSACTION TYPE & CATEGORY
+                          </div>
+                          <div className="text-base font-black text-stone-900 tracking-tight leading-tight uppercase mb-1">
+                            {selectedTxForDoc.type === "IN" ? "CASH RECEIPT / CASH IN" : "CASH DISBURSEMENT / CASH OUT"}
+                          </div>
+                          <div className="text-xs text-stone-600 font-bold uppercase tracking-wider">
+                            Category: <span className="text-stone-900">{selectedTxForDoc.category || "OPERATIONAL"}</span>
+                          </div>
                         </div>
-                        <div className="text-base font-black text-stone-900 tracking-tight leading-tight uppercase mb-1">
-                          {selectedTxForDoc.type === "IN" ? "CASH RECEIPT / CASH IN" : "CASH DISBURSEMENT / CASH OUT"}
-                        </div>
-                        <div className="text-xs text-stone-600 font-bold uppercase tracking-wider">
-                          Category: <span className="text-stone-900">{selectedTxForDoc.category || "OPERATIONAL"}</span>
+
+                        <div className="text-right flex flex-col items-end justify-center">
+                          <div className="text-[10px] text-stone-500 uppercase tracking-widest font-black mb-1">
+                            TRANSACTION AMOUNT
+                          </div>
+                          <div className={cn("text-2xl font-black font-mono", selectedTxForDoc.type === "IN" ? "text-emerald-700" : "text-stone-900")}>
+                            {selectedTxForDoc.type === "IN" ? "+" : "-"}{formatIDR(selectedTxForDoc.amount)}
+                          </div>
+                          <div className="text-xs text-stone-500 font-semibold mt-1">
+                            Method: <span className="font-bold text-stone-900">{selectedTxForDoc.payment_method || "BANK TRANSFER"}</span>
+                          </div>
                         </div>
                       </div>
 
-                      <div className="text-right flex flex-col items-end justify-center">
-                        <div className="text-[10px] text-stone-500 uppercase tracking-widest font-black mb-1">
-                          TRANSACTION AMOUNT
+                      {/* Table Details */}
+                      <div className="mb-6">
+                        <div className="text-xl text-stone-900 uppercase tracking-widest font-black mb-4 ml-1">
+                          Journal / Transaction Details
                         </div>
-                        <div className={cn("text-2xl font-black font-mono", selectedTxForDoc.type === "IN" ? "text-emerald-700" : "text-stone-900")}>
-                          {selectedTxForDoc.type === "IN" ? "+" : "-"}{formatIDR(selectedTxForDoc.amount)}
-                        </div>
-                        <div className="text-xs text-stone-500 font-semibold mt-1">
-                          Method: <span className="font-bold text-stone-900">{selectedTxForDoc.payment_method || "BANK TRANSFER"}</span>
-                        </div>
-                      </div>
-                    </div>
+                        <table className="w-full text-left">
+                          <thead>
+                             <tr className="border-b border-stone-300 bg-white">
+                              <th className="py-3 px-3 font-extrabold text-stone-900 uppercase tracking-wider text-sm w-12 text-center">
+                                No
+                              </th>
+                              <th className="py-3 px-3 font-extrabold text-stone-900 uppercase tracking-wider text-sm">
+                                Description / Remarks
+                              </th>
+                              <th className="py-3 px-3 font-extrabold text-stone-900 text-right uppercase tracking-wider text-sm w-48">
+                                Amount (IDR)
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-stone-150">
+                            <tr>
+                              <td className="py-4 px-3 text-center font-bold text-stone-900 text-sm tabular-nums">1</td>
+                              <td className="py-4 px-3 text-base font-black text-stone-900 uppercase tracking-tight">
+                                {selectedTxForDoc.notes || selectedTxForDoc.reference_id || "Financial Operational Transaction"}
+                              </td>
+                              <td className="py-4 px-3 text-right text-stone-900 font-mono font-black text-base whitespace-nowrap">
+                                {formatIDR(selectedTxForDoc.amount)}
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
 
-                    {/* Table Details */}
-                    <div className="mb-6">
-                      <div className="text-xl text-stone-900 uppercase tracking-widest font-black mb-4 ml-1">
-                        Journal / Transaction Details
-                      </div>
-                      <table className="w-full text-left">
-                        <thead>
-                           <tr className="border-b border-stone-300 bg-white">
-                            <th className="py-3 px-3 font-extrabold text-stone-900 uppercase tracking-wider text-sm w-12 text-center">
-                              No
-                            </th>
-                            <th className="py-3 px-3 font-extrabold text-stone-900 uppercase tracking-wider text-sm">
-                              Description / Remarks
-                            </th>
-                            <th className="py-3 px-3 font-extrabold text-stone-900 text-right uppercase tracking-wider text-sm w-48">
-                              Amount (IDR)
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-stone-150">
-                          <tr>
-                            <td className="py-4 px-3 text-center font-bold text-stone-900 text-sm tabular-nums">1</td>
-                            <td className="py-4 px-3 text-base font-black text-stone-900 uppercase tracking-tight">
-                              {selectedTxForDoc.notes || selectedTxForDoc.reference_id || "Financial Operational Transaction"}
-                            </td>
-                            <td className="py-4 px-3 text-right text-stone-900 font-mono font-black text-base whitespace-nowrap">
-                              {formatIDR(selectedTxForDoc.amount)}
-                            </td>
-                          </tr>
-                        </tbody>
-                      </table>
-
-                      <div className="mt-6 flex justify-end">
-                        <div className="w-[440px] space-y-2">
-                          <div className="flex justify-between items-center pt-3 border-t-2 border-stone-900 px-3 font-black text-base uppercase tracking-wider gap-3">
-                            <span className="text-stone-900 whitespace-nowrap">NET TOTAL</span>
-                            <span className="font-mono text-base tracking-tight text-stone-900 whitespace-nowrap">
-                              {formatIDR(selectedTxForDoc.amount)}
-                            </span>
+                        <div className="mt-6 flex justify-end">
+                          <div className="w-[440px] space-y-2">
+                            <div className="flex justify-between items-center pt-3 border-t-2 border-stone-900 px-3 font-black text-base uppercase tracking-wider gap-3">
+                              <span className="text-stone-900 whitespace-nowrap">NET TOTAL</span>
+                              <span className="font-mono text-base tracking-tight text-stone-900 whitespace-nowrap">
+                                {formatIDR(selectedTxForDoc.amount)}
+                              </span>
+                            </div>
                           </div>
                         </div>
                       </div>
                     </div>
-                  </div>
 
-                  {/* Finance Manager Signature Block */}
-                  <div className="flex justify-end pt-6 border-t border-stone-200 mt-8 w-full">
-                    <div className="flex flex-col items-center w-64 text-center">
-                      <div className="text-[9px] text-stone-900 uppercase tracking-widest font-bold mb-2">
-                        Approve by Finance Manager
-                      </div>
-                      <div className="h-14 flex items-center justify-center w-full mb-1">
-                        <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 px-3 py-1.5 rounded-lg">
-                          <QrCode className="w-6 h-6 text-emerald-600" />
-                          <div className="text-left">
-                            <div className="text-[9px] font-black text-emerald-800 uppercase">Validated Securely</div>
-                            <div className="text-[8px] font-mono text-emerald-700">Digital Approval PIN</div>
-                          </div>
+                    {/* Standardized Finance Manager Signature Block */}
+                    <div className="flex justify-end pt-6 border-t border-stone-200 mt-8 w-full">
+                      <div className="flex flex-col items-center w-64 text-center">
+                        <div className="text-[9px] text-stone-900 uppercase tracking-widest font-bold mb-2">
+                          Approve by Finance Manager
                         </div>
-                      </div>
-                      <p className="text-[10px] font-black text-stone-900 uppercase mt-1">Finance Manager</p>
-                      <div className="pt-1 flex flex-col justify-center items-center w-full">
-                        <div className="w-28 border-b border-stone-300 mb-1"></div>
+                        <div className="h-14 flex items-center justify-center w-full mb-1">
+                          <QrSigStampCard
+                            docType="FINANCE_TX"
+                            docId={selectedTxForDoc.id || ""}
+                            signerIdentifier={financeSigner.username || financeSigner.name}
+                            title="Validated Securely"
+                            subtitle="Digital Approval PIN"
+                          />
+                        </div>
+                        <SignatureIdentityBlock
+                          name={financeSigner.name}
+                          departmentLevel={financeSigner.title}
+                          className="w-full mt-1"
+                          withTopBorder={true}
+                        />
                       </div>
                     </div>
                   </div>
-                </div>
-              </PrintTemplate>
+                </PrintTemplate>
+              );
+            })()}
             </PdfPreviewWrapper>
           </div>
         </Modal>

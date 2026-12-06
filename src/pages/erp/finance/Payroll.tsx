@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { getDailyAuthKey } from "@/utils/auth";
 import { AuthorizeDocModal } from "@/components/erp/AuthorizeDocModal";
 import { ClosingReminderBanner } from "@/components/finance/ClosingReminderBanner";
 import { ConfirmModal } from "@/components/shared/ConfirmModal";
@@ -49,11 +48,15 @@ import { motion, AnimatePresence } from "motion/react";
 import { PrintTemplate } from "@/components/erp/PrintTemplate";
 import { PdfPreviewWrapper } from "@/components/shared/PdfPreviewWrapper";
 import { generatePDF } from "@/lib/pdfGenerator";
+import { SignatureIdentityBlock } from "@/components/shared/SignatureIdentityBlock";
+import { QrSigStampCard } from "@/components/shared/QrSigBadge";
+import { useUserDirectory, resolveSignerIdentity } from "@/utils/signatureIdentity";
 
 export default function Payroll() {
   const { t } = useLanguage();
-  const { user } = useAuth();
+  const { user, requireDailyPin } = useAuth();
   const { showToast } = useToast();
+  const directory = useUserDirectory();
 
   const [payrolls, setPayrolls] = useState<any[]>([]);
   const [payrollReqs, setPayrollReqs] = useState<any[]>([]);
@@ -64,6 +67,7 @@ export default function Payroll() {
     id: string;
     amount: number;
   }>({ isOpen: false, id: "", amount: 0 });
+  const [voidPin, setVoidPin] = useState("");
 
   // PRq Review Modal for Finance
   const [selectedPrq, setSelectedPrq] = useState<any | null>(null);
@@ -124,15 +128,19 @@ export default function Payroll() {
 
   const handleVoidPayment = async () => {
     if (!confirmVoid.id) return;
+    if (!requireDailyPin("Void Payroll")) return;
+    if (!/^\d{6}$/.test(voidPin)) {
+      showToast("Please enter your 6-digit Daily Auth PIN to void payroll.", "error");
+      return;
+    }
     try {
       const authUser = user?.username || (user as any)?.email || "";
-      const authPin = getDailyAuthKey(authUser);
       const res = await apiFetch(
         `/api/finance/payrolls/${confirmVoid.id}/void`,
         {
           method: "PUT",
           body: JSON.stringify({
-            pin: authPin,
+            pin: voidPin,
             notes: "Voided by user via UI",
           }),
         },
@@ -141,6 +149,7 @@ export default function Payroll() {
 
       if (res.ok) {
         showToast("Payroll voided successfully", "success");
+        setVoidPin("");
         setConfirmVoid({ isOpen: false, id: "", amount: 0 });
         fetchPayrolls();
       } else {
@@ -197,8 +206,9 @@ export default function Payroll() {
   const [prqAttachment, setPrqAttachment] = useState<File | null>(null);
 
   const handleApproveAndConvertPrq = async (prqId: string) => {
-    if (!prqAuthPin.trim()) {
-      showToast("Daily Authorization PIN is required to approve and convert PRq", "error");
+    if (!requireDailyPin("Approve & Convert PRq")) return;
+    if (!/^\d{6}$/.test(prqAuthPin.trim())) {
+      showToast("Please enter a valid 6-digit Daily Auth PIN.", "error");
       return;
     }
     setIsProcessingPrq(true);
@@ -293,9 +303,10 @@ export default function Payroll() {
   };
 
   const handlePay = async (submittedPin: string) => {
-    if (!selectedPayrollToPay || !submittedPin) return;
-    if (submittedPin !== getDailyAuthKey(user?.username)) {
-      showToast("Invalid authorization PIN", "error");
+    if (!selectedPayrollToPay) return;
+    if (!requireDailyPin("Payroll Payment")) return;
+    if (!/^\d{6}$/.test(submittedPin)) {
+      showToast("Please enter a valid 6-digit Daily Auth PIN.", "error");
       return;
     }
     setIsSubmitting(true);
@@ -348,8 +359,26 @@ export default function Payroll() {
         title="Void Payroll Payment"
         message={`Are you sure you want to void this payroll payment? This will reverse the transaction and update the ledger. Amount to reverse: ${formatIDR(confirmVoid.amount)}`}
         onConfirm={handleVoidPayment}
-        onCancel={() => setConfirmVoid({ isOpen: false, id: "", amount: 0 })}
-      />
+        onCancel={() => {
+          setVoidPin("");
+          setConfirmVoid({ isOpen: false, id: "", amount: 0 });
+        }}
+      >
+        <div className="space-y-1.5">
+          <label className="text-[11px] font-semibold text-stone-700 block">
+            6-Digit Daily Auth PIN
+          </label>
+          <Input
+            type="password"
+            inputMode="numeric"
+            maxLength={6}
+            value={voidPin}
+            onChange={(e) => setVoidPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+            placeholder="Enter 6-digit PIN"
+            className="font-mono text-center tracking-[0.4em]"
+          />
+        </div>
+      </ConfirmModal>
 
       <PageHeader
         title={t("Payroll Processing")}
@@ -525,13 +554,15 @@ export default function Payroll() {
                             <Button
                               size="xs"
                               variant="danger_soft"
-                              onClick={() =>
+                              onClick={() => {
+                                if (!requireDailyPin("Void Payroll")) return;
+                                setVoidPin("");
                                 setConfirmVoid({
                                   isOpen: true,
                                   id: payroll.id,
                                   amount: payroll.total_amount,
-                                })
-                              }
+                                });
+                              }}
                               title={t("Void Payment")}
                             >
                               <RotateCcw className="w-3.5 h-3.5" />
@@ -717,166 +748,187 @@ export default function Payroll() {
       >
         <div className="flex-1 min-h-0 w-full bg-stone-100/80 p-3 sm:p-6 custom-scrollbar overflow-y-auto">
           <PdfPreviewWrapper>
-            <PrintTemplate
-              ref={docRef}
-              documentTitleId="EMPLOYEE PAYROLL SUMMARY"
-              documentTitleEn="EMPLOYEE PAYROLL SUMMARY"
-              documentNameId="PAYROLL SUMMARY SLIP"
-              documentNameEn="PAYROLL MASTER DISBURSEMENT"
-              date={
-                selectedPayrollHeader?.created_at
-                  ? new Date(selectedPayrollHeader.created_at).toLocaleDateString("en-US", {
-                      day: "2-digit",
-                      month: "long",
-                      year: "numeric",
-                    })
-                  : new Date().toLocaleDateString("en-US")
-              }
-              referenceNumber={selectedPayrollHeader ? `PAYROLL-${selectedPayrollHeader.period_month || 1}-${selectedPayrollHeader.period_year || 2026}` : "PAYROLL-DOC"}
-              documentId={selectedPayrollHeader?.id || "PAYROLL-ID"}
-            >
-              <div className="bg-white p-8 text-sm text-black flex flex-col h-full justify-between">
-                <div>
-                  {/* Header Subject */}
-                  <div className="mb-6 p-4 bg-white rounded-lg border border-stone-200 grid grid-cols-2 gap-8">
+            {(() => {
+              const payrollSigner = resolveSignerIdentity({
+                rawSigner:
+                  selectedPayrollHeader?.authorized_by ||
+                  selectedPayrollHeader?.approved_by ||
+                  selectedPayrollHeader?.created_by,
+                explicitRole: "FINANCE",
+                explicitLevel: "MANAGER",
+                fallbackName: "Finance Manager",
+                fallbackTitle: "Finance Manager",
+                directory,
+                currentUser: user,
+              });
+
+              return (
+                <PrintTemplate
+                  ref={docRef}
+                  documentTitleId="EMPLOYEE PAYROLL SUMMARY"
+                  documentTitleEn="EMPLOYEE PAYROLL SUMMARY"
+                  documentNameId="PAYROLL SUMMARY SLIP"
+                  documentNameEn="PAYROLL MASTER DISBURSEMENT"
+                  date={
+                    selectedPayrollHeader?.created_at
+                      ? new Date(selectedPayrollHeader.created_at).toLocaleDateString("en-US", {
+                          day: "2-digit",
+                          month: "long",
+                          year: "numeric",
+                        })
+                      : new Date().toLocaleDateString("en-US")
+                  }
+                  referenceNumber={selectedPayrollHeader ? `PAYROLL-${selectedPayrollHeader.period_month || 1}-${selectedPayrollHeader.period_year || 2026}` : "PAYROLL-DOC"}
+                  documentId={selectedPayrollHeader?.id || "PAYROLL-ID"}
+                  docType="PAYROLL"
+                  signerIdentifier={payrollSigner.username || payrollSigner.name}
+                >
+                  <div className="bg-white p-8 text-sm text-black flex flex-col h-full justify-between">
                     <div>
-                      <div className="text-[10px] text-stone-500 uppercase tracking-widest font-black mb-1">
-                        PAYROLL PERIOD
-                      </div>
-                      <div className="text-base font-black text-stone-900 tracking-tight leading-tight uppercase mb-1">
-                        {selectedPayrollHeader ? (selectedPayrollHeader.period_name || `${months[(selectedPayrollHeader.period_month || 1) - 1] || ""} ${selectedPayrollHeader.period_year || ""}`) : "ACTIVE PERIOD"}
-                      </div>
-                      <div className="text-xs text-stone-600 font-medium">
-                        Status Disbursed: <span className="font-bold text-emerald-600 uppercase tracking-wide">{selectedPayrollHeader?.status || "PAID"}</span>
-                      </div>
-                    </div>
+                      {/* Header Subject */}
+                      <div className="mb-6 p-4 bg-white rounded-lg border border-stone-200 grid grid-cols-2 gap-8">
+                        <div>
+                          <div className="text-[10px] text-stone-500 uppercase tracking-widest font-black mb-1">
+                            PAYROLL PERIOD
+                          </div>
+                          <div className="text-base font-black text-stone-900 tracking-tight leading-tight uppercase mb-1">
+                            {selectedPayrollHeader ? (selectedPayrollHeader.period_name || `${months[(selectedPayrollHeader.period_month || 1) - 1] || ""} ${selectedPayrollHeader.period_year || ""}`) : "ACTIVE PERIOD"}
+                          </div>
+                          <div className="text-xs text-stone-600 font-medium">
+                            Status Disbursed: <span className="font-bold text-emerald-600 uppercase tracking-wide">{selectedPayrollHeader?.status || "PAID"}</span>
+                          </div>
+                        </div>
 
-                    <div className="text-right flex flex-col items-end justify-center">
-                      <div className="text-[10px] text-stone-500 uppercase tracking-widest font-black mb-1">
-                        TOTAL DISBURSEMENT
-                      </div>
-                      <div className="text-xl font-black text-stone-900 font-mono">
-                        {formatIDR(selectedPayrollHeader?.total_amount || selectedPayrollHeader?.total_net || (Array.isArray(viewDetailsData) ? viewDetailsData.reduce((acc, curr) => acc + Number(curr.net_salary || curr.net_pay || 0), 0) : 0))}
-                      </div>
-                      <div className="text-xs text-stone-500 font-semibold mt-1">
-                        Total Employees: <span className="font-bold text-stone-900">{Array.isArray(viewDetailsData) ? viewDetailsData.length : 0} Personnel</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Employee Salary Table */}
-                  <div className="mb-6">
-                    <div className="text-xl text-stone-900 uppercase tracking-widest font-black mb-4 ml-1">
-                      Employee Salary Breakdown
-                    </div>
-                    <table className="w-full text-left">
-                      <thead>
-                        <tr className="border-b border-stone-300 bg-white">
-                          <th className="py-3 px-3 font-extrabold text-stone-900 uppercase tracking-wider text-sm w-12 text-center">
-                            No
-                          </th>
-                          <th className="py-3 px-3 font-extrabold text-stone-900 uppercase tracking-wider text-sm">
-                            Employee Name
-                            <div className="text-[10px] font-bold text-stone-500 tracking-widest mt-1">
-                              EMPLOYEE NAME
-                            </div>
-                          </th>
-                          <th className="py-3 px-3 font-extrabold text-stone-900 text-right uppercase tracking-wider text-sm">
-                            Basic Salary
-                            <div className="text-[10px] font-bold text-stone-500 tracking-widest mt-1">
-                              BASE SALARY
-                            </div>
-                          </th>
-                          <th className="py-3 px-3 font-extrabold text-stone-900 text-right uppercase tracking-wider text-sm">
-                            Allowances
-                            <div className="text-[10px] font-bold text-stone-500 tracking-widest mt-1">
-                              ALLOWANCES
-                            </div>
-                          </th>
-                          <th className="py-3 px-3 font-extrabold text-stone-900 text-right uppercase tracking-wider text-sm">
-                            Deductions
-                            <div className="text-[10px] font-bold text-stone-500 tracking-widest mt-1">
-                              DEDUCTIONS
-                            </div>
-                          </th>
-                          <th className="py-3 px-3 font-extrabold text-stone-900 text-right uppercase tracking-wider text-sm">
-                            Net Salary
-                            <div className="text-[10px] font-bold text-stone-500 tracking-widest mt-1">
-                              NET SALARY
-                            </div>
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-stone-150">
-                        {(Array.isArray(viewDetailsData) ? viewDetailsData : []).map((d: any, idx: number) => {
-                          const empName = d.employee_name || d.name || d.employee_username || d.username || "Employee";
-                          const baseSal = Number(d.base_salary ?? d.basic_salary ?? 0);
-                          const allowances = Number(d.allowances ?? 0) + Number(d.position_allowance ?? 0) + Number(d.overtime_pay ?? 0) + Number(d.travel_allowance ?? 0) + Number(d.reimbursement_amount ?? 0);
-                          const deductions = Number(d.deductions ?? d.total_deductions ?? 0);
-                          const netSal = Number(d.net_salary ?? d.net_pay ?? (baseSal + allowances - deductions));
-
-                          return (
-                            <tr key={d.id || idx}>
-                              <td className="py-3 px-3 text-center font-bold text-stone-900 text-xs tabular-nums">
-                                {idx + 1}
-                              </td>
-                              <td className="py-3 px-3 text-sm font-black text-stone-900 uppercase tracking-tight">
-                                {empName}
-                              </td>
-                              <td className="py-3 px-3 text-right font-mono text-xs text-stone-700">
-                                {formatIDR(baseSal)}
-                              </td>
-                              <td className="py-3 px-3 text-right font-mono text-xs text-emerald-700">
-                                +{formatIDR(allowances)}
-                              </td>
-                              <td className="py-3 px-3 text-right font-mono text-xs text-rose-700">
-                                -{formatIDR(deductions)}
-                              </td>
-                              <td className="py-3 px-3 text-right font-mono font-black text-sm text-stone-900">
-                                {formatIDR(netSal)}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-
-                    <div className="mt-6 flex justify-end">
-                      <div className="w-[440px] space-y-2">
-                        <div className="flex justify-between items-center pt-3 border-t-2 border-stone-900 px-3 font-black text-base uppercase tracking-wider gap-3">
-                          <span className="text-stone-900 whitespace-nowrap">TOTAL DISBURSED</span>
-                          <span className="font-mono text-base tracking-tight text-emerald-700 whitespace-nowrap">
+                        <div className="text-right flex flex-col items-end justify-center">
+                          <div className="text-[10px] text-stone-500 uppercase tracking-widest font-black mb-1">
+                            TOTAL DISBURSEMENT
+                          </div>
+                          <div className="text-xl font-black text-stone-900 font-mono">
                             {formatIDR(selectedPayrollHeader?.total_amount || selectedPayrollHeader?.total_net || (Array.isArray(viewDetailsData) ? viewDetailsData.reduce((acc, curr) => acc + Number(curr.net_salary || curr.net_pay || 0), 0) : 0))}
-                          </span>
+                          </div>
+                          <div className="text-xs text-stone-500 font-semibold mt-1">
+                            Total Employees: <span className="font-bold text-stone-900">{Array.isArray(viewDetailsData) ? viewDetailsData.length : 0} Personnel</span>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  </div>
-                </div>
 
-                {/* Finance Manager Signature Block */}
-                <div className="flex justify-end pt-6 border-t border-stone-200 mt-8 w-full">
-                  <div className="flex flex-col items-center w-64 text-center">
-                    <div className="text-[9px] text-stone-900 uppercase tracking-widest font-bold mb-2">
-                      Approve by Finance Manager
-                    </div>
-                    <div className="h-14 flex items-center justify-center w-full mb-1">
-                      <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 px-3 py-1.5 rounded-lg">
-                        <QrCode className="w-6 h-6 text-emerald-600" />
-                        <div className="text-left">
-                          <div className="text-[9px] font-black text-emerald-800 uppercase">Validated Securely</div>
-                          <div className="text-[8px] font-mono text-emerald-700">Digital Approval PIN</div>
+                      {/* Employee Salary Table */}
+                      <div className="mb-6">
+                        <div className="text-xl text-stone-900 uppercase tracking-widest font-black mb-4 ml-1">
+                          Employee Salary Breakdown
+                        </div>
+                        <table className="w-full text-left">
+                          <thead>
+                            <tr className="border-b border-stone-300 bg-white">
+                              <th className="py-3 px-3 font-extrabold text-stone-900 uppercase tracking-wider text-sm w-12 text-center">
+                                No
+                              </th>
+                              <th className="py-3 px-3 font-extrabold text-stone-900 uppercase tracking-wider text-sm">
+                                Employee Name
+                                <div className="text-[10px] font-bold text-stone-500 tracking-widest mt-1">
+                                  EMPLOYEE NAME
+                                </div>
+                              </th>
+                              <th className="py-3 px-3 font-extrabold text-stone-900 text-right uppercase tracking-wider text-sm">
+                                Basic Salary
+                                <div className="text-[10px] font-bold text-stone-500 tracking-widest mt-1">
+                                  BASE SALARY
+                                </div>
+                              </th>
+                              <th className="py-3 px-3 font-extrabold text-stone-900 text-right uppercase tracking-wider text-sm">
+                                Allowances
+                                <div className="text-[10px] font-bold text-stone-500 tracking-widest mt-1">
+                                  ALLOWANCES
+                                </div>
+                              </th>
+                              <th className="py-3 px-3 font-extrabold text-stone-900 text-right uppercase tracking-wider text-sm">
+                                Deductions
+                                <div className="text-[10px] font-bold text-stone-500 tracking-widest mt-1">
+                                  DEDUCTIONS
+                                </div>
+                              </th>
+                              <th className="py-3 px-3 font-extrabold text-stone-900 text-right uppercase tracking-wider text-sm">
+                                Net Salary
+                                <div className="text-[10px] font-bold text-stone-500 tracking-widest mt-1">
+                                  NET SALARY
+                                </div>
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-stone-150">
+                            {(Array.isArray(viewDetailsData) ? viewDetailsData : []).map((d: any, idx: number) => {
+                              const empName = d.employee_name || d.name || d.employee_username || d.username || "Employee";
+                              const baseSal = Number(d.base_salary ?? d.basic_salary ?? 0);
+                              const allowances = Number(d.allowances ?? 0) + Number(d.position_allowance ?? 0) + Number(d.overtime_pay ?? 0) + Number(d.travel_allowance ?? 0) + Number(d.reimbursement_amount ?? 0);
+                              const deductions = Number(d.deductions ?? d.total_deductions ?? 0);
+                              const netSal = Number(d.net_salary ?? d.net_pay ?? (baseSal + allowances - deductions));
+
+                              return (
+                                <tr key={d.id || idx}>
+                                  <td className="py-3 px-3 text-center font-bold text-stone-900 text-xs tabular-nums">
+                                    {idx + 1}
+                                  </td>
+                                  <td className="py-3 px-3 text-sm font-black text-stone-900 uppercase tracking-tight">
+                                    {empName}
+                                  </td>
+                                  <td className="py-3 px-3 text-right font-mono text-xs text-stone-700">
+                                    {formatIDR(baseSal)}
+                                  </td>
+                                  <td className="py-3 px-3 text-right font-mono text-xs text-emerald-700">
+                                    +{formatIDR(allowances)}
+                                  </td>
+                                  <td className="py-3 px-3 text-right font-mono text-xs text-rose-700">
+                                    -{formatIDR(deductions)}
+                                  </td>
+                                  <td className="py-3 px-3 text-right font-mono font-black text-sm text-stone-900">
+                                    {formatIDR(netSal)}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+
+                        <div className="mt-6 flex justify-end">
+                          <div className="w-[440px] space-y-2">
+                            <div className="flex justify-between items-center pt-3 border-t-2 border-stone-900 px-3 font-black text-base uppercase tracking-wider gap-3">
+                              <span className="text-stone-900 whitespace-nowrap">TOTAL DISBURSED</span>
+                              <span className="font-mono text-base tracking-tight text-emerald-700 whitespace-nowrap">
+                                {formatIDR(selectedPayrollHeader?.total_amount || selectedPayrollHeader?.total_net || (Array.isArray(viewDetailsData) ? viewDetailsData.reduce((acc, curr) => acc + Number(curr.net_salary || curr.net_pay || 0), 0) : 0))}
+                              </span>
+                            </div>
+                          </div>
                         </div>
                       </div>
                     </div>
-                    <p className="text-[10px] font-black text-stone-900 uppercase mt-1">Finance Manager</p>
-                    <div className="pt-1 flex flex-col justify-center items-center w-full">
-                      <div className="w-28 border-b border-stone-300 mb-1"></div>
+
+                    {/* Standardized Finance Manager Signature Block */}
+                    <div className="flex justify-end pt-6 border-t border-stone-200 mt-8 w-full">
+                      <div className="flex flex-col items-center w-64 text-center">
+                        <div className="text-[9px] text-stone-900 uppercase tracking-widest font-bold mb-2">
+                          Approve by Finance Manager
+                        </div>
+                        <div className="h-14 flex items-center justify-center w-full mb-1">
+                          <QrSigStampCard
+                            docType="PAYROLL"
+                            docId={selectedPayrollHeader?.id || "PAYROLL-ID"}
+                            signerIdentifier={payrollSigner.username || payrollSigner.name}
+                            title="Validated Securely"
+                            subtitle="Digital Approval PIN"
+                          />
+                        </div>
+                        <SignatureIdentityBlock
+                          name={payrollSigner.name}
+                          departmentLevel={payrollSigner.title}
+                          className="w-full mt-1"
+                          withTopBorder={true}
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
-              </div>
-            </PrintTemplate>
+                </PrintTemplate>
+              );
+            })()}
           </PdfPreviewWrapper>
         </div>
       </Modal>
@@ -1050,12 +1102,14 @@ export default function Payroll() {
             {selectedPrq.status === "SUBMITTED" && !showRejectInput && (
               <div className="p-4 bg-stone-50 border border-stone-200 rounded-xl space-y-1.5">
                 <Input
-                  label="Daily Authorization PIN (Required to Approve & Issue Payroll PDV)"
+                  label="6-Digit Daily Auth PIN (Required to Approve & Issue Payroll PDV)"
                   type="password"
+                  inputMode="numeric"
+                  maxLength={6}
                   value={prqAuthPin}
-                  onChange={(e) => setPrqAuthPin(e.target.value)}
-                  placeholder="Enter your Daily Auth Key to authorize PRq conversion"
-                  className="font-mono"
+                  onChange={(e) => setPrqAuthPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  placeholder="Enter 6-digit Daily Auth PIN"
+                  className="font-mono text-center tracking-[0.4em]"
                 />
               </div>
             )}

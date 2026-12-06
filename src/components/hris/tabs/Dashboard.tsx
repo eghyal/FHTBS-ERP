@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useRef } from "react";
 import {
   Users,
   Clock,
@@ -27,6 +27,7 @@ import {
   TableCell,
   TableEmpty,
 } from "@/components/ui/Table";
+import { KpiCounter, useStaggerBatch } from "@/components/motion/GsapMotion";
 
 interface HrDashboardTabProps {
   users: any[];
@@ -272,8 +273,15 @@ export const HrDashboardTab: React.FC<HrDashboardTabProps> = React.memo(
       [handovers],
     );
 
+    const rootRef = useRef<HTMLDivElement>(null);
+    useStaggerBatch(rootRef, {
+      y: 22,
+      stagger: 0.08,
+      deps: [departmentData.length, activeUsers.length, kpis.length],
+    });
+
     return (
-      <div className="space-y-7">
+      <div ref={rootRef} className="space-y-7">
 
         {/* ===================================================================
             ROW 2: 2 TRANSLUCENT GLASS VISUAL PANELS
@@ -281,9 +289,10 @@ export const HrDashboardTab: React.FC<HrDashboardTabProps> = React.memo(
             =================================================================== */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left 7 Cols: Division Composition (Layered Translucent Glass Bars) */}
-          <div className="lg:col-span-7 hris-glass-panel p-6 sm:p-8 rounded-[32px] relative overflow-hidden flex flex-col justify-between space-y-6">
-            <div className="absolute -left-16 -top-16 w-64 h-64 bg-gradient-to-br from-[#FF7852]/14 via-[#FF9E80]/12 to-amber-300/12 dark:from-[#FF5722]/32 dark:via-[#FF7852]/26 dark:to-amber-500/22 rounded-full blur-3xl pointer-events-none z-0" />
-
+          <div
+            data-gsap-card=""
+            className="lg:col-span-7 hris-glass-panel p-6 sm:p-8 rounded-[32px] relative overflow-hidden flex flex-col justify-between space-y-6"
+          >
             <div className="relative z-10 flex flex-wrap items-baseline justify-between gap-4">
               <div>
                 <h3 className="text-xl sm:text-2xl tracking-[-0.03em] text-[#121318]">
@@ -292,13 +301,20 @@ export const HrDashboardTab: React.FC<HrDashboardTabProps> = React.memo(
                 </h3>
               </div>
 
-              <div className="px-3.5 py-1.5 rounded-2xl bg-white/75 backdrop-blur-md border border-white text-xs font-bold text-[#121318] tabular-nums shadow-2xs">
-                {formatRupiah(totalMonthlyPayrollBase)} / mo
+              <div className="px-3.5 py-1.5 rounded-2xl bg-white/95 border border-stone-200/70 text-xs font-bold text-[#121318] tabular-nums shadow-2xs">
+                <KpiCounter
+                  value={totalMonthlyPayrollBase}
+                  formatter={formatRupiah}
+                  suffix=" / mo"
+                />
               </div>
             </div>
 
             {/* Translucent Layered Glass Bar Stack */}
-            <div className="relative z-10 space-y-3 max-h-[300px] overflow-y-auto custom-scrollbar pr-1">
+            <div
+              data-lenis-prevent=""
+              className="relative z-10 space-y-3 max-h-[300px] overflow-y-auto custom-scrollbar pr-1"
+            >
               {departmentData.length === 0 ? (
                 <div className="py-12 text-center text-xs font-medium text-[#8E929F]">
                   No active divisions
@@ -316,7 +332,7 @@ export const HrDashboardTab: React.FC<HrDashboardTabProps> = React.memo(
                   return (
                     <div
                       key={dept.name}
-                      className="relative overflow-hidden p-4 rounded-2xl bg-white/60 backdrop-blur-xl border border-white/90 shadow-[0_4px_16px_rgba(18,19,24,0.03)] flex flex-col gap-2.5"
+                      className="relative overflow-hidden p-4 rounded-2xl bg-[#f9f9fb] border border-stone-200/70 shadow-[0_2px_8px_rgba(18,19,24,0.025)] flex flex-col gap-2.5"
                     >
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-extrabold tracking-tight text-[#121318] text-sm">
@@ -351,21 +367,22 @@ export const HrDashboardTab: React.FC<HrDashboardTabProps> = React.memo(
           </div>
 
           {/* Right 5 Cols: 360° Performance Wave (Translucent Glass Chart + 5 Tiles) */}
-          <div className="lg:col-span-5 hris-glass-panel p-6 sm:p-8 rounded-[32px] relative overflow-hidden flex flex-col justify-between space-y-6">
-            <div className="absolute -right-16 -top-16 w-64 h-64 bg-gradient-to-bl from-emerald-400/18 via-stone-300/16 to-amber-300/14 dark:from-emerald-400/28 dark:via-stone-400/20 dark:to-amber-400/18 rounded-full blur-3xl pointer-events-none z-0" />
-
+          <div
+            data-gsap-card=""
+            className="lg:col-span-5 hris-glass-panel p-6 sm:p-8 rounded-[32px] relative overflow-hidden flex flex-col justify-between space-y-6"
+          >
             <div className="relative z-10 flex items-baseline justify-between gap-4">
               <h3 className="text-xl sm:text-2xl tracking-[-0.03em] text-[#121318]">
                 <span className="font-light text-[#646876]">Performance </span>
                 <span className="font-extrabold">Pulse</span>
               </h3>
               <span className="text-2xl font-extrabold tracking-[-0.04em] text-emerald-600 tabular-nums">
-                {avgKpiScore}★
+                <KpiCounter value={Number(avgKpiScore)} decimals={1} suffix="★" />
               </span>
             </div>
 
-            {/* Translucent Glass Wave Chart */}
-            <div className="relative z-10 h-44 w-full rounded-3xl bg-white/55 backdrop-blur-xl border border-white p-3 shadow-inner">
+            {/* Clean Chart Container */}
+            <div className="relative z-10 h-44 w-full rounded-3xl bg-[#f9f9fb] border border-stone-200/70 p-3 shadow-inner">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart
                   data={kpiTrendData}
@@ -391,9 +408,8 @@ export const HrDashboardTab: React.FC<HrDashboardTabProps> = React.memo(
                   />
                   <Tooltip
                     contentStyle={{
-                      backgroundColor: "rgba(255, 255, 255, 0.9)",
-                      backdropFilter: "blur(16px)",
-                      borderColor: "#FFFFFF",
+                      backgroundColor: "rgba(255, 255, 255, 0.96)",
+                      borderColor: "#E2E3EA",
                       borderRadius: "16px",
                       fontSize: "12px",
                       fontWeight: 700,
@@ -418,13 +434,13 @@ export const HrDashboardTab: React.FC<HrDashboardTabProps> = React.memo(
               {kpiDimensions.map((dim) => (
                 <div
                   key={dim.label}
-                  className="p-3 rounded-2xl bg-white/65 backdrop-blur-md border border-white text-center shadow-2xs"
+                  className="p-3 rounded-2xl bg-[#f9f9fb] border border-stone-200/70 text-center shadow-2xs"
                 >
                   <span className="text-[10px] font-medium text-[#8E929F] block truncate">
                     {dim.label}
                   </span>
                   <span className="text-sm sm:text-base font-extrabold text-[#121318] tabular-nums mt-0.5 block">
-                    {dim.score.toFixed(1)}
+                    <KpiCounter value={dim.score} decimals={1} />
                   </span>
                 </div>
               ))}
@@ -437,8 +453,10 @@ export const HrDashboardTab: React.FC<HrDashboardTabProps> = React.memo(
             =================================================================== */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left 5 Cols: Talent Funnel */}
-          <div className="lg:col-span-5 hris-glass-panel p-6 sm:p-8 rounded-[32px] relative overflow-hidden flex flex-col justify-between space-y-6">
-            <div className="absolute -right-12 -top-12 w-56 h-56 bg-gradient-to-bl from-amber-400/12 to-orange-400/10 dark:from-amber-500/22 dark:to-[#FF7852]/20 rounded-full blur-3xl pointer-events-none z-0" />
+          <div
+            data-gsap-card=""
+            className="lg:col-span-5 hris-glass-panel p-6 sm:p-8 rounded-[32px] relative overflow-hidden flex flex-col justify-between space-y-6"
+          >
             <div className="flex items-center justify-between relative z-10">
               <h3 className="text-xl sm:text-2xl tracking-[-0.03em] text-[#121318]">
                 <span className="font-light text-[#646876]">Talent </span>
@@ -449,7 +467,7 @@ export const HrDashboardTab: React.FC<HrDashboardTabProps> = React.memo(
                 onClick={() => onNavigateTab("candidates")}
                 className="px-3.5 py-1.5 rounded-full bg-white/80 hover:bg-white border border-white text-xs font-bold text-[#121318] shadow-2xs transition-all cursor-pointer"
               >
-                {applications.length} Total
+                <KpiCounter value={applications.length} suffix=" Total" />
               </button>
             </div>
 
@@ -457,7 +475,7 @@ export const HrDashboardTab: React.FC<HrDashboardTabProps> = React.memo(
               {pipelineData.map((item) => (
                 <div
                   key={item.key}
-                  className="p-3.5 rounded-2xl bg-white/60 backdrop-blur-xl border border-white/90 space-y-2"
+                  className="p-3.5 rounded-2xl bg-[#f9f9fb] border border-stone-200/70 space-y-2"
                 >
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-bold text-[#32353E]">
@@ -483,35 +501,37 @@ export const HrDashboardTab: React.FC<HrDashboardTabProps> = React.memo(
             <div className="grid grid-cols-2 gap-3 pt-1">
               <div
                 onClick={() => onNavigateTab("vacancies")}
-                className="p-4 rounded-2xl bg-white/70 hover:bg-white backdrop-blur-md border border-white flex items-center justify-between cursor-pointer transition-all shadow-2xs"
+                className="p-4 rounded-2xl bg-[#f9f9fb] hover:bg-white border border-stone-200/70 flex items-center justify-between cursor-pointer transition-all shadow-2xs"
               >
                 <span className="text-xs font-semibold text-[#646876] flex items-center gap-2">
                   <Briefcase className="w-4 h-4 text-[#F25730]" />
                   <span>Open Roles</span>
                 </span>
                 <span className="text-lg font-extrabold text-[#121318] tabular-nums">
-                  {openJobsCount}
+                  <KpiCounter value={openJobsCount} />
                 </span>
               </div>
 
               <div
                 onClick={() => onNavigateTab("handover")}
-                className="p-4 rounded-2xl bg-white/70 hover:bg-white backdrop-blur-md border border-white flex items-center justify-between cursor-pointer transition-all shadow-2xs"
+                className="p-4 rounded-2xl bg-[#f9f9fb] hover:bg-white border border-stone-200/70 flex items-center justify-between cursor-pointer transition-all shadow-2xs"
               >
                 <span className="text-xs font-semibold text-[#646876] flex items-center gap-2">
                   <Repeat className="w-4 h-4 text-emerald-600" />
                   <span>Handovers</span>
                 </span>
                 <span className="text-lg font-extrabold text-[#121318] tabular-nums">
-                  {pendingHandovers}
+                  <KpiCounter value={pendingHandovers} />
                 </span>
               </div>
             </div>
           </div>
 
           {/* Right 7 Cols: Clean Frosted Glass Team Roster */}
-          <div className="lg:col-span-7 hris-glass-panel p-6 sm:p-8 rounded-[32px] relative overflow-hidden flex flex-col justify-between space-y-5">
-            <div className="absolute -left-12 -bottom-12 w-64 h-64 bg-gradient-to-tr from-emerald-400/12 to-stone-300/10 dark:from-emerald-400/20 dark:to-stone-400/18 rounded-full blur-3xl pointer-events-none z-0" />
+          <div
+            data-gsap-card=""
+            className="lg:col-span-7 hris-glass-panel p-6 sm:p-8 rounded-[32px] relative overflow-hidden flex flex-col justify-between space-y-5"
+          >
             <div className="flex items-center justify-between relative z-10">
               <h3 className="text-xl sm:text-2xl tracking-[-0.03em] text-[#121318]">
                 <span className="font-light text-[#646876]">Active </span>
@@ -520,7 +540,7 @@ export const HrDashboardTab: React.FC<HrDashboardTabProps> = React.memo(
               <button
                 type="button"
                 onClick={() => onNavigateTab("directory")}
-                className="px-3.5 py-1.5 rounded-full bg-white/80 hover:bg-white border border-white text-xs font-bold text-[#121318] shadow-2xs transition-all cursor-pointer flex items-center gap-1"
+                className="px-3.5 py-1.5 rounded-full bg-white/95 hover:bg-white border border-stone-200/70 text-xs font-bold text-[#121318] shadow-2xs transition-all cursor-pointer flex items-center gap-1"
               >
                 <span>View All</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
@@ -529,7 +549,8 @@ export const HrDashboardTab: React.FC<HrDashboardTabProps> = React.memo(
 
             <Table
               unbordered
-              wrapperClassName="rounded-2xl bg-white/55 backdrop-blur-xl border border-white max-h-[340px]"
+              preventLenis
+              wrapperClassName="rounded-2xl bg-white border border-stone-200/70 max-h-[340px]"
               className="min-w-[560px]"
             >
               <TableHeader className="bg-white/85 backdrop-blur-md border-stone-200/60">

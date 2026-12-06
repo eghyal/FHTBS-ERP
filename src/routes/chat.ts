@@ -84,9 +84,11 @@ chatRouter.get("/api/chat/unread", (req, res) => {
     const latestMsg = db
       .prepare(
         `
-    SELECT m.id, m.thread_id, m.sender_username, m.content, m.file_name, m.file_type, m.created_at
+    SELECT m.id, m.thread_id, m.sender_username, m.content, m.file_name, m.file_type, m.created_at,
+           u.avatar_url as sender_avatar_url, COALESCE(u.name, m.sender_username) as sender_name
     FROM chat_messages m
     JOIN chat_participants p ON m.thread_id = p.thread_id
+    LEFT JOIN users u ON LOWER(TRIM(u.username)) = LOWER(TRIM(m.sender_username))
     WHERE p.username = ?
       AND m.sender_username != ?
       AND COALESCE(m.is_deleted, 0) = 0
@@ -328,7 +330,10 @@ chatRouter.get("/api/chat/threads/:id/messages", (req, res) => {
   try {
     const messages = db
       .prepare(
-        "SELECT * FROM chat_messages WHERE thread_id = ? ORDER BY created_at ASC",
+        `SELECT m.*, u.avatar_url as sender_avatar_url, COALESCE(u.name, m.sender_username) as sender_name
+         FROM chat_messages m
+         LEFT JOIN users u ON LOWER(TRIM(u.username)) = LOWER(TRIM(m.sender_username))
+         WHERE m.thread_id = ? ORDER BY m.created_at ASC`,
       )
       .all(req.params.id);
     res.json(messages);

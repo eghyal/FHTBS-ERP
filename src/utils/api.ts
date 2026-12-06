@@ -4,6 +4,7 @@ export interface ApiResponse<T = any> {
   data: T | null;
   error: string | null;
   details?: string | null;
+  code?: string | null;
   ok: boolean;
   status?: number;
   isStarting?: boolean;
@@ -92,10 +93,19 @@ export const safeFetchJson = async <T = any>(
         if (res.status === 401) {
           dispatchUnauthorized();
         }
+        if (
+          typeof window !== "undefined" &&
+          data?.code === "DAILY_PIN_NOT_SET"
+        ) {
+          window.dispatchEvent(
+            new CustomEvent("auth:daily-pin-required", { detail: data }),
+          );
+        }
         return {
           data: null,
           error: data.error || data.message || `Error ${res.status}`,
           details: data.details || null,
+          code: data.code || null,
           ok: false,
           status: res.status,
         };

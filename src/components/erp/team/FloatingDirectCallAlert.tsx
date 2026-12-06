@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { UserAvatar } from "@/components/shared/UserAvatar";
 import type {
   IncomingDirectCall,
   OutgoingDirectCall,
@@ -111,7 +112,6 @@ export const FloatingDirectCallAlert: React.FC<FloatingDirectCallAlertProps> = (
 
   const peer = isIncoming ? activeAlert.caller : activeAlert.callee;
   const isVoiceOnly = activeAlert.mode === "DIRECT_CALL";
-  const initials = (peer.name || peer.username || "ER").slice(0, 2).toUpperCase();
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest("button")) return;
@@ -200,9 +200,15 @@ export const FloatingDirectCallAlert: React.FC<FloatingDirectCallAlertProps> = (
       <div className="p-4 space-y-4">
         <div className="flex items-center gap-3 min-w-0">
           <div className="relative shrink-0">
-            <div className="w-12 h-12 rounded-2xl bg-stone-900 text-white font-bold text-sm flex items-center justify-center shadow-sm">
-              {initials}
-            </div>
+            <UserAvatar
+              src={peer.avatarUrl}
+              name={peer.name}
+              username={peer.username}
+              size="lg"
+              rounded="2xl"
+              className="w-12 h-12 shadow-sm"
+              fallbackClassName="bg-stone-900 text-white border-stone-800"
+            />
             <span
               className={cn(
                 "absolute -bottom-1 -right-1 w-5 h-5 rounded-full border-2 border-white flex items-center justify-center text-white shadow-xs",

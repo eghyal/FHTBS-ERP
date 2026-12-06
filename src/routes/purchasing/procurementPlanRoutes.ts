@@ -12,9 +12,16 @@ import {
   workingDaysBetweenIso,
   snapToWorkingDayIso,
   resolveEffectiveLeadTimeDays,
-  applyMoqRounding,
+  applyLotSizingRule,
+  normalizeLotSizingPolicy,
+  resolveClampedItemDeliveryDate,
+  evaluateWaveWorkingDaySchedule,
+  resolveQcBufferDays,
+  getOrderReleaseCohortIso,
   evaluateProcurementReconciliation,
+  type LotSizingPolicy,
 } from "../../utils/procurementCalcEngine.ts";
+import { evaluatePpicTaktAndCapacity } from "../../utils/taktEngine.ts";
 
 const PROCUREMENT_PLAN_ROLES = [
   "PURCHASING",
@@ -259,13 +266,80 @@ export function ensureProcurementPlanSchema() {
   safeAddColumn("procurement_plan_items", "moq_surplus_qty REAL DEFAULT 0");
   safeAddColumn("suppliers", "lead_time_days INTEGER");
   safeAddColumn("items", "moq REAL DEFAULT 1");
+  safeAddColumn("items", "lot_sizing_policy TEXT DEFAULT 'MOQ_MULTIPLE'");
+  safeAddColumn("items", "order_multiple REAL DEFAULT 1");
+  safeAddColumn("items", "fixed_lot_qty REAL DEFAULT 0");
   safeAddColumn("item_supplier_prices", "lead_time_days INTEGER");
   safeAddColumn("item_supplier_prices", "moq REAL DEFAULT 1");
+  safeAddColumn("item_supplier_prices", "is_preferred INTEGER DEFAULT 0");
+  safeAddColumn("item_supplier_prices", "order_multiple REAL DEFAULT 1");
+  safeAddColumn("item_supplier_prices", "lot_sizing_policy TEXT");
+  safeAddColumn(
+    "procurement_plan_waves",
+    "feasible_order_date TEXT",
+  );
+  safeAddColumn(
+    "procurement_plan_waves",
+    "feasible_arrival_date TEXT",
+  );
+  safeAddColumn(
+    "procurement_plan_waves",
+    "bottleneck_delay_days INTEGER DEFAULT 0",
+  );
+  safeAddColumn(
+    "procurement_plan_waves",
+    "is_expedite_required INTEGER DEFAULT 0",
+  );
+  safeAddColumn("procurement_plan_waves", "supplier_id TEXT");
+  safeAddColumn("procurement_plan_waves", "supplier_name TEXT");
+  safeAddColumn("procurement_plan_waves", "material_summary TEXT");
+  safeAddColumn("procurement_plan_waves", "order_window_label TEXT");
+  safeAddColumn("procurement_plan_waves", "qc_ready_date TEXT");
+  safeAddColumn("procurement_plan_waves", "qc_buffer_days INTEGER DEFAULT 1");
+  safeAddColumn(
+    "procurement_plan_waves",
+    "schedule_source TEXT DEFAULT 'BOP_CPM'",
+  );
   safeAddColumn(
     "procurement_plan_items",
     "process_allocation_fraction REAL DEFAULT 1",
   );
   safeAddColumn("procurement_plan_items", "station_need_date TEXT");
+  safeAddColumn("procurement_plan_items", "feasible_delivery_date TEXT");
+  safeAddColumn(
+    "procurement_plan_items",
+    "delay_gap_days INTEGER DEFAULT 0",
+  );
+  safeAddColumn(
+    "procurement_plan_items",
+    "is_expedite_required INTEGER DEFAULT 0",
+  );
+  safeAddColumn(
+    "procurement_plan_items",
+    "lot_sizing_policy TEXT DEFAULT 'MOQ_MULTIPLE'",
+  );
+  safeAddColumn(
+    "procurement_plan_items",
+    "safety_stock_qty REAL DEFAULT 0",
+  );
+  safeAddColumn(
+    "procurement_plan_items",
+    "open_po_credit_qty REAL DEFAULT 0",
+  );
+  safeAddColumn(
+    "procurement_plan_items",
+    "contention_shortfall_qty REAL DEFAULT 0",
+  );
+  safeAddColumn(
+    "procurement_plan_items",
+    "nettable_free_stock_qty REAL DEFAULT 0",
+  );
+  safeAddColumn("pr_items", "feasible_delivery_date TEXT");
+  safeAddColumn("pr_items", "target_need_date TEXT");
+  safeAddColumn("pr_items", "delay_gap_days INTEGER DEFAULT 0");
+  safeAddColumn("pr_items", "is_expedite_required INTEGER DEFAULT 0");
+  safeAddColumn("pr_items", "consolidated_sources_json TEXT");
+  safeAddColumn("pr_items", "lot_sizing_policy TEXT");
 
   // Automatically reset any legacy Warehouse/Finance Sweetspot plans to 0
   // and unlock their PR items back to the active queue for the Manufacturing Wave engine
@@ -660,6 +734,18 @@ export function reconcileWaveAndPlanLifecycleByPo(poId: string) {
       if (r.plan_wave_id) waveIds.add(r.plan_wave_id);
     });
 
+    const fromConsolidatedPlanItems = db
+      .prepare(
+        `SELECT DISTINCT ppi.wave_id
+         FROM procurement_plan_items ppi
+         JOIN pr_items pri ON ppi.source_pr_item_id = pri.id
+         WHERE pri.po_id = ?`,
+      )
+      .all(poId) as { wave_id: string }[];
+    fromConsolidatedPlanItems.forEach((r) => {
+      if (r.wave_id) waveIds.add(r.wave_id);
+    });
+
     for (const wId of waveIds) {
       reconcileWaveAndPlanLifecycleByWaveId(wId);
     }
@@ -889,6 +975,16 @@ export interface RawCandidateItem {
   unit_price: number;
   lead_time_days: number;
   moq?: number;
+  lot_sizing_policy?: LotSizingPolicy;
+  order_multiple?: number;
+  fixed_lot_qty?: number;
+  safety_stock_qty?: number;
+  nettable_free_stock_qty?: number;
+  open_po_credit_qty?: number;
+  open_po_numbers?: string[];
+  earliest_open_po_eta?: string | null;
+  contention_shortfall_qty?: number;
+  contended_by_projects?: string[];
   bom_id: string | null;
   product_node_id?: string | null;
   product_node_name?: string | null;
@@ -924,7 +1020,7 @@ export interface RawCandidateItem {
 /**
  * Computes the complete Manufacturing Context from:
  * 1. Setup & Master Produksi (Station start dates, WOT lot cadence, shift hours, factory factor, CPM)
- * 2. PR & Project BOM MRP Netting (Gross BOM - Warehouse Free Stock - Project Reservations - Active PRs)
+ * 2. Plant-Wide PR & Project BOM MRP Netting (Gross BOM - Safety Floor - Contention-Aware Free Stock - Open Incoming POs - Project Reservations)
  * 3. Bill of Processes (BOP Product Cards -> Downstream Process Consumers, Critical Path, and Smart Auto-Priority)
  */
 function resolveProjectManufacturingContext(projectId: string): {
@@ -941,6 +1037,32 @@ function resolveProjectManufacturingContext(projectId: string): {
     bottleneck_wot_hours: number;
     wot_cadence_days: number;
     production_horizon_days: number;
+    takt_summary: {
+      takt_time_minutes: number | null;
+      bottleneck_effective_ct_minutes: number;
+      bottleneck_process_name: string | null;
+      bottleneck_station_name: string | null;
+      takt_utilization_pct: number;
+      takt_status: "OPTIMAL" | "TIGHT" | "CAPACITY_DEFICIT";
+      working_days_in_window: number;
+      required_daily_output_units: number;
+      line_capacity_units_per_day: number;
+      min_required_shift_hours_per_day: number;
+      recommended_mitigation: string;
+    };
+  };
+  taktSummary: {
+    takt_time_minutes: number | null;
+    bottleneck_effective_ct_minutes: number;
+    bottleneck_process_name: string | null;
+    bottleneck_station_name: string | null;
+    takt_utilization_pct: number;
+    takt_status: "OPTIMAL" | "TIGHT" | "CAPACITY_DEFICIT";
+    working_days_in_window: number;
+    required_daily_output_units: number;
+    line_capacity_units_per_day: number;
+    min_required_shift_hours_per_day: number;
+    recommended_mitigation: string;
   };
   mrpSummary: {
     total_bom_items: number;
@@ -949,6 +1071,27 @@ function resolveProjectManufacturingContext(projectId: string): {
     project_allocated_qty: number;
     existing_pr_qty: number;
     net_shortage_qty: number;
+    safety_stock_floor_qty: number;
+    open_po_scheduled_qty: number;
+    contended_stock_items_count: number;
+    contended_items: Array<{
+      item_id: string;
+      item_code: string;
+      item_name: string;
+      free_stock: number;
+      safety_stock: number;
+      contended_by_earlier_projects_qty: number;
+      nettable_for_this_project_qty: number;
+      earlier_projects: string[];
+    }>;
+    open_po_items: Array<{
+      item_id: string;
+      item_code: string;
+      item_name: string;
+      open_po_qty: number;
+      earliest_eta: string | null;
+      po_numbers: string[];
+    }>;
     bom_to_bop_allocation_pct: number;
     source_mode: "BOM_MRP" | "PR_QUEUE" | "HYBRID";
     unallocated_bom_items: UnallocatedBomGateItem[];
@@ -966,6 +1109,17 @@ function resolveProjectManufacturingContext(projectId: string): {
     process_names: string[];
   }[];
   items: RawCandidateItem[];
+  productionLinkage: {
+    schedule_source: "PRODUCTION_PLAN_SYNCED" | "BOP_CPM_FALLBACK";
+    synced_steps_count: number;
+    total_bop_steps_count: number;
+    active_wots_count: number;
+    production_lots_count: number;
+    active_ndps_count: number;
+    overtime_extra_hours: number;
+    effective_shift_hours: number;
+    earliest_live_task_date: string | null;
+  };
 } {
   const todayIso = new Date().toISOString().split("T")[0];
 
@@ -998,20 +1152,108 @@ function resolveProjectManufacturingContext(projectId: string): {
   const spkRef =
     project.resolved_spk_number || project.spk_number || actualProjectId;
 
+  // Live Production Plan linkage: tasks, WOTs, production lots, active NDP downtime, approved overtime
+  let liveProductionTasks: any[] = [];
+  let liveWotRows: any[] = [];
+  let liveProductionLots: any[] = [];
+  let activeNdps: any[] = [];
+  let extraDailyOvertimeHours = 0;
+
+  try {
+    liveProductionTasks = db
+      .prepare(
+        `SELECT id, task_name, work_center_id, required_hours, start_date, end_date, status
+         FROM project_tasks
+         WHERE project_id = ?
+           AND pr_id IS NULL
+           AND task_name NOT LIKE '[Procurement]%'
+         ORDER BY start_date ASC`,
+      )
+      .all(actualProjectId) as any[];
+  } catch (_e) {}
+
+  try {
+    liveWotRows = db
+      .prepare(
+        `SELECT id, lot_number, qty, status, current_station_id, current_process_id, started_at, completed_at, created_at
+         FROM work_order_tickets
+         WHERE project_id = ?
+         ORDER BY lot_number ASC, created_at ASC`,
+      )
+      .all(actualProjectId) as any[];
+  } catch (_e) {}
+
+  try {
+    liveProductionLots = db
+      .prepare(
+        `SELECT id, lot_number, target_qty, status, created_at
+         FROM production_lots
+         WHERE project_id = ? OR spk_id = ?
+         ORDER BY lot_number ASC`,
+      )
+      .all(actualProjectId, spkRef) as any[];
+  } catch (_e) {}
+
+  try {
+    activeNdps = db
+      .prepare(
+        `SELECT id, bop_id, estimated_down_hours, down_started_at, status
+         FROM notice_to_down_processes
+         WHERE project_id = ?
+           AND UPPER(COALESCE(status, 'ACTIVE')) IN ('ACTIVE', 'BLOCKED_PENDING_PROCUREMENT')`,
+      )
+      .all(actualProjectId) as any[];
+  } catch (_e) {}
+
+  try {
+    const otRow = db
+      .prepare(
+        `SELECT MAX(day_ot) as max_ot
+         FROM (
+           SELECT date, SUM(COALESCE(overtime_hours, 0)) as day_ot
+           FROM project_overtime_schedules
+           WHERE project_id = ? AND UPPER(COALESCE(status, 'APPROVED')) IN ('APPROVED', 'ACTIVE')
+           GROUP BY date
+         )`,
+      )
+      .get(actualProjectId) as { max_ot: number | null } | undefined;
+    extraDailyOvertimeHours = Math.max(
+      0,
+      Math.min(6, Number(otRow?.max_ot || 0)),
+    );
+  } catch (_e) {}
+
   // 1. Setup & Master Parameters
   const targetOrderQty = Math.max(1, Number(project.qty) || 50);
   const masterLotSize = Math.max(
     1,
     Math.min(targetOrderQty, Number(project.lot_size) || 10),
   );
-  const totalWotLots = Math.max(1, Math.ceil(targetOrderQty / masterLotSize));
-  const shiftHours = Math.max(1, Number(project.shift_hours) || 8);
+  const totalWotLots = Math.max(
+    1,
+    liveProductionLots.length > 0
+      ? liveProductionLots.length
+      : liveWotRows.length > 0
+        ? liveWotRows.length
+        : Math.ceil(targetOrderQty / masterLotSize),
+  );
+  const baseShiftHours = Math.max(1, Number(project.shift_hours) || 8);
+  const shiftHours = Math.max(
+    1,
+    Number((baseShiftHours + extraDailyOvertimeHours).toFixed(2)),
+  );
   const factoryFactor = Math.max(20, Number(project.factory_factor) || 85);
   const ffRatio = factoryFactor / 100;
 
+  const validLiveTaskStarts = liveProductionTasks
+    .map((t) => (t.start_date ? String(t.start_date).slice(0, 10) : ""))
+    .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+    .sort();
+  const earliestLiveTaskDate = validLiveTaskStarts[0] || null;
+
   const masterStartDate = project.start_date
     ? String(project.start_date).slice(0, 10)
-    : todayIso;
+    : earliestLiveTaskDate || todayIso;
 
   // Purge any ghost BOP-TSK / procurement rows from bill_of_processes for this project
   try {
@@ -1160,6 +1402,7 @@ function resolveProjectManufacturingContext(projectId: string): {
         stObj?.station_name || s.station_name || s.process_name || `Workstation ${idx + 1}`,
       ),
       predecessor_ids: preds.map(String),
+      effective_ct_minutes: nodeType === "PRODUCT" ? 0 : Number(effectiveCt.toFixed(2)),
       wot_duration_hours: nodeType === "PRODUCT" ? 0 : Math.max(0.1, wotDurationHours),
     };
   });
@@ -1357,6 +1600,35 @@ function resolveProjectManufacturingContext(projectId: string): {
     daysBetweenIso(masterStartDate, masterEndDate),
   );
 
+  const rawTakt = evaluatePpicTaktAndCapacity({
+    startDate: masterStartDate,
+    dueDate: masterEndDate,
+    targetOrderQty,
+    shiftHours,
+    processes: parsedSteps
+      .filter((ps) => ps.node_type !== "PRODUCT" && ps.effective_ct_minutes > 0)
+      .map((ps) => ({
+        id: ps.step_id,
+        processName: ps.process_name,
+        stationName: `${ps.station_code} — ${ps.station_name}`,
+        effectiveCtMinutes: ps.effective_ct_minutes,
+      })),
+  });
+
+  const taktSummary = {
+    takt_time_minutes: rawTakt.taktTimeMinutes,
+    bottleneck_effective_ct_minutes: rawTakt.bottleneckEffectiveCtMinutes,
+    bottleneck_process_name: rawTakt.bottleneckProcessName,
+    bottleneck_station_name: rawTakt.bottleneckStationName,
+    takt_utilization_pct: rawTakt.taktUtilizationPct,
+    takt_status: rawTakt.taktStatus,
+    working_days_in_window: rawTakt.workingDaysInWindow,
+    required_daily_output_units: rawTakt.requiredDailyOutputUnits,
+    line_capacity_units_per_day: rawTakt.lineCapacityUnitsPerDay,
+    min_required_shift_hours_per_day: rawTakt.minRequiredShiftHoursPerDay,
+    recommended_mitigation: rawTakt.recommendedMitigation,
+  };
+
   const totalClusters = Math.max(1, stationClustersRaw.length);
   const wotCadenceDays =
     totalWotLots <= 1
@@ -1448,6 +1720,21 @@ function resolveProjectManufacturingContext(projectId: string): {
     return Math.max(1, impacted);
   };
 
+  const liveTaskById = new Map<string, any>();
+  liveProductionTasks.forEach((t) => {
+    if (t.id) liveTaskById.set(String(t.id), t);
+  });
+  const ndpDelayDaysByBopId = new Map<string, number>();
+  activeNdps.forEach((ndp) => {
+    if (!ndp.bop_id) return;
+    const estHours = Math.max(0, Number(ndp.estimated_down_hours || 0));
+    const estDays = estHours > 0 ? Math.max(1, Math.ceil(estHours / shiftHours)) : 1;
+    const prev = ndpDelayDaysByBopId.get(String(ndp.bop_id)) || 0;
+    ndpDelayDaysByBopId.set(String(ndp.bop_id), Math.max(prev, estDays));
+  });
+
+  let syncedStepsCount = 0;
+
   const stepSchedules: BopStepScheduleNode[] = parsedSteps.map((ps, idx) => {
     const cl =
       clusterLookup.get(ps.station_id) ||
@@ -1459,9 +1746,39 @@ function resolveProjectManufacturingContext(projectId: string): {
     });
     const isRootStep = !hasProcessPred;
     const stepCpmDays = Math.floor((esMap[ps.step_id] || 0) / shiftHours);
-    const startOffsetDays = Math.max(
+    const fallbackOffsetDays = Math.max(
       cl?.start_offset_days || 0,
       stepCpmDays,
+    );
+    const cpmStartDate = addDaysIso(masterStartDate, fallbackOffsetDays);
+
+    const matchedLiveTask =
+      liveTaskById.get(ps.step_id) ||
+      liveProductionTasks.find((t) => {
+        const tn = String(t.task_name || "").toLowerCase();
+        const pn = String(ps.process_name || "").toLowerCase();
+        return pn.length >= 3 && (tn === pn || tn.includes(pn));
+      });
+    const hasLiveTaskStart =
+      matchedLiveTask?.start_date &&
+      /^\d{4}-\d{2}-\d{2}/.test(String(matchedLiveTask.start_date));
+
+    let resolvedStartDate = hasLiveTaskStart
+      ? snapToWorkingDayIso(String(matchedLiveTask.start_date).slice(0, 10), "NEXT")
+      : cpmStartDate;
+
+    if (ps.node_type !== "PRODUCT" && hasLiveTaskStart) {
+      syncedStepsCount++;
+    }
+
+    const ndpShiftDays = ndpDelayDaysByBopId.get(ps.step_id) || 0;
+    if (ndpShiftDays > 0) {
+      resolvedStartDate = addDaysIso(resolvedStartDate, ndpShiftDays);
+    }
+
+    const resolvedOffsetDays = Math.max(
+      0,
+      daysBetweenIso(masterStartDate, resolvedStartDate),
     );
     const downstreamProcessCount = countDownstreamProcesses(ps.step_id);
     return {
@@ -1483,10 +1800,30 @@ function resolveProjectManufacturingContext(projectId: string): {
       dag_depth: depthMap[ps.step_id] || 0,
       downstream_process_count: downstreamProcessCount,
       total_process_count: totalProcessCount,
-      station_start_offset_days: startOffsetDays,
-      station_start_date: addDaysIso(masterStartDate, startOffsetDays),
+      station_start_offset_days: resolvedOffsetDays,
+      station_start_date: resolvedStartDate,
     };
   });
+
+  const scheduleSource: "PRODUCTION_PLAN_SYNCED" | "BOP_CPM_FALLBACK" =
+    syncedStepsCount > 0 ||
+    activeNdps.length > 0 ||
+    liveProductionLots.length > 0 ||
+    liveWotRows.length > 0
+      ? "PRODUCTION_PLAN_SYNCED"
+      : "BOP_CPM_FALLBACK";
+
+  const productionLinkage = {
+    schedule_source: scheduleSource,
+    synced_steps_count: syncedStepsCount,
+    total_bop_steps_count: processParsedSteps.length,
+    active_wots_count: liveWotRows.length,
+    production_lots_count: liveProductionLots.length,
+    active_ndps_count: activeNdps.length,
+    overtime_extra_hours: extraDailyOvertimeHours,
+    effective_shift_hours: shiftHours,
+    earliest_live_task_date: earliestLiveTaskDate,
+  };
 
   const stepScheduleById = new Map(
     stepSchedules.map((s) => [s.step_id, s]),
@@ -1599,18 +1936,27 @@ function resolveProjectManufacturingContext(projectId: string): {
     const supRow = db
       .prepare(
         `SELECT isp.supplier_id, isp.unit_price, isp.lead_time_days as isp_lead_time_days,
-                isp.moq as isp_moq, s.name as supplier_name, s.lead_time_days as supplier_lead_time_days
+                isp.moq as isp_moq, COALESCE(isp.is_preferred, 0) as isp_is_preferred,
+                isp.order_multiple as isp_order_multiple, isp.lot_sizing_policy as isp_lot_sizing_policy,
+                s.name as supplier_name, s.lead_time_days as supplier_lead_time_days
          FROM item_supplier_prices isp
          JOIN suppliers s ON s.id = isp.supplier_id
          WHERE isp.item_id = ? AND isp.unit_price > 0
-         ORDER BY isp.unit_price ASC
+         ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC
          LIMIT 1`,
       )
       .get(itemId) as any;
 
     const itemRow = db
       .prepare(
-        "SELECT unit_price, lead_time_days, moq, category FROM items WHERE id = ?",
+        `SELECT i.unit_price, i.lead_time_days, i.moq, i.category,
+                COALESCE(NULLIF(i.min_stock, 0), inv.min_stock, 0) as min_stock,
+                COALESCE(i.lot_sizing_policy, 'MOQ_MULTIPLE') as lot_sizing_policy,
+                COALESCE(i.order_multiple, 1) as order_multiple,
+                COALESCE(i.fixed_lot_qty, 0) as fixed_lot_qty
+         FROM items i
+         LEFT JOIN inventory inv ON inv.item_id = i.id
+         WHERE i.id = ?`,
       )
       .get(itemId) as any;
 
@@ -1628,18 +1974,124 @@ function resolveProjectManufacturingContext(projectId: string): {
       1,
       Number(supRow?.isp_moq) || Number(itemRow?.moq) || 1,
     );
+    const resolvedPolicy = normalizeLotSizingPolicy(
+      supRow?.isp_lot_sizing_policy || itemRow?.lot_sizing_policy,
+    );
+    const resolvedMultiple = Math.max(
+      1,
+      Number(supRow?.isp_order_multiple) || Number(itemRow?.order_multiple) || 1,
+    );
+    const resolvedFixedLot = Math.max(0, Number(itemRow?.fixed_lot_qty) || 0);
 
     return {
       unit_price: resolvedPrice,
       lead_time_days: leadTime,
       moq: resolvedMoq,
+      lot_sizing_policy: resolvedPolicy,
+      order_multiple: resolvedMultiple,
+      fixed_lot_qty: resolvedFixedLot,
+      min_stock: Math.max(0, Number(itemRow?.min_stock || 0)),
       category: String(itemRow?.category || "RAW_MATERIAL"),
       supplier_id: supRow?.supplier_id || fallbackSupplier?.id || null,
       supplier_name: supRow?.supplier_name || fallbackSupplier?.name || null,
     };
   };
 
-  // 5. Pull Open PR Items & Compute Project BOM MRP Netting (Gross BOM - Warehouse Free Stock - Reservations - Active PRs)
+  // 5. Plant-Wide Open Incoming POs (Scheduled Receipts) & Cross-Project Free Stock Contention
+  const openGeneralPoRows = db
+    .prepare(
+      `SELECT
+         pri.item_id,
+         po.id as po_id,
+         po.po_number,
+         COALESCE(po.expected_date, pri.expected_delivery_date) as expected_date,
+         COALESCE(pr.project_id, 'GENERAL') as pr_project_id,
+         SUM(pri.qty) as ordered_qty,
+         COALESCE((
+           SELECT SUM(COALESCE(gi.qty_passed, CASE WHEN g.qc_status = 'REJECTED' THEN 0 ELSE gi.qty_received END))
+           FROM grn_items gi
+           JOIN grns g ON gi.grn_id = g.id
+           WHERE g.po_id = po.id AND gi.item_id = pri.item_id AND g.qc_status IN ('PASSED', 'CONDITIONAL')
+         ), 0) as received_qty
+       FROM pr_items pri
+       JOIN purchase_orders po ON pri.po_id = po.id
+       LEFT JOIN purchase_requests pr ON pri.pr_id = pr.id
+       WHERE po.archived = 0
+         AND po.archived_at IS NULL
+         AND po.status IN ('DRAFTED', 'PENDING', 'ISSUED', 'PARTIAL')
+         AND COALESCE(pr.archived, 0) = 0
+         AND COALESCE(pr.status, 'AUTHORIZED') != 'CANCELLED'
+       GROUP BY pri.item_id, po.id, po.po_number, COALESCE(po.expected_date, pri.expected_delivery_date), COALESCE(pr.project_id, 'GENERAL')`,
+    )
+    .all() as Array<{
+      item_id: string;
+      po_id: string;
+      po_number: string;
+      expected_date: string | null;
+      pr_project_id: string;
+      ordered_qty: number;
+      received_qty: number;
+    }>;
+
+  const openPoPoolByItemId = new Map<
+    string,
+    { total_qty: number; earliest_eta: string | null; po_numbers: string[] }
+  >();
+  for (const row of openGeneralPoRows) {
+    const netRemaining = Math.max(
+      0,
+      Number(row.ordered_qty || 0) - Number(row.received_qty || 0),
+    );
+    if (netRemaining <= 0.001) continue;
+    // Exclude POs strictly earmarked for a specific manufacturing project (already credited to that project's locked PR/PO qty)
+    const projRef = String(row.pr_project_id || "GENERAL").toUpperCase();
+    const isGeneralReplenishment = ["GENERAL", "STOCK", "WAREHOUSE", "CONSUMABLE"].includes(projRef);
+    if (!isGeneralReplenishment) continue;
+
+    const entry = openPoPoolByItemId.get(row.item_id) || {
+      total_qty: 0,
+      earliest_eta: null,
+      po_numbers: [],
+    };
+    entry.total_qty = Number((entry.total_qty + netRemaining).toFixed(4));
+    if (row.expected_date) {
+      if (!entry.earliest_eta || row.expected_date < entry.earliest_eta) {
+        entry.earliest_eta = String(row.expected_date).slice(0, 10);
+      }
+    }
+    if (row.po_number && !entry.po_numbers.includes(row.po_number)) {
+      entry.po_numbers.push(row.po_number);
+    }
+    openPoPoolByItemId.set(row.item_id, entry);
+  }
+
+  // Query earlier active manufacturing projects competing for shared warehouse free stock (ordered chronologically by start_date)
+  const projectOrderKey = `${masterStartDate}__${String(actualProjectId)}`;
+  const earlierActiveProjects = db
+    .prepare(
+      `SELECT p.id, p.name, COALESCE(p.spk_number, p.id) as spk_ref,
+              COALESCE(p.qty, 1) as qty,
+              COALESCE(NULLIF(p.start_date, ''), p.created_at, '9999-12-31') as sort_date
+       FROM projects p
+       WHERE p.id != ?
+         AND COALESCE(p.status, 'ACTIVE') NOT IN ('FINISHED', 'COMPLETED', 'CLOSED', 'CANCELLED', 'ARCHIVED', 'INTERNAL_OVERHEAD')
+         AND p.id NOT IN ('CONSUMABLE', 'TRANSPORTATION', 'OTHERS', 'GENERAL')
+       ORDER BY sort_date ASC, p.id ASC`,
+    )
+    .all(actualProjectId) as Array<{
+      id: string;
+      name: string;
+      spk_ref: string;
+      qty: number;
+      sort_date: string;
+    }>;
+
+  const priorProjectsForContention = earlierActiveProjects.filter((ep) => {
+    const epKey = `${String(ep.sort_date).slice(0, 10)}__${String(ep.id)}`;
+    return epKey < projectOrderKey;
+  });
+
+  // Pull Open PR Items & Compute Project BOM MRP Netting
   const pendingPrRows = db
     .prepare(
       `SELECT
@@ -1673,12 +2125,39 @@ function resolveProjectManufacturingContext(projectId: string): {
   let projectAllocatedTotalQty = 0;
   let existingPrTotalQty = 0;
   let netShortageTotalQty = 0;
+  let safetyStockFloorTotalQty = 0;
+  let openPoScheduledTotalQty = 0;
+  const contendedItemsList: Array<{
+    item_id: string;
+    item_code: string;
+    item_name: string;
+    free_stock: number;
+    safety_stock: number;
+    contended_by_earlier_projects_qty: number;
+    nettable_for_this_project_qty: number;
+    earlier_projects: string[];
+  }> = [];
+  const openPoItemsList: Array<{
+    item_id: string;
+    item_code: string;
+    item_name: string;
+    open_po_qty: number;
+    earliest_eta: string | null;
+    po_numbers: string[];
+  }> = [];
 
   const mrpByItemId = new Map<
     string,
     {
       gross_bom_qty: number;
       warehouse_free_qty: number;
+      safety_stock_qty: number;
+      nettable_free_stock_qty: number;
+      open_po_credit_qty: number;
+      open_po_numbers: string[];
+      earliest_open_po_eta: string | null;
+      contention_shortfall_qty: number;
+      contended_by_projects: string[];
       project_allocated_qty: number;
       existing_pr_qty: number;
       unplanned_pr_qty: number;
@@ -1693,13 +2172,11 @@ function resolveProjectManufacturingContext(projectId: string): {
     if (!b.item_id) continue;
     const itemIdStr = String(b.item_id);
     const bomIdStr = String(b.id || itemIdStr);
-    // Notice: In engineering BOM sync, b.required_qty is per 1 unit of project (or total if project.qty = 1)
     const grossBomQty = Math.max(
       0,
       Number(b.required_qty || b.qty || 1) * targetOrderQty,
     );
 
-    // Check BOP Product Card allocations for this BOM item
     const matchedProductAllocs =
       (b.id && allocationsByBomOrItemKey.get(`BOM:${b.id}`)) ||
       allocationsByBomOrItemKey.get(`ITEM:${itemIdStr}`) ||
@@ -1727,14 +2204,14 @@ function resolveProjectManufacturingContext(projectId: string): {
       });
     }
 
-    // Direct SSOT sync with `inventory` balances and `inventory_reservations`
     const invRow = db
       .prepare(
         `SELECT
            COALESCE(SUM(physical_qty), 0) as physical_qty,
            COALESCE(SUM(free_stock), 0) as free_stock,
            COALESCE(SUM(allocated_stock), 0) as allocated_stock,
-           COALESCE(SUM(reserved_qty), 0) as reserved_qty
+           COALESCE(SUM(reserved_qty), 0) as reserved_qty,
+           COALESCE(MAX(min_stock), 0) as inv_min_stock
          FROM inventory
          WHERE item_id = ?`,
       )
@@ -1744,8 +2221,18 @@ function resolveProjectManufacturingContext(projectId: string): {
           free_stock: number;
           allocated_stock: number;
           reserved_qty: number;
+          inv_min_stock: number;
         }
       | undefined;
+
+    const itemMinRow = db
+      .prepare("SELECT COALESCE(min_stock, 0) as item_min_stock FROM items WHERE id = ?")
+      .get(itemIdStr) as { item_min_stock: number } | undefined;
+
+    const safetyStockFloor = Math.max(
+      0,
+      Number(itemMinRow?.item_min_stock || invRow?.inv_min_stock || 0),
+    );
 
     const totalPhysicalStock = Math.max(0, Number(invRow?.physical_qty || 0));
     const computedFreeFallback = Math.max(
@@ -1759,6 +2246,64 @@ function resolveProjectManufacturingContext(projectId: string): {
         ? Number(invRow.free_stock)
         : computedFreeFallback,
     );
+
+    // Protect Safety Stock Floor (`items.min_stock`): free stock available for netting is only the surplus above safety stock
+    const plantNettableFreeAboveSafety = Math.max(0, warehouseFreeStock - safetyStockFloor);
+    const generalOpenPoInfo = openPoPoolByItemId.get(itemIdStr);
+    const plantOpenPoTotal = generalOpenPoInfo?.total_qty || 0;
+
+    // Resolve Cross-Project Contention across earlier active projects sharing this item_id
+    let remainingFreePool = plantNettableFreeAboveSafety;
+    let remainingOpenPoPool = plantOpenPoTotal;
+    let contendedByEarlierQty = 0;
+    const earlierContendingProjects: string[] = [];
+
+    if ((remainingFreePool > 0 || remainingOpenPoPool > 0) && priorProjectsForContention.length > 0) {
+      for (const ep of priorProjectsForContention) {
+        const epBomRow = db
+          .prepare(
+            "SELECT COALESCE(SUM(required_qty), 0) as req FROM boms WHERE project_id = ? AND item_id = ?",
+          )
+          .get(ep.id, itemIdStr) as { req: number } | undefined;
+        const epGross = Math.max(0, Number(epBomRow?.req || 0) * Math.max(1, Number(ep.qty || 1)));
+        if (epGross <= 0) continue;
+
+        const epResRow = db
+          .prepare(
+            `SELECT COALESCE(SUM(qty), 0) as res_qty FROM inventory_reservations
+             WHERE (project_id = ? OR spk_id = ?) AND item_id = ?
+               AND UPPER(COALESCE(status, 'ACTIVE')) NOT IN ('CANCELLED', 'RELEASED', 'VOID')`,
+          )
+          .get(ep.id, ep.spk_ref, itemIdStr) as { res_qty: number } | undefined;
+        const epPrRow = db
+          .prepare(
+            `SELECT COALESCE(SUM(pri.qty), 0) as pr_qty
+             FROM pr_items pri
+             JOIN purchase_requests pr ON pri.pr_id = pr.id
+             WHERE COALESCE(pr.project_id, 'GENERAL') = ? AND pri.item_id = ?
+               AND COALESCE(pr.archived, 0) = 0 AND pr.status NOT IN ('CANCELLED', 'COMPLETED')
+               AND (pri.plan_id IS NOT NULL OR pri.po_id IS NOT NULL)`,
+          )
+          .get(ep.id, itemIdStr) as { pr_qty: number } | undefined;
+
+        const epNetDemand = Math.max(
+          0,
+          epGross - Number(epResRow?.res_qty || 0) - Number(epPrRow?.pr_qty || 0),
+        );
+        if (epNetDemand <= 0) continue;
+
+        const claimedFree = Math.min(remainingFreePool, epNetDemand);
+        remainingFreePool = Math.max(0, Number((remainingFreePool - claimedFree).toFixed(4)));
+        const remAfterFree = Math.max(0, epNetDemand - claimedFree);
+        const claimedOpenPo = Math.min(remainingOpenPoPool, remAfterFree);
+        remainingOpenPoPool = Math.max(0, Number((remainingOpenPoPool - claimedOpenPo).toFixed(4)));
+
+        if (claimedFree + claimedOpenPo > 0.001) {
+          contendedByEarlierQty += claimedFree;
+          earlierContendingProjects.push(ep.name || ep.id);
+        }
+      }
+    }
 
     const thisResRow = db
       .prepare(
@@ -1807,7 +2352,6 @@ function resolveProjectManufacturingContext(projectId: string): {
 
     const totalActivePrForItem = lockedOrOrderedPrQty + unplannedPrForItem;
 
-    // Only plan the portion of Gross BOM that Engineering has explicitly allocated to BOP Product Cards
     const allocatedGrossBomQty = Number(
       (grossBomQty * totalAllocatedFraction).toFixed(4),
     );
@@ -1818,15 +2362,26 @@ function resolveProjectManufacturingContext(projectId: string): {
     );
     const usableFreeStock = Math.min(
       remainingAfterProjectAlloc,
-      warehouseFreeStock,
+      remainingFreePool,
+    );
+    const contentionShortfallQty =
+      contendedByEarlierQty > 0
+        ? Math.min(
+            Math.max(0, remainingAfterProjectAlloc - usableFreeStock),
+            contendedByEarlierQty,
+          )
+        : 0;
+    const openPoCreditQty = Math.min(
+      Math.max(0, remainingAfterProjectAlloc - usableFreeStock),
+      remainingOpenPoPool,
     );
     const netShortageBeforeUnplannedPr = Math.max(
       0,
-      remainingAfterProjectAlloc - usableFreeStock,
+      Number((remainingAfterProjectAlloc - usableFreeStock - openPoCreditQty).toFixed(4)),
     );
     const uncoveredShortageAfterUnplannedPr = Math.max(
       0,
-      netShortageBeforeUnplannedPr - unplannedPrForItem,
+      Number((netShortageBeforeUnplannedPr - unplannedPrForItem).toFixed(4)),
     );
 
     grossBomTotalQty += grossBomQty;
@@ -1834,18 +2389,48 @@ function resolveProjectManufacturingContext(projectId: string): {
     projectAllocatedTotalQty += thisProjectCoveredByStock;
     existingPrTotalQty += totalActivePrForItem;
     netShortageTotalQty += netShortageBeforeUnplannedPr;
+    safetyStockFloorTotalQty += safetyStockFloor;
+    openPoScheduledTotalQty += openPoCreditQty;
+
+    if (contendedByEarlierQty > 0.001 && remainingAfterProjectAlloc > 0) {
+      contendedItemsList.push({
+        item_id: itemIdStr,
+        item_code: b.item_code || itemIdStr,
+        item_name: b.item_name || "BOM Material",
+        free_stock: warehouseFreeStock,
+        safety_stock: safetyStockFloor,
+        contended_by_earlier_projects_qty: Number(contendedByEarlierQty.toFixed(2)),
+        nettable_for_this_project_qty: Number(usableFreeStock.toFixed(2)),
+        earlier_projects: earlierContendingProjects,
+      });
+    }
+    if (openPoCreditQty > 0.001 && generalOpenPoInfo) {
+      openPoItemsList.push({
+        item_id: itemIdStr,
+        item_code: b.item_code || itemIdStr,
+        item_name: b.item_name || "BOM Material",
+        open_po_qty: Number(openPoCreditQty.toFixed(2)),
+        earliest_eta: generalOpenPoInfo.earliest_eta,
+        po_numbers: generalOpenPoInfo.po_numbers,
+      });
+    }
 
     mrpByItemId.set(itemIdStr, {
       gross_bom_qty: grossBomQty,
       warehouse_free_qty: warehouseFreeStock,
+      safety_stock_qty: safetyStockFloor,
+      nettable_free_stock_qty: usableFreeStock,
+      open_po_credit_qty: openPoCreditQty,
+      open_po_numbers: generalOpenPoInfo?.po_numbers || [],
+      earliest_open_po_eta: generalOpenPoInfo?.earliest_eta || null,
+      contention_shortfall_qty: contentionShortfallQty,
+      contended_by_projects: earlierContendingProjects,
       project_allocated_qty: thisProjectCoveredByStock,
       existing_pr_qty: totalActivePrForItem,
       unplanned_pr_qty: unplannedPrForItem,
       net_shortage_qty: netShortageBeforeUnplannedPr,
     });
 
-    // Strict BOP Product Card Allocation Gate:
-    // Do NOT synthesize a Procurement Plan candidate if Engineering has not allocated this BOM item to any BOP Product Card
     if (matchedProductAllocs.length === 0) {
       continue;
     }
@@ -2084,6 +2669,24 @@ function resolveProjectManufacturingContext(projectId: string): {
         unit_price: supInfo.unit_price,
         lead_time_days: supInfo.lead_time_days,
         moq: supInfo.moq,
+        lot_sizing_policy: supInfo.lot_sizing_policy,
+        order_multiple: supInfo.order_multiple,
+        fixed_lot_qty: supInfo.fixed_lot_qty,
+        safety_stock_qty: Number(
+          ((itemMrp?.safety_stock_qty ?? supInfo.min_stock) * alloc.fraction).toFixed(2),
+        ),
+        nettable_free_stock_qty: Number(
+          ((itemMrp?.nettable_free_stock_qty ?? 0) * alloc.fraction).toFixed(2),
+        ),
+        open_po_credit_qty: Number(
+          ((itemMrp?.open_po_credit_qty ?? 0) * alloc.fraction).toFixed(2),
+        ),
+        open_po_numbers: itemMrp?.open_po_numbers || [],
+        earliest_open_po_eta: itemMrp?.earliest_open_po_eta || null,
+        contention_shortfall_qty: Number(
+          ((itemMrp?.contention_shortfall_qty ?? 0) * alloc.fraction).toFixed(2),
+        ),
+        contended_by_projects: itemMrp?.contended_by_projects || [],
         bom_id: bomId,
         product_node_id: alloc.product_node_id || null,
         product_node_name: alloc.product_node_name || null,
@@ -2143,7 +2746,9 @@ function resolveProjectManufacturingContext(projectId: string): {
       bottleneck_wot_hours: bottleneckWotHours,
       wot_cadence_days: wotCadenceDays,
       production_horizon_days: productionHorizonDays,
+      takt_summary: taktSummary,
     },
+    taktSummary,
     mrpSummary: {
       total_bom_items: projectBoms.length,
       gross_bom_total_qty: Number(grossBomTotalQty.toFixed(2)),
@@ -2153,6 +2758,11 @@ function resolveProjectManufacturingContext(projectId: string): {
       net_shortage_qty: Number(
         (netShortageTotalQty || rawItems.reduce((s, i) => s + i.qty, 0)).toFixed(2),
       ),
+      safety_stock_floor_qty: Number(safetyStockFloorTotalQty.toFixed(2)),
+      open_po_scheduled_qty: Number(openPoScheduledTotalQty.toFixed(2)),
+      contended_stock_items_count: contendedItemsList.length,
+      contended_items: contendedItemsList,
+      open_po_items: openPoItemsList,
       bom_to_bop_allocation_pct:
         grossBomTotalQty > 0
           ? Math.max(
@@ -2177,6 +2787,7 @@ function resolveProjectManufacturingContext(projectId: string): {
     stepSchedules,
     stationClusters,
     items: rawItems,
+    productionLinkage,
   };
 }
 
@@ -2200,12 +2811,26 @@ function buildManufacturingWaveSimulation(params: {
   const {
     project,
     masterSchedule,
+    taktSummary,
     mrpSummary,
     bopSteps,
     stepSchedules,
     stationClusters,
     items,
+    productionLinkage,
   } = resolveProjectManufacturingContext(params.project_id);
+
+  const qcBufferDays = resolveQcBufferDays(bufferDays);
+  const todayIsoSim = new Date().toISOString().split("T")[0];
+  const formatWaveShortDate = (iso?: string | null) => {
+    if (!iso) return "—";
+    const clean = String(iso).slice(0, 10);
+    const parts = clean.split("-");
+    if (parts.length !== 3) return clean;
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const mIdx = Math.max(0, Math.min(11, Number(parts[1]) - 1));
+    return `${parts[2]} ${months[mIdx]}`;
+  };
 
   const totalWotLots = Math.max(1, masterSchedule.total_wot_lots);
   const defaultLotsPerWave = Math.max(
@@ -2246,34 +2871,54 @@ function buildManufacturingWaveSimulation(params: {
     wot_batch_index: number;
     wot_lot_start: number;
     wot_lot_end: number;
+    wot_lot_numbers: number[];
     wot_lot_range: string;
     wot_batch_ratio: number;
+    earliest_order_date: string;
     production_need_date: string;
+    supplier_id: string | null;
+    supplier_name: string;
     priority_focus: ManufacturingPriorityTier;
     items: any[];
   }
 
   const waveBucketsMap = new Map<string, ManufacturingWaveBucket>();
 
-  // Helper to allocate a specific item quantity into a target manufacturing wave bucket
+  // Helper to allocate a specific item quantity into a target material-buying wave bucket
   const allocateItemToWaveBucket = (
-    bucketMeta: Omit<ManufacturingWaveBucket, "items">,
+    bucketMeta: Omit<ManufacturingWaveBucket, "items" | "wot_lot_numbers">,
+    lotNumsCovered: number[],
     item: RawCandidateItem,
     allocInfo: ManufacturingProcessAllocation,
     allocQty: number,
     lotSplitLabel: string,
+    itemNeedDate: string,
+    itemTargetOrderDate: string,
   ) => {
     const cleanQty = Number(Math.max(0.01, allocQty).toFixed(4));
     let bucket = waveBucketsMap.get(bucketMeta.stageKey);
     if (!bucket) {
       bucket = {
         ...bucketMeta,
+        wot_lot_numbers: [...lotNumsCovered],
+        earliest_order_date: itemTargetOrderDate,
         items: [],
       };
       waveBucketsMap.set(bucketMeta.stageKey, bucket);
     } else {
-      if (bucketMeta.production_need_date < bucket.production_need_date) {
-        bucket.production_need_date = bucketMeta.production_need_date;
+      for (const ln of lotNumsCovered) {
+        if (!bucket.wot_lot_numbers.includes(ln)) {
+          bucket.wot_lot_numbers.push(ln);
+        }
+      }
+      bucket.wot_lot_numbers.sort((a, b) => a - b);
+      bucket.wot_lot_start = Math.min(...bucket.wot_lot_numbers);
+      bucket.wot_lot_end = Math.max(...bucket.wot_lot_numbers);
+      if (itemNeedDate < bucket.production_need_date) {
+        bucket.production_need_date = itemNeedDate;
+      }
+      if (itemTargetOrderDate < bucket.earliest_order_date) {
+        bucket.earliest_order_date = itemTargetOrderDate;
       }
       if (
         priorityRank(bucketMeta.priority_focus) <
@@ -2294,16 +2939,34 @@ function buildManufacturingWaveSimulation(params: {
       const nextNetQty = Number(
         (Number(existing.net_required_qty ?? existing.allocated_wave_qty) + cleanQty).toFixed(4),
       );
-      const moqRes = applyMoqRounding(nextNetQty, item.moq);
+      const lotRes = applyLotSizingRule({
+        netQtyRaw: nextNetQty,
+        policy: item.lot_sizing_policy,
+        moqRaw: item.moq,
+        orderMultipleRaw: item.order_multiple,
+        fixedLotQtyRaw: item.fixed_lot_qty,
+      });
       existing.net_required_qty = nextNetQty;
-      existing.moq = moqRes.moq;
-      existing.moq_surplus_qty = moqRes.surplusQty;
-      existing.allocated_wave_qty = moqRes.orderedQty;
+      existing.moq = Math.max(1, Number(item.moq || 1));
+      existing.lot_sizing_policy = lotRes.effectivePolicy;
+      existing.order_multiple = Math.max(1, Number(item.order_multiple || 1));
+      existing.fixed_lot_qty = Math.max(0, Number(item.fixed_lot_qty || 0));
+      existing.moq_surplus_qty = lotRes.surplusQty;
+      existing.allocated_wave_qty = lotRes.orderedQty;
       existing.subtotal_cost = Math.round(
         existing.allocated_wave_qty * item.unit_price,
       );
+      if (itemNeedDate < existing.station_need_date) {
+        existing.station_need_date = itemNeedDate;
+      }
     } else {
-      const moqRes = applyMoqRounding(cleanQty, item.moq);
+      const lotRes = applyLotSizingRule({
+        netQtyRaw: cleanQty,
+        policy: item.lot_sizing_policy,
+        moqRaw: item.moq,
+        orderMultipleRaw: item.order_multiple,
+        fixedLotQtyRaw: item.fixed_lot_qty,
+      });
       bucket.items.push({
         id: `PPI-SIM-${bucket.items.length + 1}-${Math.random().toString(36).substring(2, 6)}`,
         wave_number: 1,
@@ -2318,16 +2981,26 @@ function buildManufacturingWaveSimulation(params: {
         bom_required_qty: item.bom_required_qty,
         gross_bom_qty: item.gross_bom_qty ?? item.bom_required_qty,
         warehouse_free_qty: item.warehouse_free_qty ?? 0,
+        safety_stock_qty: item.safety_stock_qty ?? 0,
+        nettable_free_stock_qty: item.nettable_free_stock_qty ?? item.warehouse_free_qty ?? 0,
+        open_po_credit_qty: item.open_po_credit_qty ?? 0,
+        open_po_numbers: item.open_po_numbers || [],
+        earliest_open_po_eta: item.earliest_open_po_eta || null,
+        contention_shortfall_qty: item.contention_shortfall_qty ?? 0,
+        contended_by_projects: item.contended_by_projects || [],
         project_allocated_qty: item.project_allocated_qty ?? 0,
         existing_pr_qty: item.existing_pr_qty ?? 0,
         net_shortage_qty: item.net_shortage_qty ?? item.qty,
         net_required_qty: cleanQty,
-        moq: moqRes.moq,
-        moq_surplus_qty: moqRes.surplusQty,
+        moq: Math.max(1, Number(item.moq || 1)),
+        lot_sizing_policy: lotRes.effectivePolicy,
+        order_multiple: Math.max(1, Number(item.order_multiple || 1)),
+        fixed_lot_qty: Math.max(0, Number(item.fixed_lot_qty || 0)),
+        moq_surplus_qty: lotRes.surplusQty,
         source_origin: item.source_origin ?? "PR_QUEUE",
-        allocated_wave_qty: moqRes.orderedQty,
+        allocated_wave_qty: lotRes.orderedQty,
         unit_price: item.unit_price,
-        subtotal_cost: Math.round(moqRes.orderedQty * item.unit_price),
+        subtotal_cost: Math.round(lotRes.orderedQty * item.unit_price),
         lead_time_days: item.lead_time_days,
         bom_id: item.bom_id,
         product_node_id: allocInfo.product_node_id || item.product_node_id || null,
@@ -2351,7 +3024,7 @@ function buildManufacturingWaveSimulation(params: {
         is_priority_manual_override: false,
         is_critical_path: allocInfo.is_critical_path,
         process_allocation_fraction: item.process_allocation_fraction,
-        station_need_date: bucketMeta.production_need_date,
+        station_need_date: itemNeedDate,
         preferred_supplier_id: item.preferred_supplier_id,
         preferred_supplier_name: item.preferred_supplier_name,
         source_pr_id: item.source_pr_id,
@@ -2363,7 +3036,7 @@ function buildManufacturingWaveSimulation(params: {
     }
   };
 
-  // Sort items by BOP Station Cluster -> Step Sequence -> Priority Tier -> Total Value
+  // Sort items by Order Readiness (Priority -> Station Cluster -> Step Sequence -> Total Value)
   const sortedItems = [...items].sort((a, b) => {
     if (a.station_cluster_seq !== b.station_cluster_seq) {
       return a.station_cluster_seq - b.station_cluster_seq;
@@ -2444,6 +3117,10 @@ function buildManufacturingWaveSimulation(params: {
           effectiveBatchesForThisItem === 1
             ? totalWotLots
             : Math.min(totalWotLots, (bIdx + 1) * wotLotsPerWave);
+        const lotNumsCovered: number[] = [];
+        for (let lNum = wotLotStart; lNum <= wotLotEnd; lNum++) {
+          lotNumsCovered.push(lNum);
+        }
         const lotsInThisBatch = Math.max(1, wotLotEnd - wotLotStart + 1);
         const batchRatio =
           effectiveBatchesForThisItem === 1
@@ -2476,14 +3153,36 @@ function buildManufacturingWaveSimulation(params: {
           wotBatchOffsetDays + supportingDelayDays,
         );
 
-        // Group waves per BOP Product Card -> Consuming Process so M-A -> Process A and M-B -> Process B each get their own wave/timeline track
-        const stepAndProductKey = `${pAlloc.bop_step_id}-${pAlloc.product_node_id || "DIRECT"}`;
+        // Pre-compute backward order-release date so we group by buyer Order Window + Supplier + Batch
+        const itemSchedPreview = resolveClampedItemDeliveryDate({
+          productionNeedDate: batchNeedDate,
+          bufferWorkingDays: bufferDays,
+          qcBufferDays,
+          leadTimeDays: Number(item.lead_time_days || 4),
+          todayIso: todayIsoSim,
+        });
+        const releaseCohortIso = getOrderReleaseCohortIso(
+          itemSchedPreview.target_order_date,
+        );
+        const floorNeedCohortIso = getOrderReleaseCohortIso(batchNeedDate);
+        const supplierKey = String(
+          item.preferred_supplier_id ||
+            item.preferred_supplier_name ||
+            "UNASSIGNED",
+        ).trim();
+        const supplierDisplay =
+          item.preferred_supplier_name || "Preferred Supplier";
+
+        // Group waves primarily around purchasing preparation:
+        // - BOP_STAGE_AND_WOT_LOT ("Material Window & WOT Batch"): Release Week + Supplier + WOT Batch
+        // - WOT_BATCH_CADENCE ("Supplier-Consolidated Release"): Release Week + Supplier across batches
+        // - BOP_PROCESS_SEQUENCE ("JIT BOP Process Need"): Floor Need Week + Supplier + Criticality
         const stageKey =
           strategyMode === "WOT_BATCH_CADENCE"
-            ? `WOT-BATCH-${bIdx + 1}-${stepAndProductKey}-${prioritySubStage}`
+            ? `SUP-REL-${releaseCohortIso}-SUP-${supplierKey}-${prioritySubStage}`
             : strategyMode === "BOP_PROCESS_SEQUENCE"
-              ? `STN-${pAlloc.station_cluster_seq}-${stepAndProductKey}-${prioritySubStage}`
-              : `STG-${pAlloc.station_cluster_seq}-${stepAndProductKey}-WOT-${bIdx + 1}-${prioritySubStage}`;
+              ? `JIT-NEED-${floorNeedCohortIso}-SUP-${supplierKey}-${prioritySubStage}`
+              : `MAT-WIN-${releaseCohortIso}-SUP-${supplierKey}-WOT-${bIdx + 1}-${prioritySubStage}`;
 
         const wotUnitsCovered = Math.min(
           masterSchedule.target_order_qty,
@@ -2499,7 +3198,7 @@ function buildManufacturingWaveSimulation(params: {
         const cardPct = Math.round((item.process_allocation_fraction || 1) * 100);
         const lotSplitLabel = pAlloc.product_node_name
           ? `Card ${pAlloc.product_node_name} (${cardPct}%) → ${pAlloc.consuming_process_name || pAlloc.process_step_name} · ${wotLotRangeLabel}`
-          : `${pAlloc.station_code} · ${wotLotRangeLabel}`;
+          : `${pAlloc.process_step_name} · ${wotLotRangeLabel}`;
 
         allocateItemToWaveBucket(
           {
@@ -2508,41 +3207,47 @@ function buildManufacturingWaveSimulation(params: {
             station_code: pAlloc.station_code,
             station_name: pAlloc.station_name,
             station_cluster_seq: pAlloc.station_cluster_seq,
-            bop_process_summary: pAlloc.process_step_name,
+            bop_process_summary: pAlloc.consuming_process_name || pAlloc.process_step_name,
             wot_batch_index: bIdx + 1,
             wot_lot_start: wotLotStart,
             wot_lot_end: wotLotEnd,
             wot_lot_range: wotLotRangeLabel,
             wot_batch_ratio: Number(batchRatio.toFixed(4)),
+            earliest_order_date: itemSchedPreview.target_order_date,
             production_need_date: batchNeedDate,
+            supplier_id: item.preferred_supplier_id || null,
+            supplier_name: supplierDisplay,
             priority_focus: item.priority_tier,
           },
+          lotNumsCovered,
           item,
           pAlloc,
           batchQty,
           lotSplitLabel,
+          batchNeedDate,
+          itemSchedPreview.target_order_date,
         );
       }
     });
   }
 
-  // Sort buckets chronologically by Production Need Date -> Station Cluster Seq -> Priority Focus -> WOT Batch Index
+  // Sort buckets chronologically by Earliest Order Release -> Production Need Date -> Priority Focus -> Supplier
   const sortedBuckets = Array.from(waveBucketsMap.values())
     .filter((b) => b.items.length > 0)
     .sort((a, b) => {
+      if (a.earliest_order_date !== b.earliest_order_date) {
+        return a.earliest_order_date.localeCompare(b.earliest_order_date);
+      }
       if (a.production_need_date !== b.production_need_date) {
         return a.production_need_date.localeCompare(b.production_need_date);
-      }
-      if (a.station_cluster_seq !== b.station_cluster_seq) {
-        return a.station_cluster_seq - b.station_cluster_seq;
       }
       if (priorityRank(a.priority_focus) !== priorityRank(b.priority_focus)) {
         return priorityRank(a.priority_focus) - priorityRank(b.priority_focus);
       }
-      return a.wot_batch_index - b.wot_batch_index;
+      return a.supplier_name.localeCompare(b.supplier_name);
     });
 
-  // If project has no items allocated yet, generate baseline wave stages across the project timeline
+  // If project has no items allocated yet, generate baseline material prep windows across the project timeline
   if (sortedBuckets.length === 0) {
     const horizonDays = Math.max(7, masterSchedule.production_horizon_days || 30);
     const stage1Days = Math.max(1, Math.round(horizonDays * 0.15));
@@ -2553,24 +3258,24 @@ function buildManufacturingWaveSimulation(params: {
       {
         station_id: "STN-PREP",
         station_code: "STN-01",
-        station_name: "Material Preparation & Cutting",
-        process_name: "Raw Material Inbound & Cutting",
+        station_name: "Initial Raw Material Batch",
+        process_name: "Raw Material Inbound & Prep",
         need_date: addDaysIso(masterSchedule.master_start_date, stage1Days),
         priority: "CRITICAL_MAIN" as ManufacturingPriorityTier,
       },
       {
         station_id: "STN-FAB",
         station_code: "STN-02",
-        station_name: "Machining & Component Fabrication",
-        process_name: "CNC Machining & Component Assembly",
+        station_name: "Core Sub-Assembly Components",
+        process_name: "Component Machining & Sub-Assembly",
         need_date: addDaysIso(masterSchedule.master_start_date, stage2Days),
         priority: "CORE_PROCESS" as ManufacturingPriorityTier,
       },
       {
         station_id: "STN-ASY",
         station_code: "STN-03",
-        station_name: "Assembly, Finishing & Quality Control",
-        process_name: "Final Assembly & QC Inspection",
+        station_name: "Finishing & Fastener Kit",
+        process_name: "Final Assembly & QC Packaging",
         need_date: addDaysIso(masterSchedule.master_start_date, stage3Days),
         priority: "SUPPORTING" as ManufacturingPriorityTier,
       },
@@ -2587,16 +3292,20 @@ function buildManufacturingWaveSimulation(params: {
         wot_batch_index: idx + 1,
         wot_lot_start: 1,
         wot_lot_end: totalWotLots,
+        wot_lot_numbers: [1],
         wot_lot_range: `WOT Batch ${idx + 1}/${Math.min(3, totalWotLots)}`,
         wot_batch_ratio: 1,
+        earliest_order_date: addDaysIso(st.need_date, -(bufferDays + 4)),
         production_need_date: st.need_date,
+        supplier_id: null,
+        supplier_name: "Pending Vendor Assignment",
         priority_focus: st.priority,
         items: [],
       });
     });
   }
 
-  const todayIso = new Date().toISOString().split("T")[0];
+  const todayIso = todayIsoSim;
   const clusterByStationId = new Map(
     stationClusters.map((c) => [c.station_id, c]),
   );
@@ -2626,20 +3335,52 @@ function buildManufacturingWaveSimulation(params: {
     );
 
     const prodNeedDate = bucket.production_need_date;
-    // Target Arrival Date = Station Start Date in Setup Master minus Safety Buffer
+    // Target Arrival Date = Floor Need Date minus Safety & QC Prep Buffer
     const arrivalDate = addDaysIso(prodNeedDate, -bufferDays);
     // Target Order Release Date = Target Arrival Date minus Max Supplier Lead Time
     const orderDate = addDaysIso(arrivalDate, -maxLeadTime);
 
-    // Feasible timeline if ordered on max(orderDate, todayIso)
-    const feasibleOrderDate = orderDate < todayIso ? todayIso : orderDate;
-    const feasibleArrivalDate = addDaysIso(feasibleOrderDate, maxLeadTime);
+    const waveEval = evaluateWaveWorkingDaySchedule({
+      orderDate,
+      arrivalDate,
+      productionNeedDate: prodNeedDate,
+      maxLeadTimeDays: maxLeadTime,
+      bufferWorkingDays: bufferDays,
+      qcBufferDays,
+      todayIso,
+    });
+
+    const feasibleOrderDate = waveEval.feasible_order_date;
+    const feasibleArrivalDate = waveEval.feasible_arrival_date;
+    const qcReadyDate = waveEval.qc_ready_date;
+
+    const minCoveredLot =
+      bucket.wot_lot_numbers.length > 0
+        ? Math.min(...bucket.wot_lot_numbers)
+        : bucket.wot_lot_start || 1;
+    const maxCoveredLot =
+      bucket.wot_lot_numbers.length > 0
+        ? Math.max(...bucket.wot_lot_numbers)
+        : bucket.wot_lot_end || 1;
+    const lotsInWave = Math.max(1, maxCoveredLot - minCoveredLot + 1);
+    const coveredUnits = Math.min(
+      masterSchedule.target_order_qty,
+      lotsInWave * masterSchedule.master_lot_size,
+    );
+    const resolvedWotLotRange =
+      bucket.items.length === 0
+        ? bucket.wot_lot_range
+        : totalWotLots === 1
+          ? `WOT Lot 1/1 (${masterSchedule.target_order_qty} pcs)`
+          : minCoveredLot === maxCoveredLot
+            ? `WOT Lot #${minCoveredLot}/${totalWotLots} (${coveredUnits} pcs)`
+            : `WOT Lot #${minCoveredLot}–#${maxCoveredLot} of ${totalWotLots} (${coveredUnits} pcs)`;
+    const resolvedBatchRatio =
+      bucket.items.length === 0
+        ? bucket.wot_batch_ratio
+        : Number((lotsInWave / totalWotLots).toFixed(4));
 
     const stCluster = clusterByStationId.get(bucket.station_id);
-    const lotsInWave = Math.max(
-      1,
-      (bucket.wot_lot_end || 1) - (bucket.wot_lot_start || 1) + 1,
-    );
     const processDurationDays = Math.max(
       1,
       Math.ceil(
@@ -2649,20 +3390,11 @@ function buildManufacturingWaveSimulation(params: {
     );
     const processEndDate = addDaysIso(prodNeedDate, processDurationDays);
 
-    const plannedSlackDays = daysBetweenIso(arrivalDate, prodNeedDate);
-    const feasibleSlackDays = daysBetweenIso(feasibleArrivalDate, prodNeedDate);
-    const bottleneckDelayDays = Math.max(
-      0,
-      -feasibleSlackDays,
-      -plannedSlackDays,
-    );
-    const isBottleneck =
-      feasibleArrivalDate > prodNeedDate || arrivalDate > prodNeedDate;
-    const bottleneckSeverity: "CRITICAL" | "WARNING" | "OPTIMAL" = isBottleneck
-      ? "CRITICAL"
-      : orderDate < todayIso || feasibleSlackDays < bufferDays
-        ? "WARNING"
-        : "OPTIMAL";
+    const plannedSlackDays = waveEval.planned_slack_days;
+    const feasibleSlackDays = waveEval.feasible_slack_days;
+    const bottleneckDelayDays = waveEval.bottleneck_delay_days;
+    const isBottleneck = waveEval.is_bottleneck;
+    const bottleneckSeverity = waveEval.bottleneck_severity;
 
     const prevWave = idx > 0 ? sortedBuckets[idx - 1] : null;
     const intervalFromPrevDays = prevWave
@@ -2672,36 +3404,59 @@ function buildManufacturingWaveSimulation(params: {
         )
       : 0;
 
-    const uniqueProcesses = Array.from(
-      new Set(bucket.items.map((it) => it.process_step_name).filter(Boolean)),
-    );
-    const uniqueStations = Array.from(
+    const uniqueSuppliers = Array.from(
       new Set(
         bucket.items
-          .map((it) =>
-            it.station_code && it.station_name
-              ? `${it.station_code} (${it.station_name})`
-              : it.station_name || it.process_step_name,
-          )
+          .map((it) => it.preferred_supplier_name)
           .filter(Boolean),
       ),
     );
+    const supplierName =
+      uniqueSuppliers.length === 1
+        ? uniqueSuppliers[0]
+        : uniqueSuppliers.length > 1
+          ? `${uniqueSuppliers[0]} +${uniqueSuppliers.length - 1}`
+          : bucket.supplier_name || "Preferred Supplier";
+    const supplierId =
+      uniqueSuppliers.length === 1
+        ? bucket.items.find((it) => it.preferred_supplier_id)?.preferred_supplier_id ||
+          bucket.supplier_id ||
+          null
+        : bucket.supplier_id || null;
 
-    const stationFocus =
-      uniqueStations.length > 0
-        ? uniqueStations.slice(0, 2).join(" → ")
-        : `${bucket.station_code} — ${bucket.station_name}`;
+    const uniqueItemNames = Array.from(
+      new Set(bucket.items.map((it) => it.item_name).filter(Boolean)),
+    );
+    const materialSummary =
+      uniqueItemNames.length === 0
+        ? bucket.station_name
+        : uniqueItemNames.length === 1
+          ? uniqueItemNames[0]
+          : `${uniqueItemNames[0]} +${uniqueItemNames.length - 1} SKUs`;
+
+    const uniqueProcesses = Array.from(
+      new Set(
+        bucket.items
+          .map((it) => it.consuming_process_name || it.process_step_name)
+          .filter(Boolean),
+      ),
+    );
     const processSummary =
       uniqueProcesses.length > 0
-        ? uniqueProcesses.slice(0, 3).join(" · ")
+        ? uniqueProcesses.slice(0, 2).join(" · ")
         : bucket.bop_process_summary;
+
+    // Keep station_focus concise as secondary consuming BOP/batch context for downstream DO/CI compatibility
+    const stationFocus = `${processSummary} · ${resolvedWotLotRange}`;
+
+    const orderWindowLabel = `Rel ${formatWaveShortDate(orderDate)} → ETA ${formatWaveShortDate(arrivalDate)} → QC ${formatWaveShortDate(qcReadyDate)} → Need ${formatWaveShortDate(prodNeedDate)}`;
 
     const bottleneckReason =
       bottleneckSeverity === "CRITICAL"
-        ? `Supply Bottleneck: Material arrives ${feasibleArrivalDate} (${bottleneckDelayDays}d AFTER ${processSummary} starts on ${prodNeedDate} due to ${maxLeadTime}d vendor lead time)`
+        ? `Supply Bottleneck: ${supplierName} QC Ready (${waveEval.feasible_qc_ready_date}) exceeds Floor Need (${prodNeedDate}) by ${bottleneckDelayDays}wd (${maxLeadTime}wd vendor LT + ${qcBufferDays}wd QC)`
         : bottleneckSeverity === "WARNING"
-          ? `Buffer Compressed: Order release (${orderDate}) is past due. Remaining buffer before ${processSummary} (${prodNeedDate}) is ${Math.max(0, feasibleSlackDays)}d (target ${bufferDays}d)`
-          : `Optimal Sync: Planned arrival (${arrivalDate}) provides ${plannedSlackDays}d safety buffer before ${processSummary} start (${prodNeedDate})`;
+          ? `Prep Buffer Compressed: PO Release (${orderDate}) is past due. Remaining floor slack before ${processSummary} (${prodNeedDate}) is ${Math.max(0, feasibleSlackDays)}wd`
+          : `Optimal Material Readiness: ${supplierName} QC Ready (${qcReadyDate}) clears ${plannedSlackDays}wd ahead of ${processSummary} (${prodNeedDate})`;
 
     const criticalCount = bucket.items.filter(
       (it) => it.priority_tier === "CRITICAL_MAIN",
@@ -2720,22 +3475,22 @@ function buildManufacturingWaveSimulation(params: {
           ? "CORE_PROCESS"
           : "SUPPORTING";
 
-    const priorityLabel =
-      dominantPriority === "CRITICAL_MAIN"
-        ? "Critical"
-        : dominantPriority === "CORE_PROCESS"
-          ? "Core Process"
-          : "Supporting";
-
     return {
       wave_number: seqNum,
-      wave_name: `Wave ${seqNum} — ${stationFocus} (${priorityLabel})`,
+      wave_name: `W${seqNum} · ${supplierName} — ${materialSummary}`,
+      supplier_id: supplierId,
+      supplier_name: supplierName,
+      material_summary: materialSummary,
+      order_window_label: orderWindowLabel,
+      qc_ready_date: qcReadyDate,
+      qc_buffer_days: qcBufferDays,
+      schedule_source: productionLinkage.schedule_source,
       station_focus: stationFocus,
       station_id: bucket.station_id,
       station_code: bucket.station_code,
       bop_process_summary: processSummary,
-      wot_lot_range: bucket.wot_lot_range,
-      wot_batch_ratio: bucket.wot_batch_ratio,
+      wot_lot_range: resolvedWotLotRange,
+      wot_batch_ratio: resolvedBatchRatio,
       priority_focus: dominantPriority,
       critical_items_count: criticalCount,
       core_items_count: coreCount,
@@ -2747,6 +3502,7 @@ function buildManufacturingWaveSimulation(params: {
       production_need_date: prodNeedDate,
       feasible_order_date: feasibleOrderDate,
       feasible_arrival_date: feasibleArrivalDate,
+      feasible_qc_ready_date: waveEval.feasible_qc_ready_date,
       process_start_date: prodNeedDate,
       process_end_date: processEndDate,
       process_duration_days: processDurationDays,
@@ -2756,29 +3512,33 @@ function buildManufacturingWaveSimulation(params: {
       is_bottleneck: isBottleneck,
       bottleneck_severity: bottleneckSeverity,
       bottleneck_reason: bottleneckReason,
-      is_expedite_required: orderDate < todayIso,
+      is_expedite_required: waveEval.is_expedite_required,
       estimated_cost: waveCost,
       total_qty_units: waveQty,
       status: "PLANNED",
       items: bucket.items.map((it) => {
-        const itemArrival = arrivalDate;
-        const itemFeasibleArrival = addDaysIso(
-          orderDate < todayIso ? todayIso : orderDate,
-          Number(it.lead_time_days || 4),
-        );
         const itemNeedDate = it.station_need_date || prodNeedDate;
-        const itemDelay = Math.max(
-          0,
-          daysBetweenIso(itemNeedDate, itemFeasibleArrival),
-        );
+        const itemSched = resolveClampedItemDeliveryDate({
+          productionNeedDate: itemNeedDate,
+          bufferWorkingDays: bufferDays,
+          qcBufferDays,
+          leadTimeDays: Number(it.lead_time_days || 4),
+          todayIso,
+        });
         return {
           ...it,
           id: `PPI-SIM-${seqNum}-${it.source_pr_item_id || it.item_id}-${it.bop_step_id || "STEP"}`,
           wave_number: seqNum,
-          planned_delivery_date: itemArrival,
-          feasible_arrival_date: itemFeasibleArrival,
-          bottleneck_delay_days: itemDelay,
-          is_bottleneck: itemFeasibleArrival > itemNeedDate,
+          target_order_date: itemSched.target_order_date,
+          planned_delivery_date: itemSched.target_arrival_date,
+          qc_ready_date: itemSched.target_qc_ready_date,
+          feasible_delivery_date: itemSched.expected_delivery_date,
+          feasible_arrival_date: itemSched.feasible_arrival_date,
+          expected_delivery_date: itemSched.expected_delivery_date,
+          delay_gap_days: itemSched.delay_gap_days,
+          bottleneck_delay_days: itemSched.delay_gap_days,
+          is_expedite_required: itemSched.is_expedite_required,
+          is_bottleneck: itemSched.is_bottleneck,
         };
       }),
     };
@@ -2814,6 +3574,7 @@ function buildManufacturingWaveSimulation(params: {
     ...finalizedWaves.flatMap((w) => [
       w.target_order_date,
       w.target_arrival_date,
+      w.qc_ready_date,
       w.feasible_arrival_date,
       w.production_need_date,
       w.process_end_date,
@@ -2873,6 +3634,8 @@ function buildManufacturingWaveSimulation(params: {
     station_clusters_count: stationClusters.length,
     station_clusters: stationClusters,
     mrp_summary: mrpSummary,
+    takt_summary: taktSummary,
+    production_linkage: productionLinkage,
     gantt_correlation: ganttCorrelation,
     source_type: mrpSummary.source_mode,
     strategy_mode: strategyMode,
@@ -3022,6 +3785,8 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
                   : null,
               source_type: ctx.mrpSummary.source_mode,
               mrp_summary: ctx.mrpSummary,
+              takt_summary: ctx.taktSummary,
+              production_linkage: ctx.productionLinkage,
               pending_item_count: ctx.items.length,
               pr_doc_count: Number(openPrDocs?.pr_doc_count || 0),
               pr_numbers: openPrDocs?.pr_numbers
@@ -3266,6 +4031,28 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
                   matchedProdCard?.formatted_step_name ||
                   it.process_step_name ||
                   "Manufacturing";
+                const itemNeedDate =
+                  it.station_need_date || w.production_need_date || todayIso;
+                const itemSched =
+                  w.status === "GRN_RECEIVED"
+                    ? {
+                        target_order_date: w.target_order_date || todayIso,
+                        target_arrival_date: w.target_arrival_date || todayIso,
+                        expected_delivery_date:
+                          it.feasible_delivery_date ||
+                          w.feasible_arrival_date ||
+                          w.target_arrival_date ||
+                          todayIso,
+                        delay_gap_days: 0,
+                        is_expedite_required: false,
+                        is_bottleneck: false,
+                      }
+                    : resolveClampedItemDeliveryDate({
+                        productionNeedDate: itemNeedDate,
+                        bufferWorkingDays: bufferDays,
+                        leadTimeDays: Number(it.lead_time_days || 4),
+                        todayIso,
+                      });
                 return {
                   ...it,
                   process_step_name: resolvedProcessStepName,
@@ -3288,6 +4075,12 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
                   float_hours: Number(it.float_hours || 0),
                   is_priority_manual_override: false,
                   is_critical_path: isCrit,
+                  lot_sizing_policy: normalizeLotSizingPolicy(it.lot_sizing_policy),
+                  feasible_delivery_date: itemSched.expected_delivery_date,
+                  expected_delivery_date: itemSched.expected_delivery_date,
+                  delay_gap_days: itemSched.delay_gap_days,
+                  is_expedite_required: itemSched.is_expedite_required,
+                  is_bottleneck: itemSched.is_bottleneck,
                 };
               });
 
@@ -3309,14 +4102,45 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
             const orderDate = w.target_order_date || todayIso;
             const arrivalDate = w.target_arrival_date || todayIso;
             const prodNeedDate = w.production_need_date || arrivalDate;
+            const qcBufferDaysWave =
+              Number.isFinite(Number(w.qc_buffer_days)) && Number(w.qc_buffer_days) >= 0
+                ? Number(w.qc_buffer_days)
+                : resolveQcBufferDays(bufferDays);
+            const waveEvalSaved = evaluateWaveWorkingDaySchedule({
+              orderDate,
+              arrivalDate,
+              productionNeedDate: prodNeedDate,
+              maxLeadTimeDays: maxLeadTime,
+              bufferWorkingDays: bufferDays,
+              qcBufferDays: qcBufferDaysWave,
+              todayIso,
+            });
+
             const feasibleOrderDate =
-              w.status === "PLANNED" && orderDate < todayIso
-                ? todayIso
-                : orderDate;
+              w.status === "GRN_RECEIVED"
+                ? orderDate
+                : waveEvalSaved.feasible_order_date;
+            const maxItemFeasibleArrival = waveItems.reduce(
+              (maxDate, it) =>
+                it.feasible_delivery_date && it.feasible_delivery_date > maxDate
+                  ? it.feasible_delivery_date
+                  : maxDate,
+              waveEvalSaved.feasible_arrival_date,
+            );
             const feasibleArrivalDate =
               w.status === "GRN_RECEIVED"
                 ? arrivalDate
-                : addDaysIso(feasibleOrderDate, maxLeadTime);
+                : maxItemFeasibleArrival > waveEvalSaved.feasible_arrival_date
+                  ? maxItemFeasibleArrival
+                  : waveEvalSaved.feasible_arrival_date;
+            const qcReadyDateWave =
+              w.qc_ready_date || waveEvalSaved.qc_ready_date;
+            const feasibleQcReadyWave =
+              w.status === "GRN_RECEIVED"
+                ? qcReadyDateWave
+                : qcBufferDaysWave > 0
+                  ? addDaysIso(feasibleArrivalDate, qcBufferDaysWave)
+                  : feasibleArrivalDate;
 
             const stCluster = clusterByStationId.get(w.station_id);
             const processDurationDays = Math.max(
@@ -3331,9 +4155,9 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
               prodNeedDate,
               processDurationDays,
             );
-            const plannedSlackDays = daysBetweenIso(arrivalDate, prodNeedDate);
+            const plannedSlackDays = daysBetweenIso(qcReadyDateWave, prodNeedDate);
             const feasibleSlackDays = daysBetweenIso(
-              feasibleArrivalDate,
+              feasibleQcReadyWave,
               prodNeedDate,
             );
             const bottleneckDelayDays =
@@ -3342,33 +4166,65 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
                 : Math.max(0, -feasibleSlackDays, -plannedSlackDays);
             const isBottleneck =
               w.status !== "GRN_RECEIVED" &&
-              (feasibleArrivalDate > prodNeedDate ||
-                arrivalDate > prodNeedDate);
+              (feasibleQcReadyWave > prodNeedDate ||
+                qcReadyDateWave > prodNeedDate);
             const bottleneckSeverity: "CRITICAL" | "WARNING" | "OPTIMAL" =
               isBottleneck
                 ? "CRITICAL"
-                : w.status === "PLANNED" &&
-                    (orderDate < todayIso || feasibleSlackDays < bufferDays)
+                : ["PLANNED", "PR_CREATED", "PR_DRAFTED"].includes(
+                      String(w.status || "PLANNED").toUpperCase(),
+                    ) &&
+                    (orderDate < todayIso ||
+                      feasibleSlackDays < Math.max(0, bufferDays - qcBufferDaysWave))
                   ? "WARNING"
                   : "OPTIMAL";
+
+            const uniqueWaveSuppliers = Array.from(
+              new Set(
+                waveItems.map((it) => it.preferred_supplier_name).filter(Boolean),
+              ),
+            );
+            const resolvedSupplierName =
+              w.supplier_name ||
+              (uniqueWaveSuppliers.length === 1
+                ? uniqueWaveSuppliers[0]
+                : uniqueWaveSuppliers.length > 1
+                  ? `${uniqueWaveSuppliers[0]} +${uniqueWaveSuppliers.length - 1}`
+                  : "Preferred Supplier");
+            const resolvedSupplierId =
+              w.supplier_id ||
+              (uniqueWaveSuppliers.length === 1
+                ? waveItems.find((it) => it.preferred_supplier_id)?.preferred_supplier_id ||
+                  null
+                : null);
+            const uniqueWaveItems = Array.from(
+              new Set(waveItems.map((it) => it.item_name).filter(Boolean)),
+            );
+            const resolvedMaterialSummary =
+              w.material_summary ||
+              (uniqueWaveItems.length === 0
+                ? w.station_focus || "Material Batch"
+                : uniqueWaveItems.length === 1
+                  ? uniqueWaveItems[0]
+                  : `${uniqueWaveItems[0]} +${uniqueWaveItems.length - 1} SKUs`);
 
             const resolvedWaveProcesses = Array.from(
               new Set(
                 waveItems
-                  .map((it) => it.process_step_name)
+                  .map((it) => it.consuming_process_name || it.process_step_name)
                   .filter(Boolean),
               ),
             );
             const processSummary =
               resolvedWaveProcesses.length > 0
-                ? resolvedWaveProcesses.slice(0, 3).join(" · ")
+                ? resolvedWaveProcesses.slice(0, 2).join(" · ")
                 : w.bop_process_summary || w.station_focus || "Process Stage";
             const bottleneckReason =
               bottleneckSeverity === "CRITICAL"
-                ? `Supply Bottleneck: Material arrives ${feasibleArrivalDate} (${bottleneckDelayDays}d AFTER ${processSummary} starts on ${prodNeedDate} due to ${maxLeadTime}d vendor lead time)`
+                ? `Supply Bottleneck: ${resolvedSupplierName} QC Ready (${feasibleQcReadyWave}) exceeds Floor Need (${prodNeedDate}) by ${bottleneckDelayDays}wd (${maxLeadTime}wd LT + ${qcBufferDaysWave}wd QC)`
                 : bottleneckSeverity === "WARNING"
-                  ? `Buffer Compressed: Order release (${orderDate}) is past due. Remaining buffer before ${processSummary} (${prodNeedDate}) is ${Math.max(0, feasibleSlackDays)}d (target ${bufferDays}d)`
-                  : `Optimal Sync: Planned arrival (${arrivalDate}) provides ${plannedSlackDays}d safety buffer before ${processSummary} start (${prodNeedDate})`;
+                  ? `Prep Buffer Compressed: PO Release (${orderDate}) is past due. Floor slack before ${processSummary} (${prodNeedDate}) is ${Math.max(0, feasibleSlackDays)}wd`
+                  : `Optimal Material Readiness: ${resolvedSupplierName} QC Ready (${qcReadyDateWave}) clears ${plannedSlackDays}wd ahead of ${processSummary} (${prodNeedDate})`;
 
             const criticalCount = waveItems.filter(
               (it) => it.priority_tier === "CRITICAL_MAIN",
@@ -3382,6 +4238,16 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
 
             return {
               ...w,
+              supplier_id: resolvedSupplierId,
+              supplier_name: resolvedSupplierName,
+              material_summary: resolvedMaterialSummary,
+              order_window_label:
+                w.order_window_label ||
+                `Rel ${orderDate.slice(5)} → ETA ${arrivalDate.slice(5)} → QC ${qcReadyDateWave.slice(5)} → Need ${prodNeedDate.slice(5)}`,
+              qc_ready_date: qcReadyDateWave,
+              qc_buffer_days: qcBufferDaysWave,
+              feasible_qc_ready_date: feasibleQcReadyWave,
+              schedule_source: w.schedule_source || ctx.productionLinkage.schedule_source,
               bop_process_summary: processSummary,
               priority_focus: normalizePriorityTier(w.priority_focus),
               critical_items_count: criticalCount,
@@ -3401,7 +4267,9 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
               bottleneck_severity: bottleneckSeverity,
               bottleneck_reason: bottleneckReason,
               is_expedite_required:
-                w.status === "PLANNED" && w.target_order_date < todayIso,
+                w.status !== "GRN_RECEIVED" &&
+                (Boolean(w.is_expedite_required) ||
+                  String(w.target_order_date || "") < todayIso),
               generated_pos: parsedPos,
               items: waveItems,
             };
@@ -3437,6 +4305,7 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
             ...wavesWithItems.flatMap((w) => [
               w.target_order_date,
               w.target_arrival_date,
+              w.qc_ready_date,
               w.feasible_arrival_date,
               w.production_need_date,
               w.process_end_date,
@@ -3460,6 +4329,8 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
             is_horizon_drifted: isHorizonDrifted,
             executed_waves_count: executedCount,
             mrp_summary: ctx.mrpSummary,
+            takt_summary: ctx.taktSummary,
+            production_linkage: ctx.productionLinkage,
             gantt_correlation: {
               timeline_start_date: allTimelineDates[0] || todayIso,
               timeline_end_date:
@@ -3620,7 +4491,16 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
                       Number(it.allocated_wave_qty || 0) *
                       Number(it.unit_price || 0),
                     target_order_date: w.target_order_date,
-                    expected_delivery_date: w.target_arrival_date,
+                    target_arrival_date: w.target_arrival_date,
+                    feasible_delivery_date:
+                      it.feasible_delivery_date || w.feasible_arrival_date,
+                    expected_delivery_date:
+                      it.feasible_delivery_date ||
+                      w.feasible_arrival_date ||
+                      w.target_arrival_date,
+                    delay_gap_days: Number(it.delay_gap_days || 0),
+                    is_expedite_required: Boolean(it.is_expedite_required),
+                    lot_sizing_policy: normalizeLotSizingPolicy(it.lot_sizing_policy),
                     station_need_date:
                       it.station_need_date || w.production_need_date,
                     preferred_supplier_id: it.preferred_supplier_id,
@@ -3631,6 +4511,80 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
                   };
                 }),
               );
+
+              // Build Consolidated Master PR Lines grouped by (item_id, expected_delivery_date, preferred_supplier_id)
+              const consolidatedMap = new Map<string, any>();
+              for (const line of prLines) {
+                const cKey = `${line.item_id}__${line.expected_delivery_date || ""}__${line.preferred_supplier_id || "UNASSIGNED"}`;
+                const existing = consolidatedMap.get(cKey);
+                if (!existing) {
+                  consolidatedMap.set(cKey, {
+                    consolidated_key: cKey,
+                    pr_item_id: line.pr_item_id,
+                    pr_id: line.pr_id,
+                    pr_number: line.pr_number,
+                    item_id: line.item_id,
+                    item_code: line.item_code,
+                    item_name: line.item_name,
+                    dimension: line.dimension,
+                    spec: line.spec,
+                    uom: line.uom,
+                    total_qty: Number(line.allocated_wave_qty || 0),
+                    unit_price: Number(line.unit_price || 0),
+                    subtotal_cost: Number(line.subtotal_cost || 0),
+                    expected_delivery_date: line.expected_delivery_date,
+                    target_arrival_date: line.target_arrival_date,
+                    station_need_date: line.station_need_date,
+                    delay_gap_days: Number(line.delay_gap_days || 0),
+                    is_expedite_required: Boolean(line.is_expedite_required),
+                    lot_sizing_policy: line.lot_sizing_policy,
+                    preferred_supplier_id: line.preferred_supplier_id,
+                    preferred_supplier_name: line.preferred_supplier_name,
+                    po_number: line.po_number,
+                    po_status: line.po_status,
+                    line_status: line.line_status,
+                    wave_numbers: [line.wave_number],
+                    source_allocations: [
+                      {
+                        plan_item_id: line.plan_item_id,
+                        wave_number: line.wave_number,
+                        station_focus: line.station_focus,
+                        product_node_name: line.product_node_name,
+                        qty: line.allocated_wave_qty,
+                        station_need_date: line.station_need_date,
+                      },
+                    ],
+                  });
+                } else {
+                  existing.total_qty = Number(
+                    (existing.total_qty + Number(line.allocated_wave_qty || 0)).toFixed(4),
+                  );
+                  existing.subtotal_cost = Number(
+                    (existing.subtotal_cost + Number(line.subtotal_cost || 0)).toFixed(2),
+                  );
+                  if (line.station_need_date && (!existing.station_need_date || line.station_need_date < existing.station_need_date)) {
+                    existing.station_need_date = line.station_need_date;
+                  }
+                  existing.delay_gap_days = Math.max(
+                    existing.delay_gap_days,
+                    Number(line.delay_gap_days || 0),
+                  );
+                  existing.is_expedite_required =
+                    existing.is_expedite_required || Boolean(line.is_expedite_required);
+                  if (!existing.wave_numbers.includes(line.wave_number)) {
+                    existing.wave_numbers.push(line.wave_number);
+                  }
+                  existing.source_allocations.push({
+                    plan_item_id: line.plan_item_id,
+                    wave_number: line.wave_number,
+                    station_focus: line.station_focus,
+                    product_node_name: line.product_node_name,
+                    qty: line.allocated_wave_qty,
+                    station_need_date: line.station_need_date,
+                  });
+                }
+              }
+              const consolidatedPrLines = Array.from(consolidatedMap.values());
 
               // 2. Build Initial BOM/PR vs. Wave-Split Quantity Reconciliation Matrix
               const reconMap = new Map<
@@ -3761,6 +4715,10 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
                 synced_waves_count: syncedWavesCount,
                 total_waves_count: wavesWithItems.length,
                 total_pr_lines: prLines.length,
+                consolidated_lines_count: consolidatedPrLines.length,
+                expedite_lines_count: prLines.filter(
+                  (l) => l.is_expedite_required || Number(l.delay_gap_days || 0) > 0,
+                ).length,
                 authorized_lines_count: prLines.filter(
                   (l) =>
                     l.line_status === "PR_AUTHORIZED" ||
@@ -3773,6 +4731,7 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
                     l.line_status === "GRN_RECEIVED",
                 ).length,
                 pr_lines: prLines,
+                consolidated_pr_lines: consolidatedPrLines,
               };
 
               return {
@@ -3970,9 +4929,12 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
             station_id, station_code, bop_process_summary, wot_lot_range, wot_batch_ratio,
             priority_focus, critical_items_count, core_items_count, supporting_items_count,
             target_order_date, target_arrival_date, production_need_date,
+            feasible_order_date, feasible_arrival_date, bottleneck_delay_days, is_expedite_required,
             target_fg_delivery_date, target_fg_lot_qty, fg_delivery_status,
-            estimated_cost, total_qty_units, status
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SCHEDULED', ?, ?, 'PR_CREATED')
+            estimated_cost, total_qty_units, status,
+            supplier_id, supplier_name, material_summary, order_window_label,
+            qc_ready_date, qc_buffer_days, schedule_source
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SCHEDULED', ?, ?, 'PR_CREATED', ?, ?, ?, ?, ?, ?, ?)
         `);
 
         const insertItem = db.prepare(`
@@ -3987,12 +4949,17 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
             process_allocation_fraction, station_need_date,
             preferred_supplier_id, preferred_supplier_name,
             source_pr_id, source_pr_number, source_pr_item_id, lot_split_label,
-            moq, net_required_qty, moq_surplus_qty
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            moq, net_required_qty, moq_surplus_qty,
+            feasible_delivery_date, delay_gap_days, is_expedite_required,
+            lot_sizing_policy, safety_stock_qty, open_po_credit_qty,
+            contention_shortfall_qty, nettable_free_stock_qty
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
 
         let syncedMasterPrId: string | null = existingActivePlan?.master_pr_id || null;
         let syncedMasterPrNumber: string | null = existingActivePlan?.master_pr_number || null;
+        const todayIsoPlanSave = new Date().toISOString().split("T")[0];
+        const bufferDaysPlanSave = Math.max(1, Number(lead_time_buffer_days) || 3);
 
         const tx = db.transaction(() => {
           if (existingActivePlan) {
@@ -4019,7 +4986,7 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
             Math.max(1, Number(total_wot_lots) || 1),
             Math.max(1, Number(shift_hours) || 8),
             Math.max(20, Number(factory_factor) || 85),
-            Math.max(1, Number(lead_time_buffer_days) || 3),
+            bufferDaysPlanSave,
             Math.max(0, Number(wave_interval_days) || 0),
             uniqueItemIds.size,
             totalLotQty,
@@ -4076,9 +5043,19 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
             ).length;
 
             const arrivalDate =
-              pw.target_arrival_date || new Date().toISOString().split("T")[0];
+              pw.target_arrival_date || todayIsoPlanSave;
             const prodNeedDate =
               pw.production_need_date || arrivalDate;
+            const waveMaxLt = waveItems.reduce(
+              (m: number, it: any) => Math.max(m, Number(it.lead_time_days || 4)),
+              4,
+            );
+            const waveSched = resolveClampedItemDeliveryDate({
+              productionNeedDate: prodNeedDate,
+              bufferWorkingDays: bufferDaysPlanSave,
+              leadTimeDays: waveMaxLt,
+              todayIso: todayIsoPlanSave,
+            });
             const fgDeliveryDate =
               pw.target_fg_delivery_date ||
               addDaysIso(
@@ -4097,11 +5074,50 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
                     ),
                   );
 
+            const waveQcBufferDays =
+              Number.isFinite(Number(pw.qc_buffer_days)) && Number(pw.qc_buffer_days) >= 0
+                ? Number(pw.qc_buffer_days)
+                : resolveQcBufferDays(bufferDaysPlanSave);
+            const waveQcReadyDate =
+              pw.qc_ready_date ||
+              (waveQcBufferDays > 0
+                ? addDaysIso(arrivalDate, waveQcBufferDays)
+                : arrivalDate);
+            const uniqueSuppliersPw = Array.from(
+              new Set(waveItems.map((it: any) => it.preferred_supplier_name).filter(Boolean)),
+            );
+            const resolvedSupNamePw =
+              pw.supplier_name ||
+              (uniqueSuppliersPw.length === 1
+                ? String(uniqueSuppliersPw[0])
+                : uniqueSuppliersPw.length > 1
+                  ? `${uniqueSuppliersPw[0]} +${uniqueSuppliersPw.length - 1}`
+                  : "Preferred Supplier");
+            const resolvedSupIdPw =
+              pw.supplier_id ||
+              (uniqueSuppliersPw.length === 1
+                ? waveItems.find((it: any) => it.preferred_supplier_id)?.preferred_supplier_id ||
+                  null
+                : null);
+            const uniqueItemsPw = Array.from(
+              new Set(waveItems.map((it: any) => it.item_name).filter(Boolean)),
+            );
+            const resolvedMatSummaryPw =
+              pw.material_summary ||
+              (uniqueItemsPw.length === 0
+                ? pw.station_focus || "Material Batch"
+                : uniqueItemsPw.length === 1
+                  ? String(uniqueItemsPw[0])
+                  : `${uniqueItemsPw[0]} +${uniqueItemsPw.length - 1} SKUs`);
+            const resolvedOrderWindowPw =
+              pw.order_window_label ||
+              `Rel ${(pw.target_order_date || waveSched.target_order_date).slice(5)} → ETA ${arrivalDate.slice(5)} → QC ${waveQcReadyDate.slice(5)} → Need ${prodNeedDate.slice(5)}`;
+
             insertWave.run(
               pw.waveId,
               planId,
               pw.waveNumber,
-              pw.wave_name || `Wave ${pw.waveNumber}`,
+              pw.wave_name || `W${pw.waveNumber} · ${resolvedSupNamePw} — ${resolvedMatSummaryPw}`,
               pw.station_focus || "Manufacturing Stage",
               pw.station_id || null,
               pw.station_code || null,
@@ -4112,13 +5128,24 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
               criticalCount,
               coreCount,
               supportingCount,
-              pw.target_order_date || arrivalDate,
+              pw.target_order_date || waveSched.target_order_date,
               arrivalDate,
               prodNeedDate,
+              pw.feasible_order_date || waveSched.feasible_order_date,
+              pw.feasible_arrival_date || waveSched.expected_delivery_date,
+              Number(pw.bottleneck_delay_days ?? waveSched.delay_gap_days),
+              pw.is_expedite_required ?? waveSched.is_expedite_required ? 1 : 0,
               fgDeliveryDate,
               fgLotQty,
               waveCost,
               waveQty,
+              resolvedSupIdPw,
+              resolvedSupNamePw,
+              resolvedMatSummaryPw,
+              resolvedOrderWindowPw,
+              waveQcReadyDate,
+              waveQcBufferDays,
+              pw.schedule_source || "PRODUCTION_PLAN_SYNCED",
             );
 
             for (const it of waveItems) {
@@ -4130,6 +5157,17 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
               );
               const unitPrice = Math.max(0, Number(it.unit_price || 0));
               const normPriority = normalizePriorityTier(it.priority_tier);
+              const itemNeedDate = it.station_need_date || prodNeedDate;
+              const itemSched = resolveClampedItemDeliveryDate({
+                productionNeedDate: itemNeedDate,
+                bufferWorkingDays: bufferDaysPlanSave,
+                leadTimeDays: Number(it.lead_time_days || 4),
+                todayIso: todayIsoPlanSave,
+              });
+              const clampedDeliveryDate =
+                it.feasible_delivery_date && it.feasible_delivery_date >= todayIsoPlanSave
+                  ? String(it.feasible_delivery_date).slice(0, 10)
+                  : itemSched.expected_delivery_date;
 
               insertItem.run(
                 planItemId,
@@ -4162,7 +5200,7 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
                 0,
                 it.is_critical_path ? 1 : 0,
                 Number(it.process_allocation_fraction || 1),
-                it.station_need_date || prodNeedDate,
+                itemNeedDate,
                 it.preferred_supplier_id || null,
                 it.preferred_supplier_name || null,
                 it.source_pr_id || null,
@@ -4172,6 +5210,14 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
                 Math.max(1, Number(it.moq || 1)),
                 Number(it.net_required_qty ?? allocQty),
                 Math.max(0, Number(it.moq_surplus_qty || 0)),
+                clampedDeliveryDate,
+                Number(it.delay_gap_days ?? itemSched.delay_gap_days),
+                it.is_expedite_required ?? itemSched.is_expedite_required ? 1 : 0,
+                normalizeLotSizingPolicy(it.lot_sizing_policy),
+                Number(it.safety_stock_qty || 0),
+                Number(it.open_po_credit_qty || 0),
+                Number(it.contention_shortfall_qty || 0),
+                Number(it.nettable_free_stock_qty || 0),
               );
 
               if (it.source_pr_item_id) {
@@ -4180,11 +5226,19 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
                 list.push({
                   waveId: pw.waveId,
                   waveNumber: pw.waveNumber,
-                  arrivalDate,
+                  arrivalDate: clampedDeliveryDate,
                   planItemId,
                   qty: allocQty,
                   unitPrice,
-                  rawItem: it,
+                  rawItem: {
+                    ...it,
+                    feasible_delivery_date: clampedDeliveryDate,
+                    station_need_date: itemNeedDate,
+                    delay_gap_days: Number(it.delay_gap_days ?? itemSched.delay_gap_days),
+                    is_expedite_required: Boolean(
+                      it.is_expedite_required ?? itemSched.is_expedite_required,
+                    ),
+                  },
                 });
                 allocationsByPrItemId.set(it.source_pr_item_id, list);
               }
@@ -4223,6 +5277,11 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
                SET qty = ?,
                    unit_price = ?,
                    expected_delivery_date = ?,
+                   feasible_delivery_date = ?,
+                   target_need_date = ?,
+                   delay_gap_days = ?,
+                   is_expedite_required = ?,
+                   lot_sizing_policy = ?,
                    plan_id = ?,
                    plan_wave_id = ?,
                    wave_number = ?,
@@ -4237,6 +5296,11 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
               firstAlloc.qty,
               firstAlloc.unitPrice,
               firstAlloc.arrivalDate,
+              firstAlloc.arrivalDate,
+              firstAlloc.rawItem?.station_need_date || firstAlloc.arrivalDate,
+              Number(firstAlloc.rawItem?.delay_gap_days || 0),
+              firstAlloc.rawItem?.is_expedite_required ? 1 : 0,
+              normalizeLotSizingPolicy(firstAlloc.rawItem?.lot_sizing_policy),
               planId,
               firstAlloc.waveId,
               firstAlloc.waveNumber,
@@ -4255,10 +5319,12 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
               db.prepare(
                 `INSERT INTO pr_items (
                    id, pr_id, item_id, dimension, spec, qty, unit_price,
-                   expected_delivery_date, plan_id, plan_wave_id, parent_pr_item_id,
+                   expected_delivery_date, feasible_delivery_date, target_need_date,
+                   delay_gap_days, is_expedite_required, lot_sizing_policy,
+                   plan_id, plan_wave_id, parent_pr_item_id,
                    wave_number, station_focus, lot_split_label,
                    preferred_supplier_id, preferred_supplier_name, original_baseline_qty
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
               ).run(
                 splitPriId,
                 origPri.pr_id,
@@ -4268,6 +5334,11 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
                 nextAlloc.qty,
                 nextAlloc.unitPrice,
                 nextAlloc.arrivalDate,
+                nextAlloc.arrivalDate,
+                nextAlloc.rawItem?.station_need_date || nextAlloc.arrivalDate,
+                Number(nextAlloc.rawItem?.delay_gap_days || 0),
+                nextAlloc.rawItem?.is_expedite_required ? 1 : 0,
+                normalizeLotSizingPolicy(nextAlloc.rawItem?.lot_sizing_policy),
                 planId,
                 nextAlloc.waveId,
                 origPri.parent_pr_item_id || origPri.id,
@@ -4724,7 +5795,7 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
     return { masterPrId: masterPrId!, masterPrNumber: masterPrNumber! };
   };
 
-  // Helper to push/sync a single wave's items & planned delivery date into the Single Master Project PR (with Wave-Split pr_items rows)
+  // Helper to push/sync a wave (and consolidate matching SKUs per delivery date + preferred supplier) into the Single Master Project PR
   const pushWaveToDesignRequestPr = (
     planId: string,
     waveId: string,
@@ -4755,45 +5826,226 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
       throw new Error("Wave has no items to push to Master PR");
     }
 
-    const arrivalDate =
-      wave.target_arrival_date || new Date().toISOString().split("T")[0];
+    const todayIsoPush = new Date().toISOString().split("T")[0];
+    const bufferDaysPush = Math.max(1, Number(plan.lead_time_buffer_days || 3));
 
     const { masterPrId, masterPrNumber } = resolveOrCreateMasterProjectPr(
       plan,
       username,
     );
 
+    // Ensure wave status marks synced & each wave item carries up-to-date clamped feasible delivery date
+    let waveClampedArrival = wave.feasible_arrival_date || wave.target_arrival_date || todayIsoPush;
     for (const wItem of waveItems) {
-      const allocQty = Math.max(0.01, Number(wItem.allocated_wave_qty || 1));
-      const unitPrice = Math.max(0, Number(wItem.unit_price || 0));
-      const baselineQty = Math.max(
-        allocQty,
-        Number(wItem.total_project_qty || allocQty),
+      const itemNeedDate = wItem.station_need_date || wave.production_need_date || todayIsoPush;
+      const itemSched = resolveClampedItemDeliveryDate({
+        productionNeedDate: itemNeedDate,
+        bufferWorkingDays: bufferDaysPush,
+        leadTimeDays: Number(wItem.lead_time_days || 4),
+        todayIso: todayIsoPush,
+      });
+      const clampedDate = itemSched.expected_delivery_date;
+      if (clampedDate > waveClampedArrival) {
+        waveClampedArrival = clampedDate;
+      }
+      db.prepare(
+        `UPDATE procurement_plan_items
+         SET source_pr_id = ?,
+             source_pr_number = ?,
+             station_need_date = ?,
+             feasible_delivery_date = ?,
+             delay_gap_days = ?,
+             is_expedite_required = ?
+         WHERE id = ?`,
+      ).run(
+        masterPrId,
+        masterPrNumber,
+        itemNeedDate,
+        clampedDate,
+        itemSched.delay_gap_days,
+        itemSched.is_expedite_required ? 1 : 0,
+        wItem.id,
       );
-      const splitLabel =
-        wItem.lot_split_label ||
-        `Wave ${wave.wave_number}${wave.wot_lot_range ? ` · ${wave.wot_lot_range}` : ""}`;
+    }
 
-      const candidatePri =
-        wItem.source_pr_item_id &&
-        !String(wItem.source_pr_item_id).startsWith("BOM-MRP-")
+    db.prepare(
+      `UPDATE procurement_plan_waves
+       SET status = CASE WHEN status IN ('PO_DRAFTED', 'PO_ISSUED', 'GRN_PARTIAL', 'GRN_RECEIVED') THEN status ELSE 'PR_DRAFTED' END,
+           generated_pr_id = ?,
+           generated_pr_number = ?,
+           feasible_arrival_date = COALESCE(feasible_arrival_date, ?),
+           executed_at = COALESCE(executed_at, CURRENT_TIMESTAMP)
+       WHERE id = ?`,
+    ).run(masterPrId, masterPrNumber, waveClampedArrival, waveId);
+
+    // Consolidate all synced, un-PO'd plan items into Master PR pr_items grouped by (item_id, expected_delivery_date, preferred_supplier_id)
+    const syncedPlanItems = db
+      .prepare(
+        `SELECT ppi.*, pw.wave_number, pw.station_focus, pw.production_need_date, pw.wot_lot_range
+         FROM procurement_plan_items ppi
+         JOIN procurement_plan_waves pw ON ppi.wave_id = pw.id
+         WHERE ppi.plan_id = ?
+           AND (ppi.generated_po_id IS NULL OR ppi.generated_po_id = '')
+           AND (pw.generated_pr_id IS NOT NULL OR pw.status IN ('PR_DRAFTED', 'PR_AUTHORIZED', 'PR_CREATED', 'PO_DRAFTED', 'PO_ISSUED', 'GRN_PARTIAL', 'GRN_RECEIVED'))
+         ORDER BY pw.wave_number ASC, ppi.step_sequence ASC`,
+      )
+      .all(planId) as any[];
+
+    const openPriRows = db
+      .prepare(
+        "SELECT * FROM pr_items WHERE pr_id = ? AND po_id IS NULL ORDER BY rowid ASC",
+      )
+      .all(masterPrId) as any[];
+    const openPriById = new Map<string, any>(openPriRows.map((r) => [r.id, r]));
+
+    // Separate out already-locked-to-PO items just in case
+    const consolidateGroups = new Map<
+      string,
+      {
+        item_id: string;
+        expected_delivery_date: string;
+        preferred_supplier_id: string | null;
+        preferred_supplier_name: string | null;
+        dimension: string;
+        spec: string;
+        unit_price: number;
+        total_qty: number;
+        baseline_qty: number;
+        target_need_date: string;
+        delay_gap_days: number;
+        is_expedite_required: boolean;
+        lot_sizing_policy: LotSizingPolicy;
+        lead_wave_id: string;
+        lead_wave_number: number;
+        lead_station_focus: string;
+        plan_items: any[];
+      }
+    >();
+
+    for (const pItem of syncedPlanItems) {
+      // Skip if its linked pr_item already belongs to an active PO
+      const linkedPri =
+        pItem.source_pr_item_id &&
+        !String(pItem.source_pr_item_id).startsWith("BOM-MRP-")
           ? (db
-              .prepare("SELECT * FROM pr_items WHERE id = ?")
-              .get(wItem.source_pr_item_id) as any)
-          : null;
+              .prepare("SELECT id, po_id FROM pr_items WHERE id = ?")
+              .get(pItem.source_pr_item_id) as { id: string; po_id?: string | null } | undefined)
+          : undefined;
+      if (linkedPri?.po_id) continue;
 
-      // Only update in place if candidatePri is unassigned OR already belongs to THIS waveId
-      const canUpdateInPlace =
-        candidatePri &&
-        (!candidatePri.plan_wave_id || candidatePri.plan_wave_id === waveId);
+      const itemNeed = pItem.station_need_date || pItem.production_need_date || todayIsoPush;
+      const sched = resolveClampedItemDeliveryDate({
+        productionNeedDate: itemNeed,
+        bufferWorkingDays: bufferDaysPush,
+        leadTimeDays: Number(pItem.lead_time_days || 4),
+        todayIso: todayIsoPush,
+      });
+      const effDeliveryDate = pItem.feasible_delivery_date || sched.expected_delivery_date;
+      const gKey = `${pItem.item_id}__${effDeliveryDate}__${pItem.preferred_supplier_id || "UNASSIGNED"}`;
 
-      if (canUpdateInPlace) {
+      const existingGroup = consolidateGroups.get(gKey);
+      if (!existingGroup) {
+        consolidateGroups.set(gKey, {
+          item_id: pItem.item_id,
+          expected_delivery_date: effDeliveryDate,
+          preferred_supplier_id: pItem.preferred_supplier_id || null,
+          preferred_supplier_name: pItem.preferred_supplier_name || null,
+          dimension: pItem.dimension || "",
+          spec: pItem.spec || "",
+          unit_price: Math.max(0, Number(pItem.unit_price || 0)),
+          total_qty: Number(pItem.allocated_wave_qty || 0),
+          baseline_qty: Number(pItem.total_project_qty || pItem.allocated_wave_qty || 0),
+          target_need_date: itemNeed,
+          delay_gap_days: Number(pItem.delay_gap_days ?? sched.delay_gap_days),
+          is_expedite_required: Boolean(pItem.is_expedite_required ?? sched.is_expedite_required),
+          lot_sizing_policy: normalizeLotSizingPolicy(pItem.lot_sizing_policy),
+          lead_wave_id: pItem.wave_id,
+          lead_wave_number: Number(pItem.wave_number || 1),
+          lead_station_focus: pItem.station_focus || pItem.station_name || "Manufacturing",
+          plan_items: [pItem],
+        });
+      } else {
+        existingGroup.total_qty = Number(
+          (existingGroup.total_qty + Number(pItem.allocated_wave_qty || 0)).toFixed(4),
+        );
+        existingGroup.baseline_qty = Math.max(
+          existingGroup.baseline_qty,
+          Number(pItem.total_project_qty || 0),
+        );
+        if (itemNeed < existingGroup.target_need_date) {
+          existingGroup.target_need_date = itemNeed;
+        }
+        existingGroup.delay_gap_days = Math.max(
+          existingGroup.delay_gap_days,
+          Number(pItem.delay_gap_days ?? sched.delay_gap_days),
+        );
+        existingGroup.is_expedite_required =
+          existingGroup.is_expedite_required ||
+          Boolean(pItem.is_expedite_required ?? sched.is_expedite_required);
+        existingGroup.plan_items.push(pItem);
+      }
+    }
+
+    const usedPriIds = new Set<string>();
+
+    for (const grp of consolidateGroups.values()) {
+      const uniqueWaveNums = Array.from(
+        new Set(grp.plan_items.map((x) => Number(x.wave_number || 1))),
+      ).sort((a, b) => a - b);
+
+      const sourcesMeta = grp.plan_items.map((x) => ({
+        plan_item_id: x.id,
+        wave_id: x.wave_id,
+        wave_number: Number(x.wave_number || 1),
+        bop_step_id: x.bop_step_id || null,
+        process_step_name: x.process_step_name || null,
+        qty: Number(x.allocated_wave_qty || 0),
+        station_need_date: x.station_need_date || grp.target_need_date,
+      }));
+
+      const splitLabel =
+        grp.plan_items.length === 1
+          ? grp.plan_items[0].lot_split_label || `Wave ${grp.lead_wave_number}`
+          : `Consolidated (${grp.plan_items.length} allocations · W${uniqueWaveNums.join(",W")})`;
+
+      // Reuse an existing unlocked pr_item from this group if available
+      let targetPriId: string | null = null;
+      for (const pIt of grp.plan_items) {
+        if (
+          pIt.source_pr_item_id &&
+          openPriById.has(pIt.source_pr_item_id) &&
+          !usedPriIds.has(pIt.source_pr_item_id)
+        ) {
+          targetPriId = pIt.source_pr_item_id;
+          break;
+        }
+      }
+      if (!targetPriId) {
+        const fallbackPri = openPriRows.find(
+          (r) =>
+            r.item_id === grp.item_id &&
+            !usedPriIds.has(r.id) &&
+            (!r.plan_id || r.plan_id === planId),
+        );
+        if (fallbackPri) targetPriId = fallbackPri.id;
+      }
+
+      if (targetPriId) {
+        usedPriIds.add(targetPriId);
         db.prepare(
           `UPDATE pr_items
            SET pr_id = ?,
                qty = ?,
                unit_price = ?,
+               dimension = ?,
+               spec = ?,
                expected_delivery_date = ?,
+               feasible_delivery_date = ?,
+               target_need_date = ?,
+               delay_gap_days = ?,
+               is_expedite_required = ?,
+               consolidated_sources_json = ?,
+               lot_sizing_policy = ?,
                plan_id = ?,
                plan_wave_id = ?,
                wave_number = ?,
@@ -4805,89 +6057,99 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
            WHERE id = ?`,
         ).run(
           masterPrId,
-          allocQty,
-          unitPrice,
-          arrivalDate,
+          grp.total_qty,
+          grp.unit_price,
+          grp.dimension,
+          grp.spec,
+          grp.expected_delivery_date,
+          grp.expected_delivery_date,
+          grp.target_need_date,
+          grp.delay_gap_days,
+          grp.is_expedite_required ? 1 : 0,
+          JSON.stringify(sourcesMeta),
+          grp.lot_sizing_policy,
           planId,
-          waveId,
-          wave.wave_number,
-          wave.station_focus || wItem.station_name || "Manufacturing",
+          grp.lead_wave_id,
+          grp.lead_wave_number,
+          grp.lead_station_focus,
           splitLabel,
-          wItem.preferred_supplier_id || null,
-          wItem.preferred_supplier_name || null,
-          baselineQty,
-          candidatePri.id,
-        );
-
-        db.prepare(
-          `UPDATE procurement_plan_items
-           SET source_pr_id = ?,
-               source_pr_number = ?,
-               station_need_date = ?
-           WHERE id = ?`,
-        ).run(
-          masterPrId,
-          masterPrNumber,
-          wave.production_need_date,
-          wItem.id,
+          grp.preferred_supplier_id,
+          grp.preferred_supplier_name,
+          grp.baseline_qty,
+          targetPriId,
         );
       } else {
-        const newPriId = "PRI-" + Math.random().toString(36).substring(2, 10);
-        const parentPriId =
-          candidatePri?.parent_pr_item_id || candidatePri?.id || null;
-
+        targetPriId = "PRI-" + Math.random().toString(36).substring(2, 10);
+        usedPriIds.add(targetPriId);
         db.prepare(
           `INSERT INTO pr_items (
              id, pr_id, item_id, dimension, spec, qty, unit_price,
-             expected_delivery_date, plan_id, plan_wave_id, parent_pr_item_id,
-             wave_number, station_focus, lot_split_label,
+             expected_delivery_date, feasible_delivery_date, target_need_date,
+             delay_gap_days, is_expedite_required, consolidated_sources_json, lot_sizing_policy,
+             plan_id, plan_wave_id, wave_number, station_focus, lot_split_label,
              preferred_supplier_id, preferred_supplier_name, original_baseline_qty
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
-          newPriId,
+          targetPriId,
           masterPrId,
-          wItem.item_id,
-          wItem.dimension || "",
-          wItem.spec || "",
-          allocQty,
-          unitPrice,
-          arrivalDate,
+          grp.item_id,
+          grp.dimension,
+          grp.spec,
+          grp.total_qty,
+          grp.unit_price,
+          grp.expected_delivery_date,
+          grp.expected_delivery_date,
+          grp.target_need_date,
+          grp.delay_gap_days,
+          grp.is_expedite_required ? 1 : 0,
+          JSON.stringify(sourcesMeta),
+          grp.lot_sizing_policy,
           planId,
-          waveId,
-          parentPriId,
-          wave.wave_number,
-          wave.station_focus || wItem.station_name || "Manufacturing",
+          grp.lead_wave_id,
+          grp.lead_wave_number,
+          grp.lead_station_focus,
           splitLabel,
-          wItem.preferred_supplier_id || null,
-          wItem.preferred_supplier_name || null,
-          baselineQty,
+          grp.preferred_supplier_id,
+          grp.preferred_supplier_name,
+          grp.baseline_qty,
         );
+      }
 
+      for (const pIt of grp.plan_items) {
         db.prepare(
-          `UPDATE procurement_plan_items
-           SET source_pr_id = ?,
-               source_pr_number = ?,
-               source_pr_item_id = ?,
-               station_need_date = ?
-           WHERE id = ?`,
-        ).run(
-          masterPrId,
-          masterPrNumber,
-          newPriId,
-          wave.production_need_date,
-          wItem.id,
-        );
+          "UPDATE procurement_plan_items SET source_pr_item_id = ?, source_pr_id = ?, source_pr_number = ? WHERE id = ?",
+        ).run(targetPriId, masterPrId, masterPrNumber, pIt.id);
       }
     }
 
-    db.prepare(
-      `UPDATE procurement_plan_waves
-       SET status = CASE WHEN status IN ('PO_DRAFTED', 'PO_ISSUED', 'GRN_PARTIAL', 'GRN_RECEIVED') THEN status ELSE 'PR_DRAFTED' END,
-           generated_pr_id = ?,
-           generated_pr_number = ?,
-           executed_at = COALESCE(executed_at, CURRENT_TIMESTAMP)
-       WHERE id = ?`,
-    ).run(masterPrId, masterPrNumber, waveId);
+    // Remove stale unlocked duplicate pr_items on this plan that were merged into consolidated lines
+    for (const stalePri of openPriRows) {
+      if (stalePri.plan_id === planId && !usedPriIds.has(stalePri.id)) {
+        db.prepare("DELETE FROM pr_items WHERE id = ? AND po_id IS NULL").run(stalePri.id);
+      }
+    }
+
+    // Sync purchase_requests header earliest expected_delivery_date & total_estimated_cost
+    const prHeaderAgg = db
+      .prepare(
+        `SELECT MIN(COALESCE(feasible_delivery_date, expected_delivery_date)) as min_eta,
+                COALESCE(SUM(qty * unit_price), 0) as total_cost
+         FROM pr_items WHERE pr_id = ?`,
+      )
+      .get(masterPrId) as { min_eta?: string | null; total_cost?: number } | undefined;
+    if (prHeaderAgg) {
+      db.prepare(
+        `UPDATE purchase_requests
+         SET expected_delivery_date = COALESCE(?, expected_delivery_date),
+             total_estimated_cost = CASE WHEN ? > 0 THEN ? ELSE total_estimated_cost END
+         WHERE id = ?`,
+      ).run(
+        prHeaderAgg.min_eta || null,
+        Number(prHeaderAgg.total_cost || 0),
+        Number(prHeaderAgg.total_cost || 0),
+        masterPrId,
+      );
+    }
 
     reconcileWaveAndPlanLifecycleByWaveId(waveId);
 
@@ -4897,7 +6159,7 @@ export function registerProcurementPlanRoutes(purchasingRouter: Router) {
       pr_id: masterPrId,
       pr_number: masterPrNumber,
       pr_status: "DRAFTED",
-      expected_delivery_date: arrivalDate,
+      expected_delivery_date: waveClampedArrival,
       production_need_date: wave.production_need_date,
       items_count: waveItems.length,
     };
@@ -6788,8 +8050,14 @@ export function syncPlanWavesWithMasterDatesByPlanId(
       }
 
       const prodNeedDate = addDaysIso(earliestStationDate, wotLotOffsetDays);
-      const arrivalDate = addDaysIso(prodNeedDate, -bufferDays);
-      const orderDate = addDaysIso(arrivalDate, -maxLeadTime);
+      const qcBufferSync = resolveQcBufferDays(bufferDays);
+      const waveSched = resolveClampedItemDeliveryDate({
+        productionNeedDate: prodNeedDate,
+        bufferWorkingDays: bufferDays,
+        qcBufferDays: qcBufferSync,
+        leadTimeDays: maxLeadTime,
+        todayIso: new Date().toISOString().split("T")[0],
+      });
 
       updatedNeedDates.push(prodNeedDate);
 
@@ -6797,21 +8065,68 @@ export function syncPlanWavesWithMasterDatesByPlanId(
         `UPDATE procurement_plan_waves
          SET target_order_date = ?,
              target_arrival_date = ?,
-             production_need_date = ?
+             qc_ready_date = ?,
+             qc_buffer_days = ?,
+             production_need_date = ?,
+             feasible_order_date = ?,
+             feasible_arrival_date = ?,
+             bottleneck_delay_days = ?,
+             is_expedite_required = ?,
+             schedule_source = 'PRODUCTION_PLAN_SYNCED'
          WHERE id = ?`,
-      ).run(orderDate, arrivalDate, prodNeedDate, w.id);
+      ).run(
+        waveSched.target_order_date,
+        waveSched.target_arrival_date,
+        waveSched.target_qc_ready_date,
+        qcBufferSync,
+        prodNeedDate,
+        waveSched.feasible_order_date,
+        waveSched.expected_delivery_date,
+        waveSched.delay_gap_days,
+        waveSched.is_expedite_required ? 1 : 0,
+        w.id,
+      );
 
-      db.prepare(
-        `UPDATE procurement_plan_items
-         SET station_need_date = ?
-         WHERE wave_id = ?`,
-      ).run(prodNeedDate, w.id);
-
-      db.prepare(
-        `UPDATE pr_items
-         SET expected_delivery_date = ?
-         WHERE plan_wave_id = ? AND po_id IS NULL`,
-      ).run(arrivalDate, w.id);
+      for (const wIt of wItems) {
+        const itSched = resolveClampedItemDeliveryDate({
+          productionNeedDate: prodNeedDate,
+          bufferWorkingDays: bufferDays,
+          leadTimeDays: Number(wIt.lead_time_days || 4),
+          todayIso: new Date().toISOString().split("T")[0],
+        });
+        db.prepare(
+          `UPDATE procurement_plan_items
+           SET station_need_date = ?,
+               feasible_delivery_date = ?,
+               delay_gap_days = ?,
+               is_expedite_required = ?
+           WHERE id = ?`,
+        ).run(
+          prodNeedDate,
+          itSched.expected_delivery_date,
+          itSched.delay_gap_days,
+          itSched.is_expedite_required ? 1 : 0,
+          wIt.id,
+        );
+        if (wIt.source_pr_item_id && !String(wIt.source_pr_item_id).startsWith("BOM-MRP-")) {
+          db.prepare(
+            `UPDATE pr_items
+             SET expected_delivery_date = ?,
+                 feasible_delivery_date = ?,
+                 target_need_date = ?,
+                 delay_gap_days = ?,
+                 is_expedite_required = ?
+             WHERE id = ? AND po_id IS NULL`,
+          ).run(
+            itSched.expected_delivery_date,
+            itSched.expected_delivery_date,
+            prodNeedDate,
+            itSched.delay_gap_days,
+            itSched.is_expedite_required ? 1 : 0,
+            wIt.source_pr_item_id,
+          );
+        }
+      }
 
       syncedWavesCount++;
     }

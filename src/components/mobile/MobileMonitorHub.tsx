@@ -47,7 +47,6 @@ import {
   hasGodMode,
 } from "@/utils/pbac";
 import { safeFetchJson, apiFetch } from "@/utils/api";
-import { getDailyAuthKey } from "@/utils/auth";
 import { cn, formatIDR } from "@/lib/utils";
 import type {
   HubCategory,
@@ -65,7 +64,7 @@ export const MobileMonitorHub: React.FC<MobileMonitorHubProps> = ({
   defaultTab,
   initialCategory,
 }) => {
-  const { user } = useAuth();
+  const { user, requireDailyPin } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { showToast } = useToast();
@@ -533,10 +532,13 @@ export const MobileMonitorHub: React.FC<MobileMonitorHubProps> = ({
 
   // Validate manual 6-digit PIN before any approval
   const validateManualPin = (): string | null => {
-    const clean = enteredPin.trim().toUpperCase();
-    if (!clean || clean.length < 6) {
+    if (!requireDailyPin("Mobile Hub Authorization")) {
+      return null;
+    }
+    const clean = enteredPin.trim();
+    if (!/^\d{6}$/.test(clean)) {
       showToast(
-        "Please enter your 6-character Daily Authorization PIN first",
+        "Please enter your 6-digit numeric Daily Auth PIN first.",
         "error",
       );
       return null;

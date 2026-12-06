@@ -16,6 +16,10 @@ export interface WaveGanttItem {
   product_node_name?: string;
   priority_tier?: string;
   preferred_supplier_name?: string;
+  target_order_date?: string;
+  qc_ready_date?: string;
+  feasible_delivery_date?: string;
+  lot_sizing_policy?: string;
 }
 
 export interface WaveGanttRow {
@@ -23,14 +27,22 @@ export interface WaveGanttRow {
   wave_number: number;
   station_focus: string;
   bop_process_summary: string;
+  supplier_id?: string | null;
+  supplier_name?: string | null;
+  material_summary?: string | null;
+  order_window_label?: string | null;
   target_order_date: string;
   target_arrival_date: string;
+  qc_ready_date?: string | null;
+  qc_buffer_days?: number;
   feasible_arrival_date?: string;
+  feasible_qc_ready_date?: string | null;
   production_need_date: string;
   process_end_date?: string;
   max_lead_time_days: number;
   process_duration_days?: number;
   wot_lot_range?: string;
+  schedule_source?: string | null;
   total_qty_units: number;
   estimated_cost: number;
   status?: string;
@@ -114,7 +126,9 @@ export interface InteractiveWaveGanttCanvasProps {
   masterEndDate?: string | null;
   earliestFeasibleStart?: string | null;
   isLocked?: boolean;
+  unlockButtonLabel?: string;
   onActivateStrategyPlanning?: () => void;
+  onDeactivateStrategyPlanning?: () => void;
   onWaveDateChange: (
     waveNumber: number,
     newOrderDate: string,

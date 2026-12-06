@@ -27,6 +27,10 @@ import { PrintTemplate } from "@/components/erp/PrintTemplate";
 import { A5LandscapePrintTemplate } from "@/components/erp/A5PrintTemplate";
 import { PdfPreviewWrapper } from "@/components/shared/PdfPreviewWrapper";
 import { CloudFileUploader } from "@/components/shared/CloudFileUploader";
+import { useAuth } from "@/contexts/AuthContext";
+import { SignatureIdentityBlock } from "@/components/shared/SignatureIdentityBlock";
+import { QrSigStampCard } from "@/components/shared/QrSigBadge";
+import { useUserDirectory, resolveSignerIdentity } from "@/utils/signatureIdentity";
 
 export interface DeliveriesModalsProps {
   customers: any[];
@@ -175,6 +179,9 @@ export const DeliveriesModals = React.memo(function DeliveriesModals({
   receiptDocRef,
   handleExportReceiptPdf,
 }: DeliveriesModalsProps) {
+  const { user } = useAuth();
+  const directory = useUserDirectory();
+
   return (
     <>
       {/* Initiate Delivery Modal */}
@@ -883,26 +890,47 @@ export const DeliveriesModals = React.memo(function DeliveriesModals({
         {previewDn && (
           <div className="flex-1 min-h-0 w-full bg-stone-100/80 p-3 sm:p-6 custom-scrollbar overflow-y-auto">
               <PdfPreviewWrapper>
-                <PrintTemplate
-                  ref={printDocRef}
-                  documentTitleId="DELIVERY NOTE"
-                  documentTitleEn="DELIVERY NOTE"
-                  documentNameId="delivery note"
-                  documentNameEn="delivery note"
-                  date={new Date(previewDn.created_at).toLocaleDateString(
-                    "en-US",
-                    {
-                      timeZone: "Asia/Jakarta",
-                      year: "numeric",
-                      month: "short",
-                      day: "numeric",
-                    },
-                  )}
-                  referenceNumber={previewDn.dn_number}
-                  documentId={previewDn.dn_number || previewDn.id}
-                  isDraft={previewDn.status === "DRAFT"}
-                  signatureStatus="signed"
-                >
+                {(() => {
+                  const dispatchSig = previewDn.signatures?.find(
+                    (s: any) => s.role === "DISPATCH_PHASE",
+                  );
+                  const isDispatchSigned = Boolean(
+                    dispatchSig?.file_url?.includes("Digitally") ||
+                    previewDn.authorized_by,
+                  );
+                  const whSigner = resolveSignerIdentity({
+                    rawSigner: dispatchSig?.file_url || previewDn.authorized_by,
+                    explicitRole: "WAREHOUSE",
+                    explicitLevel: "MANAGER",
+                    fallbackName: "Warehouse Manager",
+                    fallbackTitle: "Warehouse Manager",
+                    directory,
+                    currentUser: user,
+                  });
+
+                  return (
+                    <PrintTemplate
+                      ref={printDocRef}
+                      documentTitleId="DELIVERY NOTE"
+                      documentTitleEn="DELIVERY NOTE"
+                      documentNameId="delivery note"
+                      documentNameEn="delivery note"
+                      date={new Date(previewDn.created_at).toLocaleDateString(
+                        "en-US",
+                        {
+                          timeZone: "Asia/Jakarta",
+                          year: "numeric",
+                          month: "short",
+                          day: "numeric",
+                        },
+                      )}
+                      referenceNumber={previewDn.dn_number}
+                      documentId={previewDn.dn_number || previewDn.id}
+                      docType="DELIVERY_NOTE"
+                      signerIdentifier={isDispatchSigned ? (whSigner.username || whSigner.name) : undefined}
+                      isDraft={previewDn.status === "DRAFT"}
+                      signatureStatus="signed"
+                    >
                   {/* Grid Info */}
                   <div className="grid grid-cols-2 gap-10 mb-8 pb-4 border-b border-stone-200">
                     <div>
@@ -1017,20 +1045,20 @@ export const DeliveriesModals = React.memo(function DeliveriesModals({
                   {/* Standardized multi-column logistics signatures for Delivery Note */}
                   <div className="mt-auto grid grid-cols-4 gap-4 pt-8 border-t border-stone-200">
                     <div className="text-center font-sans">
-                      <div className="text-[8px] text-stone-900 uppercase tracking-widest font-bold mb-4">
+                      <div className="text-[8px] text-stone-900 uppercase tracking-widest font-bold mb-3">
                         Received by Customer
                       </div>
                       <div className="h-12 flex flex-col justify-end items-center mb-1">
                         {previewDn.signatures
                           ?.find((s: any) => s.role === "PARTY_2")
                           ?.file_url?.includes("Digitally") ? (
-                          <div className="flex items-center gap-1.5 border border-emerald-200 bg-emerald-50 px-2.5 py-1 rounded-lg">
-                            <QrCode className="w-5 h-5 text-emerald-600" />
+                          <div className="flex items-center gap-1.5 border border-emerald-200 bg-emerald-50 px-2 py-1 rounded-lg">
+                            <QrCode className="w-4 h-4 text-emerald-600" />
                             <div className="text-left">
-                              <div className="text-[8px] font-black text-emerald-800 uppercase">
+                              <div className="text-[8px] font-black text-emerald-800 uppercase leading-none">
                                 Validated
                               </div>
-                              <div className="text-[7px] font-mono text-emerald-700">
+                              <div className="text-[7px] font-mono text-emerald-700 leading-none">
                                 Digital Sign
                               </div>
                             </div>
@@ -1045,68 +1073,56 @@ export const DeliveriesModals = React.memo(function DeliveriesModals({
                           <div className="text-[8px] opacity-0">.</div>
                         )}
                       </div>
-                      <div className="pt-2 flex flex-col justify-center items-center">
-                        <div className="w-28 border-b border-stone-400 mb-1"></div>
-                        {previewDn.signatures
-                          ?.find((s: any) => s.role === "PARTY_2")
-                          ?.file_url?.includes("Digitally") ? (
-                          <span className="text-[8px] text-stone-400 font-bold uppercase tracking-wider italic">
-                            Auto-Assigned
-                          </span>
-                        ) : (
-                          <span className="text-[8px] text-stone-400 font-bold uppercase tracking-wider">
-                            Date: ____/____/2026
-                          </span>
-                        )}
-                      </div>
+                      <SignatureIdentityBlock
+                        name={previewDn.customer_name || "Customer Representative"}
+                        departmentLevel="Customer Representative"
+                        compact
+                        withTopBorder={true}
+                      />
                     </div>
                     <div className="text-center font-sans">
-                      <div className="text-[8px] text-stone-900 uppercase tracking-widest font-bold mb-4">
+                      <div className="text-[8px] text-stone-900 uppercase tracking-widest font-bold mb-3">
                         Driver
                       </div>
                       <div className="h-12 flex items-center justify-center">
                         <div className="text-[8px] opacity-0">.</div>
                       </div>
-                      <div className="pt-2 flex flex-col justify-center items-center">
-                        <div className="w-28 border-b border-stone-400 mb-1"></div>
-                        <span className="text-[8px] text-stone-400 font-bold uppercase tracking-wider">
-                          Date: ____/____/2026
-                        </span>
-                      </div>
+                      <SignatureIdentityBlock
+                        name="Authorized Driver"
+                        departmentLevel="Logistics Fleet"
+                        compact
+                        withTopBorder={true}
+                      />
                     </div>
                     <div className="text-center font-sans">
-                      <div className="text-[8px] text-stone-900 uppercase tracking-widest font-bold mb-4">
+                      <div className="text-[8px] text-stone-900 uppercase tracking-widest font-bold mb-3">
                         Security
                       </div>
                       <div className="h-12 flex items-center justify-center">
                         <div className="text-[8px] opacity-0">.</div>
                       </div>
-                      <div className="pt-2 flex flex-col justify-center items-center">
-                        <div className="w-28 border-b border-stone-400 mb-1"></div>
-                        <span className="text-[8px] text-stone-400 font-bold uppercase tracking-wider">
-                          Date: ____/____/2026
-                        </span>
-                      </div>
+                      <SignatureIdentityBlock
+                        name="Gate Security Officer"
+                        departmentLevel="Security Department"
+                        compact
+                        withTopBorder={true}
+                      />
                     </div>
                     <div className="text-center font-sans flex flex-col items-center">
-                      <div className="text-[8px] text-stone-900 uppercase tracking-widest font-bold mb-4">
+                      <div className="text-[8px] text-stone-900 uppercase tracking-widest font-bold mb-3">
                         Approve by Warehouse Manager
                       </div>
                       <div className="h-14 flex items-center justify-center w-full mb-1">
-                        {previewDn.signatures
-                          ?.find((s: any) => s.role === "DISPATCH_PHASE")
-                          ?.file_url?.includes("Digitally") ? (
-                          <div className="flex items-center gap-1.5 border border-emerald-200 bg-emerald-50 px-2.5 py-1 rounded-lg">
-                            <QrCode className="w-5 h-5 text-emerald-600" />
-                            <div className="text-left">
-                              <div className="text-[8px] font-black text-emerald-800 uppercase">
-                                Validated
-                              </div>
-                              <div className="text-[7px] font-mono text-emerald-700">
-                                Digital PIN
-                              </div>
-                            </div>
-                          </div>
+                        {isDispatchSigned ? (
+                          <QrSigStampCard
+                            docType="DELIVERY_NOTE"
+                            docId={previewDn.dn_number || previewDn.id}
+                            slot="DISPATCH"
+                            signerIdentifier={whSigner.username || whSigner.name}
+                            title="Warehouse Validated"
+                            subtitle="Ed25519 QRSig"
+                            compact
+                          />
                         ) : (
                           <div className="border border-dashed border-stone-300 rounded-lg px-2 py-1 bg-stone-50">
                             <span className="text-[8px] font-bold text-stone-400 uppercase tracking-wider">
@@ -1115,29 +1131,20 @@ export const DeliveriesModals = React.memo(function DeliveriesModals({
                           </div>
                         )}
                       </div>
-                      <p className="text-[10px] font-black text-stone-900 uppercase">
-                        Warehouse Manager
-                      </p>
-                      <div className="pt-2 flex flex-col justify-center items-center">
-                        <div className="w-28 border-b border-stone-100 mb-1"></div>
-                        {previewDn.signatures
-                          ?.find((s: any) => s.role === "DISPATCH_PHASE")
-                          ?.file_url?.includes("Digitally") ? (
-                          <span className="text-[7.5px] text-emerald-600 font-bold tracking-widest uppercase flex items-center gap-1">
-                            VALIDATED SECURELY
-                          </span>
-                        ) : (
-                          <span className="text-[8px] text-stone-400 font-bold uppercase tracking-wider">
-                            AWAITING AUTHORIZATION
-                          </span>
-                        )}
-                      </div>
+                      <SignatureIdentityBlock
+                        name={isDispatchSigned ? whSigner.name : "Warehouse Manager"}
+                        departmentLevel={whSigner.title}
+                        compact
+                        withTopBorder={true}
+                      />
                     </div>
                   </div>
                 </PrintTemplate>
-              </PdfPreviewWrapper>
-          </div>
-        )}
+              );
+            })()}
+          </PdfPreviewWrapper>
+      </div>
+    )}
       </Modal>
 
       {/* Standard confirmation modal rendering */}
@@ -1224,6 +1231,8 @@ export const DeliveriesModals = React.memo(function DeliveriesModals({
                       ? `RCT-${selectedReceiptDn.dn_number || selectedReceiptDn.id}`
                       : `RCT-FORM-01`
                   }
+                  docType="DELIVERY_RECEIPT"
+                  signerIdentifier={receiptForm.authorized_by || receiptForm.delivered_by || user?.username}
                   isDraft={false}
                 >
                   {/* HEADER SECTION (Consignee & Dispatch) */}
@@ -1384,28 +1393,52 @@ export const DeliveriesModals = React.memo(function DeliveriesModals({
 
                     <div className="grid grid-cols-4 gap-4 text-center">
                       <div className="flex flex-col items-center">
-                        <div className="text-[9px] font-bold uppercase tracking-widest text-stone-900 mb-10">
+                        <div className="text-[8.5px] font-bold uppercase tracking-widest text-stone-900 mb-3">
                           Delivered By
                         </div>
-                        <div className="w-[80%] border-b border-stone-900 mx-auto mb-4"></div>
+                        <SignatureIdentityBlock
+                          name={receiptForm.delivered_by || "Delivery Driver"}
+                          departmentLevel="Logistics Fleet"
+                          compact
+                          withTopBorder={true}
+                          className="w-full"
+                        />
                       </div>
                       <div className="flex flex-col items-center">
-                        <div className="text-[9px] font-bold uppercase tracking-widest text-stone-900 mb-10">
+                        <div className="text-[8.5px] font-bold uppercase tracking-widest text-stone-900 mb-3">
                           Received By
                         </div>
-                        <div className="w-[80%] border-b border-stone-900 mx-auto mb-4"></div>
+                        <SignatureIdentityBlock
+                          name={receiptForm.received_by || selectedReceiptDn?.customer_name || "Customer Consignee"}
+                          departmentLevel="Customer Receiver"
+                          compact
+                          withTopBorder={true}
+                          className="w-full"
+                        />
                       </div>
                       <div className="flex flex-col items-center">
-                        <div className="text-[9px] font-bold uppercase tracking-widest text-stone-900 mb-10">
+                        <div className="text-[8.5px] font-bold uppercase tracking-widest text-stone-900 mb-3">
                           Logistics Officer
                         </div>
-                        <div className="w-[80%] border-b border-stone-900 mx-auto mb-4"></div>
+                        <SignatureIdentityBlock
+                          name={user?.name || "Logistics Lead"}
+                          departmentLevel="Warehouse Staff"
+                          compact
+                          withTopBorder={true}
+                          className="w-full"
+                        />
                       </div>
                       <div className="flex flex-col items-center">
-                        <div className="text-[9px] font-bold uppercase tracking-widest text-stone-900 mb-10">
+                        <div className="text-[8.5px] font-bold uppercase tracking-widest text-stone-900 mb-3">
                           Acknowledged By
                         </div>
-                        <div className="w-[80%] border-b border-stone-900 mx-auto mb-4"></div>
+                        <SignatureIdentityBlock
+                          name={receiptForm.authorized_by || "Warehouse Manager"}
+                          departmentLevel="Warehouse Manager"
+                          compact
+                          withTopBorder={true}
+                          className="w-full"
+                        />
                       </div>
                     </div>
                   </div>

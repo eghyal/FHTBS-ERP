@@ -10,6 +10,9 @@ import {
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { cn } from "@/lib/utils";
+import { SignatureIdentityBlock } from "@/components/shared/SignatureIdentityBlock";
+import { QrSigBadge, QrSigStampCard } from "@/components/shared/QrSigBadge";
+import { normalizeDepartmentTitle } from "@/utils/signatureIdentity";
 import {
   DocBlock,
   DocTableData,
@@ -35,7 +38,6 @@ import {
   mmToPx,
   paginateDocumentBlocks,
 } from "../../../services/workspaceDocumentUtils.ts";
-import { SignatureSealBadge } from "./studio/SignatureSealBadge.tsx";
 
 /** Normalize metadata items from both Studio `{ key, value }[]` and legacy `{ label, value }[]` */
 export function normalizeMetadataRows(
@@ -201,11 +203,12 @@ export const SharedBlockRenderer: React.FC<SharedBlockRendererProps> = React.mem
           </div>
           {isApproved ? (
             <div className="w-11 h-11 bg-white border border-stone-300 p-0.5 flex items-center justify-center shrink-0 rounded-xs shadow-2xs">
-              <QRCodeSVG
-                value={`https://fhtbs-erp.shared/doc/${effectiveDocRef}`}
+              <QrSigBadge
+                docType={docType || "WORKSPACE_DOC"}
+                docId={effectiveDocRef}
+                docRef={effectiveDocRef}
+                signerIdentifier={approvedByName || createdByName}
                 size={38}
-                level="M"
-                fgColor="#000000"
               />
             </div>
           ) : (
@@ -734,13 +737,10 @@ export const SharedBlockRenderer: React.FC<SharedBlockRendererProps> = React.mem
       return (
         <div className="mt-6 pt-3 border-t border-stone-200 grid grid-cols-2 gap-8 text-center">
           <div>
-            <div className="text-xs font-black uppercase tracking-wider text-stone-900 mb-0.5">
+            <div className="text-xs font-black uppercase tracking-wider text-stone-900 mb-2">
               Prepared By
             </div>
-            <div className="text-[10px] text-stone-500 uppercase font-bold mb-1">
-              {department || "General"} Department
-            </div>
-            <div className="h-12 flex items-center justify-center my-1">
+            <div className="h-14 flex items-center justify-center my-1">
               <div className="flex items-center gap-2 border border-stone-200 bg-stone-50 px-3 py-1.5 rounded-lg">
                 <CheckCircle2 className="w-3.5 h-3.5 text-stone-600 shrink-0" />
                 <div className="text-left">
@@ -753,70 +753,27 @@ export const SharedBlockRenderer: React.FC<SharedBlockRendererProps> = React.mem
                 </div>
               </div>
             </div>
-            <div className="mt-1 text-xs font-bold uppercase text-stone-900 border-t border-stone-300 pt-1">
-              {createdByName || `${department || "General"} Officer`}
-            </div>
+            <SignatureIdentityBlock
+              name={createdByName || `${department || "General"} Officer`}
+              departmentLevel={`${normalizeDepartmentTitle(department || "General")} Staff`}
+              compact
+              withTopBorder={true}
+            />
           </div>
 
           <div>
-            <div className="text-xs font-black uppercase tracking-wider text-stone-900 mb-0.5">
+            <div className="text-xs font-black uppercase tracking-wider text-stone-900 mb-2">
               Authorized By
             </div>
-            <div className="text-[10px] text-stone-500 uppercase font-bold mb-1 text-center">
-              {approverTitleDisplay}
-            </div>
-            <div className="min-h-12 flex items-center justify-center my-1">
+            <div className="min-h-14 flex items-center justify-center my-1">
               {isApproved ? (
-                <div className="w-full max-w-[260px]">
-                  <SignatureSealBadge
-                    seal={block.signatureSeal}
-                    fallbackRef={effectiveDocRef}
-                    department={targetDeptKey}
-                    roleTier={roleTier}
-                    signatoryName={approverDisplay}
-                    compact
-                  />
-                </div>
-              ) : (
-                <div className="flex items-center gap-2 border border-dashed border-stone-300 bg-stone-50/80 px-3 py-1.5 rounded-lg">
-                  <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                  <div className="text-left">
-                    <div className="text-[9px] font-black text-stone-600 uppercase leading-none mb-0.5">
-                      Awaiting Authorization
-                    </div>
-                    <div className="text-[8px] font-mono text-stone-500 leading-none">
-                      Route: {targetDeptKey} • {roleTier}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-            <div className="mt-1 text-xs font-bold uppercase text-stone-900 border-t border-stone-300 pt-1">
-              {approverDisplay}
-            </div>
-          </div>
-        </div>
-      );
-    }
-
-    return (
-      <div className="mt-6 pt-3 border-t border-stone-200">
-        <div className={cn("flex", flexRowJustifyClass)}>
-          <div className="w-68 text-center">
-            <div className="text-xs font-black uppercase tracking-wider text-stone-900 mb-0.5">
-              Authorized By
-            </div>
-            <div className="text-[10px] text-stone-500 uppercase font-bold mb-1 text-center">
-              {approverTitleDisplay}
-            </div>
-            <div className="min-h-12 flex items-center justify-center my-1">
-              {isApproved ? (
-                <SignatureSealBadge
-                  seal={block.signatureSeal}
-                  fallbackRef={effectiveDocRef}
-                  department={targetDeptKey}
-                  roleTier={roleTier}
-                  signatoryName={approverDisplay}
+                <QrSigStampCard
+                  docType={docType || "WORKSPACE_DOC"}
+                  docId={effectiveDocRef}
+                  slot="AUTH"
+                  signerIdentifier={approverDisplay}
+                  title="Electronically Authorized"
+                  subtitle={`${targetDeptKey} • ${roleTier}`}
                   compact
                 />
               ) : (
@@ -833,9 +790,55 @@ export const SharedBlockRenderer: React.FC<SharedBlockRendererProps> = React.mem
                 </div>
               )}
             </div>
-            <div className="mt-1 text-xs font-bold uppercase text-stone-900 border-t border-stone-300 pt-1">
-              {approverDisplay}
+            <SignatureIdentityBlock
+              name={approverDisplay}
+              departmentLevel={normalizeDepartmentTitle(approverTitleDisplay)}
+              compact
+              withTopBorder={true}
+            />
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="mt-6 pt-3 border-t border-stone-200">
+        <div className={cn("flex", flexRowJustifyClass)}>
+          <div className="w-68 text-center">
+            <div className="text-xs font-black uppercase tracking-wider text-stone-900 mb-2">
+              Authorized By
             </div>
+            <div className="min-h-14 flex items-center justify-center my-1">
+              {isApproved ? (
+                <QrSigStampCard
+                  docType={docType || "WORKSPACE_DOC"}
+                  docId={effectiveDocRef}
+                  slot="AUTH"
+                  signerIdentifier={approverDisplay}
+                  title="Electronically Authorized"
+                  subtitle={`${targetDeptKey} • ${roleTier}`}
+                  compact
+                />
+              ) : (
+                <div className="flex items-center gap-2 border border-dashed border-stone-300 bg-stone-50/80 px-3 py-1.5 rounded-lg">
+                  <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <div className="text-left">
+                    <div className="text-[9px] font-black text-stone-600 uppercase leading-none mb-0.5">
+                      Awaiting Authorization
+                    </div>
+                    <div className="text-[8px] font-mono text-stone-500 leading-none">
+                      Route: {targetDeptKey} • {roleTier}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+            <SignatureIdentityBlock
+              name={approverDisplay}
+              departmentLevel={normalizeDepartmentTitle(approverTitleDisplay)}
+              compact
+              withTopBorder={true}
+            />
           </div>
         </div>
       </div>

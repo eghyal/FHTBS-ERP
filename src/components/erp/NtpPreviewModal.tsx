@@ -110,6 +110,8 @@ export const NtpPreviewModal: React.FC<NtpPreviewModalProps> = ({
           date={issueDateStr}
           referenceNumber={refNo}
           documentId={refNo}
+          docType="NTP"
+          signerIdentifier={ntp?.authorized_by || ntp?.approved_by || ntp?.created_by || project?.authorized_by}
           isDraft={
             !ntp.ntp_number ||
             ntp.status === "DRAFT" ||

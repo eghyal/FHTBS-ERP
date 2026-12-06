@@ -8,10 +8,12 @@ import {
   MessageSquare,
   Monitor,
   Phone,
+  ShieldAlert,
+  ArrowRight,
   X,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import { getDailyAuthKey } from "@/utils/auth";
+import { useAuth } from "@/contexts/AuthContext";
 import { formatIDR } from "@/lib/utils";
 import type { InspectorItemType } from "../monitorTypes";
 
@@ -69,65 +71,70 @@ export const MobileInspectorSheet: React.FC<MobileInspectorSheetProps> = React.m
   openDesktopNotice,
   navigate,
 }) => {
+  const { openProfileModal } = useAuth();
+
   const renderDailyPinVerificationBox = () => {
     if (!user) return null;
-    const todayPin = getDailyAuthKey(user.username);
+    if (!user.has_daily_pin) {
+      return (
+        <div className="bg-amber-50/80 border border-amber-200 rounded-2xl p-3.5 space-y-2.5">
+          <div className="flex items-start gap-2.5">
+            <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="text-xs font-bold text-stone-900">
+                Daily Auth PIN Not Set
+              </div>
+              <p className="text-[11px] text-stone-600 leading-relaxed">
+                Set your 6-digit Daily Auth PIN before approving or authorizing documents.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedItem(null);
+              openProfileModal("pin");
+            }}
+            className="w-full min-h-[38px] rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <span>Set Daily Auth PIN</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      );
+    }
+
     return (
       <div className="bg-stone-50 border border-stone-200 rounded-2xl p-3.5 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-bold text-stone-900">
             <Key className="w-3.5 h-3.5 text-stone-700" />
-            <span>6-Digit Daily Authorization PIN</span>
+            <span>6-Digit Daily Auth PIN</span>
           </div>
           <button
             type="button"
-            onClick={() => setShowPinHint((v) => !v)}
-            className="text-[11px] font-bold text-stone-900 hover:text-stone-700 inline-flex items-center gap-1 cursor-pointer"
+            onClick={() => {
+              setSelectedItem(null);
+              openProfileModal("pin");
+            }}
+            className="text-[11px] font-semibold text-stone-600 hover:text-stone-900 cursor-pointer"
           >
-            {showPinHint ? (
-              <>
-                <EyeOff className="w-3 h-3" />
-                <span>Hide My PIN</span>
-              </>
-            ) : (
-              <>
-                <Eye className="w-3 h-3" />
-                <span>View Today's PIN</span>
-              </>
-            )}
+            Change PIN
           </button>
         </div>
 
-        {showPinHint && (
-          <div className="flex items-center justify-between bg-white border border-stone-200 rounded-xl px-3 py-2 text-xs">
-            <span className="text-stone-500">Your Personal Daily PIN:</span>
-            <div className="flex items-center gap-2">
-              <span className="font-mono font-black tracking-widest text-stone-900">
-                {todayPin}
-              </span>
-              <button
-                type="button"
-                onClick={() => setEnteredPin(todayPin)}
-                className="px-2 py-0.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-800 text-[10px] font-bold cursor-pointer"
-              >
-                Use PIN
-              </button>
-            </div>
-          </div>
-        )}
-
         <div>
           <input
-            type="text"
+            type="password"
+            inputMode="numeric"
             maxLength={6}
-            autoCapitalize="characters"
             value={enteredPin}
-            onChange={(e) => setEnteredPin(e.target.value.toUpperCase())}
-            placeholder="ENTER 6-CHAR DAILY PIN"
-            className="no-base-style w-full min-h-[42px] px-3.5 bg-white border border-stone-300 rounded-xl text-center font-mono text-sm font-black tracking-[0.25em] text-stone-900 placeholder:tracking-normal placeholder:font-sans placeholder:font-medium placeholder:text-stone-400 focus:border-stone-700 outline-none uppercase"
+            onChange={(e) => setEnteredPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+            placeholder="ENTER 6-DIGIT NUMERIC PIN"
+            className="no-base-style w-full min-h-[42px] px-3.5 bg-white border border-stone-300 rounded-xl text-center font-mono text-sm font-black tracking-[0.25em] text-stone-900 placeholder:tracking-normal placeholder:font-sans placeholder:font-medium placeholder:text-stone-400 focus:border-stone-700 outline-none"
           />
           <p className="text-[10px] text-stone-500 mt-1 text-center">
-            6-digit Daily PIN required to authorize.
+            Enter your 6-digit Daily Auth PIN to authorize.
           </p>
         </div>
       </div>

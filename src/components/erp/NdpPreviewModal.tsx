@@ -1,6 +1,13 @@
 import React, { useRef } from "react";
 import { PrintTemplate } from "@/components/erp/PrintTemplate";
 import { PdfPreviewWrapper } from "@/components/shared/PdfPreviewWrapper";
+import { QrSigStampCard } from "@/components/shared/QrSigBadge";
+import { SignatureIdentityBlock } from "@/components/shared/SignatureIdentityBlock";
+import {
+  resolveSignerIdentity,
+  useUserDirectory,
+} from "@/utils/signatureIdentity";
+import { useAuth } from "@/contexts/AuthContext";
 import { Modal } from "@/components/ui/Modal";
 
 interface NdpPreviewModalProps {
@@ -16,9 +23,20 @@ export const NdpPreviewModal: React.FC<NdpPreviewModalProps> = ({
   ndp,
   project,
 }) => {
+  const { user } = useAuth();
+  const directory = useUserDirectory();
   const printDocRef = useRef<HTMLDivElement>(null);
 
   if (!isOpen || !ndp) return null;
+
+  const authIdentity = resolveSignerIdentity({
+    rawSigner: ndp.authorized_by,
+    explicitRole: ndp.authorized_role || "PRODUCTION",
+    fallbackName: ndp.authorized_by || "Production Supervisor",
+    fallbackTitle: ndp.authorized_role || "Production Supervisor",
+    directory,
+    currentUser: user,
+  });
 
   const getCategoryLabel = (cat: string) => {
     switch (cat) {
@@ -72,6 +90,8 @@ export const NdpPreviewModal: React.FC<NdpPreviewModalProps> = ({
             })}
             referenceNumber={ndp.ndp_number}
             documentId={ndp.ndp_number}
+            docType="NDP"
+            signerIdentifier={authIdentity.username}
             signatureStatus={ndp.status === 'RESOLVED' ? "signed" : "unsigned"}
           >
             {/* Grid Metadata */}
@@ -143,24 +163,49 @@ export const NdpPreviewModal: React.FC<NdpPreviewModalProps> = ({
             </div>
 
             {/* Signatures */}
-            <div className="grid grid-cols-2 gap-12 mt-12 mb-4">
-              <div className="text-center">
-                <div className="text-[9px] text-stone-400 mb-16 uppercase tracking-wider">Authorized By</div>
-                <div className="border-b-2 border-stone-900 pb-1 font-bold text-sm text-stone-900 mx-8">
-                  {ndp.authorized_by}
+            <div className="grid grid-cols-2 gap-12 mt-10 mb-4">
+              <div className="text-center flex flex-col items-center">
+                <div className="text-[10px] text-stone-900 font-black mb-2 uppercase tracking-wider">
+                  Authorized By
                 </div>
-                <div className="text-[8px] font-bold text-stone-500 mt-1 uppercase tracking-widest">
-                  {ndp.authorized_role || "Production Supervisor"}
+                <div className="min-h-14 flex items-center justify-center mb-1">
+                  <QrSigStampCard
+                    docType="NDP"
+                    docId={ndp.ndp_number || String(ndp.id || "NDP")}
+                    docRef={ndp.ndp_number}
+                    slot="NDP_AUTH"
+                    signerIdentifier={authIdentity.username}
+                    title="PIN Verified"
+                    subtitle={
+                      ndp.created_at
+                        ? new Date(ndp.created_at).toISOString().split("T")[0]
+                        : "Ed25519 QRSig"
+                    }
+                    compact
+                  />
                 </div>
+                <SignatureIdentityBlock
+                  name={authIdentity.name}
+                  departmentLevel={authIdentity.title}
+                  compact
+                  className="w-56"
+                />
               </div>
-              <div className="text-center">
-                <div className="text-[9px] text-stone-400 mb-16 uppercase tracking-wider">Digital Audit Stamp</div>
-                <div className="border-b border-stone-300 pb-1 font-mono text-[10px] text-emerald-700 font-bold mx-8">
-                  PIN VERIFIED - {new Date(ndp.created_at).toISOString().split('T')[0]}
+              <div className="text-center flex flex-col items-center">
+                <div className="text-[10px] text-stone-900 font-black mb-2 uppercase tracking-wider">
+                  Digital Audit Stamp
                 </div>
-                <div className="text-[8px] font-bold text-stone-500 mt-1 uppercase tracking-widest">
-                  System Security Logging
+                <div className="min-h-14 flex items-center justify-center mb-1">
+                  <div className="border border-emerald-200 bg-emerald-50/70 rounded-lg px-3 py-2 font-mono text-[9.5px] text-emerald-800 font-bold">
+                    PIN VERIFIED — {new Date(ndp.created_at).toISOString().split("T")[0]}
+                  </div>
                 </div>
+                <SignatureIdentityBlock
+                  name={authIdentity.name}
+                  departmentLevel={authIdentity.title}
+                  compact
+                  className="w-56"
+                />
               </div>
             </div>
           </PrintTemplate>

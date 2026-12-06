@@ -116,6 +116,7 @@ export default function WorkflowVisualizer({ matrices }: { matrices: any[] }) {
 
   return (
     <div
+      data-lenis-prevent=""
       style={{ height: 600, width: "100%" }}
       className="rounded-3xl border border-stone-200 overflow-hidden bg-stone-50"
     >

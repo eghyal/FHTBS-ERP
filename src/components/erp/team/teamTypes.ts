@@ -14,6 +14,7 @@ export interface TeamUserDirectory {
   name?: string;
   role?: string;
   level?: string;
+  avatar_url?: string | null;
 }
 
 export interface MeetingParticipant {
@@ -24,6 +25,8 @@ export interface MeetingParticipant {
   full_name?: string;
   department?: string;
   user_dept?: string;
+  user_level?: string;
+  avatar_url?: string | null;
   role: "HOST" | "CO_HOST" | "PARTICIPANT";
   rsvp_status: "INVITED" | "ACCEPTED" | "TENTATIVE" | "DECLINED";
   rsvp_note?: string | null;
@@ -106,6 +109,7 @@ export interface DirectCallPeerProfile {
   username: string;
   name: string;
   department: string;
+  avatarUrl?: string | null;
 }
 
 export interface IncomingDirectCall {
@@ -194,6 +198,7 @@ export interface RoomCheckPreview {
   status: "SCHEDULED" | "LIVE" | "ENDED" | "CANCELLED";
   host_username: string;
   host_name: string;
+  host_avatar_url?: string | null;
   lobby_enabled: boolean;
   is_locked: boolean;
   participant_count: number;
@@ -214,6 +219,7 @@ export interface TeamActionTask {
   description?: string;
   assignee_username: string;
   assignee_name?: string;
+  assignee_avatar_url?: string | null;
   department: string;
   created_by: string;
   priority: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
@@ -270,6 +276,7 @@ export interface LivePeerState {
   username: string;
   displayName: string;
   department: string;
+  avatarUrl?: string | null;
   role: "HOST" | "CO_HOST" | "PARTICIPANT";
   audioEnabled: boolean;
   videoEnabled: boolean;
@@ -283,6 +290,7 @@ export interface WaitingPeerState {
   username: string;
   displayName: string;
   department: string;
+  avatarUrl?: string | null;
   requestedAt: string;
 }
 

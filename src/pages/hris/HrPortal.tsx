@@ -34,6 +34,7 @@ import {
   HR_TAB_REQUIRED_KEYS as TAB_REQUIRED_KEYS,
   ALL_HR_DATA_KEYS,
 } from "@/components/hris/hrisTypes";
+import { useSmoothScroll } from "@/contexts/SmoothScrollContext";
 
 // Lazy-Loaded Modular HRIS Tab Components for Mobile & Desktop Bundle Splitting
 const HrDashboardTab = React.lazy(() =>
@@ -93,10 +94,11 @@ import { PrqViewModal } from "@/components/hris/modals/PrqViewModal";
 import { PrqConfirmModal } from "@/components/hris/modals/PrqConfirmModal";
 
 export default function HumanResource() {
-  const { user, dailyAuthKey } = useAuth() as any;
+  const { user, requireDailyPin } = useAuth();
   const { showToast } = useToast();
   const location = useLocation();
   const navigate = useNavigate();
+  const { refreshScrollTrigger } = useSmoothScroll();
 
   const activeTab = useMemo(() => {
     const params = new URLSearchParams(location.search);
@@ -303,6 +305,11 @@ export default function HumanResource() {
       });
   }, [activeTab, fetchAllHrData, fetchHrDataByKeys]);
 
+  useEffect(() => {
+    if (isLoading) return;
+    refreshScrollTrigger();
+  }, [activeTab, isLoading, refreshScrollTrigger]);
+
   // Salary Master Save Handler
   const handleSaveSalary = useCallback(
     async (
@@ -492,6 +499,7 @@ export default function HumanResource() {
   );
 
   const handleRequestSubmitPrq = useCallback(() => {
+    if (!requireDailyPin("Payroll Requisition (PRq)")) return;
     setPrqConfirmModal({
       isOpen: true,
       type: "SUBMIT_PRQ",
@@ -501,7 +509,7 @@ export default function HumanResource() {
       authPin: "",
       data: null,
     });
-  }, []);
+  }, [requireDailyPin]);
 
   const handleSavePayrollRequisition = useCallback(
     async (submitToFinance: boolean) => {
@@ -566,6 +574,7 @@ export default function HumanResource() {
   );
 
   const handleOpenCancelPrqModal = useCallback((prq: any) => {
+    if (!requireDailyPin("PRq Cancellation")) return;
     setIsPrqViewOpen(false);
     setPrqConfirmModal({
       isOpen: true,
@@ -577,7 +586,7 @@ export default function HumanResource() {
       authPin: "",
       data: prq,
     });
-  }, []);
+  }, [requireDailyPin]);
 
   const handleOpenDeletePrqModal = useCallback((prq: any) => {
     setIsPrqViewOpen(false);
@@ -1074,7 +1083,6 @@ export default function HumanResource() {
       <PrqConfirmModal
         prqConfirmModal={prqConfirmModal}
         setPrqConfirmModal={setPrqConfirmModal}
-        dailyAuthKey={dailyAuthKey || "123456"}
         handleSavePayrollRequisition={handleSavePayrollRequisition}
         isSavingPrq={isSavingPrq}
         handleExecuteCancelPrq={handleExecuteCancelPrq}

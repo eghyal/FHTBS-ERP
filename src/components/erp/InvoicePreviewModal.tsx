@@ -1,9 +1,15 @@
 import React, { useRef, useState, useMemo, useCallback } from "react";
-import { Download, QrCode } from "lucide-react";
+import { Download } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { PrintTemplate } from "@/components/erp/PrintTemplate";
 import { PdfPreviewWrapper } from "@/components/shared/PdfPreviewWrapper";
+import { QrSigStampCard } from "@/components/shared/QrSigBadge";
+import { SignatureIdentityBlock } from "@/components/shared/SignatureIdentityBlock";
+import {
+  resolveSignerIdentity,
+  useUserDirectory,
+} from "@/utils/signatureIdentity";
 import { generatePDF } from "@/lib/pdfGenerator";
 import { formatNumberWithDots } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
@@ -26,6 +32,7 @@ export const InvoicePreviewModal = React.memo(function InvoicePreviewModal({
   bankAccounts = [],
 }: InvoicePreviewModalProps) {
   const { user } = useAuth();
+  const directory = useUserDirectory();
   const { showToast } = useToast();
   const printDocRef = useRef<HTMLDivElement>(null);
   const [isSubmittingPdf, setIsSubmittingPdf] = useState(false);
@@ -66,6 +73,14 @@ export const InvoicePreviewModal = React.memo(function InvoicePreviewModal({
   if (!isOpen || !invoice) return null;
 
   const canViewPrices = canViewDocFinancials(user, "INVOICE");
+
+  const approverIdentity = resolveSignerIdentity({
+    rawSigner: invoice.approved_by || invoice.authorized_by || invoice.created_by,
+    fallbackName: "Finance Manager",
+    fallbackTitle: "Finance Manager",
+    directory,
+    currentUser: user,
+  });
 
   const {
     gross_amount: grossAmount,
@@ -124,6 +139,8 @@ export const InvoicePreviewModal = React.memo(function InvoicePreviewModal({
             }
             referenceNumber={invoice.ci_number || ""}
             documentId={invoice.ci_number || invoice.id || ""}
+            docType="INVOICE"
+            signerIdentifier={approverIdentity.username}
           >
             <div className="bg-white p-8 text-sm text-black flex flex-col h-full justify-between">
               <div>
@@ -500,28 +517,27 @@ export const InvoicePreviewModal = React.memo(function InvoicePreviewModal({
                 </div>
 
                 <div className="col-span-2 flex flex-col items-center justify-center text-center">
-                  <div className="text-[9px] text-stone-900 uppercase tracking-widest font-bold mb-2">
-                    Approve by Finance Manager
+                  <div className="text-[10px] text-stone-900 uppercase tracking-widest font-bold mb-2">
+                    Approved By
                   </div>
-                  <div className="h-14 flex items-center justify-center w-full mb-1">
-                    <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 px-3 py-1.5 rounded-lg">
-                      <QrCode className="w-6 h-6 text-emerald-600" />
-                      <div className="text-left">
-                        <div className="text-[9px] font-black text-emerald-800 uppercase">
-                          Validated Securely
-                        </div>
-                        <div className="text-[8px] font-mono text-emerald-700">
-                          Digital Approval PIN
-                        </div>
-                      </div>
-                    </div>
+                  <div className="min-h-14 flex items-center justify-center w-full mb-1">
+                    <QrSigStampCard
+                      docType="INVOICE"
+                      docId={invoice.ci_number || invoice.id || ""}
+                      docRef={invoice.ci_number || invoice.id || ""}
+                      slot="FINANCE_APPROVAL"
+                      signerIdentifier={approverIdentity.username}
+                      title="Validated Securely"
+                      subtitle="Ed25519 QRSig"
+                      compact
+                    />
                   </div>
-                  <p className="text-[10px] font-black text-stone-900 uppercase mt-1">
-                    Finance Manager
-                  </p>
-                  <div className="pt-1 flex flex-col justify-center items-center w-full">
-                    <div className="w-28 border-b border-stone-300 mb-1"></div>
-                  </div>
+                  <SignatureIdentityBlock
+                    name={approverIdentity.name}
+                    departmentLevel={approverIdentity.title}
+                    compact
+                    className="w-52"
+                  />
                 </div>
               </div>
             </div>

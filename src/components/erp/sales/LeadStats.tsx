@@ -9,9 +9,9 @@ interface PotentialCustomersStatsProps {
 }
 
 export function PotentialCustomersStats({ stats }: PotentialCustomersStatsProps) {
-  const conversionRate =
+  const consentRate =
     stats.total_leads > 0
-      ? Math.round((stats.converted_count / stats.total_leads) * 100)
+      ? Math.round((stats.consented_count / stats.total_leads) * 100)
       : 0;
 
   return (
@@ -26,7 +26,7 @@ export function PotentialCustomersStats({ stats }: PotentialCustomersStatsProps)
       <StatCard
         title="Grade A (High)"
         value={stats.grade_a_count}
-        subtitle="Immediate closing priority"
+        subtitle="Immediate priority score"
         icon={Award}
         color="stone"
       />
@@ -45,9 +45,9 @@ export function PotentialCustomersStats({ stats }: PotentialCustomersStatsProps)
         color="stone"
       />
       <StatCard
-        title="Conversions"
-        value={stats.converted_count}
-        subtitle={`${conversionRate}% Rate · ${stats.consented_count} consented`}
+        title="Consent Verified"
+        value={stats.consented_count}
+        subtitle={`${consentRate}% opted-in · ${stats.contacted_count} contacted`}
         icon={ShieldCheck}
         color="stone"
         className="col-span-2 lg:col-span-1"

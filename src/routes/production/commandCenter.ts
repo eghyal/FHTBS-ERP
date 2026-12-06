@@ -4,6 +4,7 @@ import { logAudit } from "../../utils/audit.ts";
 import { requireRole, getActor } from "../../middleware/auth.ts";
 import { simulateMultiProjectSchedule, normalizeFactoryFactor } from "../../utils/scheduleEngine.ts";
 import type { CapacityProfile, ProcessNodeV2, MaterialGate } from "../../utils/scheduleEngine.ts";
+import { evaluatePpicTaktAndCapacity, computeStepEffectiveCycleTimeMinutes } from "../../utils/taktEngine.ts";
 import { evaluateProjectScmSupplyGate } from "./cutting.ts";
 
 export const commandCenterRouter = Router();
@@ -34,6 +35,7 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
         p.urgency,
         COALESCE(p.qty, 1) as qty,
         COALESCE(p.lot_size, 0) as lot_size,
+        COALESCE(p.shift_hours, 8) as shift_hours,
         COALESCE(p.is_master_set, 0) as is_master_set,
         COALESCE(p.bop_status, 'DRAFT') as bop_status,
         p.bop_authorized_by,
@@ -344,6 +346,57 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
         overallProgress = Math.round((completedWotCount / wotCount) * 100);
       }
 
+      const projBopSteps = bopRows.filter((b) => {
+        if (b.project_id !== proj.id) return false;
+        const nt = String(b.node_type || "PROCESS").toUpperCase();
+        return nt !== "START" && nt !== "END" && nt !== "PRODUCT";
+      });
+
+      const rawTakt = evaluatePpicTaktAndCapacity({
+        startDate: proj.start_date || new Date().toISOString().slice(0, 10),
+        dueDate:
+          proj.due_date && String(proj.due_date) !== "2099-12-31"
+            ? String(proj.due_date).slice(0, 10)
+            : pSim?.estimatedCompletionDate || new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
+        targetOrderQty: Number(proj.qty) || 1,
+        shiftHours: Math.max(Number(proj.shift_hours) || 8, effectiveHoursPerDay),
+        workOnSaturday: liveWorkOnSaturday,
+        processes: projBopSteps.map((b) => {
+          let assignedCount = 1;
+          try {
+            const parsedMachines = JSON.parse(b.assigned_machine_ids || "[]");
+            if (Array.isArray(parsedMachines) && parsedMachines.length > 0) {
+              assignedCount = parsedMachines.length;
+            }
+          } catch (_) {}
+          return {
+            id: String(b.id),
+            processName: b.process_name || `Step ${b.step_sequence || 1}`,
+            stationName: b.station_name || b.station_id || "General Station",
+            effectiveCtMinutes: computeStepEffectiveCycleTimeMinutes({
+              cycleTimeMinutes: Number(b.cycle_time_minutes) || 15,
+              assignedMachineCount: assignedCount,
+              efficiencyMultiplier: Number(b.machine_efficiency_multiplier) || 1.5,
+              factoryFactor: proj.factory_factor,
+            }),
+          };
+        }),
+      });
+
+      const taktSummary = {
+        takt_time_minutes: rawTakt.taktTimeMinutes,
+        bottleneck_effective_ct_minutes: rawTakt.bottleneckEffectiveCtMinutes,
+        bottleneck_process_name: rawTakt.bottleneckProcessName,
+        bottleneck_station_name: rawTakt.bottleneckStationName,
+        takt_utilization_pct: rawTakt.taktUtilizationPct,
+        takt_status: rawTakt.taktStatus,
+        working_days_in_window: rawTakt.workingDaysInWindow,
+        required_daily_output_units: rawTakt.requiredDailyOutputUnits,
+        line_capacity_units_per_day: rawTakt.lineCapacityUnitsPerDay,
+        min_required_shift_hours_per_day: rawTakt.minRequiredShiftHoursPerDay,
+        recommended_mitigation: rawTakt.recommendedMitigation,
+      };
+
       return {
         id: proj.id,
         name: proj.name,
@@ -352,6 +405,7 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
         qty: Number(proj.qty) || 1,
         uom: proj.uom || "PCS",
         lot_size: Number(proj.lot_size) || 0,
+        shift_hours: Number(proj.shift_hours) || 8,
         is_master_set: isMasterSet,
         due_date: proj.due_date,
         start_date: proj.start_date,
@@ -374,6 +428,7 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
         fgr: fgrRecord,
         risk_level: pSim?.riskLevel || "ON_TRACK",
         estimated_completion_date: pSim?.estimatedCompletionDate || proj.due_date,
+        takt_summary: taktSummary,
       };
     });
 
@@ -407,6 +462,13 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
     const queuedWotsCount = enrichedWots.filter((w) => w.status === "QUEUED").length;
     const blockedCount = enrichedWots.filter((w) => w.status === "HOLD_NDP" || w.status === "LINE_STOP").length;
     const atRiskCount = simResult.projects.filter((p) => p.riskLevel !== "ON_TRACK").length;
+    const taktDeficitProjectsCount = enrichedProjects.filter(
+      (p) =>
+        p.bop_status === "AUTHORIZED" &&
+        p.status !== "COMPLETED" &&
+        p.status !== "FINISHED" &&
+        p.takt_summary?.takt_status === "CAPACITY_DEFICIT"
+    ).length;
     const materialBottleneckCount = simResult.projects.reduce((sum, p) => sum + p.materialBlockers.length, 0);
 
     // Fetch Procurement Plans, Waves & Linked PR/POs for Unified PPIC Gantt Pipeline
@@ -771,6 +833,7 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
             is_qc_bottleneck: qcGatesCount > 0 && (qcSharePct >= 18 || wotQcHours >= 2.5),
           },
           material_readiness_matrix: materialReadinessMatrix,
+          takt_summary: proj.takt_summary,
         };
       });
 
@@ -788,6 +851,7 @@ commandCenterRouter.get("/api/production/command-center", (req, res) => {
           queued_wots_count: queuedWotsCount,
           blocked_count: blockedCount,
           at_risk_projects_count: atRiskCount,
+          takt_deficit_projects_count: taktDeficitProjectsCount,
           material_bottleneck_count: materialBottleneckCount,
           active_line_stops_count: activeLineStops.length,
           overall_confidence_score: simResult.overallConfidenceScore,

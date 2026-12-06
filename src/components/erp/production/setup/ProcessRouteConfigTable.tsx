@@ -80,7 +80,12 @@ export const ProcessRouteConfigTable: React.FC<ProcessRouteConfigTableProps> = R
             BOP Process Route, IPQC Gates &amp; Machine Configuration
           </h3>
           <p className="text-[11px] text-stone-500 dark:text-stone-400">
-            Critical Path: <span className="font-mono font-bold text-stone-800 dark:text-stone-200">{scheduleInsight.singleWotCriticalHours}h / WOT</span> · IPQC Load:{" "}
+            Critical Path: <span className="font-mono font-bold text-stone-800 dark:text-stone-200">{scheduleInsight.singleWotCriticalHours}h / WOT</span> · PPIC Takt:{" "}
+            <span className="font-mono font-bold text-stone-800 dark:text-stone-200">
+              {scheduleInsight.taktSummary?.taktTimeMinutes !== null && scheduleInsight.taktSummary?.taktTimeMinutes !== undefined
+                ? `${scheduleInsight.taktSummary.taktTimeMinutes}m / pc`
+                : "N/A"}
+            </span> · IPQC Load:{" "}
             <span className="font-mono font-bold text-stone-800 dark:text-stone-200">{scheduleInsight.singleWotIpqcHours || 0}h / WOT</span> · Active Machines:{" "}
             <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">{activeMachines.length}</span>
           </p>
@@ -513,9 +518,23 @@ export const ProcessRouteConfigTable: React.FC<ProcessRouteConfigTableProps> = R
                           Mach CT: {machineCt}m
                         </div>
                       )}
-                      <div className="text-[11px] font-mono tabular-nums text-emerald-700 dark:text-emerald-400 font-bold">
-                        Eff: {effectiveCt}m
-                      </div>
+                      {(() => {
+                        const taktMins = scheduleInsight.taktSummary?.taktTimeMinutes;
+                        const isOverTakt =
+                          typeof taktMins === "number" && taktMins > 0 && effectiveCt > taktMins;
+                        return (
+                          <div
+                            className={cn(
+                              "text-[11px] font-mono tabular-nums font-bold",
+                              isOverTakt
+                                ? "text-rose-700 dark:text-rose-400"
+                                : "text-emerald-700 dark:text-emerald-400"
+                            )}
+                          >
+                            Eff: {effectiveCt}m{isOverTakt ? " · OVER TAKT" : ""}
+                          </div>
+                        );
+                      })()}
                     </TableCell>
 
                     {/* 7. Per-WOT CPM */}

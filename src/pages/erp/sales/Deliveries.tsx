@@ -29,7 +29,6 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { generatePDF } from "@/lib/pdfGenerator";
-import { getDailyAuthKey } from "@/utils/auth";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { StatCard } from "@/components/ui/StatCard";
 import { Button } from "@/components/ui/Button";
@@ -57,7 +56,7 @@ import { CloudFileUploader } from "@/components/shared/CloudFileUploader";
 import { DeliveriesModals } from "@/components/erp/sales/deliveries/DeliveriesModals";
 
 export default function Deliveries() {
-  const { user } = useAuth();
+  const { user, requireDailyPin } = useAuth();
   const { showToast } = useToast();
   const { t, language } = useLanguage();
 
@@ -394,8 +393,9 @@ export default function Deliveries() {
 
   const submitAuthorizeDn = async (submittedPin: string) => {
     if (!selectedDnToAuth) return;
-    if (submittedPin !== getDailyAuthKey(user?.username)) {
-      showToast("Validation Failed: Invalid Authorization PIN.", "error");
+    if (!requireDailyPin("Delivery Note")) return;
+    if (!/^\d{6}$/.test(submittedPin)) {
+      showToast("Please enter a valid 6-digit Daily Auth PIN.", "error");
       return;
     }
     setIsSubmitting(true);

@@ -17,6 +17,8 @@ export interface Message {
   id: string;
   thread_id: string;
   sender_username: string;
+  sender_name?: string | null;
+  sender_avatar_url?: string | null;
   content: string | null;
   file_url: string | null;
   file_name: string | null;
@@ -38,6 +40,7 @@ export interface UserDirectory {
   name: string;
   role: string;
   level?: string;
+  avatar_url?: string | null;
 }
 
 export interface ErpRefItem {

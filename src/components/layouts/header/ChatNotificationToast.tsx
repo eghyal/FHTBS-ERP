@@ -1,10 +1,13 @@
 import React from "react";
 import { createPortal } from "react-dom";
 import { Briefcase, ClipboardList, ShoppingCart, FileCheck } from "lucide-react";
+import { UserAvatar } from "@/components/shared/UserAvatar";
 
 export interface ChatNotificationData {
   id: string;
   sender: string;
+  senderName?: string | null;
+  avatarUrl?: string | null;
   content: string;
   visible: boolean;
 }
@@ -32,15 +35,19 @@ export const ChatNotificationToast = React.memo(function ChatNotificationToast({
       style={{ zIndex: 2147483646 }}
       onClick={onDismiss}
     >
-      <div className="w-10 h-10 rounded-full bg-stone-100 flex items-center justify-center shrink-0 border border-stone-200">
-        <span className="text-stone-500 font-semibold text-sm">
-          {chatNotification.sender.substring(0, 2).toUpperCase()}
-        </span>
-      </div>
+      <UserAvatar
+        src={chatNotification.avatarUrl}
+        name={chatNotification.senderName || chatNotification.sender}
+        username={chatNotification.sender}
+        size="lg"
+        rounded="full"
+        className="w-10 h-10"
+        fallbackClassName="bg-stone-100 text-stone-500 border-stone-200"
+      />
       <div className="flex-1 min-w-0 pt-0.5">
         <div className="flex items-center justify-between mb-1">
           <h4 className="font-semibold text-stone-900 text-sm truncate">
-            {chatNotification.sender}
+            {chatNotification.senderName || chatNotification.sender}
           </h4>
           <span className="text-[9px] text-emerald-500 font-bold uppercase tracking-widest">
             New

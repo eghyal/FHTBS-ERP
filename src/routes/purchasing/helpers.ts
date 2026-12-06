@@ -1,9 +1,17 @@
 /**
  * Pure domain helpers for Purchasing & Vendor Scoring routes.
  */
+export interface SupplierItemPriceMetric {
+  item_id: string;
+  unit_price: number;
+  lead_time_days?: number | null;
+  is_preferred?: number | boolean | null;
+  moq?: number | null;
+}
+
 export function computeSupplierBatchMetrics(
   sup: any,
-  itemPrices: { item_id: string; unit_price: number }[],
+  itemPrices: SupplierItemPriceMetric[],
   totalItemsCount: number,
 ) {
   const passed = Number(sup.passed_count || 0);
@@ -36,13 +44,35 @@ export function computeSupplierBatchMetrics(
     100,
     Math.round((fulfilledCount / totalItemsInBatch) * 100),
   );
-  const proximityKm =
-    (parseInt(String(sup.id || "").replace(/\D/g, ""), 10) % 25) + 3 || 12;
-  const leadTimeDays = Math.max(2, Math.round(proximityKm / 5));
+
+  const validLeadTimes = itemPrices
+    .map((ip) => Number(ip.lead_time_days))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  const leadTimeDays =
+    validLeadTimes.length > 0
+      ? Math.max(
+          1,
+          Math.round(
+            validLeadTimes.reduce((sum, lt) => sum + lt, 0) /
+              validLeadTimes.length,
+          ),
+        )
+      : Math.max(1, Number(sup.default_lead_time_days || 4));
+
+  const preferredMatchCount = itemPrices.filter(
+    (ip) => ip.is_preferred === 1 || ip.is_preferred === true,
+  ).length;
+  const preferredRatio =
+    fulfilledCount > 0 ? (preferredMatchCount / totalItemsInBatch) * 100 : 0;
+
+  // Lower lead time scores higher (1wd = 100, 14wd+ = 30)
+  const leadTimeScore = Math.max(25, Math.min(100, 105 - leadTimeDays * 5));
+
   const compositeScore = Math.round(
-    matchPercent * 0.5 +
-      onTimeScore * 0.4 +
-      Math.max(0, 100 - proximityKm * 2) * 0.1,
+    matchPercent * 0.45 +
+      onTimeScore * 0.3 +
+      leadTimeScore * 0.15 +
+      preferredRatio * 0.1,
   );
 
   return {
@@ -51,12 +81,11 @@ export function computeSupplierBatchMetrics(
     matchPercent,
     fulfilledCount,
     totalItemsInBatch,
-    proximityKm,
+    preferredMatchCount,
     leadTimeDays,
     qualityScore,
     deliveryTimeliness,
     onTimeScore,
-    compositeScore,
+    compositeScore: Math.max(15, Math.min(100, compositeScore)),
   };
 }
-

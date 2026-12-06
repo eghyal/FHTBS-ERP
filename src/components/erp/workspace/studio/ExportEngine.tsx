@@ -151,7 +151,6 @@ export function useExportEngine(state: CanvaStudioState) {
         .trim()
         .replace(/[^a-zA-Z0-9-_]/g, "_");
       const currentBlocks = getBlocksWithMeta();
-      const activeSeal = currentBlocks.find((b) => b.signatureSeal)?.signatureSeal || null;
       const generated = generateDocxBinaryBuffer({
         id: documentId || "DOC-STUDIO",
         document_code: documentId || safeCode,
@@ -163,7 +162,6 @@ export function useExportEngine(state: CanvaStudioState) {
         custom_height_mm: customHeightMm,
         status: initialStatus || "DRAFT",
         blocks: currentBlocks,
-        securitySeal: activeSeal,
       });
       const blob = new Blob([generated.buffer], {
         type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -207,23 +205,15 @@ export function useExportEngine(state: CanvaStudioState) {
         setZoomLevel(100);
         await new Promise((r) => setTimeout(r, 220));
 
-        const activeSeal = blocksRef.current.find((b) => b.signatureSeal)?.signatureSeal;
         await generatePDF(sheetRef.current, filename, {
           orientation: paperDims.orientation,
           format: [paperDims.widthMm, paperDims.heightMm],
           marginMm: 0,
-          metadata: activeSeal
-            ? {
-                title: docTitle || filename,
-                subject: `ERP_SEAL:${activeSeal.sealCode}`,
-                author: activeSeal.signerName || department,
-                keywords: `ERP_SEAL=${activeSeal.sealCode};FP=${activeSeal.signerFingerprint};SHA256=${activeSeal.contentSha256};HMAC=${activeSeal.hmacShort || ""}`,
-              }
-            : {
-                title: docTitle || filename,
-                subject: `ERP_DOCUMENT:${documentId || safeCode}`,
-                author: department,
-              },
+          metadata: {
+            title: docTitle || filename,
+            subject: `ERP_DOCUMENT:${documentId || safeCode}`,
+            author: department,
+          },
         });
         notify(
           isId

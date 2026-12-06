@@ -29,8 +29,14 @@ export function runCoreAndSystemMigrations(db: any) {
         is_approved INTEGER DEFAULT 0,
         last_seen_at TEXT,
         device_type TEXT DEFAULT 'Desktop',
+        avatar_url TEXT,
+        daily_auth_pin_hash TEXT,
+        qrsig_kid TEXT,
+        qrsig_public_key TEXT,
+        qrsig_private_key_enc TEXT,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       );
+      CREATE INDEX IF NOT EXISTS idx_users_qrsig_kid ON users(qrsig_kid);
 
       CREATE TABLE IF NOT EXISTS audit_trail (
         id TEXT PRIMARY KEY,
@@ -222,6 +228,12 @@ export function runCoreAndSystemMigrations(db: any) {
   safeExec(db, "ALTER TABLE users ADD COLUMN level TEXT DEFAULT 'STAFF';");
   safeExec(db, "ALTER TABLE users ADD COLUMN last_seen_at TEXT;");
   safeExec(db, "ALTER TABLE users ADD COLUMN device_type TEXT DEFAULT 'Desktop';");
+  safeExec(db, "ALTER TABLE users ADD COLUMN avatar_url TEXT;");
+  safeExec(db, "ALTER TABLE users ADD COLUMN daily_auth_pin_hash TEXT;");
+  safeExec(db, "ALTER TABLE users ADD COLUMN qrsig_kid TEXT;");
+  safeExec(db, "ALTER TABLE users ADD COLUMN qrsig_public_key TEXT;");
+  safeExec(db, "ALTER TABLE users ADD COLUMN qrsig_private_key_enc TEXT;");
+  safeExec(db, "CREATE INDEX IF NOT EXISTS idx_users_qrsig_kid ON users(qrsig_kid);");
   safeExec(db, "ALTER TABLE chat_messages ADD COLUMN forwarded_from TEXT;");
   safeExec(db, "ALTER TABLE chat_messages ADD COLUMN reply_to_id TEXT;");
   safeExec(db, "ALTER TABLE chat_messages ADD COLUMN reply_to_sender TEXT;");

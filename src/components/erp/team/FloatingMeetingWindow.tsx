@@ -63,6 +63,7 @@ import { useShare } from "@/contexts/ShareContext";
 import { Button } from "@/components/ui/Button";
 import { SegmentedTabs } from "@/components/ui/Tabs";
 import { cn } from "@/lib/utils";
+import { UserAvatar } from "@/components/shared/UserAvatar";
 import { resolveMeetingBannerUrl } from "./meetingBanners";
 import {
   COCO_UPPER_BODY_CONNECTIONS,
@@ -114,6 +115,7 @@ interface InCallChatMsg {
   id: string;
   senderUsername: string;
   senderName: string;
+  senderAvatarUrl?: string | null;
   department: string;
   content: string;
   createdAt?: string;
@@ -259,6 +261,8 @@ const VideoTile: React.FC<{
   stream: MediaStream | null;
   muted?: boolean;
   displayName: string;
+  username?: string;
+  avatarUrl?: string | null;
   department: string;
   role: string;
   audioEnabled: boolean;
@@ -276,6 +280,8 @@ const VideoTile: React.FC<{
   stream,
   muted,
   displayName,
+  username,
+  avatarUrl,
   department,
   role,
   audioEnabled,
@@ -338,9 +344,15 @@ const VideoTile: React.FC<{
 
       {!hasLiveVideo && (
         <div className="flex flex-col items-center justify-center p-4 pb-10 select-none">
-          <div className="meeting-video-avatar-box w-14 h-14 rounded-2xl flex items-center justify-center text-base font-bold tracking-wide">
-            {displayName.slice(0, 2).toUpperCase()}
-          </div>
+          <UserAvatar
+            src={avatarUrl}
+            name={displayName}
+            username={username}
+            size="xl"
+            rounded="2xl"
+            className="w-14 h-14 shadow-sm"
+            fallbackClassName="meeting-video-avatar-box border-0 text-base tracking-wide"
+          />
           <span className="meeting-video-avatar-name mt-2.5 text-[13px] font-semibold leading-tight text-center">
             {displayName}
           </span>
@@ -2529,14 +2541,18 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
           {/* Voice Call Main Card */}
           <div className="w-full sm:w-[366px] shrink-0 p-5 flex flex-col justify-between gap-4 bg-white">
             <div className="flex flex-col items-center text-center pt-1">
-              <div
+              <UserAvatar
+                src={remotePeer?.avatarUrl || session.peerProfile?.avatarUrl}
+                name={peerName}
+                username={peerUsername}
+                size="2xl"
+                rounded="2xl"
                 className={cn(
-                  "w-16 h-16 rounded-2xl bg-stone-900 text-white font-bold text-lg flex items-center justify-center shadow-sm transition-all",
+                  "w-16 h-16 shadow-sm transition-all",
                   isPeerSpeaking && "ring-2 ring-emerald-500 ring-offset-2",
                 )}
-              >
-                {peerName.slice(0, 2).toUpperCase()}
-              </div>
+                fallbackClassName="bg-stone-900 text-white border-stone-800"
+              />
               <h3 className="mt-3 text-sm font-bold text-stone-900 truncate max-w-full">
                 {peerName}
               </h3>
@@ -3090,9 +3106,15 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
       {/* =================================================================== */}
       {stage === "CONNECTING" && (
         <div className="flex-1 bg-white flex flex-col items-center justify-center p-8 text-center space-y-4">
-          <div className="w-14 h-14 rounded-2xl bg-stone-900 text-white font-bold text-base flex items-center justify-center shadow-sm">
-            {(session.peerProfile?.name || activeMeeting.title || "ER").slice(0, 2).toUpperCase()}
-          </div>
+          <UserAvatar
+            src={session.peerProfile?.avatarUrl}
+            name={session.peerProfile?.name || activeMeeting.title}
+            username={session.peerProfile?.username}
+            size="xl"
+            rounded="2xl"
+            className="w-14 h-14 shadow-sm"
+            fallbackClassName="bg-stone-900 text-white border-stone-800"
+          />
           <div className="space-y-1">
             <h3 className="text-sm font-bold text-stone-900">
               Connecting Direct Video with {session.peerProfile?.name || activeMeeting.title}
@@ -3139,9 +3161,15 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
                   !videoEnabled ||
                   lobbyDisplayStream.getVideoTracks().length === 0) && (
                   <div className="flex flex-col items-center justify-center text-center p-6 pb-14">
-                    <div className="meeting-video-avatar-box w-16 h-16 rounded-2xl flex items-center justify-center text-xl font-bold tracking-wide">
-                      {(user?.name || user?.username || "U").slice(0, 2).toUpperCase()}
-                    </div>
+                    <UserAvatar
+                      src={user?.avatar_url}
+                      name={user?.name}
+                      username={user?.username}
+                      size="2xl"
+                      rounded="2xl"
+                      className="w-16 h-16 shadow-sm"
+                      fallbackClassName="meeting-video-avatar-box border-0 text-xl tracking-wide"
+                    />
                     <p className="meeting-video-avatar-name mt-2.5 text-[13px] font-semibold">
                       {user?.name || user?.username}
                     </p>
@@ -3751,13 +3779,22 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
                         key={w.socketId}
                         className="meeting-waiting-card-item px-3.5 py-2 flex items-center justify-between gap-3"
                       >
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-stone-900 truncate">
-                            {w.displayName}
-                          </p>
-                          <p className="text-[10.5px] text-stone-500 truncate">
-                            <span className="font-mono">@{w.username}</span> · {w.department}
-                          </p>
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <UserAvatar
+                            src={w.avatarUrl}
+                            name={w.displayName}
+                            username={w.username}
+                            size="sm"
+                            rounded="full"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-stone-900 truncate">
+                              {w.displayName}
+                            </p>
+                            <p className="text-[10.5px] text-stone-500 truncate">
+                              <span className="font-mono">@{w.username}</span> · {w.department}
+                            </p>
+                          </div>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
@@ -3806,6 +3843,8 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
                     muted
                     isLocal={!screenSharing}
                     displayName={user?.name || user?.username || "You"}
+                    username={user?.username}
+                    avatarUrl={user?.avatar_url}
                     department={String(user?.role || "ERP")}
                     role={myLiveRole}
                     audioEnabled={audioEnabled}
@@ -3837,6 +3876,8 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
                     <VideoTile
                       stream={remoteStreams[peer.socketId] || null}
                       displayName={peer.displayName}
+                      username={peer.username}
+                      avatarUrl={peer.avatarUrl}
                       department={peer.department}
                       role={peer.role}
                       audioEnabled={peer.audioEnabled}
@@ -3971,9 +4012,22 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
                               key={m.id}
                               className="p-2.5 rounded-xl bg-white border border-stone-200/80 space-y-1.5"
                             >
-                              <div className="flex items-center justify-between text-[10.5px] text-stone-400">
-                                <span className="font-semibold text-stone-800">{m.senderName}</span>
-                                <span>{m.department}</span>
+                              <div className="flex items-center justify-between gap-2 text-[10.5px] text-stone-400">
+                                <span className="inline-flex items-center gap-1.5 min-w-0">
+                                  <UserAvatar
+                                    src={
+                                      m.senderAvatarUrl ||
+                                      (roomState?.peers || []).find((p) => p.username === m.senderUsername)?.avatarUrl ||
+                                      (m.senderUsername === user?.username ? user?.avatar_url : null)
+                                    }
+                                    name={m.senderName}
+                                    username={m.senderUsername}
+                                    size="xs"
+                                    rounded="full"
+                                  />
+                                  <span className="font-semibold text-stone-800 truncate">{m.senderName}</span>
+                                </span>
+                                <span className="shrink-0">{m.department}</span>
                               </div>
                               {cleanText && (
                                 <p className="text-xs text-stone-700 whitespace-pre-wrap">
@@ -4117,17 +4171,26 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
                           className="p-2.5 rounded-xl bg-white border border-stone-200/80 space-y-2"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="text-xs font-semibold text-stone-900 truncate">
-                                {peer.displayName} {isSelf ? "(You)" : ""}
-                              </div>
-                              <div className="text-[10.5px] text-stone-500">
-                                {peer.department} ·{" "}
-                                {peer.role === "CO_HOST"
-                                  ? "Co-Host"
-                                  : peer.role === "HOST"
-                                    ? "Host"
-                                    : "Participant"}
+                            <div className="flex items-center gap-2 min-w-0">
+                              <UserAvatar
+                                src={peer.avatarUrl || (isSelf ? user?.avatar_url : null)}
+                                name={peer.displayName}
+                                username={peer.username}
+                                size="sm"
+                                rounded="full"
+                              />
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-stone-900 truncate">
+                                  {peer.displayName} {isSelf ? "(You)" : ""}
+                                </div>
+                                <div className="text-[10.5px] text-stone-500">
+                                  {peer.department} ·{" "}
+                                  {peer.role === "CO_HOST"
+                                    ? "Co-Host"
+                                    : peer.role === "HOST"
+                                      ? "Host"
+                                      : "Participant"}
+                                </div>
                               </div>
                             </div>
                             {!isSelf && q && (

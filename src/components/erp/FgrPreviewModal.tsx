@@ -133,6 +133,13 @@ export const FgrPreviewModal: React.FC<FgrPreviewModalProps> = ({
             })}
             referenceNumber={fgrNumber}
             documentId={getShortCode(currentFgCode)}
+            docType="FGR"
+            signerIdentifier={
+              fgr?.inspected_by ||
+              fgr?.inspector_id ||
+              user?.username ||
+              user?.name
+            }
             signatureStatus="signed"
           >
             {/* Grid Metadata */}

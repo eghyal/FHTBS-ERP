@@ -202,7 +202,15 @@ export default defineConfig({
   },
   optimizeDeps: {
     entries: ["index.html"],
-    exclude: ["onnxruntime-web", "@huggingface/transformers"],
+    exclude: [
+      "onnxruntime-web",
+      "@huggingface/transformers",
+      "recast-navigation",
+      "@recast-navigation/core",
+      "@recast-navigation/generators",
+      "@recast-navigation/three",
+      "@recast-navigation/wasm",
+    ],
     include: [
       "react",
       "react-dom",
@@ -249,6 +257,9 @@ export default defineConfig({
             }
             if (id.includes("/node_modules/motion/") || id.includes("/node_modules/framer-motion/")) {
               return "vendor-motion";
+            }
+            if (id.includes("/node_modules/three/")) {
+              return "vendor-three";
             }
             if (
               id.includes("/node_modules/recharts/") ||

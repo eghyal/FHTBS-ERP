@@ -458,12 +458,13 @@ export interface BopCpmAnalysisResult {
   bottleneckStationName: string | null;
   bottleneckStationMinutes: number;
   lineBalancingEfficiencyPct: number;
-  taktTimeMinutes: number | null;
   nodeMetrics: Record<string, BopCpmNodeMetrics>;
   criticalNodeIds: Set<string>;
   criticalEdgeIds: Set<string>;
   stationLoads: BopStationLoadMetric[];
 }
+
+export const DEFAULT_STANDARD_PROCESS_CT_MINUTES = 15;
 
 function getEffectiveStepDurationMinutes(step: BopStepGraphNode): number {
   const nodeType = String(step.node_type || "PROCESS").toUpperCase();
@@ -484,10 +485,6 @@ function getEffectiveStepDurationMinutes(step: BopStepGraphNode): number {
 export function computeBopCpmAndBottlenecks(
   steps: BopStepGraphNode[],
   stations: { id: string; station_code?: string; station_name?: string }[] = [],
-  options?: {
-    targetOrderQty?: number;
-    availableShiftMinutes?: number;
-  },
 ): BopCpmAnalysisResult {
   const empty: BopCpmAnalysisResult = {
     hasCycle: false,
@@ -502,7 +499,6 @@ export function computeBopCpmAndBottlenecks(
     bottleneckStationName: null,
     bottleneckStationMinutes: 0,
     lineBalancingEfficiencyPct: 100,
-    taktTimeMinutes: null,
     nodeMetrics: {},
     criticalNodeIds: new Set<string>(),
     criticalEdgeIds: new Set<string>(),
@@ -695,13 +691,6 @@ export function computeBopCpmAndBottlenecks(
           )
         : 100;
 
-  const targetQty = Number(options?.targetOrderQty || 0);
-  const availShiftMin = Number(options?.availableShiftMinutes || 480);
-  const taktTimeMinutes =
-    targetQty > 0 && availShiftMin > 0
-      ? Number((availShiftMin / targetQty).toFixed(2))
-      : null;
-
   const criticalNodeIds = new Set<string>();
   const criticalEdgeIds = new Set<string>();
   const nodeMetrics: Record<string, BopCpmNodeMetrics> = {};
@@ -758,7 +747,6 @@ export function computeBopCpmAndBottlenecks(
     bottleneckStationName,
     bottleneckStationMinutes,
     lineBalancingEfficiencyPct,
-    taktTimeMinutes,
     nodeMetrics,
     criticalNodeIds,
     criticalEdgeIds,

@@ -16,6 +16,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { ConfirmModal } from "@/components/shared/ConfirmModal";
 import { AuthorizeDocModal } from "@/components/erp/AuthorizeDocModal";
+import { UserAvatar } from "@/components/shared/UserAvatar";
 import {
   type Thread,
   type Message,
@@ -502,9 +503,14 @@ export const ForumModals = React.memo(function ForumModals({
                           )}
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="w-7 h-7 rounded-full bg-stone-100 border border-stone-200 flex items-center justify-center text-[10px] font-bold text-stone-800">
-                              {u.username.slice(0, 2).toUpperCase()}
-                            </div>
+                            <UserAvatar
+                              src={u.avatar_url}
+                              name={u.name}
+                              username={u.username}
+                              size="sm"
+                              rounded="full"
+                              fallbackClassName="bg-stone-100 border-stone-200 text-stone-800"
+                            />
                             <div className="min-w-0">
                               <p className="text-xs font-bold text-stone-900 truncate">
                                 {u.name}{" "}
@@ -780,14 +786,15 @@ export const ForumModals = React.memo(function ForumModals({
 
                   {/* User Avatar with Unread Count Badge */}
                   <div className="relative shrink-0">
-                    <div
-                      className={cn(
-                        "w-10 h-10 rounded-full border flex items-center justify-center font-bold text-xs",
-                        getColorHash(u.username),
-                      )}
-                    >
-                      {u.username.slice(0, 2).toUpperCase()}
-                    </div>
+                    <UserAvatar
+                      src={u.avatar_url}
+                      name={u.name}
+                      username={u.username}
+                      size="lg"
+                      rounded="full"
+                      className="w-10 h-10"
+                      fallbackClassName={getColorHash(u.username)}
+                    />
                     {senderUnread > 0 && (
                       <span
                         title={`${senderUnread} unread message${senderUnread === 1 ? "" : "s"} from ${u.name}`}
@@ -849,14 +856,15 @@ export const ForumModals = React.memo(function ForumModals({
               >
                 <div className="flex items-center gap-3">
                   <div className="relative">
-                    <div
-                      className={cn(
-                        "w-8 h-8 rounded-full border flex items-center justify-center text-[10px] font-bold",
-                        getColorHash(pUser),
-                      )}
-                    >
-                      {pUser.slice(0, 2).toUpperCase()}
-                    </div>
+                    <UserAvatar
+                      src={dirUser?.avatar_url}
+                      name={dirUser?.name || pUser}
+                      username={pUser}
+                      size="sm"
+                      rounded="full"
+                      className="w-8 h-8"
+                      fallbackClassName={getColorHash(pUser)}
+                    />
                     {unreadFromUser > 0 && (
                       <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 bg-rose-600 text-white border border-white rounded-full flex items-center justify-center text-[8px] font-black">
                         {unreadFromUser}
@@ -949,9 +957,15 @@ export const ForumModals = React.memo(function ForumModals({
                     >
                       {isSelected && <Check className="w-3.5 h-3.5" />}
                     </div>
-                    <div className="w-9 h-9 rounded-full bg-stone-100 border border-stone-200 flex items-center justify-center mr-3 shrink-0 text-xs font-bold">
-                      {u.username.slice(0, 2).toUpperCase()}
-                    </div>
+                    <UserAvatar
+                      src={u.avatar_url}
+                      name={u.name}
+                      username={u.username}
+                      size="md"
+                      rounded="full"
+                      className="mr-3"
+                      fallbackClassName="bg-stone-100 border-stone-200 text-stone-800"
+                    />
                     <div>
                       <p className="text-xs font-bold text-stone-800">
                         {u.name}

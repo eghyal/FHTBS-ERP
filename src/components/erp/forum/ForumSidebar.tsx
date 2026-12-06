@@ -2,6 +2,7 @@ import React from "react";
 import { MessageSquare, Plus, Search, Users, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
+import { UserAvatar } from "@/components/shared/UserAvatar";
 import {
   type Thread,
   type UserDirectory,
@@ -224,15 +225,30 @@ export const ForumSidebar = React.memo(function ForumSidebar({
 
                 {/* Avatar with Numeric Unread Badge */}
                 <div className="relative shrink-0">
-                  <div
-                    className={cn(
-                      "w-10 h-10 rounded-xl border flex items-center justify-center font-bold text-xs tracking-tight shadow-2xs transition-all",
-                      isSelected ? "scale-[1.02]" : "",
-                      colorClass,
-                    )}
-                  >
-                    {thread.is_group ? <Users className="w-4 h-4" /> : initials}
-                  </div>
+                  {thread.is_group ? (
+                    <div
+                      className={cn(
+                        "w-10 h-10 rounded-xl border flex items-center justify-center font-bold text-xs tracking-tight shadow-2xs transition-all",
+                        isSelected ? "scale-[1.02]" : "",
+                        colorClass,
+                      )}
+                    >
+                      <Users className="w-4 h-4" />
+                    </div>
+                  ) : (
+                    <UserAvatar
+                      src={peerUser?.avatar_url}
+                      name={peerUser?.name || titleStr}
+                      username={peerUser?.username}
+                      size="md"
+                      rounded="xl"
+                      className={cn(
+                        "w-10 h-10 shadow-2xs transition-all",
+                        isSelected ? "scale-[1.02]" : "",
+                      )}
+                      fallbackClassName={colorClass}
+                    />
+                  )}
                   {isUnread && (
                     <span
                       title={`${unreadCount} unread message${unreadCount === 1 ? "" : "s"}`}

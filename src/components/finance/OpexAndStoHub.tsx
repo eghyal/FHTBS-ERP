@@ -20,7 +20,6 @@ import {
 import { apiFetch } from "@/utils/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
-import { getDailyAuthKey } from "@/utils/auth";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Input } from "@/components/ui/Input";
@@ -119,7 +118,7 @@ interface OpexAndStoHubProps {
 export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
   onRefreshAnalytics,
 }) => {
-  const { user } = useAuth();
+  const { user, requireDailyPin } = useAuth();
   const { showToast } = useToast();
 
   const [periodKey, setPeriodKey] = useState<string>(getCurrentPeriodKey());
@@ -218,6 +217,7 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
   }, [fetchHubData]);
 
   const openAuthModal = (item: any) => {
+    if (!requireDailyPin("OPEX Authorization")) return;
     setSelectedOpexForAuth(item);
     setAuthCoaCode(resolveCoaCodeFromCat(item.category, item.coa_code));
     setAuthPostingDate(item.posting_date || item.expense_date || getTodayIso());
@@ -235,8 +235,9 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
   const handleConfirmAuthorizeOpex = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedOpexForAuth) return;
-    if (!authPin.trim() || authPin.trim() !== getDailyAuthKey(user?.username)) {
-      showToast("Invalid Daily Authorization PIN.", "error");
+    if (!requireDailyPin("OPEX Authorization")) return;
+    if (!/^\d{6}$/.test(authPin.trim())) {
+      showToast("Please enter a valid 6-digit Daily Auth PIN.", "error");
       return;
     }
     setIsAuthorizingOpex(true);
@@ -297,12 +298,12 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
       );
       return;
     }
-    if (
-      rejectMode === "REJECT" &&
-      (!rejectPin.trim() || rejectPin.trim() !== getDailyAuthKey(user?.username))
-    ) {
-      showToast("Invalid Daily Authorization PIN.", "error");
-      return;
+    if (rejectMode === "REJECT") {
+      if (!requireDailyPin("OPEX Rejection")) return;
+      if (!/^\d{6}$/.test(rejectPin.trim())) {
+        showToast("Please enter a valid 6-digit Daily Auth PIN.", "error");
+        return;
+      }
     }
     setIsRejectingOpex(true);
     try {
@@ -351,8 +352,9 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
   const handleConfirmSettleOpex = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedOpexForSettle) return;
-    if (!settlePin.trim() || settlePin.trim() !== getDailyAuthKey(user?.username)) {
-      showToast("Invalid Daily Authorization PIN.", "error");
+    if (!requireDailyPin("OPEX Settlement")) return;
+    if (!/^\d{6}$/.test(settlePin.trim())) {
+      showToast("Please enter a valid 6-digit Daily Auth PIN.", "error");
       return;
     }
     setIsSettlingOpex(true);
@@ -398,8 +400,9 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
       showToast("Void reason must be at least 5 characters.", "error");
       return;
     }
-    if (!voidPin.trim() || voidPin.trim() !== getDailyAuthKey(user?.username)) {
-      showToast("Invalid Daily Authorization PIN.", "error");
+    if (!requireDailyPin("OPEX Void")) return;
+    if (!/^\d{6}$/.test(voidPin.trim())) {
+      showToast("Please enter a valid 6-digit Daily Auth PIN.", "error");
       return;
     }
     setIsVoidingOpex(true);
@@ -439,8 +442,9 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
 
   const handleAuthorizeSto = async (submittedPin: string) => {
     if (!selectedStoForAuth) return;
-    if (submittedPin !== getDailyAuthKey(user?.username)) {
-      showToast("Invalid Daily Authorization PIN.", "error");
+    if (!requireDailyPin("STO Authorization")) return;
+    if (!/^\d{6}$/.test(submittedPin.trim())) {
+      showToast("Please enter a valid 6-digit Daily Auth PIN.", "error");
       return;
     }
     setIsAuthorizingSto(true);
@@ -1453,14 +1457,15 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
             </Select>
 
             <Input
-              label="Daily Authorization PIN *"
+              label="6-Digit Daily Auth PIN *"
               type="password"
+              inputMode="numeric"
               required
               maxLength={6}
               value={authPin}
-              onChange={(e) => setAuthPin(e.target.value.toUpperCase())}
-              placeholder="Enter 6-digit PIN"
-              className="font-mono"
+              onChange={(e) => setAuthPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              placeholder="Enter 6-digit numeric PIN"
+              className="font-mono text-center tracking-[0.4em]"
             />
 
             <div className="flex justify-end gap-2 pt-2 border-t border-stone-200">
@@ -1549,14 +1554,15 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
 
           {rejectMode === "REJECT" && (
             <Input
-              label="Daily Authorization PIN *"
+              label="6-Digit Daily Auth PIN *"
               type="password"
+              inputMode="numeric"
               required
               maxLength={6}
               value={rejectPin}
-              onChange={(e) => setRejectPin(e.target.value.toUpperCase())}
-              placeholder="Enter 6-digit PIN"
-              className="font-mono"
+              onChange={(e) => setRejectPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              placeholder="Enter 6-digit numeric PIN"
+              className="font-mono text-center tracking-[0.4em]"
             />
           )}
 
@@ -1618,14 +1624,15 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
               placeholder="e.g. Bank Transfer Ref #8821..."
             />
             <Input
-              label="Daily Authorization PIN *"
+              label="6-Digit Daily Auth PIN *"
               type="password"
+              inputMode="numeric"
               required
               maxLength={6}
               value={settlePin}
-              onChange={(e) => setSettlePin(e.target.value.toUpperCase())}
-              placeholder="Enter 6-digit PIN"
-              className="font-mono"
+              onChange={(e) => setSettlePin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              placeholder="Enter 6-digit numeric PIN"
+              className="font-mono text-center tracking-[0.4em]"
             />
             <div className="flex justify-end gap-2 pt-2 border-t border-stone-200">
               <Button type="button" variant="secondary" onClick={() => setSelectedOpexForSettle(null)}>
@@ -1674,14 +1681,15 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
               placeholder="e.g. Duplicate entry / incorrect amount / wrong COA..."
             />
             <Input
-              label="Daily Authorization PIN *"
+              label="6-Digit Daily Auth PIN *"
               type="password"
+              inputMode="numeric"
               required
               maxLength={6}
               value={voidPin}
-              onChange={(e) => setVoidPin(e.target.value.toUpperCase())}
-              placeholder="Enter 6-digit PIN"
-              className="font-mono"
+              onChange={(e) => setVoidPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              placeholder="Enter 6-digit numeric PIN"
+              className="font-mono text-center tracking-[0.4em]"
             />
             <div className="flex justify-end gap-2 pt-2 border-t border-stone-200">
               <Button type="button" variant="secondary" onClick={() => setSelectedOpexForVoid(null)}>

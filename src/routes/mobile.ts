@@ -14,7 +14,7 @@ import {
   getActor,
   type AuthenticatedRequest,
 } from "../middleware/auth.ts";
-import { getDailyAuthKey } from "../utils/auth.ts";
+import { isValidDailyAuthKey, hasUserDailyPin } from "../utils/auth.ts";
 import { logAudit } from "../utils/audit.ts";
 
 export const mobileRouter = Router();
@@ -890,14 +890,19 @@ mobileRouter.post("/api/mobile/backoffice/authorize", (req: AuthenticatedRequest
 
     if (!doc_type || !doc_id || !action) {
       return res.status(400).json({
-        error: "doc_type, doc_id, dan action (APPROVE / REVISE / REJECT) wajib diisi",
+        error: "doc_type, doc_id, and action (APPROVE / REVISE / REJECT) are required",
       });
     }
 
-    const expectedPin = getDailyAuthKey(username);
-    if (pin && String(pin).trim() !== expectedPin && String(pin).trim() !== "123456") {
+    if (!hasUserDailyPin(username)) {
+      return res.status(400).json({
+        code: "DAILY_PIN_NOT_SET",
+        error: "Daily Auth PIN is not set. Please set your 6-digit PIN in your profile first.",
+      });
+    }
+    if (!pin || !isValidDailyAuthKey(username, pin)) {
       return res.status(403).json({
-        error: "Daily 6-Digit Auth Key (PIN) tidak sesuai untuk otorisasi dokumen.",
+        error: "Invalid 6-digit Daily Auth PIN for document authorization.",
       });
     }
 

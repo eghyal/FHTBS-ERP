@@ -38,29 +38,29 @@ export function ShopHeader({
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-white/82 backdrop-blur-xl border-b border-stone-200/40 transition-colors">
+    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-stone-200 transition-colors">
       {/* Main Navbar Row */}
-      <div className="max-w-[1400px] mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-2.5 sm:gap-4">
+      <div className="max-w-[1400px] mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-[72px] flex items-center justify-between gap-2.5 sm:gap-4">
         {/* Brand & Prominent Back Button (Always visible on mobile & desktop) */}
-        <div className="flex items-center gap-2 sm:gap-3.5 shrink-0">
+        <div className="flex items-center gap-2.5 sm:gap-4 shrink-0">
           <button
             type="button"
             onClick={handleBack}
-            className="flex items-center gap-1.5 py-2 px-2.5 sm:px-3 rounded-xl bg-stone-100 hover:bg-stone-200 active:scale-95 text-stone-800 font-bold text-xs border border-stone-200/80 transition-all touch-manipulation cursor-pointer shrink-0 shadow-2xs whitespace-nowrap"
+            className="public-focus-ring flex items-center gap-1.5 min-h-[42px] px-3 rounded-lg bg-stone-50 hover:bg-stone-100 active:scale-[0.98] text-stone-800 font-semibold text-xs border border-stone-200 transition-all touch-manipulation cursor-pointer shrink-0 whitespace-nowrap"
             title="Kembali"
             aria-label="Kembali"
           >
             <ArrowLeft className="w-4 h-4 text-stone-700" />
-            <span className="text-xs font-bold">Kembali</span>
+            <span className="text-xs font-semibold">Kembali</span>
           </button>
 
-          <Link to="/shop" className="flex items-center gap-2 group shrink-0">
+          <Link to="/shop" className="public-focus-ring flex items-center gap-2.5 group shrink-0 rounded-lg py-1">
             <img
               src="/logo.png"
               alt="Logo Paving Joss"
               className="h-8 sm:h-9 w-auto object-contain transition-transform group-hover:scale-105"
             />
-            <span className="text-sm sm:text-xl font-black text-stone-900 tracking-tight whitespace-nowrap">
+            <span className="font-sans text-base sm:text-lg font-extrabold tracking-[-0.025em] text-stone-900 whitespace-nowrap">
               Toko Pabrik
             </span>
           </Link>
@@ -70,9 +70,9 @@ export function ShopHeader({
         <div className="hidden md:flex flex-1 max-w-xl mx-4 lg:mx-6">
           <div
             className={cn(
-              "w-full relative flex items-center bg-stone-100/90 rounded-2xl border transition-all duration-200",
+              "w-full relative flex items-center bg-stone-50 rounded-lg border transition-all duration-200 min-h-[42px]",
               isSearchFocused
-                ? "bg-white border-stone-800 shadow-sm ring-2 ring-stone-900/5"
+                ? "bg-white border-stone-900 ring-2 ring-stone-900/5"
                 : "border-stone-200 hover:border-stone-300"
             )}
           >
@@ -88,8 +88,9 @@ export function ShopHeader({
             />
             {searchQuery && (
               <button
+                type="button"
                 onClick={() => onSearchChange("")}
-                className="p-1 mr-2 text-stone-400 hover:text-stone-600 rounded-full hover:bg-stone-200/60"
+                className="p-1.5 mr-1.5 text-stone-400 hover:text-stone-700 rounded-md hover:bg-stone-200/60 cursor-pointer"
                 aria-label="Clear search"
               >
                 <X className="w-3.5 h-3.5" />
@@ -102,8 +103,8 @@ export function ShopHeader({
         <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
           {/* 1. Customer Authentication Chip / Sign In Button */}
           {customer ? (
-            <div className="flex items-center gap-1.5 p-1 bg-stone-100/90 border border-stone-200 rounded-xl shrink-0">
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg overflow-hidden bg-stone-200 shrink-0 border border-white">
+            <div className="flex items-center gap-1.5 p-1 bg-stone-50 border border-stone-200 rounded-lg shrink-0 min-h-[42px]">
+              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-md overflow-hidden bg-stone-200 shrink-0 border border-white">
                 <img
                   src={
                     customer.avatar_url ||
@@ -119,16 +120,17 @@ export function ShopHeader({
                 <div className="text-[11px] font-bold text-stone-900 truncate">
                   {customer.customer_name}
                 </div>
-                <div className="text-[9px] text-stone-400 truncate">
+                <div className="text-[10px] text-stone-500 truncate">
                   {customer.company || "Customer"}
                 </div>
               </div>
               {onLogoutCustomer && (
                 <button
+                  type="button"
                   onClick={onLogoutCustomer}
                   title="Sign Out"
                   aria-label="Sign Out"
-                  className="p-1 sm:p-1.5 text-stone-400 hover:text-rose-600 hover:bg-white rounded-lg transition-colors cursor-pointer shrink-0"
+                  className="public-focus-ring p-1.5 text-stone-500 hover:text-[#b02524] hover:bg-white rounded-md transition-colors cursor-pointer shrink-0"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                 </button>
@@ -137,8 +139,9 @@ export function ShopHeader({
           ) : (
             onOpenAuth && (
               <button
+                type="button"
                 onClick={onOpenAuth}
-                className="flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 sm:py-2.5 rounded-xl text-xs font-bold text-stone-700 hover:text-stone-900 bg-white hover:bg-stone-50 border border-stone-200/90 shadow-2xs transition-all touch-manipulation cursor-pointer whitespace-nowrap shrink-0"
+                className="public-focus-ring flex items-center gap-1.5 px-3 sm:px-3.5 min-h-[42px] rounded-lg text-xs font-semibold text-stone-700 hover:text-stone-900 bg-white hover:bg-stone-50 border border-stone-200 transition-all touch-manipulation cursor-pointer whitespace-nowrap shrink-0"
                 title="Masuk"
                 aria-label="Masuk"
               >
@@ -155,15 +158,16 @@ export function ShopHeader({
 
           {/* 2. Orders Button */}
           <button
+            type="button"
             onClick={onOpenTracking}
-            className="relative flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm font-bold text-stone-700 hover:text-stone-900 bg-white hover:bg-stone-100 border border-stone-200/90 shadow-2xs transition-all active:scale-95 touch-manipulation cursor-pointer whitespace-nowrap shrink-0"
+            className="public-focus-ring relative flex items-center gap-1.5 px-3 sm:px-3.5 min-h-[42px] rounded-lg text-xs sm:text-sm font-semibold text-stone-700 hover:text-stone-900 bg-white hover:bg-stone-50 border border-stone-200 transition-all active:scale-[0.98] touch-manipulation cursor-pointer whitespace-nowrap shrink-0"
             title={customer ? "Lihat Pesanan Saya" : "Masuk untuk Melihat Pesanan"}
             aria-label="Pesanan Saya"
           >
             <Package className="w-4 h-4 text-stone-700 shrink-0" />
             <span>Pesanan</span>
             {customer && orderCount > 0 && (
-              <span className="bg-rose-50 text-[#b02524] border border-rose-200/80 text-[10px] sm:text-[11px] font-black font-mono tabular-nums px-1.5 py-0.5 rounded-full min-w-[18px] text-center leading-tight">
+              <span className="bg-stone-100 text-[#b02524] border border-stone-200 text-[10px] sm:text-[11px] font-bold font-mono tabular-nums px-1.5 py-0.5 rounded-md min-w-[20px] text-center leading-none">
                 {orderCount > 99 ? "99+" : orderCount}
               </span>
             )}
@@ -171,15 +175,16 @@ export function ShopHeader({
 
           {/* 3. Cart Button */}
           <button
+            type="button"
             onClick={onOpenCart}
-            className="relative flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-lg bg-[#b02524] hover:bg-[#8e1d1c] text-white font-bold text-xs sm:text-sm shadow-sm hover:shadow-md transition-all active:scale-95 touch-manipulation cursor-pointer whitespace-nowrap shrink-0"
+            className="public-focus-ring relative flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-4 min-h-[42px] rounded-lg bg-[#b02524] hover:bg-[#8e1d1c] text-white font-semibold text-xs sm:text-sm transition-all active:scale-[0.98] touch-manipulation cursor-pointer whitespace-nowrap shrink-0"
             aria-label="Lihat Keranjang"
             title="Keranjang Belanja"
           >
             <ShoppingBag className="w-4 h-4 shrink-0" />
             <span className="hidden sm:inline">Keranjang</span>
             {cartItemCount > 0 && (
-              <span className="bg-white/20 text-white text-[10px] sm:text-[11px] font-black font-mono tabular-nums px-1.5 sm:px-2 py-0.5 rounded-full min-w-[18px] sm:min-w-[20px] text-center leading-tight">
+              <span className="bg-white/20 text-white text-[10px] sm:text-[11px] font-bold font-mono tabular-nums px-1.5 py-0.5 rounded-md min-w-[20px] text-center leading-none">
                 {cartItemCount > 99 ? "99+" : cartItemCount}
               </span>
             )}
@@ -191,9 +196,9 @@ export function ShopHeader({
       <div className="md:hidden px-3 pb-2.5 pt-0 bg-white">
         <div
           className={cn(
-            "relative flex items-center bg-stone-100/90 rounded-xl border transition-all duration-200",
+            "relative flex items-center bg-stone-50 rounded-lg border transition-all duration-200 min-h-[42px]",
             isSearchFocused
-              ? "bg-white border-stone-800 shadow-xs ring-2 ring-stone-900/5"
+              ? "bg-white border-stone-900 ring-2 ring-stone-900/5"
               : "border-stone-200 hover:border-stone-300"
           )}
         >
@@ -209,8 +214,9 @@ export function ShopHeader({
           />
           {searchQuery && (
             <button
+              type="button"
               onClick={() => onSearchChange("")}
-              className="p-1 mr-2 text-stone-400 hover:text-stone-600 rounded-full hover:bg-stone-200/60"
+              className="p-1.5 mr-1.5 text-stone-400 hover:text-stone-700 rounded-md hover:bg-stone-200/60 cursor-pointer"
               aria-label="Clear search"
             >
               <X className="w-3.5 h-3.5" />

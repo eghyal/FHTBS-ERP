@@ -1,16 +1,26 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { motion, AnimatePresence } from "motion/react";
+import { motion, AnimatePresence, useReducedMotion } from "motion/react";
 import { ChevronUp } from "lucide-react";
 import { useTheme } from "@/contexts/ThemeContext";
 import { useMusicPlayer } from "@/contexts/MusicPlayerContext";
 import { OverviewMusicPlayer } from "@/components/erp/music/OverviewMusicPlayer";
 import { OverviewCalendarNotes } from "@/components/erp/calendar/OverviewCalendarNotes";
+import { useSmoothScroll } from "@/contexts/SmoothScrollContext";
 
 export type OverviewTopHubStage = "HIDDEN" | "COMPACT" | "EXPANDED";
+
+const TOPHUB_REVEAL_SPRING = {
+  type: "spring" as const,
+  stiffness: 290,
+  damping: 30,
+  mass: 0.9,
+};
 
 export const OverviewTopHub: React.FC = () => {
   const { isDark } = useTheme();
   const { setPasswordPromptRoom } = useMusicPlayer();
+  const { refreshScrollTrigger } = useSmoothScroll();
+  const prefersReducedMotion = useReducedMotion();
   const [hubStage, setHubStage] = useState<OverviewTopHubStage>("HIDDEN");
 
   const anchorRef = useRef<HTMLDivElement | null>(null);
@@ -31,6 +41,13 @@ export const OverviewTopHub: React.FC = () => {
     },
     [setPasswordPromptRoom],
   );
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      refreshScrollTrigger();
+    }, 340);
+    return () => window.clearTimeout(timer);
+  }, [hubStage, refreshScrollTrigger]);
 
   // Coordinated top scroll-up / overscroll reveal detector (HIDDEN -> COMPACT -> EXPANDED).
   // Exiting TopHub is handled strictly by the Close button so scrolling down works freely everywhere.
@@ -157,18 +174,21 @@ export const OverviewTopHub: React.FC = () => {
         {hubStage !== "HIDDEN" && (
           <motion.div
             key="overview-top-hub-shell"
-            initial={{ opacity: 0, height: 0, y: -12 }}
-            animate={{ opacity: 1, height: "auto", y: 0 }}
-            exit={{ opacity: 0, height: 0, y: -10 }}
-            transition={{
-              height: { duration: 0.36, ease: [0.22, 1, 0.36, 1] },
-              opacity: { duration: 0.24, ease: "easeOut" },
-              y: { duration: 0.32, ease: [0.22, 1, 0.36, 1] },
-            }}
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={
+              prefersReducedMotion
+                ? { duration: 0.14 }
+                : {
+                    height: TOPHUB_REVEAL_SPRING,
+                    opacity: { duration: 0.22, ease: "easeOut" },
+                  }
+            }
             className="overflow-hidden mb-4 sm:mb-5"
           >
             <div className="max-w-[960px] mx-auto relative">
-              <div className="relative z-10 grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+              <div className="relative z-10 grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
                 <OverviewMusicPlayer
                   stage={hubStage}
                   onRequestExpand={() => setStage("EXPANDED")}
@@ -177,23 +197,19 @@ export const OverviewTopHub: React.FC = () => {
               </div>
 
               <div className="relative z-30 flex items-center justify-center -mt-5 pb-1.5 pointer-events-none">
-                <motion.button
-                  type="button"
-                  onClick={() => setStage("HIDDEN")}
-                  animate={{ y: [0, -4, 0] }}
-                  transition={{
-                    duration: 2.4,
-                    repeat: Infinity,
-                    ease: "easeInOut",
-                  }}
-                  className={`tophub-close-btn ${
-                    isDark ? "tophub-close-btn--dark" : "tophub-close-btn--light"
-                  } pointer-events-auto w-11 h-11 rounded-full border-0 shadow-lg inline-flex items-center justify-center transition-[opacity,background-color,box-shadow] duration-200 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-400`}
-                  aria-label="Close Music and Calendar Hub"
-                  title="Close Music & Calendar Hub"
-                >
-                  <ChevronUp className="w-5 h-5 stroke-[2.25]" />
-                </motion.button>
+                <div className="tophub-close-bounce-wrap pointer-events-auto">
+                  <button
+                    type="button"
+                    onClick={() => setStage("HIDDEN")}
+                    className={`tophub-close-btn ${
+                      isDark ? "tophub-close-btn--dark" : "tophub-close-btn--light"
+                    } w-11 h-11 rounded-full border-0 shadow-lg inline-flex items-center justify-center transition-[opacity,transform,background-color,box-shadow] duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-400`}
+                    aria-label="Close Music and Calendar Hub"
+                    title="Close Music & Calendar Hub"
+                  >
+                    <ChevronUp className="w-5 h-5 stroke-[2.25]" />
+                  </button>
+                </div>
               </div>
             </div>
           </motion.div>

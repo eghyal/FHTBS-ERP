@@ -12,6 +12,8 @@ usersRouter.get(["/api/users", "/api/users/all"], requireRole(["FC", "ADMIN", "H
     const users = db
       .prepare(
         `SELECT id, username, role, level, name, status, created_at,
+                avatar_url,
+                (daily_auth_pin_hash IS NOT NULL AND daily_auth_pin_hash != '') as has_daily_pin,
                 employee_no, nik_ktp, npwp, ptkp_status, bank_name, bank_account_number,
                 contract_type, join_date, contract_end_date, work_center_id
          FROM users WHERE status != 'PENDING' ORDER BY name ASC`,
@@ -174,7 +176,7 @@ usersRouter.get("/api/users/directory", (req, res) => {
   try {
     const users = db
       .prepare(
-        "SELECT id, username, name, role, level, status FROM users WHERE status = 'APPROVED' OR status IS NULL OR status = '' OR status = 'ACTIVE'",
+        "SELECT id, username, name, role, level, status, avatar_url FROM users WHERE status = 'APPROVED' OR status IS NULL OR status = '' OR status = 'ACTIVE'",
       )
       .all();
     res.json(users);
@@ -261,7 +263,7 @@ usersRouter.get("/api/users/status", (req, res) => {
       users = db
         .prepare(
           `
-      SELECT username, name, role, last_seen_at, device_type
+      SELECT username, name, role, level, avatar_url, last_seen_at, device_type
       FROM users 
       WHERE status = 'APPROVED'
         AND UPPER(TRIM(COALESCE(role, ''))) != 'OPERATOR'
@@ -275,7 +277,7 @@ usersRouter.get("/api/users/status", (req, res) => {
         users = db
           .prepare(
             `
-        SELECT username, name, role, last_seen_at
+        SELECT username, name, role, level, avatar_url, last_seen_at
         FROM users 
         WHERE status = 'APPROVED'
           AND UPPER(TRIM(COALESCE(role, ''))) != 'OPERATOR'
@@ -299,6 +301,8 @@ usersRouter.get("/api/users/status", (req, res) => {
           .all()
           .map((u: any) => ({
             ...u,
+            level: "STAFF",
+            avatar_url: null,
             last_seen_at: null,
             device_type: "Desktop",
           }));

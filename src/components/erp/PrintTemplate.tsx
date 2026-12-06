@@ -1,5 +1,5 @@
 import React, { forwardRef } from "react";
-import { QRCodeSVG } from "qrcode.react";
+import { QrSigBadge } from "@/components/shared/QrSigBadge";
 
 export interface PrintTemplateProps {
   documentTitleId: string;
@@ -9,6 +9,9 @@ export interface PrintTemplateProps {
   date: string;
   referenceNumber: string;
   documentId: string;
+  docType?: string;
+  signerIdentifier?: string | null;
+  slot?: string;
   isDraft?: boolean;
   hideDefaultFooter?: boolean;
   signatureStatus?: "unsigned" | "signed";
@@ -25,6 +28,9 @@ export const PrintTemplate = forwardRef<HTMLDivElement, PrintTemplateProps>(
       date,
       referenceNumber,
       documentId,
+      docType = "DOCUMENT",
+      signerIdentifier,
+      slot = "HEADER_VALIDATION",
       isDraft = false,
       hideDefaultFooter = false,
       signatureStatus = "unsigned",
@@ -169,11 +175,14 @@ export const PrintTemplate = forwardRef<HTMLDivElement, PrintTemplateProps>(
             </div>
             {!isDraft ? (
               <div className="w-11 h-11 bg-white border border-stone-300 p-0.5 flex items-center justify-center shrink-0 rounded-xs shadow-2xs">
-                <QRCodeSVG
-                  value={`https://fhtbs-erp.shared/doc/${documentId || referenceNumber}`}
+                <QrSigBadge
+                  docType={docType}
+                  docId={documentId || referenceNumber}
+                  docRef={referenceNumber || documentId}
+                  slot={slot}
+                  signerIdentifier={signerIdentifier}
+                  fallbackValue={`https://fhtbs-erp.shared/doc/${documentId || referenceNumber}`}
                   size={38}
-                  level="M"
-                  fgColor="#000000"
                 />
               </div>
             ) : (

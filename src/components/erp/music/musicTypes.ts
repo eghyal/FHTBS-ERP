@@ -28,6 +28,7 @@ export interface HydratedMusicRoomState {
   name: string;
   privacyMode: MusicPrivacyMode;
   ownerUsername: string;
+  hostUsername: string;
   hasPassword: boolean;
   autoplayEnabled: boolean;
   currentTrack: MusicTrack | null;
@@ -44,6 +45,7 @@ export interface MusicRoomSummary {
   name: string;
   privacyMode: MusicPrivacyMode;
   ownerUsername: string;
+  hostUsername: string;
   hasPassword: boolean;
   autoplayEnabled: boolean;
   hasJoined: boolean;

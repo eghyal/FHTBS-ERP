@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react";
-import { motion } from "motion/react";
+import { motion, AnimatePresence, useReducedMotion } from "motion/react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -62,10 +62,19 @@ function sortDayNotes(list: CalendarNoteItem[]): CalendarNoteItem[] {
 
 const WEEKDAY_LABELS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
+const TOPHUB_MORPH_SPRING = {
+  type: "spring" as const,
+  stiffness: 290,
+  damping: 30,
+  mass: 0.9,
+};
+
 export const OverviewCalendarNotes: React.FC<OverviewCalendarNotesProps> = ({
   stage,
 }) => {
   const { showToast } = useToast();
+  const prefersReducedMotion = useReducedMotion();
+  const expanded = stage === "EXPANDED";
   const todayYmd = useMemo(() => toYmd(new Date()), []);
   const todayMonthYm = useMemo(() => todayYmd.slice(0, 7), [todayYmd]);
 
@@ -249,6 +258,16 @@ export const OverviewCalendarNotes: React.FC<OverviewCalendarNotesProps> = ({
     };
   }, [todayYmd]);
 
+  const headerDateFormatted = useMemo(() => {
+    const targetYmd = expanded ? selectedDate : todayYmd;
+    const d = parseYmdLocal(targetYmd);
+    return {
+      monthShort: d.toLocaleDateString("en-US", { month: "short" }),
+      dayNum: String(d.getDate()),
+      isToday: targetYmd === todayYmd,
+    };
+  }, [expanded, selectedDate, todayYmd]);
+
   const selectedDateLabel = useMemo(() => {
     const d = parseYmdLocal(selectedDate);
     const short = d.toLocaleDateString("en-US", {
@@ -407,7 +426,7 @@ export const OverviewCalendarNotes: React.FC<OverviewCalendarNotesProps> = ({
 
   const compactSubtitle = useMemo(() => {
     if (todayStats.total === 0) {
-      return `${todayFormatted.fullShort} · Scroll up again to add notes`;
+      return todayFormatted.fullShort;
     }
     const parts: string[] = [todayFormatted.fullShort];
     if (todayStats.openCount > 0) parts.push(`${todayStats.openCount} open`);
@@ -421,176 +440,230 @@ export const OverviewCalendarNotes: React.FC<OverviewCalendarNotesProps> = ({
   }, [todayFormatted.fullShort, todayStats]);
 
   return (
-    <section
+    <motion.section
       aria-label="Personal Daily Notes Calendar"
-      className="w-full h-full bg-white dark:bg-stone-900 border border-stone-200/85 dark:border-stone-800 rounded-2xl overflow-hidden shadow-xs flex flex-col justify-between"
+      initial={false}
+      animate={{ height: expanded ? 360 : 72 }}
+      transition={
+        prefersReducedMotion ? { duration: 0.14 } : TOPHUB_MORPH_SPRING
+      }
+      className="w-full bg-white dark:bg-stone-900 border border-stone-200/85 dark:border-stone-800 rounded-2xl overflow-hidden shadow-xs flex flex-col"
     >
-      {stage === "COMPACT" ? (
-        /* ==================== COMPACT REVEALED MODE ==================== */
-        <motion.div
-          key="calendar-compact-shell"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.22, ease: "easeOut" }}
-          className="flex flex-col justify-between h-full"
+      {/* ==================== PERSISTENT TOP HEADER (72px LOCKED HEIGHT) ==================== */}
+      <div className="relative h-[72px] px-3.5 flex items-center gap-3 shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            if (expanded && !headerDateFormatted.isToday) {
+              jumpToToday();
+            }
+          }}
+          title={
+            expanded && !headerDateFormatted.isToday
+              ? "Jump back to today"
+              : todayFormatted.fullShort
+          }
+          className={cn(
+            "w-11 h-11 rounded-xl bg-stone-100 dark:bg-stone-800 border border-stone-200/80 dark:border-stone-700 flex flex-col items-center justify-center shrink-0 select-none transition-colors",
+            expanded && !headerDateFormatted.isToday
+              ? "hover:border-stone-400 dark:hover:border-stone-500 cursor-pointer"
+              : "cursor-default",
+          )}
         >
-          <div className="px-3.5 py-3 flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-stone-100 dark:bg-stone-800 border border-stone-200/80 dark:border-stone-700 flex flex-col items-center justify-center shrink-0 select-none">
-              <span className="text-[9.5px] font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400 leading-none">
-                {todayFormatted.monthShort}
-              </span>
-              <span className="font-mono text-[15px] font-bold tabular-nums text-stone-900 dark:text-stone-100 leading-tight mt-0.5">
-                {todayFormatted.dayNum}
-              </span>
-            </div>
+          <span className="text-[9.5px] font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400 leading-none">
+            {headerDateFormatted.monthShort}
+          </span>
+          <span className="font-mono text-[15px] font-bold tabular-nums text-stone-900 dark:text-stone-100 leading-tight mt-0.5">
+            {headerDateFormatted.dayNum}
+          </span>
+        </button>
 
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 min-w-0">
-                {compactPreviewNote?.entryTime && (
-                  <span className="font-mono text-[11px] tabular-nums text-stone-400 shrink-0">
-                    {compactPreviewNote.entryTime}
-                  </span>
+        {/* Simultaneous overlaid text crossfade (no blank wait frame) */}
+        <div className="relative min-w-0 flex-1 h-[40px]">
+          <motion.div
+            initial={false}
+            animate={
+              prefersReducedMotion
+                ? { opacity: expanded ? 0 : 1 }
+                : { opacity: expanded ? 0 : 1, y: expanded ? -4 : 0 }
+            }
+            transition={{ duration: 0.16, ease: "easeOut" }}
+            className={cn(
+              "absolute inset-0 flex flex-col justify-center min-w-0",
+              expanded && "pointer-events-none",
+            )}
+            aria-hidden={expanded}
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              {compactPreviewNote?.entryTime && (
+                <span className="font-mono text-[11px] tabular-nums text-stone-400 shrink-0">
+                  {compactPreviewNote.entryTime}
+                </span>
+              )}
+              <p
+                className={cn(
+                  "text-[13px] font-semibold truncate",
+                  compactPreviewNote?.isCompleted
+                    ? "line-through text-stone-400 dark:text-stone-500"
+                    : "text-stone-900 dark:text-stone-100",
                 )}
-                <p
-                  className={cn(
-                    "text-[13px] font-semibold truncate",
-                    compactPreviewNote?.isCompleted
-                      ? "line-through text-stone-400 dark:text-stone-500"
-                      : "text-stone-900 dark:text-stone-100",
-                  )}
-                >
-                  {compactPreviewNote
-                    ? compactPreviewNote.content
-                    : "No daily notes today"}
-                </p>
-              </div>
-              <p className="text-[11px] text-stone-500 dark:text-stone-400 truncate mt-0.5 font-mono tabular-nums">
-                {compactSubtitle}
+              >
+                {compactPreviewNote
+                  ? compactPreviewNote.content
+                  : "No daily notes today"}
               </p>
             </div>
+            <p className="text-[11px] text-stone-500 dark:text-stone-400 truncate mt-0.5 font-mono tabular-nums">
+              {compactSubtitle}
+            </p>
+          </motion.div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              {compactPreviewNote?.isCheckable ? (
-                <button
-                  type="button"
-                  onClick={() => handleToggleCompleted(compactPreviewNote)}
-                  className={cn(
-                    "w-8 h-8 rounded-full border inline-flex items-center justify-center transition-colors cursor-pointer shrink-0",
-                    compactPreviewNote.isCompleted
-                      ? "bg-emerald-600 border-emerald-600 text-white"
-                      : "border-stone-300 dark:border-stone-600 text-stone-400 hover:border-stone-900 hover:text-stone-900 dark:hover:border-stone-200 dark:hover:text-stone-100",
-                  )}
-                  title={
-                    compactPreviewNote.isCompleted
-                      ? "Mark as pending"
-                      : "Mark as done"
-                  }
-                  aria-label={
-                    compactPreviewNote.isCompleted
-                      ? "Mark today item pending"
-                      : "Complete today item"
-                  }
-                >
-                  <Check className="w-3.5 h-3.5" />
-                </button>
-              ) : (
-                <div className="w-8 h-8 rounded-full bg-stone-50 dark:bg-stone-800/70 border border-stone-200/80 dark:border-stone-700 inline-flex items-center justify-center text-stone-400 shrink-0">
-                  <CalendarDays className="w-3.5 h-3.5" />
-                </div>
-              )}
-            </div>
-          </div>
+          <motion.div
+            initial={false}
+            animate={
+              prefersReducedMotion
+                ? { opacity: expanded ? 1 : 0 }
+                : { opacity: expanded ? 1 : 0, y: expanded ? 0 : 4 }
+            }
+            transition={{ duration: 0.18, ease: "easeOut" }}
+            className={cn(
+              "absolute inset-0 flex flex-col justify-center min-w-0",
+              !expanded && "pointer-events-none",
+            )}
+            aria-hidden={!expanded}
+          >
+            <h3 className="text-[13.5px] font-bold text-stone-900 dark:text-stone-100 truncate leading-tight">
+              {visibleMonthLabel}
+            </h3>
+            <p className="text-[11px] font-mono tabular-nums text-stone-500 dark:text-stone-400 truncate mt-0.5">
+              {monthStats.total} {monthStats.total === 1 ? "note" : "notes"}
+              {" · "}
+              {monthStats.open} open
+            </p>
+          </motion.div>
+        </div>
 
-          {/* Hairline bottom completion progress */}
-          <div className="relative h-1 bg-stone-200/80 dark:bg-stone-800">
-            <div
-              className="tophub-progress-fill absolute inset-y-0 left-0 bg-[#1c1917] dark:bg-[#f5f5f4] transition-[width] duration-200"
-              style={{ width: `${todayStats.pct}%` }}
-            />
-          </div>
-        </motion.div>
-      ) : (
-        /* ==================== EXPANDED PLANNER WORKSPACE ==================== */
-        <motion.div
-          key="calendar-expanded-shell"
-          initial={{ height: 68, opacity: 0.9 }}
-          animate={{ height: "auto", opacity: 1 }}
-          transition={{
-            height: { duration: 0.42, ease: [0.22, 1, 0.36, 1] },
-            opacity: { duration: 0.26, ease: "easeOut" },
-          }}
-          className="flex flex-col flex-1 overflow-hidden"
+        {/* Simultaneous overlaid right controls crossfade (no blank wait frame) */}
+        <div className="relative w-[104px] h-8 shrink-0">
+          <motion.div
+            initial={false}
+            animate={{ opacity: expanded ? 0 : 1 }}
+            transition={{ duration: 0.16, ease: "easeOut" }}
+            className={cn(
+              "absolute inset-0 flex items-center justify-end",
+              expanded && "pointer-events-none",
+            )}
+            aria-hidden={expanded}
+          >
+            {compactPreviewNote?.isCheckable ? (
+              <button
+                type="button"
+                tabIndex={expanded ? -1 : 0}
+                onClick={() => handleToggleCompleted(compactPreviewNote)}
+                className={cn(
+                  "w-8 h-8 rounded-full border inline-flex items-center justify-center transition-colors cursor-pointer shrink-0",
+                  compactPreviewNote.isCompleted
+                    ? "bg-emerald-600 border-emerald-600 text-white"
+                    : "border-stone-300 dark:border-stone-600 text-stone-400 hover:border-stone-900 hover:text-stone-900 dark:hover:border-stone-200 dark:hover:text-stone-100",
+                )}
+                title={
+                  compactPreviewNote.isCompleted
+                    ? "Mark as pending"
+                    : "Mark as done"
+                }
+                aria-label={
+                  compactPreviewNote.isCompleted
+                    ? "Mark today item pending"
+                    : "Complete today item"
+                }
+              >
+                <Check className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <div className="w-8 h-8 rounded-full bg-stone-50 dark:bg-stone-800/70 border border-stone-200/80 dark:border-stone-700 inline-flex items-center justify-center text-stone-400 shrink-0">
+                <CalendarDays className="w-3.5 h-3.5" />
+              </div>
+            )}
+          </motion.div>
+
+          <motion.div
+            initial={false}
+            animate={{ opacity: expanded ? 1 : 0 }}
+            transition={{ duration: 0.18, ease: "easeOut" }}
+            className={cn(
+              "absolute inset-0 flex items-center justify-end gap-1",
+              !expanded && "pointer-events-none",
+            )}
+            aria-hidden={!expanded}
+          >
+            <button
+              type="button"
+              tabIndex={expanded ? 0 : -1}
+              onClick={() => shiftMonth(-1)}
+              className="w-6 h-6 rounded-md border border-stone-200/80 dark:border-stone-700 inline-flex items-center justify-center text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors cursor-pointer"
+              aria-label="Previous month"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              tabIndex={expanded ? 0 : -1}
+              onClick={jumpToToday}
+              className="h-6 px-2 rounded-md border border-stone-200/80 dark:border-stone-700 text-[10.5px] font-semibold text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              tabIndex={expanded ? 0 : -1}
+              onClick={() => shiftMonth(1)}
+              className="w-6 h-6 rounded-md border border-stone-200/80 dark:border-stone-700 inline-flex items-center justify-center text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors cursor-pointer"
+              aria-label="Next month"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </motion.div>
+        </div>
+
+        {/* Hairline bottom completion progress in compact mode (dissolves cleanly when expanded) */}
+        <div
+          className={cn(
+            "absolute inset-x-0 bottom-0 h-1 bg-stone-200/80 dark:bg-stone-800 transition-opacity duration-150 pointer-events-none",
+            expanded ? "opacity-0" : "opacity-100",
+          )}
         >
-          {/* Top Calendar Section */}
-          <div className="px-4 pt-3 pb-2 space-y-2">
-            {/* Month Header & Controls */}
-            <motion.div
-              initial={{ opacity: 0, y: -4 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-              className="flex items-center justify-between gap-2"
-            >
-              <div className="min-w-0">
-                <h3 className="text-sm font-bold text-stone-900 dark:text-stone-100 truncate">
-                  {visibleMonthLabel}
-                </h3>
-                <p className="text-[11px] font-mono tabular-nums text-stone-500 dark:text-stone-400 truncate">
-                  {monthStats.total} {monthStats.total === 1 ? "note" : "notes"}
-                  {" · "}
-                  {monthStats.open} pending
-                </p>
-              </div>
+          <div
+            className="tophub-progress-fill absolute inset-y-0 left-0 bg-[#1c1917] dark:bg-[#f5f5f4] transition-[width] duration-200"
+            style={{ width: `${todayStats.pct}%` }}
+          />
+        </div>
+      </div>
 
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => shiftMonth(-1)}
-                  className="w-7 h-7 rounded-lg border border-stone-200/80 dark:border-stone-700 inline-flex items-center justify-center text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors cursor-pointer"
-                  aria-label="Previous month"
-                >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={jumpToToday}
-                  className="h-7 px-2.5 rounded-lg border border-stone-200/80 dark:border-stone-700 text-[11px] font-semibold text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  Today
-                </button>
-                <button
-                  type="button"
-                  onClick={() => shiftMonth(1)}
-                  className="w-7 h-7 rounded-lg border border-stone-200/80 dark:border-stone-700 inline-flex items-center justify-center text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors cursor-pointer"
-                  aria-label="Next month"
-                >
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </motion.div>
-
-            {/* 7-Column Calendar Grid */}
-            <motion.div
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{
-                duration: 0.3,
-                delay: 0.06,
-                ease: [0.22, 1, 0.36, 1],
-              }}
-              className="space-y-1"
-            >
-              <div className="grid grid-cols-7 gap-1 text-center">
+      {/* ==================== FIXED 288px CALENDAR & AGENDA DRAWER (ZERO PER-FRAME FLEX REFLOW) ==================== */}
+      <AnimatePresence initial={false}>
+        {expanded && (
+          <motion.div
+            key="calendar-expanded-drawer"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18, ease: "easeOut" }}
+            className="h-[288px] shrink-0 border-t border-stone-200/80 dark:border-stone-800 flex flex-col"
+          >
+            {/* 7-Column Compact Calendar Grid */}
+            <div className="px-3.5 pt-1.5 pb-1.5 space-y-0.5 shrink-0 bg-white dark:bg-stone-900">
+              <div className="grid grid-cols-7 gap-0.5 text-center">
                 {WEEKDAY_LABELS.map((wd) => (
                   <div
                     key={wd}
-                    className="text-[10.5px] font-medium text-stone-400 dark:text-stone-500 py-0.5 select-none"
+                    className="text-[9.5px] font-medium text-stone-400 dark:text-stone-500 py-0 select-none"
                   >
                     {wd}
                   </div>
                 ))}
               </div>
 
-              <div className="grid grid-cols-7 gap-1">
+              <div className="grid grid-cols-7 gap-0.5">
                 {calendarCells.map((cell) => {
                   const isSelected = cell.ymd === selectedDate;
                   const isToday = cell.ymd === todayYmd;
@@ -606,7 +679,7 @@ export const OverviewCalendarNotes: React.FC<OverviewCalendarNotesProps> = ({
                       type="button"
                       onClick={() => handleSelectCell(cell)}
                       className={cn(
-                        "h-7 rounded-lg flex flex-col items-center justify-center relative font-mono text-[11px] tabular-nums transition-colors cursor-pointer select-none",
+                        "h-[19px] rounded-md flex flex-col items-center justify-center relative font-mono text-[10.5px] tabular-nums transition-colors cursor-pointer select-none",
                         isSelected
                           ? "bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900 font-semibold"
                           : isToday
@@ -619,7 +692,7 @@ export const OverviewCalendarNotes: React.FC<OverviewCalendarNotesProps> = ({
                       <span className="leading-none">{cell.dayNum}</span>
                       <span
                         className={cn(
-                          "w-1 h-1 rounded-full mt-0.5",
+                          "w-1 h-1 rounded-full mt-[1px]",
                           !hasAny
                             ? "opacity-0"
                             : isSelected
@@ -635,21 +708,11 @@ export const OverviewCalendarNotes: React.FC<OverviewCalendarNotesProps> = ({
                   );
                 })}
               </div>
-            </motion.div>
-          </div>
+            </div>
 
-          {/* Bottom Daily Notes & Tasks Drawer */}
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{
-              duration: 0.32,
-              delay: 0.11,
-              ease: [0.22, 1, 0.36, 1],
-            }}
-            className="border-t border-stone-200/80 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-950/40 p-3 space-y-2.5 flex-1 flex flex-col"
-          >
-            <div className="flex items-center justify-between gap-2 text-[11px]">
+            {/* Bottom Daily Notes & Tasks Drawer */}
+            <div className="border-t border-stone-200/80 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-950/40 p-2.5 space-y-1.5 flex-1 min-h-0 flex flex-col">
+            <div className="flex items-center justify-between gap-2 text-[10.5px] shrink-0">
               <span className="font-semibold text-stone-700 dark:text-stone-200 truncate">
                 {selectedDateLabel}
               </span>
@@ -663,7 +726,7 @@ export const OverviewCalendarNotes: React.FC<OverviewCalendarNotesProps> = ({
             {/* Quick-Add Composer */}
             <form
               onSubmit={handleAddNote}
-              className="flex items-center gap-1.5"
+              className="flex items-center gap-1.5 shrink-0"
             >
               <input
                 type="text"
@@ -671,7 +734,7 @@ export const OverviewCalendarNotes: React.FC<OverviewCalendarNotesProps> = ({
                 onChange={(e) => setDraftContent(e.target.value)}
                 placeholder="Write a note or daily task..."
                 maxLength={500}
-                className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:border-stone-400"
+                className="flex-1 min-w-0 h-7 px-2.5 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:border-stone-400"
               />
               <input
                 type="time"
@@ -679,13 +742,13 @@ export const OverviewCalendarNotes: React.FC<OverviewCalendarNotesProps> = ({
                 onChange={(e) => setDraftTime(e.target.value)}
                 aria-label="Optional entry time"
                 title="Optional time"
-                className="h-8 px-1.5 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 font-mono text-[11px] tabular-nums text-stone-700 dark:text-stone-200 focus:outline-none focus:border-stone-400 w-[86px] shrink-0"
+                className="h-7 px-1.5 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 font-mono text-[10.5px] tabular-nums text-stone-700 dark:text-stone-200 focus:outline-none focus:border-stone-400 w-[80px] shrink-0"
               />
               <button
                 type="button"
                 onClick={() => setDraftCheckable((v) => !v)}
                 className={cn(
-                  "h-8 w-8 rounded-lg border inline-flex items-center justify-center transition-colors cursor-pointer shrink-0",
+                  "h-7 w-7 rounded-lg border inline-flex items-center justify-center transition-colors cursor-pointer shrink-0",
                   draftCheckable
                     ? "bg-white dark:bg-stone-900 border-stone-300 dark:border-stone-600 text-stone-800 dark:text-stone-200"
                     : "bg-stone-100 dark:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-500 dark:text-stone-400",
@@ -706,12 +769,12 @@ export const OverviewCalendarNotes: React.FC<OverviewCalendarNotesProps> = ({
               <button
                 type="submit"
                 disabled={submitting || !draftContent.trim()}
-                className="h-8 px-2.5 rounded-lg bg-stone-900 text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 text-[11.5px] font-semibold inline-flex items-center gap-1 disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
+                className="h-7 px-2.5 rounded-lg bg-stone-900 text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
               >
                 {submitting ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <Loader2 className="w-3 h-3 animate-spin" />
                 ) : (
-                  <Plus className="w-3.5 h-3.5" />
+                  <Plus className="w-3 h-3" />
                 )}
                 <span>Add</span>
               </button>
@@ -720,7 +783,7 @@ export const OverviewCalendarNotes: React.FC<OverviewCalendarNotesProps> = ({
             {/* Chronological Daily Agenda List */}
             <div
               data-hub-scrollable="true"
-              className="bg-white dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 rounded-lg h-40 flex-1 min-h-[144px] overflow-y-auto divide-y divide-stone-200/70 dark:divide-stone-800"
+              className="bg-white dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 rounded-lg flex-1 min-h-0 overflow-y-auto divide-y divide-stone-200/70 dark:divide-stone-800"
             >
               {loadingMonth && !loadedMonths[visibleMonth] ? (
                 <div className="h-full flex items-center justify-center gap-2 text-xs text-stone-500">
@@ -825,9 +888,10 @@ export const OverviewCalendarNotes: React.FC<OverviewCalendarNotesProps> = ({
                 })
               )}
             </div>
+            </div>
           </motion.div>
-        </motion.div>
-      )}
-    </section>
+        )}
+      </AnimatePresence>
+    </motion.section>
   );
 };

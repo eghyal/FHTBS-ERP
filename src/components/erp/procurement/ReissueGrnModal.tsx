@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/Table";
 import { CloudFileUploader } from "@/components/shared/CloudFileUploader";
 import { AlertCircle, ShieldCheck, Layers } from "lucide-react";
-import { getDailyAuthKey } from "@/utils/auth";
+import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 
 interface ReissueGrnModalProps {
@@ -64,6 +64,7 @@ export const ReissueGrnModal = memo(function ReissueGrnModal({
   setReissueAuthPin,
 }: ReissueGrnModalProps) {
   const { showToast } = useToast();
+  const { requireDailyPin } = useAuth();
   const [internalPin, setInternalPin] = useState("");
   const effectivePin = reissueAuthPin !== undefined ? reissueAuthPin : internalPin;
   const updatePin = setReissueAuthPin || setInternalPin;
@@ -102,8 +103,9 @@ export const ReissueGrnModal = memo(function ReissueGrnModal({
 
   const onFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (effectivePin !== getDailyAuthKey(user?.username)) {
-      showToast("Validation Failed: Invalid 6-digit e-Approval PIN.", "error");
+    if (!requireDailyPin("Re-issue GRN")) return;
+    if (!/^\d{6}$/.test(effectivePin)) {
+      showToast("Please enter a valid 6-digit Daily Auth PIN.", "error");
       return;
     }
     handleReissueGrn(e);
@@ -464,11 +466,12 @@ export const ReissueGrnModal = memo(function ReissueGrnModal({
             </p>
             <Input
               type="password"
+              inputMode="numeric"
               maxLength={6}
               required
               value={effectivePin}
-              onChange={(e) => updatePin(e.target.value.toUpperCase())}
-              placeholder="Enter 6-digit PIN"
+              onChange={(e) => updatePin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              placeholder="Enter 6-digit numeric PIN"
               className="font-mono tracking-[0.5em] bg-white"
             />
           </div>

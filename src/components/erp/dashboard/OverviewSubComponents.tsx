@@ -15,6 +15,8 @@ import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { Input } from "@/components/ui/Input";
 import { Action, hasPermission } from "@/utils/pbac";
+import { KpiCounter, useStaggerBatch } from "@/components/motion/GsapMotion";
+import { UserAvatar } from "@/components/shared/UserAvatar";
 
 interface OverviewTeamStatusStripProps {
   sortedUsers: any[];
@@ -105,9 +107,14 @@ export const OverviewTeamStatusStrip = React.memo(function OverviewTeamStatusStr
                 title={`${u.name || u.username} — ${isOnline ? `On ${u.device_type || "Device"}` : "Offline"}`}
               >
                 <div className="relative shrink-0">
-                  <div className="w-7 h-7 rounded-full bg-stone-200/45 border border-stone-300/60 flex items-center justify-center text-[10px] font-bold text-stone-700">
-                    {getInitials(u.name || u.username)}
-                  </div>
+                  <UserAvatar
+                    src={u.avatar_url}
+                    name={u.name}
+                    username={u.username}
+                    size="sm"
+                    rounded="full"
+                    fallbackClassName="bg-stone-200/45 border-stone-300/60 text-stone-700"
+                  />
                   <span
                     className={cn(
                       "absolute -bottom-0.5 -right-0.5 inline-flex rounded-full h-2.5 w-2.5 border-2 border-white",
@@ -184,13 +191,16 @@ export const OverviewProjectMonitorGrid = React.memo(function OverviewProjectMon
   t,
   onCancelProject,
 }: OverviewProjectMonitorGridProps) {
+  const gridRef = useRef<HTMLDivElement>(null);
+  useStaggerBatch(gridRef, { deps: [monitorData.length] });
+
   return (
     <div className="space-y-3 sm:space-y-4">
       <div className="text-[10px] text-stone-400 font-bold flex items-center gap-2 uppercase tracking-[0.2em]">
         <FolderKanban className="w-3.5 h-3.5 text-stone-900" />
         Active Project Progress Monitor
       </div>
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 sm:gap-5">
+      <div ref={gridRef} className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 sm:gap-5">
         {monitorData.map((mon, i) => {
           const grnProgress =
             mon.prProgress?.total_pr_qty > 0
@@ -204,6 +214,7 @@ export const OverviewProjectMonitorGrid = React.memo(function OverviewProjectMon
           return (
             <div
               key={mon.id || i}
+              data-gsap-card=""
               className="card-elegant p-3.5 sm:p-5 rounded-xl sm:rounded-2xl flex flex-col gap-3.5 sm:gap-4"
             >
               <div className="flex flex-row justify-between items-start gap-2.5">
@@ -270,7 +281,7 @@ export const OverviewProjectMonitorGrid = React.memo(function OverviewProjectMon
                     {t.purchasedItems}
                   </div>
                   <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-stone-900 leading-none">
-                    {mon.prItemCount}{" "}
+                    <KpiCounter value={Number(mon.prItemCount || 0)} />{" "}
                     <span className="text-[9px] uppercase font-bold text-stone-400">
                       sku
                     </span>
@@ -281,7 +292,7 @@ export const OverviewProjectMonitorGrid = React.memo(function OverviewProjectMon
                     {t.stockReady}
                   </div>
                   <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-stone-900 leading-none">
-                    {mon.stockItemCount}{" "}
+                    <KpiCounter value={Number(mon.stockItemCount || 0)} />{" "}
                     <span className="text-[9px] uppercase font-bold text-stone-400">
                       sku
                     </span>
@@ -298,7 +309,7 @@ export const OverviewProjectMonitorGrid = React.memo(function OverviewProjectMon
                           : "text-stone-500",
                       )}
                     >
-                      {grnProgress}%
+                      <KpiCounter value={grnProgress} suffix="%" />
                     </span>
                   </div>
                   <div className="h-1.5 w-full bg-stone-200/60 rounded-full overflow-hidden">
@@ -313,8 +324,8 @@ export const OverviewProjectMonitorGrid = React.memo(function OverviewProjectMon
                     />
                   </div>
                   <div className="text-[9px] font-bold text-stone-400 mt-1.5 text-right tabular-nums">
-                    {mon.prProgress?.total_received_qty || 0} /{" "}
-                    {mon.prProgress?.total_pr_qty || 0} RECEIVED
+                    <KpiCounter value={Number(mon.prProgress?.total_received_qty || 0)} /> /{" "}
+                    <KpiCounter value={Number(mon.prProgress?.total_pr_qty || 0)} /> RECEIVED
                   </div>
                 </div>
               </div>
@@ -461,38 +472,64 @@ export const OverviewActionRequiredPanel = React.memo(function OverviewActionReq
   filteredActions,
   resolveLabel,
 }: OverviewActionRequiredPanelProps) {
+  const listRef = useRef<HTMLDivElement>(null);
+  useStaggerBatch(listRef, {
+    y: 16,
+    stagger: 0.045,
+    deps: [filteredActions.length],
+  });
+
   return (
     <div className="space-y-3 sm:space-y-4 flex flex-col h-full">
       <div className="text-[11px] text-stone-500 font-bold uppercase tracking-widest flex items-center justify-between w-full">
         <span>Action Required</span>
         {actionRequiredCount > 0 && (
           <span className="bg-rose-600 text-white rounded-md text-[10px] px-2 py-0.5 font-bold tracking-normal shadow-2xs tabular-nums">
-            {actionRequiredCount} REQUIRED
+            <KpiCounter value={actionRequiredCount} suffix=" REQUIRED" />
           </span>
         )}
       </div>
       <div className="border border-stone-200/70 rounded-xl sm:rounded-2xl overflow-hidden bg-white shadow-[0_2px_10px_rgba(0,0,0,0.02)] h-[360px] sm:h-[560px] flex flex-col">
-        <div className="p-3.5 sm:p-5 flex-1 overflow-y-auto custom-scrollbar flex flex-col gap-3">
+        <div
+          ref={listRef}
+          data-lenis-prevent=""
+          className="p-3.5 sm:p-5 flex-1 overflow-y-auto custom-scrollbar flex flex-col gap-3"
+        >
           {filteredActions.map((action, i) => (
-            <div
-              key={i}
+            <Link
+              key={`${action.type}-${i}`}
+              data-gsap-card=""
+              to={action.link || "/erp"}
               className={cn(
-                "p-3.5 sm:p-4 rounded-xl border shrink-0 flex flex-col justify-between action-required-card",
+                "p-3.5 sm:p-4 rounded-xl border shrink-0 flex flex-col justify-between action-required-card group transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-stone-300",
                 action.priority === "HIGH"
-                  ? "border-rose-200/80 bg-rose-50/40"
-                  : "border-stone-200/80 bg-stone-50/30",
+                  ? "border-rose-200/80 bg-rose-50/40 hover:border-rose-300 hover:bg-rose-50/70"
+                  : "border-stone-200/80 bg-stone-50/30 hover:border-stone-300 hover:bg-stone-50",
               )}
             >
               <div>
-                <div
-                  className={cn(
-                    "w-8 h-8 rounded-lg shrink-0 flex items-center justify-center mb-2.5",
-                    action.priority === "HIGH"
-                      ? "bg-rose-100 text-rose-600"
-                      : "bg-stone-100 text-stone-600",
-                  )}
-                >
-                  <AlertCircle className="w-4 h-4" />
+                <div className="flex items-start justify-between gap-2 mb-2.5">
+                  <div
+                    className={cn(
+                      "w-8 h-8 rounded-lg shrink-0 flex items-center justify-center",
+                      action.priority === "HIGH"
+                        ? "bg-rose-100 text-rose-600"
+                        : "bg-stone-100 text-stone-600",
+                    )}
+                  >
+                    <AlertCircle className="w-4 h-4" />
+                  </div>
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-0.5 text-[10px] font-bold uppercase tracking-wider transition-colors",
+                      action.priority === "HIGH"
+                        ? "text-rose-700/80 group-hover:text-rose-900"
+                        : "text-stone-500 group-hover:text-stone-900",
+                    )}
+                  >
+                    <span>{resolveLabel || "Open"}</span>
+                    <ChevronRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+                  </span>
                 </div>
                 <div className="text-xs font-bold text-stone-900 tracking-tight uppercase mb-1">
                   {action.title}
@@ -501,7 +538,7 @@ export const OverviewActionRequiredPanel = React.memo(function OverviewActionReq
                   {action.description}
                 </p>
               </div>
-            </div>
+            </Link>
           ))}
           {filteredActions.length === 0 && (
             <div className="flex flex-col items-center justify-center flex-1 text-center text-stone-400 min-h-[160px]">
@@ -548,6 +585,9 @@ export const OverviewArchiveSection = React.memo(function OverviewArchiveSection
   archivedProjects,
   user,
 }: OverviewArchiveSectionProps) {
+  const archiveGridRef = useRef<HTMLDivElement>(null);
+  useStaggerBatch(archiveGridRef, { deps: [archivedProjects.length] });
+
   return (
     <div className="space-y-4 pt-6 sm:pt-8 border-t border-stone-200/50 mt-6 sm:mt-8 block">
       <div className="flex items-center gap-2.5 mb-3">
@@ -563,10 +603,11 @@ export const OverviewArchiveSection = React.memo(function OverviewArchiveSection
           </p>
         </div>
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5">
+      <div ref={archiveGridRef} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5">
         {archivedProjects.map((p) => (
           <div
             key={p.id}
+            data-gsap-card=""
             className="bg-white border border-stone-200/80 p-3.5 sm:p-4 rounded-xl sm:rounded-2xl hover:border-stone-300 transition-all flex flex-col justify-between group shadow-2xs hover:shadow-xs"
           >
             <div>

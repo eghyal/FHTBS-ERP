@@ -8,7 +8,6 @@ import {
   SendHorizontal,
   ThumbsUp,
   Flag,
-  FileText,
   Building2,
   Phone,
   Mail,
@@ -36,7 +35,6 @@ interface LeadScoutDetailModalProps {
   onUpdateStatus: (id: string, status: PotentialCustomerStatus) => void;
   onSaveNotes: (id: string, notes: string) => void;
   onSendOutreach: (id: string, note: string) => void;
-  onConvertToQuotation: (customer: PotentialCustomer) => void;
   onFeedback: (reportId: string, flag: "HELPFUL" | "WRONG_INFO", note: string) => void;
   onDeleteProfile: (customer: PotentialCustomer) => void;
 }
@@ -49,7 +47,6 @@ export function LeadScoutDetailModal({
   onUpdateStatus,
   onSaveNotes,
   onSendOutreach,
-  onConvertToQuotation,
   onFeedback,
   onDeleteProfile,
 }: LeadScoutDetailModalProps) {
@@ -210,15 +207,6 @@ export function LeadScoutDetailModal({
             </span>
           </div>
           <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="primary"
-              size="sm"
-              onClick={() => onConvertToQuotation(customer)}
-              leftIcon={<FileText className="w-3.5 h-3.5" />}
-            >
-              Convert to Quotation
-            </Button>
             <Button type="button" variant="secondary" size="sm" onClick={onClose}>
               Close
             </Button>
@@ -708,7 +696,7 @@ export function LeadScoutDetailModal({
                 Pipeline Status
               </span>
               <div className="flex flex-wrap items-center gap-2">
-                {(["NEW_INTENT", "SCOUTED", "CONTACTED", "CONVERTED", "DROPPED"] as PotentialCustomerStatus[]).map(
+                {(["NEW_INTENT", "SCOUTED", "CONTACTED", "DROPPED"] as PotentialCustomerStatus[]).map(
                   (st) => (
                     <Button
                       key={st}
@@ -723,9 +711,7 @@ export function LeadScoutDetailModal({
                           ? "Profiled"
                           : st === "CONTACTED"
                             ? "Contacted"
-                            : st === "CONVERTED"
-                              ? "Converted"
-                              : "Dropped"}
+                            : "Dropped"}
                     </Button>
                   )
                 )}

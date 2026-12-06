@@ -36,7 +36,6 @@ import {
   buildPoEmailBody,
   dispatchPoEmailClient,
 } from "@/components/erp/procurement/ProcurementBannersAndEmail";
-import { getDailyAuthKey } from "@/utils/auth";
 import { TaxScheme } from "@/lib/financialEngine";
 
 interface PendingPR {
@@ -56,21 +55,42 @@ interface PendingPR {
   unit_price: number | null;
   created_at: string;
   expected_delivery_date?: string;
+  feasible_delivery_date?: string | null;
+  delay_gap_days?: number;
+  is_expedite_required?: boolean | number;
+  preferred_supplier_id?: string | null;
+  preferred_supplier_name?: string | null;
+  consolidated_sources_json?: string | null;
   drawing_reference?: string;
   status: string;
   urgency?: "NORMAL" | "URGENT" | "CRITICAL";
 }
 
-const getSupplierTotalAndPrices = (supplier: any, selectedItems: any[]) => {
+const getSupplierTotalAndPrices = (
+  supplier: any,
+  selectedItems: any[],
+  customPrices?: Record<string, number>,
+) => {
   let total = 0;
   const breakdown: { [itemId: string]: number } = {};
 
-  supplier.item_prices?.forEach((ip: any) => {
-    breakdown[ip.item_id] = ip.unit_price;
+  supplier?.item_prices?.forEach((ip: any) => {
+    if (ip.unit_price > 0) {
+      breakdown[ip.item_id] = ip.unit_price;
+    }
   });
 
   selectedItems.forEach((p) => {
-    const price = breakdown[p.item_id] ?? p.unit_price ?? 0;
+    const custom = customPrices
+      ? (customPrices[p.pr_item_id] ?? customPrices[p.item_id])
+      : undefined;
+    const price =
+      custom && custom > 0
+        ? custom
+        : (breakdown[p.item_id] ?? (p.unit_price > 0 ? p.unit_price : 0));
+    if (price > 0) {
+      breakdown[p.item_id] = price;
+    }
     total += p.qty * price;
   });
 
@@ -80,7 +100,7 @@ const getSupplierTotalAndPrices = (supplier: any, selectedItems: any[]) => {
 export default function Procurement() {
   const [pendingPrs, setPendingPrs] = useState<PendingPR[]>([]);
   const [pos, setPos] = useState<ActivePOItem[]>([]);
-  const { user } = useAuth();
+  const { user, requireDailyPin } = useAuth();
   const { language } = useLanguage();
   const { showToast } = useToast();
   const { shareToForum } = useShare();
@@ -146,9 +166,24 @@ export default function Procurement() {
       );
 
       let fulfilledCount = 0;
+      let preferredMatchCount = 0;
+      let maxLeadTimeDays = 0;
+      const itemPriceById = new Map<string, any>();
+      (supplier.item_prices || []).forEach((ip: any) => {
+        itemPriceById.set(ip.item_id, ip);
+      });
+
       selectedItems.forEach((p) => {
+        const ip = itemPriceById.get(p.item_id);
         if (breakdown[p.item_id] !== undefined && breakdown[p.item_id] > 0) {
           fulfilledCount++;
+        }
+        if (ip?.is_preferred) {
+          preferredMatchCount++;
+        }
+        const lt = Number(ip?.lead_time_days || 0);
+        if (lt > maxLeadTimeDays) {
+          maxLeadTimeDays = lt;
         }
       });
 
@@ -167,22 +202,38 @@ export default function Procurement() {
         }
       }
 
-      const onTimeScore = Math.round(deliveryRate * 100);
-      const proximityKm = Math.floor(
-        3 + (supplier.name.charCodeAt(0) % 25) * 3
+      const onTimeScore = Math.round(
+        supplier.onTimeScore ?? deliveryRate * 100
       );
-      const leadTimeDays = Math.floor(1 + (supplier.name.charCodeAt(1) % 4));
+      const leadTimeDays =
+        maxLeadTimeDays > 0
+          ? maxLeadTimeDays
+          : Number(supplier.leadTimeDays || 4);
+      const resolvedPreferredCount = Math.max(
+        preferredMatchCount,
+        Number(supplier.preferredMatchCount || 0)
+      );
 
       let costRatioModifier = total > 0 ? globalEstimatedCost / total : 1;
       if (costRatioModifier > 1.5) costRatioModifier = 1.5;
       if (costRatioModifier < 0.5) costRatioModifier = 0.5;
       const costSavingsScore = costRatioModifier * 100;
 
+      const preferredScore =
+        totalItemsInBatch > 0
+          ? (resolvedPreferredCount / totalItemsInBatch) * 100
+          : 0;
+      const leadTimeScore = Math.max(
+        20,
+        100 - Math.max(0, leadTimeDays - 2) * 5
+      );
+
       const compositeScore = Math.round(
-        matchPercent * 0.45 +
+        matchPercent * 0.4 +
           costSavingsScore * 0.25 +
           onTimeScore * 0.2 +
-          ((80 - proximityKm) / 80) * 100 * 0.1
+          preferredScore * 0.1 +
+          leadTimeScore * 0.05
       );
 
       return {
@@ -193,8 +244,8 @@ export default function Procurement() {
         fulfilledCount,
         totalItemsInBatch,
         onTimeScore,
-        proximityKm,
         leadTimeDays,
+        preferredMatchCount: resolvedPreferredCount,
         compositeScore: Math.max(15, Math.min(100, compositeScore)),
       };
     });
@@ -232,6 +283,7 @@ export default function Procurement() {
     custom_payment_terms: "",
     rounding_factor: 0,
   });
+  const [customItemPrices, setCustomItemPrices] = useState<Record<string, number>>({});
 
   const handleSelectSupplierInModal = useCallback((rec: any) => {
     const supScheme = (rec.tax_scheme || "DPP_NILAI_LAIN") as TaxScheme;
@@ -447,7 +499,49 @@ export default function Procurement() {
           user?.username
         );
         if (res.ok) {
-          setValidSuppliers(res.data);
+          const loadedSuppliers = Array.isArray(res.data) ? res.data : [];
+          setValidSuppliers(loadedSuppliers);
+
+          if (!revisingPo) {
+            const preferredIds = Array.from(
+              new Set(
+                selectedItemsDetails
+                  .map((p) => p.preferred_supplier_id)
+                  .filter((id): id is string => Boolean(id))
+              )
+            );
+            if (preferredIds.length === 1) {
+              const matchedSupplier = loadedSuppliers.find(
+                (s: any) => s.id === preferredIds[0]
+              );
+              if (matchedSupplier) {
+                setPoForm((prev) =>
+                  prev.supplier_id
+                    ? prev
+                    : {
+                        ...prev,
+                        supplier_id: matchedSupplier.id,
+                        supplier_name: matchedSupplier.name,
+                        supplier_npwp:
+                          matchedSupplier.npwp || prev.supplier_npwp || "",
+                        tax_scheme: (matchedSupplier.tax_scheme ||
+                          "DPP_NILAI_LAIN") as TaxScheme,
+                        tax_category:
+                          matchedSupplier.tax_scheme === "NON_PKP"
+                            ? "NON_PKP"
+                            : "GOODS_DPP_LAIN",
+                        ppn_rate:
+                          matchedSupplier.tax_scheme === "NON_PKP" ? "0" : "12",
+                        pph_rate: "0",
+                        payment_terms:
+                          matchedSupplier.payment_terms ||
+                          prev.payment_terms ||
+                          "Net 30 Days",
+                      }
+                );
+              }
+            }
+          }
         }
       } catch (err) {
         console.error("Error fetching valid suppliers:", err);
@@ -457,7 +551,13 @@ export default function Procurement() {
     };
 
     fetchValidSuppliers();
-  }, [showPoModal, selectedPrItems.size, selectedItemsDetails, user?.username]);
+  }, [
+    showPoModal,
+    selectedPrItems.size,
+    selectedItemsDetails,
+    revisingPo,
+    user?.username,
+  ]);
 
   const fetchPoDetailsForGrn = useCallback(
     async (poid: string) => {
@@ -594,8 +694,9 @@ export default function Procurement() {
 
   const handleCompleteGrn = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (grnAuthPin !== getDailyAuthKey(user?.username)) {
-      showToast("Validation Failed: Invalid Authorization PIN.", "error");
+    if (!requireDailyPin("Goods Receipt Note (GRN)")) return;
+    if (!/^\d{6}$/.test(grnAuthPin)) {
+      showToast("Please enter a valid 6-digit Daily Auth PIN.", "error");
       return;
     }
     setIsSubmitting(true);
@@ -608,6 +709,7 @@ export default function Procurement() {
             po_id: selectedPoDetails.id,
             ...grnForm,
             items: grnItems,
+            pin: grnAuthPin,
           }),
         },
         user?.username
@@ -1001,21 +1103,42 @@ export default function Procurement() {
     });
   }, []);
 
+  const handleSelectBatch = useCallback((prItemIds: string[]) => {
+    setSelectedPrItems(new Set(prItemIds));
+  }, []);
+
   const handleCreatePo = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!revisingPo && selectedPrItems.size === 0) return;
 
     if (!revisingPo) {
-      const missingPriceItems = selectedItemsDetails.filter(
-        (p) =>
-          (!p.unit_price || p.unit_price <= 0) && p.item_type !== "FINISHED"
+      if (!poForm.supplier_id) {
+        showToast("Pembuatan PO diblokir: Pilih supplier terlebih dahulu.", "error");
+        return;
+      }
+
+      const targetSupplier = validSuppliers.find((s) => s.id === poForm.supplier_id);
+      const { breakdown } = getSupplierTotalAndPrices(
+        targetSupplier,
+        selectedItemsDetails,
+        customItemPrices,
       );
 
-      if (missingPriceItems.length > 0 && !poForm.supplier_id) {
+      const missingPriceItems = selectedItemsDetails.filter((p) => {
+        const custom = customItemPrices[p.pr_item_id] ?? customItemPrices[p.item_id];
+        const effectivePrice =
+          custom && custom > 0
+            ? custom
+            : (breakdown[p.item_id] ?? (p.unit_price > 0 ? p.unit_price : 0));
+        return !effectivePrice || effectivePrice <= 0;
+      });
+
+      if (missingPriceItems.length > 0) {
         showToast(
-          `Note: ${missingPriceItems.length} item(s) have no catalog unit price; supplier or standard baseline pricing will be applied.`,
-          "info"
+          `Pembuatan PO diblokir: ${missingPriceItems.length} item belum memiliki harga satuan riil. Seluruh proses pengadaan melarang asumsi atau harga dummy. Masukkan harga penawaran riil sebelum membuat PO.`,
+          "error"
         );
+        return;
       }
     }
 
@@ -1048,6 +1171,7 @@ export default function Procurement() {
         if (res.ok) {
           setShowPoModal(false);
           setRevisingPo(null);
+          setCustomItemPrices({});
           setPoForm({
             supplier_id: "",
             supplier_name: "",
@@ -1085,6 +1209,7 @@ export default function Procurement() {
               rounding_factor: Number(poForm.rounding_factor) || 0,
               service_amount: parseFloat(poForm.service_amount) || 0,
               pr_item_ids: Array.from(selectedPrItems),
+              item_prices: customItemPrices,
             }),
           },
           user?.username
@@ -1094,6 +1219,7 @@ export default function Procurement() {
           const data = res.data;
           setShowPoModal(false);
           setSelectedPrItems(new Set());
+          setCustomItemPrices({});
           setPoForm({
             supplier_id: "",
             supplier_name: "",
@@ -1272,6 +1398,7 @@ export default function Procurement() {
             }
           }}
           onToggleSelection={toggleSelection}
+          onSelectBatch={handleSelectBatch}
           onArchiveFinishedPrs={() => {
             setConfirmModal({
               isOpen: true,
@@ -1417,6 +1544,7 @@ export default function Procurement() {
         onClose={() => {
           setShowPoModal(false);
           setRevisingPo(null);
+          setCustomItemPrices({});
         }}
         revisingPo={revisingPo}
         handleCancelPo={handleCancelPo}
@@ -1433,6 +1561,8 @@ export default function Procurement() {
         validSuppliers={validSuppliers}
         handlePoTaxCategoryChange={handlePoTaxCategoryChange}
         isSubmitting={isSubmitting}
+        customItemPrices={customItemPrices}
+        setCustomItemPrices={setCustomItemPrices}
       />
       <ConfirmModal
         isOpen={confirmModal.isOpen}

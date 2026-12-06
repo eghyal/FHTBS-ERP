@@ -260,17 +260,6 @@ export const authRateLimiter = rateLimit({
   validate: rateLimitValidate,
 });
 
-export const verifyRateLimiter = rateLimit({
-  windowMs: 10 * 60 * 1000,
-  max: 60,
-  message: {
-    error: "Too many document verification requests. Please wait a few minutes.",
-  },
-  standardHeaders: true,
-  legacyHeaders: false,
-  validate: rateLimitValidate,
-});
-
 export const sensitiveWriteRateLimiter = rateLimit({
   windowMs: 5 * 60 * 1000,
   max: 60,
@@ -349,7 +338,7 @@ export function createSecurityRouter(): express.Router {
         recentCspViolations: cspViolationLog.slice(0, 25),
         corsPolicy: "strict-origin-allowlist",
         csrfProtection: "origin-and-custom-header",
-        rateLimiters: ["auth", "verify", "sensitive-write", "general-api"],
+        rateLimiters: ["auth", "sensitive-write", "general-api"],
       });
     },
   );

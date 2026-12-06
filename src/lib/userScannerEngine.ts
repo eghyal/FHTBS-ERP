@@ -12,6 +12,12 @@
 import crypto from "crypto";
 import dns from "dns/promises";
 import net from "net";
+import {
+  PUBLIC_FREE_EMAIL_DOMAINS,
+  isCorporateBusinessEmail,
+} from "./emailDomainUtils.ts";
+
+export { PUBLIC_FREE_EMAIL_DOMAINS, isCorporateBusinessEmail };
 
 export type OsintCategory =
   | "DEVELOPER"
@@ -102,10 +108,9 @@ export interface OsintModuleDescriptor {
 }
 
 const DEFAULT_TIMEOUT_MS = 3500;
-const DEFAULT_CONCURRENCY = Math.max(
-  4,
-  Math.min(18, Number(process.env.SCOUT_OSINT_CONCURRENCY) || 12),
-);
+const envConcurrency =
+  typeof process !== "undefined" ? Number(process.env?.SCOUT_OSINT_CONCURRENCY) : 0;
+const DEFAULT_CONCURRENCY = Math.max(4, Math.min(18, envConcurrency || 12));
 
 const ROLE_EMAIL_PREFIXES = new Set([
   "info",
@@ -131,76 +136,6 @@ const BROWSER_HEADERS: Record<string, string> = {
   Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.7",
   "Accept-Language": "en-US,en;q=0.9",
 };
-
-export const PUBLIC_FREE_EMAIL_DOMAINS = new Set([
-  "gmail.com",
-  "googlemail.com",
-  "yahoo.com",
-  "yahoo.co.id",
-  "yahoo.co.uk",
-  "ymail.com",
-  "rocketmail.com",
-  "hotmail.com",
-  "hotmail.co.id",
-  "outlook.com",
-  "outlook.co.id",
-  "live.com",
-  "msn.com",
-  "icloud.com",
-  "me.com",
-  "mac.com",
-  "mail.com",
-  "email.com",
-  "aol.com",
-  "zoho.com",
-  "protonmail.com",
-  "proton.me",
-  "gmx.com",
-  "gmx.net",
-  "tutanota.com",
-  "tutamail.com",
-  "yandex.com",
-  "yandex.ru",
-]);
-
-const DISPOSABLE_EMAIL_DOMAINS = new Set([
-  "mailinator.com",
-  "guerrillamail.com",
-  "10minutemail.com",
-  "tempmail.com",
-  "temp-mail.org",
-  "yopmail.com",
-  "throwaway.email",
-  "sharklasers.com",
-  "trashmail.com",
-  "dispostable.com",
-  "getnada.com",
-  "fakeinbox.com",
-]);
-
-export function isCorporateBusinessEmail(emailStr?: string | null): {
-  isCorporate: boolean;
-  domain: string;
-  isFreeMail: boolean;
-  isDisposable: boolean;
-} {
-  if (!emailStr || !emailStr.includes("@")) {
-    return { isCorporate: false, domain: "", isFreeMail: false, isDisposable: false };
-  }
-  const email = emailStr.toLowerCase().trim();
-  const domain = email.split("@")[1]?.trim() || "";
-  if (!domain || !domain.includes(".")) {
-    return { isCorporate: false, domain, isFreeMail: false, isDisposable: false };
-  }
-  const isFreeMail = PUBLIC_FREE_EMAIL_DOMAINS.has(domain);
-  const isDisposable = DISPOSABLE_EMAIL_DOMAINS.has(domain);
-  return {
-    isCorporate: !isFreeMail && !isDisposable && domain.length >= 4,
-    domain,
-    isFreeMail,
-    isDisposable,
-  };
-}
 
 /**
  * SSRF Guard: Ensures an IP address is strictly routable public internet space.

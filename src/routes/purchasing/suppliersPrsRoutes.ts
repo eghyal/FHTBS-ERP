@@ -134,21 +134,45 @@ export function registerSuppliersPrsRoutes(purchasingRouter: Router) {
           )
           .all() as any[];
 
-        const priceMapBySupplier = new Map<string, { item_id: string; unit_price: number }[]>();
+        const priceMapBySupplier = new Map<
+          string,
+          {
+            item_id: string;
+            unit_price: number;
+            lead_time_days: number | null;
+            is_preferred: number;
+            moq: number;
+          }[]
+        >();
         if (itemIds.length > 0) {
           const placeholders = itemIds.map(() => "?").join(",");
           const allPrices = db
             .prepare(
-              `SELECT supplier_id, item_id, unit_price FROM item_supplier_prices WHERE item_id IN (${placeholders})`,
+              `SELECT isp.supplier_id, isp.item_id, isp.unit_price,
+                      COALESCE(isp.lead_time_days, i.lead_time_days, 4) as lead_time_days,
+                      COALESCE(isp.is_preferred, 0) as is_preferred,
+                      COALESCE(isp.moq, i.moq, 1) as moq
+               FROM item_supplier_prices isp
+               LEFT JOIN items i ON i.id = isp.item_id
+               WHERE isp.item_id IN (${placeholders})`,
             )
             .all(...itemIds) as {
             supplier_id: string;
             item_id: string;
             unit_price: number;
+            lead_time_days: number | null;
+            is_preferred: number;
+            moq: number;
           }[];
           for (const p of allPrices) {
             const list = priceMapBySupplier.get(p.supplier_id) || [];
-            list.push({ item_id: p.item_id, unit_price: p.unit_price });
+            list.push({
+              item_id: p.item_id,
+              unit_price: p.unit_price,
+              lead_time_days: p.lead_time_days,
+              is_preferred: p.is_preferred,
+              moq: p.moq,
+            });
             priceMapBySupplier.set(p.supplier_id, list);
           }
         }
@@ -1524,9 +1548,33 @@ export function registerSuppliersPrsRoutes(purchasingRouter: Router) {
           pri.spec,
           pri.qty,
           i.uom,
-          COALESCE(NULLIF(pri.unit_price, 0), (SELECT MIN(isp.unit_price) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0), i.unit_price, 0) as unit_price,
+          COALESCE(
+            NULLIF(pri.unit_price, 0),
+            (SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1),
+            i.unit_price,
+            0
+          ) as unit_price,
           pr.created_at,
-          pri.expected_delivery_date,
+          COALESCE(pri.feasible_delivery_date, pri.expected_delivery_date) as expected_delivery_date,
+          pri.feasible_delivery_date,
+          pri.target_need_date,
+          COALESCE(pri.delay_gap_days, 0) as delay_gap_days,
+          COALESCE(pri.is_expedite_required, 0) as is_expedite_required,
+          pri.wave_number,
+          pri.station_focus,
+          pri.lot_split_label,
+          pri.consolidated_sources_json,
+          pri.plan_id,
+          pp.plan_code,
+          COALESCE(pri.lot_sizing_policy, i.lot_sizing_policy, 'MOQ_MULTIPLE') as lot_sizing_policy,
+          pri.preferred_supplier_id,
+          COALESCE(pri.preferred_supplier_name, pref_sup.name) as preferred_supplier_name,
+          COALESCE(
+            (SELECT isp.lead_time_days FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.supplier_id = pri.preferred_supplier_id LIMIT 1),
+            (SELECT isp.lead_time_days FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1),
+            i.lead_time_days,
+            4
+          ) as lead_time_days,
           pr.drawing_reference,
           pr.status,
           pr.urgency,
@@ -1541,14 +1589,17 @@ export function registerSuppliersPrsRoutes(purchasingRouter: Router) {
         JOIN purchase_requests pr ON pri.pr_id = pr.id
         LEFT JOIN projects p ON pr.project_id = p.id
         JOIN items i ON pri.item_id = i.id
+        LEFT JOIN suppliers pref_sup ON pri.preferred_supplier_id = pref_sup.id
+        LEFT JOIN procurement_plans pp ON pri.plan_id = pp.id
         LEFT JOIN general_requests gr ON (pr.general_request_id = gr.id OR gr.pr_id = pr.id)
         WHERE pri.po_id IS NULL
-          AND pri.plan_id IS NULL
+          AND (pri.plan_id IS NULL OR pr.status IN ('AUTHORIZED', 'APPROVED', 'PARTIAL_ORDERED'))
           AND COALESCE(pr.archived, 0) = 0
           AND (p.status IS NULL OR pr.project_id IN ('GENERAL', 'CONSUMABLE', 'TRANSPORTATION', 'OTHERS') OR p.status NOT IN ('CANCELLED', 'CLOSED', 'FINISHED'))
           AND (pr.status NOT IN ('DRAFTED', 'REVISION', 'CANCELLED') OR (pr.status = 'CANCELLED' AND pr.cancelled_at >= datetime('now', '-1 day')))
         ORDER BY
           CASE pr.urgency WHEN 'CRITICAL' THEN 1 WHEN 'URGENT' THEN 2 ELSE 3 END ASC,
+          COALESCE(pri.feasible_delivery_date, pri.expected_delivery_date, '9999-12-31') ASC,
           pr.created_at DESC
       `,
           )

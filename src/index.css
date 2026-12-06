@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "lenis/dist/lenis.css";
 @plugin "@tailwindcss/typography";
 @source not "../server.ts";
 @source not "./routes";
@@ -224,26 +225,9 @@ html:not(.dark) .hris-theme button.bg-stone-900:hover {
   border: 1px solid #e2e3ea;
 }
 
-@keyframes hrisFloatSlow {
-  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-  50% { transform: translate3d(20px, -20px, 0) scale(1.05); }
-}
-
-@keyframes hrisFloatReverse {
-  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-  50% { transform: translate3d(-20px, 16px, 0) scale(1.04); }
-}
-
-.hris-blob-1 {
-  animation: hrisFloatSlow 14s ease-in-out infinite;
-  will-change: transform;
-  backface-visibility: hidden;
-}
-
+.hris-blob-1,
 .hris-blob-2 {
-  animation: hrisFloatReverse 16s ease-in-out infinite;
-  will-change: transform;
-  backface-visibility: hidden;
+  transform: translate3d(0, 0, 0);
 }
 
 /* Viewport Off-Screen Render Optimization for Long Mobile Lists & Catalogs */
@@ -271,7 +255,6 @@ html {
   font-size: 15px;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
-  scroll-behavior: smooth;
 }
 
 @media (max-width: 639px) {
@@ -1893,33 +1876,6 @@ html.dark .theme-toggle-thumb {
 /* ==========================================================================
    HRIS AMBIENT FROSTED GLASS AURORA BLOBS ANIMATION
    ========================================================================== */
-@keyframes hrisBlobFloat1 {
-  0%, 100% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  50% {
-    transform: translate3d(24px, 18px, 0) scale(1.06);
-  }
-}
-
-@keyframes hrisBlobFloat2 {
-  0%, 100% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  50% {
-    transform: translate3d(-20px, -16px, 0) scale(1.05);
-  }
-}
-
-.hris-blob-1 {
-  animation: hrisBlobFloat1 16s ease-in-out infinite;
-  will-change: transform;
-}
-
-.hris-blob-2 {
-  animation: hrisBlobFloat2 20s ease-in-out infinite;
-  will-change: transform;
-}
 /* ==========================================================================
    MESSAGES / FORUM DARK MODE AVATAR, BUBBLES & TEXT REFINEMENT
    ========================================================================== */
@@ -2040,19 +1996,16 @@ html.dark :is(.forum-bubble-mine, .forum-bubble-peer) a:has(.font-mono) {
   overflow: hidden;
   background: linear-gradient(
     135deg,
-    rgba(255, 255, 255, 0.74) 0%,
-    rgba(255, 255, 255, 0.44) 52%,
-    rgba(255, 255, 255, 0.65) 100%
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(250, 250, 249, 0.84) 52%,
+    rgba(255, 255, 255, 0.9) 100%
   ) !important;
-  backdrop-filter: blur(20px) saturate(125%) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(125%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.92) !important;
+  border: 1px solid rgba(255, 255, 255, 0.94) !important;
   box-shadow:
-    0 6px 20px -6px rgba(28, 25, 23, 0.05),
-    0 2px 5px -1px rgba(28, 25, 23, 0.025),
-    0 0 0 1px rgba(28, 25, 23, 0.04),
-    inset 0 1.5px 1.5px 0 rgba(255, 255, 255, 1),
-    inset 0 -1px 1px 0 rgba(255, 255, 255, 0.6) !important;
+    0 6px 18px -6px rgba(28, 25, 23, 0.06),
+    0 2px 5px -1px rgba(28, 25, 23, 0.03),
+    0 0 0 1px rgba(28, 25, 23, 0.045),
+    inset 0 1.5px 1.5px 0 rgba(255, 255, 255, 1) !important;
 }
 
 .public-glass-badge::before {
@@ -2061,8 +2014,8 @@ html.dark :is(.forum-bubble-mine, .forum-bubble-peer) a:has(.font-mono) {
   inset: 0;
   background: linear-gradient(
     120deg,
-    rgba(255, 255, 255, 0.68) 0%,
-    rgba(255, 255, 255, 0.12) 44%,
+    rgba(255, 255, 255, 0.6) 0%,
+    rgba(255, 255, 255, 0.08) 44%,
     rgba(255, 255, 255, 0) 64%
   );
   pointer-events: none;
@@ -2073,17 +2026,14 @@ html.dark :is(.forum-bubble-mine, .forum-bubble-peer) a:has(.font-mono) {
   overflow: hidden;
   background: linear-gradient(
     135deg,
-    rgba(28, 25, 23, 0.58) 0%,
-    rgba(28, 25, 23, 0.38) 52%,
-    rgba(28, 25, 23, 0.5) 100%
+    rgba(24, 21, 19, 0.78) 0%,
+    rgba(28, 25, 23, 0.68) 52%,
+    rgba(24, 21, 19, 0.74) 100%
   ) !important;
-  backdrop-filter: blur(20px) saturate(125%) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(125%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.25) !important;
+  border: 1px solid rgba(255, 255, 255, 0.24) !important;
   box-shadow:
-    0 8px 24px -6px rgba(0, 0, 0, 0.22),
-    inset 0 1px 1px 0 rgba(255, 255, 255, 0.45),
-    inset 0 -1px 1px 0 rgba(255, 255, 255, 0.12) !important;
+    0 8px 20px -6px rgba(0, 0, 0, 0.22),
+    inset 0 1px 1px 0 rgba(255, 255, 255, 0.38) !important;
 }
 
 .public-glass-badge-dark::before {
@@ -2092,8 +2042,8 @@ html.dark :is(.forum-bubble-mine, .forum-bubble-peer) a:has(.font-mono) {
   inset: 0;
   background: linear-gradient(
     120deg,
-    rgba(255, 255, 255, 0.22) 0%,
-    rgba(255, 255, 255, 0.04) 45%,
+    rgba(255, 255, 255, 0.18) 0%,
+    rgba(255, 255, 255, 0.03) 45%,
     rgba(255, 255, 255, 0) 65%
   );
   pointer-events: none;
@@ -2104,19 +2054,16 @@ html.dark :is(.forum-bubble-mine, .forum-bubble-peer) a:has(.font-mono) {
   overflow: hidden;
   background: linear-gradient(
     135deg,
-    rgba(255, 255, 255, 0.74) 0%,
-    rgba(255, 255, 255, 0.42) 52%,
-    rgba(255, 255, 255, 0.64) 100%
+    rgba(255, 255, 255, 0.94) 0%,
+    rgba(250, 250, 249, 0.86) 52%,
+    rgba(255, 255, 255, 0.92) 100%
   ) !important;
-  backdrop-filter: blur(22px) saturate(125%) !important;
-  -webkit-backdrop-filter: blur(22px) saturate(125%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.94) !important;
+  border: 1px solid rgba(255, 255, 255, 0.96) !important;
   box-shadow:
-    0 8px 24px -8px rgba(28, 25, 23, 0.055),
-    0 2px 6px -1px rgba(28, 25, 23, 0.025),
+    0 8px 22px -8px rgba(28, 25, 23, 0.06),
+    0 2px 6px -1px rgba(28, 25, 23, 0.03),
     0 0 0 1px rgba(28, 25, 23, 0.045),
-    inset 0 1.5px 1.5px 0 rgba(255, 255, 255, 1),
-    inset 0 -1px 1.5px 0 rgba(255, 255, 255, 0.65) !important;
+    inset 0 1.5px 1.5px 0 rgba(255, 255, 255, 1) !important;
   transition:
     transform 0.25s cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 0.25s cubic-bezier(0.22, 1, 0.36, 1),
@@ -2129,8 +2076,8 @@ html.dark :is(.forum-bubble-mine, .forum-bubble-peer) a:has(.font-mono) {
   inset: 0;
   background: linear-gradient(
     125deg,
-    rgba(255, 255, 255, 0.7) 0%,
-    rgba(255, 255, 255, 0.12) 42%,
+    rgba(255, 255, 255, 0.65) 0%,
+    rgba(255, 255, 255, 0.1) 42%,
     rgba(255, 255, 255, 0) 64%
   );
   pointer-events: none;
@@ -2140,50 +2087,46 @@ html.dark :is(.forum-bubble-mine, .forum-bubble-peer) a:has(.font-mono) {
   transform: translateY(-1.5px);
   background: linear-gradient(
     135deg,
-    rgba(255, 255, 255, 0.82) 0%,
-    rgba(255, 255, 255, 0.52) 52%,
-    rgba(255, 255, 255, 0.72) 100%
+    rgba(255, 255, 255, 0.98) 0%,
+    rgba(250, 250, 249, 0.92) 52%,
+    rgba(255, 255, 255, 0.96) 100%
   ) !important;
   box-shadow:
-    0 12px 28px -8px rgba(28, 25, 23, 0.08),
-    0 3px 8px -2px rgba(28, 25, 23, 0.035),
+    0 12px 26px -8px rgba(28, 25, 23, 0.09),
+    0 3px 8px -2px rgba(28, 25, 23, 0.04),
     0 0 0 1px rgba(28, 25, 23, 0.06),
-    inset 0 1.5px 2px 0 rgba(255, 255, 255, 1),
-    inset 0 -1px 1.5px 0 rgba(255, 255, 255, 0.75) !important;
+    inset 0 1.5px 2px 0 rgba(255, 255, 255, 1) !important;
 }
 
 .public-glass-icon-well {
   position: relative;
   background: linear-gradient(
     145deg,
-    rgba(255, 255, 255, 0.82) 0%,
-    rgba(255, 255, 255, 0.48) 100%
+    rgba(255, 255, 255, 0.94) 0%,
+    rgba(245, 245, 244, 0.78) 100%
   ) !important;
-  border: 1px solid rgba(255, 255, 255, 0.92) !important;
-  backdrop-filter: blur(14px) saturate(120%);
-  -webkit-backdrop-filter: blur(14px) saturate(120%);
+  border: 1px solid rgba(255, 255, 255, 0.95) !important;
   box-shadow:
     0 2px 5px -1px rgba(28, 25, 23, 0.04),
     0 0 0 1px rgba(28, 25, 23, 0.03),
     inset 0 1px 1px 0 rgba(255, 255, 255, 1);
 }
 
-/* Faint (samar) Gaussian-blurred color accent inside glass badges */
+/* Soft radial color accent inside glass badges without offscreen Gaussian filter textures */
 .public-glass-accent-blur {
   position: absolute;
   pointer-events: none;
   border-radius: 9999px;
-  filter: blur(20px);
-  -webkit-filter: blur(20px);
-  opacity: 0.07;
-  transform: translateZ(0);
-  transition: opacity 0.35s ease, filter 0.35s ease;
+  opacity: 0.1;
+  mask-image: radial-gradient(circle at center, #000 0%, transparent 72%);
+  -webkit-mask-image: radial-gradient(circle at center, #000 0%, transparent 72%);
+  transition: opacity 0.25s ease;
 }
 
 .group:hover .public-glass-accent-blur,
 .public-glass-stat-card:hover .public-glass-accent-blur,
 .public-glass-badge:hover .public-glass-accent-blur {
-  opacity: 0.11;
+  opacity: 0.15;
 }
 
 /* ============================================================================
@@ -2589,6 +2532,61 @@ button.tophub-close-btn svg {
   stroke: #ffffff !important;
 }
 
+/* Overview TopHub close button idle slow bounce animation:
+   Organic non-linear curve with buoyant acceleration, apex weightless float,
+   gravitational descent, soft elastic cushion, and a breathing pause */
+@keyframes tophub-slow-bounce {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    animation-timing-function: cubic-bezier(0.33, 0, 0.2, 1);
+  }
+  15% {
+    transform: translate3d(0, 0, 0) scale(1);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  44% {
+    transform: translate3d(0, -8px, 0) scale(1.035);
+    animation-timing-function: cubic-bezier(0.3, 0.75, 0.45, 1);
+  }
+  56% {
+    transform: translate3d(0, -8.8px, 0) scale(1.04);
+    animation-timing-function: cubic-bezier(0.65, 0.05, 0.36, 1);
+  }
+  76% {
+    transform: translate3d(0, 1px, 0) scale(0.985);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  86% {
+    transform: translate3d(0, -1.2px, 0) scale(1.01);
+    animation-timing-function: cubic-bezier(0.33, 1, 0.68, 1);
+  }
+  95% {
+    transform: translate3d(0, 0, 0) scale(1);
+    animation-timing-function: cubic-bezier(0.33, 1, 0.68, 1);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.tophub-close-bounce-wrap {
+  display: inline-flex;
+  animation: tophub-slow-bounce 2.8s cubic-bezier(0.25, 0.1, 0.25, 1) infinite;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.tophub-close-bounce-wrap:hover,
+.tophub-close-bounce-wrap:focus-within {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tophub-close-bounce-wrap {
+    animation: none !important;
+  }
+}
+
 /* Overview TopHub progress & scrubber bars in Light and Dark mode */
 html:not(.dark) .tophub-progress-fill {
   background-color: #1c1917 !important;
@@ -2597,3 +2595,30 @@ html:not(.dark) .tophub-progress-fill {
 html.dark .tophub-progress-fill {
   background-color: #f5f5f4 !important;
 }
+
+/* Overview TopHub slider bars & points: gray bar, black point in light mode */
+html:not(.dark) .tophub-slider-fill {
+  background-color: #a8a29e !important;
+}
+
+html.dark .tophub-slider-fill {
+  background-color: #78716c !important;
+}
+
+html:not(.dark) .tophub-slider-point {
+  background-color: #1c1917 !important;
+}
+
+html.dark .tophub-slider-point {
+  background-color: #f5f5f4 !important;
+}
+
+/* Overview TopHub slider track uniform thickness */
+.tophub-slider-track {
+  height: 3px !important;
+  max-height: 3px !important;
+  min-height: 3px !important;
+}
+
+
+

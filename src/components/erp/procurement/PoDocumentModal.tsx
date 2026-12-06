@@ -6,7 +6,13 @@ import { canViewDocFinancials } from "@/utils/rbacFinancials";
 import { ConfidentialBadge } from "@/components/shared/ConfidentialBadge";
 import { PdfPreviewWrapper } from "@/components/shared/PdfPreviewWrapper";
 import { PrintTemplate } from "@/components/erp/PrintTemplate";
-import { Download, QrCode } from "lucide-react";
+import { Download } from "lucide-react";
+import { QrSigStampCard } from "@/components/shared/QrSigBadge";
+import { SignatureIdentityBlock } from "@/components/shared/SignatureIdentityBlock";
+import {
+  resolveSignerIdentity,
+  useUserDirectory,
+} from "@/utils/signatureIdentity";
 import { formatIDR, formatIDRWithDecimals } from "@/lib/utils";
 import {
   calculateFinancialBreakdown,
@@ -37,6 +43,7 @@ export const PoDocumentModal = memo(function PoDocumentModal({
   maskFinancials,
 }: PoDocumentModalProps) {
   const { user } = useAuth();
+  const directory = useUserDirectory();
   const canViewPrices =
     maskFinancials !== undefined
       ? !maskFinancials
@@ -44,31 +51,58 @@ export const PoDocumentModal = memo(function PoDocumentModal({
 
   if (!selectedPoDetails) return null;
 
+  const creatorIdentity = resolveSignerIdentity({
+    rawSigner: selectedPoDetails.created_by,
+    explicitName: selectedPoDetails.created_by_name,
+    fallbackName: "Procurement Officer",
+    fallbackTitle: "Purchasing Staff",
+    directory,
+    currentUser: user,
+  });
+
+  const isPoApproved =
+    selectedPoDetails.auth_doc_name?.includes("Digitally") ||
+    ["APPROVED", "ORDERED", "PARTIAL_RECEIVED", "RECEIVED"].includes(
+      String(selectedPoDetails.status || "").toUpperCase(),
+    );
+
+  const approverIdentity = resolveSignerIdentity({
+    rawSigner:
+      selectedPoDetails.auth_doc_name || selectedPoDetails.approved_by,
+    explicitName: selectedPoDetails.approved_by_name,
+    fallbackName: "Procurement Manager",
+    fallbackTitle: "Purchasing Manager",
+    directory,
+    currentUser: isPoApproved ? user : null,
+  });
+
   const printContent = (
     <PdfPreviewWrapper>
       <PrintTemplate
         ref={poDocRef}
-            documentTitleId="PURCHASE ORDER"
-            documentTitleEn="PURCHASE ORDER"
-            documentNameId="purchase order"
-            documentNameEn="purchase order"
-            date={
-              selectedPoDetails.created_at
-                ? new Date(selectedPoDetails.created_at).toLocaleDateString(
-                    "en-US",
-                    {
-                      timeZone: "Asia/Jakarta",
-                      year: "numeric",
-                      month: "short",
-                      day: "numeric",
-                    },
-                  )
-                : ""
-            }
-            referenceNumber={selectedPoDetails.po_number || selectedPoDetails.id}
-            documentId={selectedPoDetails.po_number || selectedPoDetails.id}
-            isDraft={selectedPoDetails.status === "DRAFTED"}
-          >
+        documentTitleId="PURCHASE ORDER"
+        documentTitleEn="PURCHASE ORDER"
+        documentNameId="purchase order"
+        documentNameEn="purchase order"
+        date={
+          selectedPoDetails.created_at
+            ? new Date(selectedPoDetails.created_at).toLocaleDateString(
+                "en-US",
+                {
+                  timeZone: "Asia/Jakarta",
+                  year: "numeric",
+                  month: "short",
+                  day: "numeric",
+                },
+              )
+            : ""
+        }
+        referenceNumber={selectedPoDetails.po_number || selectedPoDetails.id}
+        documentId={selectedPoDetails.po_number || selectedPoDetails.id}
+        docType="PO"
+        signerIdentifier={approverIdentity.username || creatorIdentity.username}
+        isDraft={selectedPoDetails.status === "DRAFTED"}
+      >
             {/* PO Details Header */}
             <div className="grid grid-cols-2 gap-6 mb-6">
               <div>
@@ -305,49 +339,61 @@ export const PoDocumentModal = memo(function PoDocumentModal({
 
             {/* Signatures */}
             <div className="mt-4 pt-3 border-t border-stone-200 grid grid-cols-2 gap-8 text-center">
-              <div>
-                <div className="text-xs font-black uppercase tracking-wider text-stone-900 mb-0.5">
+              <div className="flex flex-col items-center">
+                <div className="text-[10px] font-black uppercase tracking-wider text-stone-900 mb-1.5">
                   Created By
                 </div>
-                <div className="text-[10px] text-stone-500 uppercase font-bold mb-1">Procurement Team</div>
-                <div className="h-10 flex items-center justify-center my-0.5">
-                  <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 px-3 py-1 rounded-lg">
-                    <QrCode className="w-5 h-5 text-emerald-600 shrink-0" />
-                    <div className="text-left">
-                      <div className="text-[10px] font-black text-emerald-800 uppercase leading-none mb-0.5">Validated System</div>
-                      <div className="text-[10px] font-mono text-emerald-700 leading-none">
-                        {new Date(selectedPoDetails.created_at || Date.now()).toLocaleDateString("en-US")}
-                      </div>
-                    </div>
-                  </div>
+                <div className="min-h-12 flex items-center justify-center my-0.5">
+                  <QrSigStampCard
+                    docType="PO"
+                    docId={selectedPoDetails.po_number || selectedPoDetails.id}
+                    docRef={selectedPoDetails.po_number || selectedPoDetails.id}
+                    slot="CREATED_BY"
+                    signerIdentifier={creatorIdentity.username}
+                    title="Validated System"
+                    subtitle={new Date(
+                      selectedPoDetails.created_at || Date.now(),
+                    ).toLocaleDateString("en-US")}
+                    compact
+                  />
                 </div>
-                <div className="mt-1 text-xs font-bold uppercase text-stone-900 border-t border-stone-200 pt-1">
-                  Procurement Officer
-                </div>
+                <SignatureIdentityBlock
+                  name={creatorIdentity.name}
+                  departmentLevel={creatorIdentity.title}
+                  compact
+                  className="w-56"
+                />
               </div>
-              <div>
-                <div className="text-xs font-black uppercase tracking-wider text-stone-900 mb-0.5">
+              <div className="flex flex-col items-center">
+                <div className="text-[10px] font-black uppercase tracking-wider text-stone-900 mb-1.5">
                   Approved By
                 </div>
-                <div className="text-[10px] text-stone-500 uppercase font-bold mb-1">Procurement Manager</div>
-                <div className="h-10 flex items-center justify-center my-0.5">
-                  {selectedPoDetails.auth_doc_name?.includes("Digitally") ? (
-                    <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 px-3 py-1 rounded-lg">
-                      <QrCode className="w-5 h-5 text-emerald-600 shrink-0" />
-                      <div className="text-left">
-                        <div className="text-[10px] font-black text-emerald-800 uppercase leading-none mb-0.5">Validated Securely</div>
-                        <div className="text-[10px] font-mono text-emerald-700 leading-none">Digital Approval PIN</div>
-                      </div>
-                    </div>
+                <div className="min-h-12 flex items-center justify-center my-0.5">
+                  {isPoApproved ? (
+                    <QrSigStampCard
+                      docType="PO"
+                      docId={selectedPoDetails.po_number || selectedPoDetails.id}
+                      docRef={selectedPoDetails.po_number || selectedPoDetails.id}
+                      slot="APPROVED_BY"
+                      signerIdentifier={approverIdentity.username}
+                      title="Validated Securely"
+                      subtitle="Ed25519 QRSig"
+                      compact
+                    />
                   ) : (
-                    <div className="border border-dashed border-stone-300 rounded-lg px-3 py-1 bg-stone-50 flex items-center justify-center">
-                      <span className="text-[10px] font-bold text-stone-400 uppercase tracking-wider">Awaiting PIN Authorization</span>
+                    <div className="border border-dashed border-stone-300 rounded-lg px-3 py-2 bg-stone-50 flex items-center justify-center">
+                      <span className="text-[9.5px] font-bold text-stone-400 uppercase tracking-wider">
+                        Awaiting PIN Authorization
+                      </span>
                     </div>
                   )}
                 </div>
-                <div className="mt-1 text-xs font-bold uppercase text-stone-900 border-t border-stone-200 pt-1">
-                  Procurement Manager
-                </div>
+                <SignatureIdentityBlock
+                  name={approverIdentity.name}
+                  departmentLevel={approverIdentity.title}
+                  compact
+                  className="w-56"
+                />
               </div>
             </div>
           </PrintTemplate>

@@ -8,7 +8,9 @@ import type {
   WaveGanttRow,
 } from "./ganttTypes";
 import {
+  addWorkingDaysIso,
   evaluateWaveWorkingDaySchedule,
+  resolveQcBufferDays,
   workingDaysBetweenIso,
 } from "@/utils/procurementCalcEngine";
 
@@ -66,6 +68,7 @@ export function computeTimelineBounds(
     const eff = getEffectiveWaveDates(w);
     if (eff.orderDate) allDates.push(eff.orderDate);
     if (eff.arrivalDate) allDates.push(eff.arrivalDate);
+    if (w.qc_ready_date) allDates.push(w.qc_ready_date);
     if (w.production_need_date) allDates.push(w.production_need_date);
     const pEnd =
       w.process_end_date ||
@@ -253,6 +256,10 @@ export function computeLiveBottleneckMetrics(
       workingDaysBetweenIso(eff.orderDate, eff.arrivalDate),
     );
     const effectiveMaxLt = Math.max(maxItemLt, actualWorkingDuration);
+    const qcBufferDays = resolveQcBufferDays(
+      leadTimeBufferDays,
+      w.qc_buffer_days,
+    );
 
     const scheduleEval = evaluateWaveWorkingDaySchedule({
       orderDate: eff.orderDate,
@@ -260,36 +267,45 @@ export function computeLiveBottleneckMetrics(
       productionNeedDate: w.production_need_date || eff.arrivalDate,
       maxLeadTimeDays: effectiveMaxLt,
       bufferWorkingDays: leadTimeBufferDays,
+      qcBufferDays,
       todayIso,
     });
 
     const isDurationCompressed = actualWorkingDuration < maxItemLt;
     const isBottleneck = scheduleEval.is_bottleneck;
+    const minPostQcStaging = Math.max(0, leadTimeBufferDays - qcBufferDays);
     const severity: "CRITICAL" | "WARNING" | "OPTIMAL" = isBottleneck
       ? "CRITICAL"
       : scheduleEval.is_expedite_required ||
-          scheduleEval.feasible_slack_days < leadTimeBufferDays ||
+          scheduleEval.feasible_slack_days < minPostQcStaging ||
           isDurationCompressed
         ? "WARNING"
         : "OPTIMAL";
 
-    let reason = "Working-day procurement window and BOP handover on schedule";
+    let reason = `4-stage material prep (Order → ETA → ${qcBufferDays}wd QC → Floor) on schedule`;
     if (isBottleneck) {
-      reason = `Arrival ${scheduleEval.bottleneck_delay_days}wd past scheduled BOP process start`;
+      reason = `QC Ready (${scheduleEval.feasible_qc_ready_date}) is ${scheduleEval.bottleneck_delay_days}wd past Prod Floor Need (${scheduleEval.production_need_date})`;
     } else if (isDurationCompressed) {
-      reason = `Procurement window (${actualWorkingDuration}wd) compressed below supplier LT (${maxItemLt}wd)`;
+      reason = `PO window (${actualWorkingDuration}wd) compressed below supplier LT (${maxItemLt}wd)`;
     } else if (scheduleEval.is_expedite_required) {
-      reason = `Order release date has passed; handover buffer compressed to ${scheduleEval.feasible_slack_days}wd`;
-    } else if (scheduleEval.feasible_slack_days < leadTimeBufferDays) {
-      reason = `Tight handover gap (${scheduleEval.feasible_slack_days}wd vs ${leadTimeBufferDays}wd buffer)`;
+      reason = `PO release date has passed; post-QC floor staging compressed to ${scheduleEval.feasible_slack_days}wd`;
+    } else if (scheduleEval.feasible_slack_days < minPostQcStaging) {
+      reason = `Tight post-QC floor staging (${scheduleEval.feasible_slack_days}wd vs ${minPostQcStaging}wd target)`;
     }
+
+    const waveFocusLabel =
+      w.station_focus && w.material_summary
+        ? `${w.station_focus} — ${w.material_summary}`
+        : w.material_summary || w.station_focus;
 
     return {
       waveNumber: w.wave_number,
-      stationFocus: w.station_focus,
+      stationFocus: waveFocusLabel,
       orderDate: scheduleEval.target_order_date,
       arrivalDate: scheduleEval.target_arrival_date,
-      effectiveArrivalDate: scheduleEval.feasible_arrival_date,
+      effectiveArrivalDate:
+        scheduleEval.feasible_qc_ready_date ||
+        addWorkingDaysIso(scheduleEval.feasible_arrival_date, qcBufferDays),
       bopStartDate: scheduleEval.production_need_date,
       slackDays: isBottleneck
         ? -scheduleEval.bottleneck_delay_days

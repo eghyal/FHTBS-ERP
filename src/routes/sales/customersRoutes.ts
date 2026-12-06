@@ -453,10 +453,18 @@ export function registerCustomersRoutes(salesRouter: Router) {
       }
       try {
         const { id } = req.params;
+        const existingCustomer = db
+          .prepare("SELECT id, name FROM customers WHERE id = ? AND archived_at IS NULL")
+          .get(id) as any;
+        if (!existingCustomer) {
+          return res.status(404).json({ error: "Customer not found" });
+        }
 
         const dnCount = db
           .prepare(
-            "SELECT COUNT(*) as count FROM delivery_notes WHERE customer_id = ?",
+            `SELECT COUNT(*) as count FROM delivery_notes
+             WHERE customer_id = ?
+               AND COALESCE(UPPER(status), '') NOT IN ('CANCELLED', 'VOID', 'REJECTED')`,
           )
           .get(id) as any;
         if (dnCount && dnCount.count > 0) {
@@ -467,7 +475,10 @@ export function registerCustomersRoutes(salesRouter: Router) {
 
         const quoCount = db
           .prepare(
-            "SELECT COUNT(*) as count FROM quotations WHERE customer_id = ?",
+            `SELECT COUNT(*) as count FROM quotations
+             WHERE customer_id = ?
+               AND archived_at IS NULL
+               AND COALESCE(UPPER(status), '') NOT IN ('CANCELLED', 'VOID', 'REJECTED')`,
           )
           .get(id) as any;
         if (quoCount && quoCount.count > 0) {
@@ -478,7 +489,9 @@ export function registerCustomersRoutes(salesRouter: Router) {
 
         const invCount = db
           .prepare(
-            "SELECT COUNT(*) as count FROM commercial_invoices WHERE customer_id = ?",
+            `SELECT COUNT(*) as count FROM commercial_invoices
+             WHERE customer_id = ?
+               AND COALESCE(UPPER(status), '') NOT IN ('CANCELLED', 'VOID')`,
           )
           .get(id) as any;
         if (invCount && invCount.count > 0) {
@@ -488,9 +501,18 @@ export function registerCustomersRoutes(salesRouter: Router) {
           });
         }
 
+        const archivedAt = new Date().toISOString();
         db.prepare(
           "UPDATE customers SET archived_at = CURRENT_TIMESTAMP WHERE id = ?",
         ).run(id);
+        outboxService.enqueue(
+          db,
+          "CUSTOMERS",
+          id,
+          "DELETE",
+          { id, archived_at: archivedAt },
+          "BOTH",
+        );
         cacheService.invalidateNamespace("customers");
         res.json({ success: true });
       } catch (err) {

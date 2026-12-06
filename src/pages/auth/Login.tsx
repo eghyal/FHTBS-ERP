@@ -1,5 +1,5 @@
 import { apiFetch } from "@/utils/api";
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   ArrowRight,
@@ -18,6 +18,7 @@ import {
   ERP_DEPARTMENT_OPTIONS,
   ERP_LEVEL_OPTIONS,
 } from "@/constants/rbac";
+import { gsap, useGSAP } from "@/lib/gsap";
 
 const REGISTRATION_ROLES = ERP_DEPARTMENT_OPTIONS.filter(
   (r) => r.value !== "FC",
@@ -37,6 +38,35 @@ export default function Login() {
   const [isLoading, setIsLoading] = useState(false);
   const { login } = useAuth();
   const navigate = useNavigate();
+  const pageRef = useRef<HTMLDivElement>(null);
+
+  useGSAP(
+    () => {
+      const mm = gsap.matchMedia();
+      mm.add("(prefers-reduced-motion: no-preference)", () => {
+        const tl = gsap.timeline({ defaults: { ease: "power3.out" } });
+        tl.from("[data-auth-brand]", {
+          autoAlpha: 0,
+          y: 20,
+          duration: 0.55,
+          stagger: 0.07,
+          clearProps: "transform,opacity,visibility",
+        }).from(
+          "[data-auth-card]",
+          {
+            autoAlpha: 0,
+            y: 22,
+            scale: 0.985,
+            duration: 0.55,
+            clearProps: "transform,opacity,visibility",
+          },
+          "-=0.35",
+        );
+      });
+      return () => mm.revert();
+    },
+    { scope: pageRef },
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -92,9 +122,9 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen bg-[#FDFDFD] dark:bg-[#0c0e13] text-stone-900 dark:text-stone-100 flex items-center justify-center p-4 font-sans relative overflow-hidden transition-colors duration-200">
+    <div ref={pageRef} className="min-h-screen bg-[#FDFDFD] dark:bg-[#0c0e13] text-stone-900 dark:text-stone-100 flex items-center justify-center p-4 font-sans relative overflow-hidden transition-colors duration-200">
       {/* Visit Public Website top-right button */}
-      <div className="absolute top-6 right-6 md:top-8 md:right-8 z-20">
+      <div data-auth-brand className="absolute top-6 right-6 md:top-8 md:right-8 z-20">
         <a
           href="/"
           className="inline-flex items-center gap-2 px-5 py-2.5 bg-white/90 dark:bg-stone-800/80 hover:bg-stone-50 dark:hover:bg-stone-700/80 border border-stone-200/80 dark:border-stone-700/80 backdrop-blur-md rounded-full text-[11px] font-bold uppercase tracking-widest text-stone-700 dark:text-stone-300 transition-all shadow-sm active:scale-95 group"
@@ -106,11 +136,17 @@ export default function Login() {
       </div>
 
       <div className="absolute top-0 left-0 w-full h-96 bg-gradient-to-b from-stone-100 dark:from-stone-900/30 to-transparent -z-10" />
-      <div className="absolute -top-24 -right-24 w-96 h-96 bg-stone-100 dark:bg-stone-900/20 rounded-full blur-3xl opacity-50 -z-10" />
-      <div className="absolute -bottom-24 -left-24 w-96 h-96 bg-stone-100 dark:bg-stone-900/20 rounded-full blur-3xl opacity-50 -z-10" />
+      <div
+        className="absolute -top-24 -right-24 w-96 h-96 rounded-full opacity-60 -z-10 pointer-events-none"
+        style={{ background: "radial-gradient(circle, rgba(214,211,209,0.4) 0%, transparent 70%)" }}
+      />
+      <div
+        className="absolute -bottom-24 -left-24 w-96 h-96 rounded-full opacity-60 -z-10 pointer-events-none"
+        style={{ background: "radial-gradient(circle, rgba(214,211,209,0.4) 0%, transparent 70%)" }}
+      />
 
       <div className="max-w-md w-full">
-        <div className="text-center mb-10">
+        <div data-auth-brand className="text-center mb-10">
           <a
             href="/"
             className="inline-flex items-center justify-center w-20 h-20 mb-6 drop-shadow-md hover:scale-105 transition-transform cursor-pointer"
@@ -126,17 +162,17 @@ export default function Login() {
               crossOrigin="anonymous"
             />
           </a>
-          <h1 className="text-xl font-light text-stone-900 dark:text-stone-100 tracking-tight">
-            {isRegistering ? "Request Access" : "Enterprise Resource Planning"}
+          <h1 className="text-2xl md:text-[26px] font-bold text-stone-900 dark:text-stone-100 tracking-tight font-sans">
+            {isRegistering ? "Permohonan Akses Akun" : "Portal Operasional ERP"}
           </h1>
-          <p className="text-stone-500 dark:text-stone-400 mt-2 text-sm tracking-wide">
+          <p className="text-stone-500 dark:text-stone-400 mt-1.5 text-xs font-medium tracking-wide">
             {isRegistering
-              ? "Register your credentials for FC approval"
-              : "Secure Operational Portal"}
+              ? "Daftarkan kredensial staf untuk verifikasi Finance Controller"
+              : "Enterprise Resource Planning · CV. Batu Emas Group"}
           </p>
         </div>
 
-        <div className="bg-white/95 dark:bg-[#141821]/95 backdrop-blur-2xl border border-stone-100 dark:border-white/10 rounded-3xl p-8 shadow-2xl shadow-stone-200/50 dark:shadow-[0_24px_60px_rgba(0,0,0,0.65)] animate-in fade-in zoom-in duration-300">
+        <div data-auth-card className="bg-white/95 dark:bg-[#141821]/95 backdrop-blur-xl border border-stone-200/90 dark:border-white/10 rounded-3xl p-8 md:p-9 shadow-[0_24px_60px_-15px_rgba(28,25,23,0.12)] dark:shadow-[0_24px_60px_rgba(0,0,0,0.65)]">
           <form onSubmit={handleSubmit} className="space-y-5">
             {error && (
               <div className="p-3 bg-red-50 border border-red-100 text-[#b02524] text-xs font-semibold rounded-xl text-center animate-in fade-in zoom-in duration-200">

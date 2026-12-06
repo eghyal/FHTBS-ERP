@@ -108,6 +108,13 @@ export const GrnReportModal = memo(function GrnReportModal({
             })}
             referenceNumber={completedGrnData?.grn_id || completedGrnData?.id}
             documentId={completedGrnData?.grn_id || completedGrnData?.id}
+            docType="GRN"
+            signerIdentifier={
+              completedGrnData?.inspected_by ||
+              completedGrnData?.authorized_by ||
+              completedGrnData?.received_by ||
+              completedGrnData?.created_by
+            }
             signatureStatus="signed"
           >
             {/* PO & Supplier Core Info */}

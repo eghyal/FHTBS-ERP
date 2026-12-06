@@ -4,10 +4,16 @@ import { Button } from "@/components/ui/Button";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useToast } from "@/contexts/ToastContext";
 import { generatePDF } from "@/lib/pdfGenerator";
-import { Download, ShieldCheck, QrCode } from "lucide-react";
+import { Download, ShieldCheck } from "lucide-react";
 import { PrintTemplate } from "@/components/erp/PrintTemplate";
 import { PdfPreviewWrapper } from "@/components/shared/PdfPreviewWrapper";
-import { QRCodeSVG } from "qrcode.react";
+import { QrSigBadge, QrSigStampCard } from "@/components/shared/QrSigBadge";
+import { SignatureIdentityBlock } from "@/components/shared/SignatureIdentityBlock";
+import {
+  resolveSignerIdentity,
+  useUserDirectory,
+} from "@/utils/signatureIdentity";
+import { useAuth } from "@/contexts/AuthContext";
 import { getUpstreamProductNodes } from "@/utils/bopGraph";
 import {
   type BopProductRole,
@@ -53,11 +59,32 @@ export const BopRoutingPreviewModal: React.FC<BopRoutingPreviewModalProps> = ({
   projectBoms = [],
 }) => {
   const { language } = useLanguage();
+  const { user } = useAuth();
+  const directory = useUserDirectory();
   const { showToast } = useToast();
   const printDocRef = useRef<HTMLDivElement>(null);
   const [isExporting, setIsExporting] = useState(false);
 
   if (!project) return null;
+
+  const engIdentity = resolveSignerIdentity({
+    rawSigner: project.bop_authorized_by,
+    explicitRole: "ENGINEERING",
+    explicitLevel: "MANAGER",
+    fallbackName: "Engineering Manager",
+    fallbackTitle: "Engineering Manager",
+    directory,
+    currentUser: user,
+  });
+
+  const prodIdentity = resolveSignerIdentity({
+    rawSigner: project.production_accepted_by,
+    explicitRole: "PRODUCTION",
+    explicitLevel: "MANAGER",
+    fallbackName: "Production Manager",
+    fallbackTitle: "Production Manager",
+    directory,
+  });
 
   const handleExportPdf = async () => {
     if (!printDocRef.current) return;
@@ -116,6 +143,8 @@ export const BopRoutingPreviewModal: React.FC<BopRoutingPreviewModalProps> = ({
             date={issueDateStr}
             referenceNumber={`BOP-${project.spk_number || project.id}`}
             documentId={`BOP-${project.id}`}
+            docType="BOP"
+            signerIdentifier={engIdentity.username}
             isDraft={false}
           >
             <div className="space-y-6 text-xs text-stone-800 font-sans">
@@ -441,7 +470,15 @@ export const BopRoutingPreviewModal: React.FC<BopRoutingPreviewModalProps> = ({
               <div className="mt-8 pt-4 border-t border-stone-200 space-y-4">
                 <div className="flex items-start gap-3 p-3 bg-stone-50 border border-stone-200 rounded-xl text-left">
                   <div className="shrink-0 bg-white p-1.5 border border-stone-200 rounded-lg">
-                    <QRCodeSVG value={verificationUrl} size={54} level="M" />
+                    <QrSigBadge
+                      docType="BOP"
+                      docId={String(project.id)}
+                      docRef={`BOP-${project.spk_number || project.id}`}
+                      slot="BOP_TRAVELER"
+                      signerIdentifier={engIdentity.username}
+                      fallbackValue={verificationUrl}
+                      size={54}
+                    />
                   </div>
                   <div className="space-y-1">
                     <div className="text-[10px] font-bold text-stone-500 uppercase tracking-wider">
@@ -460,56 +497,57 @@ export const BopRoutingPreviewModal: React.FC<BopRoutingPreviewModalProps> = ({
                 <div className="grid grid-cols-2 gap-8 pt-2 items-start text-center">
                   {/* Column 1: Engineering Technical Authorization */}
                   <div className="border border-stone-200 bg-stone-50/50 rounded-2xl p-4 flex flex-col items-center">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-stone-700 mb-0.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-stone-700 mb-2">
                       Phase 1: Technical Authorization
                     </div>
-                    <div className="text-[10px] text-stone-500 uppercase font-semibold mb-2">
-                      Engineering Division
+                    <div className="min-h-14 flex items-center justify-center my-1 w-full">
+                      <QrSigStampCard
+                        docType="BOP"
+                        docId={String(project.id)}
+                        docRef={`BOP-${project.spk_number || project.id}`}
+                        slot="ENG_AUTH"
+                        signerIdentifier={engIdentity.username}
+                        title="Digitally Authorized"
+                        subtitle={
+                          project.bop_authorized_at
+                            ? new Date(project.bop_authorized_at).toLocaleDateString()
+                            : issueDateStr
+                        }
+                        compact
+                      />
                     </div>
-                    <div className="h-14 flex items-center justify-center my-1 w-full">
-                      <div className="flex items-center gap-2 border border-emerald-300 bg-emerald-50 px-3 py-1.5 rounded-xl w-full justify-center">
-                        <QrCode className="w-5 h-5 text-emerald-600 shrink-0" />
-                        <div className="text-left">
-                          <div className="text-[10px] font-bold text-emerald-800 uppercase leading-none mb-0.5">
-                            Digitally Authorized
-                          </div>
-                          <div className="text-[10px] font-mono text-emerald-700 leading-none truncate max-w-[150px]">
-                            {project.bop_authorized_by || "Head of Engineering"}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="mt-2 text-xs font-bold uppercase text-stone-900 border-t border-stone-200 pt-1.5 w-full">
-                      {project.bop_authorized_by || "Engineering Manager"}
-                    </div>
-                    <div className="text-[10px] font-mono text-stone-500 mt-0.5">
-                      {project.bop_authorized_at ? new Date(project.bop_authorized_at).toLocaleDateString() : issueDateStr}
-                    </div>
+                    <SignatureIdentityBlock
+                      name={engIdentity.name}
+                      departmentLevel={engIdentity.title}
+                      timestamp={
+                        project.bop_authorized_at
+                          ? new Date(project.bop_authorized_at).toLocaleDateString()
+                          : issueDateStr
+                      }
+                      compact
+                      className="w-full"
+                    />
                   </div>
 
                   {/* Column 2: Production Operational Acceptance */}
                   <div className="border border-stone-200 bg-stone-50/50 rounded-2xl p-4 flex flex-col items-center">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-stone-700 mb-0.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-stone-700 mb-2">
                       Phase 2: Operational Acceptance
                     </div>
-                    <div className="text-[10px] text-stone-500 uppercase font-semibold mb-2">
-                      Production &amp; Operations Division
-                    </div>
-                    <div className="h-14 flex items-center justify-center my-1 w-full">
+                    <div className="min-h-14 flex items-center justify-center my-1 w-full">
                       {project.production_acceptance_status === "ACCEPTED" ? (
-                        <div className="flex items-center gap-2 border border-emerald-300 bg-emerald-50 px-3 py-1.5 rounded-xl w-full justify-center">
-                          <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0" />
-                          <div className="text-left">
-                            <div className="text-[10px] font-bold text-emerald-800 uppercase leading-none mb-0.5">
-                              Operationally Accepted
-                            </div>
-                            <div className="text-[10px] font-mono text-emerald-700 leading-none truncate max-w-[150px]">
-                              {project.production_accepted_by || "Production Manager"}
-                            </div>
-                          </div>
-                        </div>
+                        <QrSigStampCard
+                          docType="BOP"
+                          docId={String(project.id)}
+                          docRef={`BOP-${project.spk_number || project.id}`}
+                          slot="PROD_ACCEPT"
+                          signerIdentifier={prodIdentity.username}
+                          title="Operationally Accepted"
+                          subtitle="Ed25519 QRSig"
+                          compact
+                        />
                       ) : (
-                        <div className="flex items-center gap-2 border border-amber-200 bg-amber-50 px-3 py-1.5 rounded-xl w-full justify-center">
+                        <div className="flex items-center gap-2 border border-amber-200 bg-amber-50 px-3 py-2 rounded-xl w-full justify-center">
                           <div className="text-left">
                             <div className="text-[10px] font-bold text-amber-800 uppercase leading-none mb-0.5">
                               Pending Sign-off
@@ -521,12 +559,19 @@ export const BopRoutingPreviewModal: React.FC<BopRoutingPreviewModalProps> = ({
                         </div>
                       )}
                     </div>
-                    <div className="mt-2 text-xs font-bold uppercase text-stone-900 border-t border-stone-200 pt-1.5 w-full">
-                      {project.production_accepted_by || "Head of Production"}
-                    </div>
-                    <div className="text-[10px] font-mono text-stone-500 mt-0.5">
-                      {project.production_accepted_at ? new Date(project.production_accepted_at).toLocaleDateString() : (project.bop_status === "AUTHORIZED" ? "Awaiting Manager PIN" : "-")}
-                    </div>
+                    <SignatureIdentityBlock
+                      name={prodIdentity.name}
+                      departmentLevel={prodIdentity.title}
+                      timestamp={
+                        project.production_accepted_at
+                          ? new Date(project.production_accepted_at).toLocaleDateString()
+                          : project.bop_status === "AUTHORIZED"
+                            ? "Awaiting Manager PIN"
+                            : "-"
+                      }
+                      compact
+                      className="w-full"
+                    />
                   </div>
                 </div>
               </div>

@@ -8,11 +8,17 @@ import {
   History,
   ChevronDown,
   Check,
-  QrCode,
   Calendar,
 } from "lucide-react";
 import { PrintTemplate } from "@/components/erp/PrintTemplate";
 import { PdfPreviewWrapper } from "@/components/shared/PdfPreviewWrapper";
+import { QrSigStampCard } from "@/components/shared/QrSigBadge";
+import { SignatureIdentityBlock } from "@/components/shared/SignatureIdentityBlock";
+import {
+  resolveSignerIdentity,
+  useUserDirectory,
+} from "@/utils/signatureIdentity";
+import { useAuth } from "@/contexts/AuthContext";
 import { formatIDR, cn } from "@/lib/utils";
 import { apiFetch } from "@/utils/api";
 
@@ -50,9 +56,12 @@ export const EcoHistoryModal: React.FC<EcoHistoryModalProps> = ({
   previousBom = [],
   currentBom = [],
   ecoReason = "Technical revision requested during manufacturing phase.",
+  authorizedBy,
   authorizedAt,
   ecoNumber,
 }) => {
+  const { user } = useAuth();
+  const directory = useUserDirectory();
   const { showToast } = useToast();
   const printDocRef = useRef<HTMLDivElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -106,6 +115,7 @@ export const EcoHistoryModal: React.FC<EcoHistoryModalProps> = ({
   const activePreviousBom = selectedLog ? selectedLog.previous_bom : previousBom;
   const activeCurrentBom = selectedLog ? selectedLog.current_bom : currentBom;
   const activeReason = selectedLog ? selectedLog.eco_reason : ecoReason;
+  const activeAuthBy = selectedLog ? selectedLog.authorized_by : authorizedBy;
   const activeAuthAt = selectedLog ? selectedLog.authorized_at : authorizedAt;
   const activeEcoNumber = selectedLog ? selectedLog.eco_number : ecoNumber;
 
@@ -282,6 +292,16 @@ export const EcoHistoryModal: React.FC<EcoHistoryModalProps> = ({
     return `Revision ${activeRevisionNumber}`;
   }, [activeRevisionNumber]);
 
+  const engIdentity = resolveSignerIdentity({
+    rawSigner: activeAuthBy,
+    explicitRole: "ENGINEERING",
+    explicitLevel: "MANAGER",
+    fallbackName: "Engineering Manager",
+    fallbackTitle: "Engineering Manager",
+    directory,
+    currentUser: user,
+  });
+
   return (
     <Modal
       isOpen={isOpen}
@@ -419,6 +439,8 @@ export const EcoHistoryModal: React.FC<EcoHistoryModalProps> = ({
             date={issueDateStr}
             referenceNumber={docRefNo}
             documentId={docRefNo}
+            docType="ECO"
+            signerIdentifier={engIdentity.username}
             isDraft={false}
             signatureStatus="signed"
           >
@@ -557,31 +579,30 @@ export const EcoHistoryModal: React.FC<EcoHistoryModalProps> = ({
               </div>
             </div>
 
-            {/* Formal Notification Release with Best Regards & Manager Engineering Digital Signature */}
+            {/* Formal Notification Release with Best Regards & Engineering Manager Digital Signature */}
             <div className="mt-8 pt-4 border-t border-stone-200 flex justify-end">
-              <div className="w-64 text-center">
-                <div className="text-xs font-black uppercase tracking-wider text-stone-900 mb-0.5">
-                  Best Regards
+              <div className="w-64 text-center flex flex-col items-center">
+                <div className="text-[10px] font-black uppercase tracking-wider text-stone-900 mb-2">
+                  Authorized By
                 </div>
-                <div className="text-[10px] text-stone-500 uppercase font-bold mb-1">
-                  Engineering Division
+                <div className="min-h-14 flex items-center justify-center my-0.5">
+                  <QrSigStampCard
+                    docType="ECO"
+                    docId={docRefNo}
+                    docRef={docRefNo}
+                    slot="ECO_AUTHORIZED"
+                    signerIdentifier={engIdentity.username}
+                    title="Digitally Authorized"
+                    subtitle="Ed25519 QRSig"
+                    compact
+                  />
                 </div>
-                <div className="h-12 flex items-center justify-center my-0.5">
-                  <div className="flex items-center gap-2.5 border border-emerald-200 bg-emerald-50 px-3 py-1 rounded-lg">
-                    <QrCode className="w-5 h-5 text-emerald-600 shrink-0" />
-                    <div className="text-left">
-                      <div className="text-[9px] font-black text-emerald-800 uppercase leading-none mb-0.5">
-                        Digitally Authorized
-                      </div>
-                      <div className="text-[8px] font-mono text-emerald-700 leading-none">
-                        Validated via Auth Key
-                      </div>
-                    </div>
-                  </div>
-                </div>
-                <div className="mt-1 text-xs font-bold uppercase text-stone-900 border-t border-stone-200 pt-1">
-                  Manager Engineering
-                </div>
+                <SignatureIdentityBlock
+                  name={engIdentity.name}
+                  departmentLevel={engIdentity.title}
+                  compact
+                  className="w-56"
+                />
               </div>
             </div>
           </PrintTemplate>

@@ -127,9 +127,9 @@ export const BopCpmAndValidationStrip = memo<BopCpmAndValidationStripProps>(
               >
                 {cpm.lineBalancingEfficiencyPct}%
               </span>
-              {cpm.taktTimeMinutes !== null && (
-                <span className="font-mono tabular-nums text-[11px] text-stone-500 dark:text-stone-400">
-                  (Takt {cpm.taktTimeMinutes}m/u)
+              {cpm.bottleneckStationName && (
+                <span className="font-mono tabular-nums text-[11px] text-stone-500 dark:text-stone-400 hidden sm:inline">
+                  ({cpm.bottleneckStationName} · {cpm.bottleneckStationMinutes}m stn)
                 </span>
               )}
             </div>

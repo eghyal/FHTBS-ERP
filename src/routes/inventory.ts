@@ -15,6 +15,11 @@ import {
   getNextCategorySequence,
   generateSmartSku,
 } from "../utils/autoCoding.ts";
+import { WarehouseDomainError } from "../services/warehouse/locationService.ts";
+import {
+  resolveLocationId,
+  adjustLocationStockDelta,
+} from "../services/warehouse/ledgerLocationService.ts";
 import crypto from "crypto";
 
 export const inventoryRouter = Router();
@@ -34,21 +39,29 @@ export const inventoryRouter = Router();
     // Dedicated Secure Stock Transfer API with Zod Schema Validation & Outbox
     inventoryRouter.post(
       ["/api/inventory/transfer", "/api/inventory/transfers"],
-      requireRole(["WAREHOUSE", "FC", "ADMIN", "SUPERADMIN"]),
+      requireRole(["WAREHOUSE", "QA_QC", "FC", "ADMIN", "SUPERADMIN"]),
       validateBody(StockTransferSchema),
-      async (req, res) => {
+      async (req: AuthenticatedRequest, res) => {
         try {
           const userEmail = getActor(req);
-          const result = await inventoryService.transferStock(req.body, userEmail);
+          const actor = {
+            id: req.userId || userEmail,
+            username: userEmail,
+            role: req.userRole || req.user?.role || "",
+          };
+          const result = await inventoryService.transferStock(req.body, actor);
           logAudit(
             userEmail,
             "STOCK_TRANSFER",
             "INVENTORY",
             req.body.item_id,
-            `Stock transferred for ${result.item_name}: ${req.body.quantity} units from ${req.body.source_warehouse_id} to ${req.body.target_warehouse_id}`
+            `Stock transferred for ${result.item_name}: ${result.qty} units from ${result.from_location_id} to ${result.to_location_id}`
           );
           res.json({ success: true, data: result });
         } catch (err: any) {
+          if (err instanceof WarehouseDomainError) {
+            return res.status(err.status).json({ error: err.message, code: err.code });
+          }
           res.status(400).json({ error: err.message || "Failed to transfer stock" });
         }
       }
@@ -294,15 +307,6 @@ export const inventoryRouter = Router();
             if (!existingActive) {
               break;
             }
-            if (existingActive.deleted_at) {
-              // Hard-delete soft-deleted item with same code to prevent UNIQUE constraint conflict
-              db.prepare("DELETE FROM stock_movements WHERE item_id = ?").run(existingActive.id);
-              db.prepare("DELETE FROM inventory WHERE item_id = ?").run(existingActive.id);
-              db.prepare("DELETE FROM item_supplier_prices WHERE item_id = ?").run(existingActive.id);
-              db.prepare("DELETE FROM item_price_history WHERE item_id = ?").run(existingActive.id);
-              db.prepare("DELETE FROM items WHERE id = ?").run(existingActive.id);
-              break;
-            }
             seq++;
             code = generateSmartSku(rawType, itemName, seq);
           }
@@ -377,7 +381,13 @@ export const inventoryRouter = Router();
               machine_specifications ? JSON.stringify(machine_specifications) : null,
               resolvedItemType,
               bypass,
-              is_published_shop !== undefined ? (is_published_shop ? 1 : 0) : (rawType === "FINISH_GOOD" || resolvedType === "FINISHED" ? 1 : 0),
+              resolvedType === "FINISHED" || rawType === "FINISH_GOOD"
+                ? is_published_shop !== undefined
+                  ? is_published_shop
+                    ? 1
+                    : 0
+                  : 1
+                : 0,
               shop_image_url || null,
               shop_promo_price || 0,
               shop_weight_kg || 2.5,
@@ -610,54 +620,28 @@ export const inventoryRouter = Router();
       }
     );
 
-    // Delete item
+    // Soft-delete item (strictly blocked if historical stock_movements or active balances exist)
     inventoryRouter.delete(
       ["/api/items/:id", "/api/inventory/items/:id"],
       requireRole(["PURCHASING", "WAREHOUSE", "FC", "ADMIN"]),
-      (req, res) => {
+      async (req: AuthenticatedRequest, res) => {
         try {
           const { id } = req.params;
-          const item = db.prepare("SELECT * FROM items WHERE id = ?").get(id) as any;
-          if (!item) {
-            return res.status(404).json({ error: "Item not found" });
-          }
-
-          // Check if item is used in BOMs
-          const bomCount = db.prepare("SELECT COUNT(*) as count FROM boms WHERE item_id = ?").get(id) as any;
-          if (bomCount && bomCount.count > 0) {
-            return res.status(400).json({
-              error: `Cannot delete item ${item.item_code}: It is currently referenced in ${bomCount.count} Bill of Materials (BOM).`,
-            });
-          }
-
-          // Check if item has allocated or reserved stock in production
-          const stock = db.prepare("SELECT COALESCE(allocated_stock, 0) as allocated, COALESCE(reserved_qty, 0) as reserved FROM inventory WHERE item_id = ?").get(id) as any;
-          if (stock && (stock.allocated > 0 || stock.reserved > 0)) {
-            return res.status(400).json({
-              error: `Cannot delete item ${item.item_code}: It has active allocated/reserved production stock (${stock.allocated || stock.reserved}).`,
-            });
-          }
-
-          db.transaction(() => {
-            db.prepare("DELETE FROM stock_movements WHERE item_id = ?").run(id);
-            db.prepare("DELETE FROM inventory WHERE item_id = ?").run(id);
-            db.prepare("DELETE FROM item_supplier_prices WHERE item_id = ?").run(id);
-            db.prepare("DELETE FROM item_price_history WHERE item_id = ?").run(id);
-            db.prepare("DELETE FROM bom_template_items WHERE item_id = ?").run(id);
-            db.prepare("DELETE FROM items WHERE id = ?").run(id);
-          })();
-
-          logAudit(
-            getActor(req),
-            "DELETE_ITEM",
-            "ITEM",
-            id,
-            `Deleted item ${item.item_code} (${item.name})`
-          );
-
-          cacheService.invalidateNamespace("items");
-          res.json({ success: true, message: `Item ${item.item_code} deleted successfully` });
+          const actorEmail = getActor(req);
+          const actor = {
+            id: req.userId || actorEmail,
+            username: actorEmail,
+            role: req.userRole || req.user?.role || "",
+          };
+          const result = await inventoryService.softDeleteItem(id, actor);
+          res.json({
+            success: true,
+            message: `Item ${result.item_code} soft-deleted successfully`,
+          });
         } catch (error: any) {
+          if (error instanceof WarehouseDomainError) {
+            return res.status(error.status).json({ error: error.message, code: error.code });
+          }
           console.error(error);
           res.status(500).json({ error: error?.message || "Failed to delete item" });
         }
@@ -851,7 +835,7 @@ export const inventoryRouter = Router();
         FROM item_supplier_prices isp
         LEFT JOIN suppliers s ON isp.supplier_id = s.id
         LEFT JOIN items i ON isp.item_id = i.id
-        ORDER BY i.item_code ASC, isp.unit_price ASC
+        ORDER BY i.item_code ASC, COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC
       `,
             )
             .all();
@@ -878,7 +862,7 @@ export const inventoryRouter = Router();
         FROM item_supplier_prices isp
         JOIN suppliers s ON isp.supplier_id = s.id
         WHERE isp.item_id = ?
-        ORDER BY isp.updated_at DESC
+        ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.updated_at DESC
       `,
             )
             .all(id);
@@ -898,7 +882,17 @@ export const inventoryRouter = Router();
       (req, res) => {
         try {
           const { id } = req.params;
-          const { supplier_id, unit_price } = req.body;
+          const {
+            supplier_id,
+            unit_price,
+            is_preferred,
+            lead_time_days,
+            moq,
+            order_multiple,
+            lot_sizing_policy,
+            fixed_lot_qty,
+            min_stock,
+          } = req.body;
           const email = getActor(req);
 
           const targetItem = db.prepare("SELECT * FROM items WHERE id = ?").get(id) as any;
@@ -920,17 +914,57 @@ export const inventoryRouter = Router();
               .json({ error: "Supplier ID and Unit Price are required" });
           }
 
+          const preferredFlag = is_preferred === true || Number(is_preferred) === 1 ? 1 : 0;
+          const cleanLt =
+            lead_time_days !== undefined && lead_time_days !== null && Number(lead_time_days) > 0
+              ? Math.min(180, Math.round(Number(lead_time_days)))
+              : null;
+          const cleanMoq =
+            moq !== undefined && moq !== null && Number(moq) >= 1
+              ? Math.max(1, Number(moq))
+              : 1;
+          const cleanMultiple =
+            order_multiple !== undefined && order_multiple !== null && Number(order_multiple) >= 1
+              ? Math.max(1, Number(order_multiple))
+              : 1;
+          const cleanPolicy = lot_sizing_policy
+            ? String(lot_sizing_policy).trim().toUpperCase()
+            : null;
+
           db.transaction(() => {
+            if (preferredFlag === 1) {
+              db.prepare(
+                "UPDATE item_supplier_prices SET is_preferred = 0 WHERE item_id = ? AND supplier_id != ?",
+              ).run(id, supplier_id);
+            }
+
             // 1. Upsert into item_supplier_prices
             db.prepare(
               `
-          INSERT INTO item_supplier_prices (item_id, supplier_id, unit_price, updated_at)
-          VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+          INSERT INTO item_supplier_prices (
+            item_id, supplier_id, unit_price, is_preferred, lead_time_days, moq, order_multiple, lot_sizing_policy, updated_at
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
           ON CONFLICT(item_id, supplier_id) DO UPDATE SET
             unit_price = excluded.unit_price,
+            is_preferred = CASE WHEN ? = 1 THEN 1 ELSE COALESCE(excluded.is_preferred, 0) END,
+            lead_time_days = COALESCE(excluded.lead_time_days, item_supplier_prices.lead_time_days),
+            moq = COALESCE(excluded.moq, item_supplier_prices.moq, 1),
+            order_multiple = COALESCE(excluded.order_multiple, item_supplier_prices.order_multiple, 1),
+            lot_sizing_policy = COALESCE(excluded.lot_sizing_policy, item_supplier_prices.lot_sizing_policy),
             updated_at = excluded.updated_at
         `,
-            ).run(id, supplier_id, unit_price);
+            ).run(
+              id,
+              supplier_id,
+              unit_price,
+              preferredFlag,
+              cleanLt,
+              cleanMoq,
+              cleanMultiple,
+              cleanPolicy,
+              preferredFlag,
+            );
 
             // 2. Also log to history
             db.prepare(
@@ -954,11 +988,31 @@ export const inventoryRouter = Router();
               .get(id) as any;
             const matrixPrice = best?.min_p ?? unit_price;
 
-            // 4. Update the global price in items table
+            // 4. Update the global price and optional lot-sizing/safety-stock defaults on items
             db.prepare("UPDATE items SET unit_price = ? WHERE id = ?").run(
               matrixPrice,
               id,
             );
+            if (cleanPolicy) {
+              db.prepare("UPDATE items SET lot_sizing_policy = ? WHERE id = ?").run(cleanPolicy, id);
+            }
+            if (order_multiple !== undefined && Number(order_multiple) >= 1) {
+              db.prepare("UPDATE items SET order_multiple = ? WHERE id = ?").run(cleanMultiple, id);
+            }
+            if (fixed_lot_qty !== undefined && Number(fixed_lot_qty) >= 0) {
+              db.prepare("UPDATE items SET fixed_lot_qty = ? WHERE id = ?").run(Number(fixed_lot_qty), id);
+            }
+            if (min_stock !== undefined && Number(min_stock) >= 0) {
+              const cleanMin = Number(min_stock);
+              db.prepare("UPDATE items SET min_stock = ? WHERE id = ?").run(cleanMin, id);
+              db.prepare("UPDATE inventory SET min_stock = ? WHERE item_id = ?").run(cleanMin, id);
+            }
+            if (preferredFlag === 1) {
+              if (cleanLt) {
+                db.prepare("UPDATE items SET lead_time_days = ? WHERE id = ?").run(cleanLt, id);
+              }
+              db.prepare("UPDATE items SET moq = ? WHERE id = ?").run(cleanMoq, id);
+            }
 
             // 5. Update BOMs of active projects with matrix price
             db.prepare(
@@ -1270,9 +1324,9 @@ export const inventoryRouter = Router();
                COALESCE(inv.available_qty, COALESCE(inv.free_stock, 0), 0) as available_qty,
                COALESCE(inv.free_stock, 0) as free_stock, 
                COALESCE(inv.allocated_stock, 0) as allocated_stock,
-               COALESCE(inv.min_stock, 0) as min_stock,
-               COALESCE(inv.max_stock, 0) as max_stock,
-               COALESCE((SELECT MIN(isp.unit_price) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0), i.unit_price, 0) as ssot_unit_price,
+               COALESCE(NULLIF(i.min_stock, 0), inv.min_stock, 0) as min_stock,
+               COALESCE(inv.max_stock, i.max_stock, 0) as max_stock,
+               COALESCE((SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1), i.unit_price, 0) as ssot_unit_price,
                (SELECT COUNT(*) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) as supplier_quotes_count
         FROM items i
         LEFT JOIN inventory inv ON i.id = inv.item_id
@@ -1304,9 +1358,9 @@ export const inventoryRouter = Router();
                COALESCE(inv.available_qty, COALESCE(inv.free_stock, 0), 0) as available_qty,
                COALESCE(inv.free_stock, 0) as free_stock, 
                COALESCE(inv.allocated_stock, 0) as allocated_stock,
-               COALESCE(inv.min_stock, 0) as min_stock,
-               COALESCE(inv.max_stock, 0) as max_stock,
-               COALESCE((SELECT MIN(isp.unit_price) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0), i.unit_price, 0) as ssot_unit_price,
+               COALESCE(NULLIF(i.min_stock, 0), inv.min_stock, 0) as min_stock,
+               COALESCE(inv.max_stock, i.max_stock, 0) as max_stock,
+               COALESCE((SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1), i.unit_price, 0) as ssot_unit_price,
                (SELECT COUNT(*) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) as supplier_quotes_count,
                (SELECT COUNT(DISTINCT pb.project_id) FROM boms pb WHERE pb.item_id = i.id) as bom_projects_count
         FROM items i
@@ -1449,16 +1503,22 @@ export const inventoryRouter = Router();
                  WHERE id = ?`
               ).run(allocateQty, id);
 
+              const allocFromLoc = resolveLocationId(db, ["LOC-MAIN-STORAGE", "MAIN"]);
+              const allocToLoc = resolveLocationId(db, ["LOC-MAIN-WIP", "LOC-MAIN-STORAGE", "MAIN"]);
               db.prepare(
-                `INSERT INTO stock_movements (id, item_id, project_id, type, qty, recorded_by, reference_id)
-                 VALUES (?, ?, ?, 'ALLOCATION', ?, ?, ?)`
+                `INSERT INTO stock_movements (
+                   id, item_id, project_id, type, qty, recorded_by, reference_id,
+                   from_location_id, to_location_id, reason_code
+                 ) VALUES (?, ?, ?, 'ALLOCATION', ?, ?, ?, ?, ?, 'RESERVATION_ALLOCATE')`
               ).run(
                 `MOV-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
                 resRow.item_id,
                 resRow.project_id,
                 allocateQty,
                 actor,
-                id
+                id,
+                allocFromLoc,
+                allocToLoc
               );
             })();
           }
@@ -1524,9 +1584,20 @@ export const inventoryRouter = Router();
                  WHERE item_id = ?`,
               ).run(qty, qty, qty, resRow.item_id);
 
+              adjustLocationStockDelta(db, {
+                itemId: resRow.item_id,
+                preferredLocationId: "LOC-MAIN-STORAGE",
+                fallbackLocationIds: ["MAIN"],
+                delta: -qty,
+              });
+
+              const consumeFromLoc = resolveLocationId(db, ["LOC-MAIN-STORAGE", "MAIN"]);
+              const consumeToLoc = resolveLocationId(db, ["LOC-MAIN-WIP"]);
               db.prepare(
-                `INSERT INTO stock_movements (id, item_id, project_id, type, qty, recorded_by, reference_id)
-                 VALUES (?, ?, ?, 'CONSUMPTION', ?, ?, ?)`,
+                `INSERT INTO stock_movements (
+                   id, item_id, project_id, type, qty, recorded_by, reference_id,
+                   from_location_id, to_location_id, reason_code
+                 ) VALUES (?, ?, ?, 'CONSUMPTION', ?, ?, ?, ?, ?, 'RESERVATION_CONSUME')`,
               ).run(
                 `MOV-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
                 resRow.item_id,
@@ -1534,6 +1605,8 @@ export const inventoryRouter = Router();
                 -qty,
                 actor,
                 id,
+                consumeFromLoc,
+                consumeToLoc,
               );
             } else {
               db.prepare(
@@ -2534,9 +2607,13 @@ export const inventoryRouter = Router();
             `);
             const updItemMaster = db.prepare("UPDATE items SET stock_quantity = ? WHERE id = ?");
             const insMov = db.prepare(`
-              INSERT INTO stock_movements (id, item_id, type, qty, reference_id, recorded_by, created_at)
-              VALUES (?, ?, 'ADJUSTMENT', ?, ?, ?, ?)
+              INSERT INTO stock_movements (
+                id, item_id, type, qty, reference_id, recorded_by, created_at,
+                from_location_id, to_location_id, reason_code
+              ) VALUES (?, ?, 'ADJUSTMENT', ?, ?, ?, ?, ?, ?, ?)
             `);
+            const stoStorageLocId = resolveLocationId(db, ["LOC-MAIN-STORAGE", "MAIN"]);
+            const stoWipLocId = resolveLocationId(db, ["LOC-MAIN-WIP", "LOC-MAIN-STORAGE", "MAIN"]);
 
             for (const item of sessionItems) {
               const varQty = Number(item.variance_qty || 0);
@@ -2551,7 +2628,17 @@ export const inventoryRouter = Router();
                 const refTag = item.wot_number
                   ? `${session.sto_number} [WOT: ${item.wot_number}]`
                   : session.sto_number;
-                insMov.run(movId, item.item_id, varQty, refTag, userEmail, nowIso);
+                insMov.run(
+                  movId,
+                  item.item_id,
+                  varQty,
+                  refTag,
+                  userEmail,
+                  nowIso,
+                  varQty < 0 ? stoWipLocId : null,
+                  varQty > 0 ? stoWipLocId : null,
+                  "STO_WIP_ADJUSTMENT",
+                );
                 adjustedCount++;
 
                 if (varVal > 0) wipGain += varVal;
@@ -2564,9 +2651,25 @@ export const inventoryRouter = Router();
 
                 updInv.run(item.item_id, realPhys, newFree, alloc, newFree);
                 updItemMaster.run(newFree, item.item_id);
+                adjustLocationStockDelta(db, {
+                  itemId: item.item_id,
+                  preferredLocationId: stoStorageLocId,
+                  fallbackLocationIds: ["LOC-MAIN-STORAGE", "MAIN"],
+                  delta: varQty,
+                });
 
                 const movId = `MOV-STO-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
-                insMov.run(movId, item.item_id, varQty, session.sto_number, userEmail, nowIso);
+                insMov.run(
+                  movId,
+                  item.item_id,
+                  varQty,
+                  session.sto_number,
+                  userEmail,
+                  nowIso,
+                  varQty < 0 ? stoStorageLocId : null,
+                  varQty > 0 ? stoStorageLocId : null,
+                  "STO_ADJUSTMENT",
+                );
                 adjustedCount++;
 
                 if (varVal > 0) rmGain += varVal;

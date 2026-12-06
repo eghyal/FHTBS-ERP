@@ -1,5 +1,12 @@
 import React from "react";
-import { AlertTriangle, Download, QrCode } from "lucide-react";
+import { AlertTriangle, Download } from "lucide-react";
+import { useAuth } from "@/contexts/AuthContext";
+import { QrSigStampCard } from "@/components/shared/QrSigBadge";
+import { SignatureIdentityBlock } from "@/components/shared/SignatureIdentityBlock";
+import {
+  resolveSignerIdentity,
+  useUserDirectory,
+} from "@/utils/signatureIdentity";
 import { cn } from "@/lib/utils";
 import { ConfirmModal } from "@/components/shared/ConfirmModal";
 import { Modal } from "@/components/ui/Modal";
@@ -121,6 +128,37 @@ export const GeneralRequestModals = React.memo(function GeneralRequestModals({
   confirmModal,
   setConfirmModal,
 }: GeneralRequestModalsProps) {
+  const { user } = useAuth();
+  const directory = useUserDirectory();
+
+  const prDept = previewPrData?.department || "PRODUCTION";
+  const prDeptLabel = getDepartmentLabel(prDept);
+  const prAuthorized = Boolean(
+    previewPrData &&
+      (previewPrData.status === "AUTHORIZED" ||
+        previewPrData.status === "PARTIAL_ORDERED" ||
+        previewPrData.status === "ORDERED" ||
+        previewPrData.status === "RECEIVED" ||
+        previewPrData.authorized_doc),
+  );
+
+  const creatorIdentity = resolveSignerIdentity({
+    rawSigner: previewPrData?.created_by,
+    explicitRole: prDept,
+    fallbackName: previewPrData?.created_by || "Department Supervisor",
+    fallbackTitle: `${prDeptLabel} Supervisor`,
+    directory,
+    currentUser: user,
+  });
+
+  const approverIdentity = resolveSignerIdentity({
+    rawSigner: previewPrData?.authorized_doc,
+    explicitRole: prDept,
+    fallbackName: `${prDeptLabel} Manager`,
+    fallbackTitle: `${prDeptLabel} Manager`,
+    directory,
+  });
+
   return (
     <>
       {/* Registry Database Search Modal (Identical to Engineering BOM Search Modal) */}
@@ -224,6 +262,12 @@ export const GeneralRequestModals = React.memo(function GeneralRequestModals({
                   }
                   referenceNumber={previewPrData.pr_number}
                   documentId={previewPrData.pr_number || previewPrData.id}
+                  docType="GENERAL_REQ"
+                  signerIdentifier={
+                    prAuthorized
+                      ? approverIdentity.username || creatorIdentity.username
+                      : creatorIdentity.username
+                  }
                   isDraft={previewPrData.status === "DRAFTED"}
                 >
                   {/* PR Document Header matching Design Requests */}
@@ -367,62 +411,49 @@ export const GeneralRequestModals = React.memo(function GeneralRequestModals({
 
                   {/* Authorized Signatures for PR */}
                   <div className="mt-8 pt-6 border-t border-stone-200 grid grid-cols-2 gap-8 text-center">
-                    <div>
-                      <div className="text-xs font-black uppercase tracking-wider text-stone-900 mb-1">
+                    <div className="flex flex-col items-center">
+                      <div className="text-[10px] font-black uppercase tracking-wider text-stone-900 mb-2">
                         Requested By
                       </div>
-                      <div className="text-[10px] text-stone-500 uppercase font-bold mb-3">
-                        {getDepartmentLabel(
-                          previewPrData.department || "PRODUCTION",
-                        )}{" "}
-                        Team
+                      <div className="min-h-14 flex items-center justify-center">
+                        <QrSigStampCard
+                          docType="GENERAL_REQ"
+                          docId={previewPrData.pr_number || previewPrData.id}
+                          docRef={previewPrData.pr_number || previewPrData.id}
+                          slot="REQUESTED_BY"
+                          signerIdentifier={creatorIdentity.username}
+                          title="Validated Requisition"
+                          subtitle={new Date(
+                            previewPrData.created_at || Date.now(),
+                          ).toLocaleDateString("en-US")}
+                          compact
+                        />
                       </div>
-                      <div className="h-14 flex items-center justify-center">
-                        <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 px-3 py-1.5 rounded-lg">
-                          <QrCode className="w-6 h-6 text-emerald-600" />
-                          <div className="text-left">
-                            <div className="text-[9px] font-black text-emerald-800 uppercase">
-                              Validated Requisition
-                            </div>
-                            <div className="text-[8px] font-mono text-emerald-700">
-                              {new Date(
-                                previewPrData.created_at || Date.now(),
-                              ).toLocaleDateString("en-US")}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                      <div className="mt-2 text-xs font-bold uppercase text-stone-900 border-t border-stone-200 pt-1">
-                        Department Supervisor
-                      </div>
+                      <SignatureIdentityBlock
+                        name={creatorIdentity.name}
+                        departmentLevel={creatorIdentity.title}
+                        compact
+                        className="w-56"
+                      />
                     </div>
-                    <div>
-                      <div className="text-xs font-black uppercase tracking-wider text-stone-900 mb-1">
+                    <div className="flex flex-col items-center">
+                      <div className="text-[10px] font-black uppercase tracking-wider text-stone-900 mb-2">
                         Approved By
                       </div>
-                      <div className="text-[10px] text-stone-500 uppercase font-bold mb-3">
-                        {getDepartmentLabel(
-                          previewPrData.department || "PRODUCTION",
-                        )}{" "}
-                        Manager
-                      </div>
-                      <div className="h-14 flex items-center justify-center">
-                        {previewPrData.status === "AUTHORIZED" ||
-                        previewPrData.status === "PARTIAL_ORDERED" ||
-                        previewPrData.status === "ORDERED" ||
-                        previewPrData.status === "RECEIVED" ||
-                        !!previewPrData.authorized_doc ? (
-                          <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 px-3 py-1.5 rounded-lg">
-                            <QrCode className="w-6 h-6 text-emerald-600" />
-                            <div className="text-left">
-                              <div className="text-[9px] font-black text-emerald-800 uppercase">
-                                Digitally Authorized
-                              </div>
-                              <div className="text-[8px] font-mono text-emerald-700">
-                                Validated Securely
-                              </div>
-                            </div>
-                          </div>
+                      <div className="min-h-14 flex items-center justify-center">
+                        {prAuthorized ? (
+                          <QrSigStampCard
+                            docType="GENERAL_REQ"
+                            docId={previewPrData.pr_number || previewPrData.id}
+                            docRef={previewPrData.pr_number || previewPrData.id}
+                            slot="APPROVED_BY"
+                            signerIdentifier={
+                              approverIdentity.username || creatorIdentity.username
+                            }
+                            title="Digitally Authorized"
+                            subtitle="Ed25519 QRSig"
+                            compact
+                          />
                         ) : (
                           <div className="border border-dashed border-stone-300 rounded-lg px-4 py-2 bg-stone-50">
                             <span className="text-[10px] font-bold text-stone-400 uppercase tracking-wider">
@@ -431,9 +462,12 @@ export const GeneralRequestModals = React.memo(function GeneralRequestModals({
                           </div>
                         )}
                       </div>
-                      <div className="mt-2 text-xs font-bold uppercase text-stone-900 border-t border-stone-200 pt-1">
-                        Department Manager
-                      </div>
+                      <SignatureIdentityBlock
+                        name={approverIdentity.name}
+                        departmentLevel={approverIdentity.title}
+                        compact
+                        className="w-56"
+                      />
                     </div>
                   </div>
                 </PrintTemplate>

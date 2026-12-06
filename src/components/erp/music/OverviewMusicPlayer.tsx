@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
-import { motion, AnimatePresence } from "motion/react";
+import { motion, AnimatePresence, useReducedMotion } from "motion/react";
 import {
   Play,
   Pause,
@@ -24,6 +24,7 @@ import {
   Check,
   KeyRound,
   Infinity as InfinityIcon,
+  Shuffle,
 } from "lucide-react";
 import { apiFetch } from "@/utils/api";
 import { useAuth } from "@/contexts/AuthContext";
@@ -85,9 +86,9 @@ function TrackThumbnail({
 
   const boxClass =
     size === "hero"
-      ? "w-16 h-16 sm:w-20 sm:h-20 rounded-xl"
+      ? "w-12 h-12 sm:w-14 sm:h-14 rounded-xl"
       : size === "sm"
-        ? "w-8 h-8 rounded-lg"
+        ? "w-7 h-7 rounded-lg"
         : "w-11 h-11 rounded-xl";
 
   if (!src || failed) {
@@ -99,7 +100,7 @@ function TrackThumbnail({
           className,
         )}
       >
-        <Music2 className={size === "hero" ? "w-7 h-7" : "w-4 h-4"} />
+        <Music2 className={size === "hero" ? "w-5 h-5" : "w-3.5 h-3.5"} />
       </div>
     );
   }
@@ -119,15 +120,27 @@ function TrackThumbnail({
   );
 }
 
+const TOPHUB_MORPH_SPRING = {
+  type: "spring" as const,
+  stiffness: 290,
+  damping: 30,
+  mass: 0.9,
+};
+
 export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
   stage,
   onRequestExpand,
 }) => {
   const { user } = useAuth();
   const { showToast } = useToast();
+  const prefersReducedMotion = useReducedMotion();
+  const morphTransition = prefersReducedMotion
+    ? { duration: 0.14 }
+    : TOPHUB_MORPH_SPRING;
   const {
     rooms,
     activeRoom,
+    isHost,
     loadingRooms,
     joiningRoomId,
     deletingRoomId,
@@ -143,6 +156,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
     duckedForCall,
     lyrics,
     loadingLyrics,
+    reshufflingNext,
     joinRoom,
     createRoom,
     deleteRoom,
@@ -155,6 +169,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
     playTrackNow,
     removeFromQueue,
     clearQueue,
+    reshuffleNextTrack,
     toggleAutoplay,
     setVolume,
     toggleMute,
@@ -194,6 +209,11 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
   const activeLyricRef = useRef<HTMLDivElement | null>(null);
 
   const track = activeRoom?.currentTrack || null;
+  const [heroCoverFailed, setHeroCoverFailed] = useState(false);
+  useEffect(() => {
+    setHeroCoverFailed(false);
+  }, [track?.artworkUrl]);
+
   const totalDuration = useMemo(() => {
     const tDur = track?.durationSec || 0;
     return detectedDurationSec > 0 ? detectedDurationSec : tDur;
@@ -203,6 +223,11 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
     if (!track || totalDuration <= 0) return 0;
     return Math.max(0, Math.min(100, (currentPositionSec / totalDuration) * 100));
   }, [track, currentPositionSec, totalDuration]);
+
+  const volumePct = useMemo(() => {
+    if (muted) return 0;
+    return Math.max(0, Math.min(100, volume));
+  }, [muted, volume]);
 
   const activeLyricIndex = useMemo(() => {
     if (!lyrics.synced || lyrics.synced.length === 0) return -1;
@@ -231,6 +256,40 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
       relativePos: activeLyricIndex < 0 ? offset + 1 : start + offset - activeLyricIndex,
     }));
   }, [lyrics.synced, activeLyricIndex]);
+
+  // Focused -3 / +1 queue window: up to 3 previous tracks, 1 active track, and 1 upcoming track
+  const queueWindow = useMemo(() => {
+    const queue = activeRoom?.queue || [];
+    if (queue.length === 0) {
+      return {
+        prev: [] as Array<{ track: MusicTrack; queueIndex: number }>,
+        current: null as { track: MusicTrack; queueIndex: number } | null,
+        next: null as { track: MusicTrack; queueIndex: number } | null,
+        remainingAfterNext: 0,
+      };
+    }
+    const curIdx = track?.id ? queue.findIndex((q) => q.id === track.id) : -1;
+    if (curIdx >= 0) {
+      const start = Math.max(0, curIdx - 3);
+      const prev = queue.slice(start, curIdx).map((item, offset) => ({
+        track: item,
+        queueIndex: start + offset,
+      }));
+      const current = { track: queue[curIdx], queueIndex: curIdx };
+      const next =
+        curIdx + 1 < queue.length
+          ? { track: queue[curIdx + 1], queueIndex: curIdx + 1 }
+          : null;
+      const remainingAfterNext = Math.max(0, queue.length - (curIdx + 2));
+      return { prev, current, next, remainingAfterNext };
+    }
+    return {
+      prev: [],
+      current: null,
+      next: { track: queue[0], queueIndex: 0 },
+      remainingAfterNext: Math.max(0, queue.length - 1),
+    };
+  }, [activeRoom?.queue, track?.id]);
 
   useEffect(() => {
     if (expanded && activeTab === "LYRICS" && activeLyricRef.current) {
@@ -450,400 +509,392 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
   };
 
   return (
-    <section
+    <motion.section
       aria-label="Collaborative Team Music Player"
-      className="w-full h-full bg-white dark:bg-stone-900 border border-stone-200/85 dark:border-stone-800 rounded-2xl overflow-hidden shadow-xs flex flex-col justify-between"
+      initial={false}
+      animate={{ height: expanded ? 360 : 72 }}
+      transition={morphTransition}
+      className="w-full bg-white dark:bg-stone-900 border border-stone-200/85 dark:border-stone-800 rounded-2xl overflow-hidden shadow-xs flex flex-col"
     >
-      {!expanded ? (
-        /* ==================== COMPACT REVEALED MODE ==================== */
-        <motion.div
-          key="music-compact-shell"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.22, ease: "easeOut" }}
-          className="flex flex-col justify-between h-full"
-        >
-          <div className="px-3.5 py-3 flex items-center gap-3">
-            <div className="shrink-0">
-              <TrackThumbnail
-                src={track?.artworkUrl}
-                alt={track?.title || "Music player"}
-                size="md"
+      {/* ==================== PERSISTENT MORPHING HERO HEADER (72px -> 108px) ==================== */}
+      <motion.div
+        initial={false}
+        animate={{ height: expanded ? 108 : 72 }}
+        transition={morphTransition}
+        className="relative px-3.5 pt-[14px] shrink-0 overflow-hidden"
+      >
+        <div className="flex items-start gap-3">
+          {/* Morphing Album Cover: 44x44 in Compact -> 84x84 in Expanded */}
+          <motion.div
+            initial={false}
+            animate={{
+              width: expanded ? 84 : 44,
+              height: expanded ? 84 : 44,
+              borderRadius: expanded ? 14 : 12,
+            }}
+            transition={morphTransition}
+            className="relative shrink-0 overflow-hidden bg-stone-100 dark:bg-stone-800 border border-stone-200/80 dark:border-stone-700 shadow-xs flex items-center justify-center text-stone-400 select-none"
+          >
+            {track?.artworkUrl && !heroCoverFailed ? (
+              <img
+                src={track.artworkUrl}
+                alt={track.title || "Music cover"}
+                referrerPolicy="no-referrer"
+                onError={() => setHeroCoverFailed(true)}
+                className="w-full h-full object-cover"
               />
+            ) : (
+              <Music2
+                className={cn(
+                  "transition-[width,height] duration-200",
+                  expanded ? "w-7 h-7" : "w-4 h-4",
+                )}
+              />
+            )}
+          </motion.div>
+
+          {/* Right Column beside Cover: Fixed 44px Top Bar + Expanded Scrubber & Controls */}
+          <div className="min-w-0 flex-1 flex flex-col">
+            <div className="h-[44px] flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <p className="text-[13px] font-semibold text-stone-900 dark:text-stone-100 truncate">
+                    {track
+                      ? track.title
+                      : expanded
+                        ? "Ready to Stream"
+                        : "No track selected"}
+                  </p>
+                  {duckedForCall && (
+                    <span className="text-[10.5px] font-medium text-amber-600 dark:text-amber-400 whitespace-nowrap shrink-0">
+                      · Call active
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 text-[11px] text-stone-500 dark:text-stone-400 truncate mt-0.5">
+                  <span className="truncate">
+                    {track
+                      ? track.artist
+                      : expanded
+                        ? isHost
+                          ? "Search song or paste a link below"
+                          : `Hosted by ${activeRoom?.hostUsername || activeRoom?.ownerUsername || "Host"}`
+                        : "Scroll up again to browse online music"}
+                  </span>
+                  {track && totalDuration > 0 && !expanded && (
+                    <span className="font-mono text-[10.5px] tabular-nums text-stone-500 dark:text-stone-400 whitespace-nowrap shrink-0">
+                      · {formatTrackTime(currentPositionSec)} /{" "}
+                      {formatTrackTime(totalDuration)}
+                    </span>
+                  )}
+                  {activeRoom && (
+                    <>
+                      <span className="text-stone-300 dark:text-stone-600">
+                        ·
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (expanded) setActiveTab("ROOMS");
+                        }}
+                        title={
+                          expanded
+                            ? "Switch or manage music room"
+                            : `${activeRoom.name} (${getPrivacyShortLabel(activeRoom.privacyMode)})`
+                        }
+                        className={cn(
+                          "inline-flex items-center gap-1 text-stone-600 dark:text-stone-300 whitespace-nowrap shrink-0 min-w-0",
+                          expanded
+                            ? "hover:text-stone-900 dark:hover:text-stone-100 cursor-pointer"
+                            : "cursor-default",
+                        )}
+                      >
+                        <PrivacyIcon
+                          mode={activeRoom.privacyMode}
+                          className="w-3 h-3 text-stone-400 shrink-0"
+                        />
+                        <span className="font-medium truncate max-w-[92px]">
+                          {activeRoom.name}
+                        </span>
+                        {activeRoom.privacyMode !== "PRIVATE" && (
+                          <span className="font-mono tabular-nums text-stone-400">
+                            · {activeRoom.listenerCount}
+                          </span>
+                        )}
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                {autoplayBlocked && activeRoom?.isPlaying && (
+                  <button
+                    type="button"
+                    onClick={resumeBlockedAudio}
+                    className="h-7 px-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-100 dark:bg-stone-800 text-[10.5px] font-semibold text-stone-800 dark:text-stone-200 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    Sync
+                  </button>
+                )}
+
+                <AnimatePresence initial={false}>
+                  {expanded && (
+                    <motion.div
+                      key="hero-prev-btn"
+                      initial={
+                        prefersReducedMotion
+                          ? { opacity: 0 }
+                          : { opacity: 0, width: 0, scale: 0.85 }
+                      }
+                      animate={{ opacity: 1, width: 28, scale: 1 }}
+                      exit={
+                        prefersReducedMotion
+                          ? { opacity: 0 }
+                          : { opacity: 0, width: 0, scale: 0.85 }
+                      }
+                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      className="overflow-hidden flex items-center justify-center shrink-0"
+                    >
+                      <button
+                        type="button"
+                        onClick={prevTrack}
+                        disabled={
+                          !isHost ||
+                          !activeRoom ||
+                          (activeRoom.queue.length === 0 && !track)
+                        }
+                        title={
+                          !isHost
+                            ? `Only room host (${activeRoom?.hostUsername || activeRoom?.ownerUsername}) can control playback`
+                            : "Previous track"
+                        }
+                        className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-100 dark:text-stone-400 dark:hover:text-stone-100 dark:hover:bg-stone-800 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
+                        aria-label="Previous track"
+                      >
+                        <SkipBack className="w-3.5 h-3.5" />
+                      </button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                <button
+                  type="button"
+                  disabled={!isHost}
+                  title={
+                    !isHost
+                      ? `Only room host (${activeRoom?.hostUsername || activeRoom?.ownerUsername}) can control playback`
+                      : activeRoom?.isPlaying
+                        ? "Pause"
+                        : "Play"
+                  }
+                  onClick={() => {
+                    if (
+                      !track &&
+                      (!activeRoom ||
+                        (activeRoom.queue.length === 0 &&
+                          !activeRoom.autoplayEnabled))
+                    ) {
+                      if (expanded) {
+                        setActiveTab("SEARCH");
+                      } else {
+                        showToast(
+                          "Scroll up again to browse online music",
+                          "info",
+                        );
+                      }
+                      return;
+                    }
+                    togglePlayPause();
+                  }}
+                  className="w-8 h-8 rounded-full bg-stone-900 text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 inline-flex items-center justify-center disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
+                  aria-label={activeRoom?.isPlaying ? "Pause" : "Play"}
+                >
+                  {activeRoom?.isPlaying && !duckedForCall ? (
+                    <Pause className="w-3.5 h-3.5 fill-current" />
+                  ) : (
+                    <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={nextTrack}
+                  disabled={
+                    !isHost ||
+                    !activeRoom ||
+                    (!activeRoom.autoplayEnabled &&
+                      activeRoom.queue.length === 0 &&
+                      !track)
+                  }
+                  title={
+                    !isHost
+                      ? `Only room host (${activeRoom?.hostUsername || activeRoom?.ownerUsername}) can skip tracks`
+                      : "Next track"
+                  }
+                  className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-100 dark:hover:text-stone-100 dark:hover:bg-stone-800 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
+                  aria-label="Next track"
+                >
+                  <SkipForward className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
 
-            <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <p className="text-[13px] font-semibold text-stone-900 dark:text-stone-100 truncate">
-                            {track ? track.title : "No track selected"}
-                          </p>
-                          {duckedForCall && (
-                            <span className="text-[10.5px] font-medium text-amber-600 dark:text-amber-400 whitespace-nowrap shrink-0">
-                              · Call active
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-1.5 text-[11px] text-stone-500 dark:text-stone-400 truncate mt-0.5">
-                          <span className="truncate">
-                            {track
-                              ? track.artist
-                              : "Scroll up again to browse online music"}
-                          </span>
-                          {track && totalDuration > 0 && (
-                            <span className="font-mono text-[10.5px] tabular-nums text-stone-500 dark:text-stone-400 whitespace-nowrap shrink-0">
-                              · {formatTrackTime(currentPositionSec)} /{" "}
-                              {formatTrackTime(totalDuration)}
-                            </span>
-                          )}
-                          {activeRoom && (
-                            <>
-                              <span className="text-stone-300 dark:text-stone-600">
-                                ·
-                              </span>
-                              <span className="inline-flex items-center gap-1 text-stone-600 dark:text-stone-300 whitespace-nowrap shrink-0">
-                                <PrivacyIcon
-                                  mode={activeRoom.privacyMode}
-                                  className="w-3 h-3 text-stone-400"
-                                />
-                                <span className="font-medium truncate max-w-[96px]">
-                                  {activeRoom.name}
-                                </span>
-                                {activeRoom.privacyMode !== "PRIVATE" && (
-                                  <span className="font-mono tabular-nums text-stone-400">
-                                    · {activeRoom.listenerCount}
-                                  </span>
-                                )}
-                              </span>
-                            </>
-                          )}
-                        </div>
+            {/* Scrubber & Secondary Controls tucked beside bottom half of the 84x84 Hero Cover */}
+            <AnimatePresence initial={false}>
+              {expanded && (
+                <motion.div
+                  key="music-hero-controls"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.16, ease: "easeOut" }}
+                  className="mt-1 h-[38px] flex flex-col justify-between shrink-0"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[10px] tabular-nums font-medium text-stone-600 dark:text-stone-300 shrink-0">
+                      {formatTrackTime(currentPositionSec)}
+                    </span>
+                    <div className="group/scrubber relative flex-1 h-3 flex items-center">
+                      <div className="tophub-slider-track relative w-full h-[3px] rounded-full bg-stone-200/90 dark:bg-stone-800 overflow-hidden">
+                        <div
+                          className="tophub-slider-fill h-full bg-stone-400 dark:bg-stone-500 transition-[width] duration-150 rounded-full"
+                          style={{ width: `${progressPct}%` }}
+                        />
                       </div>
-
-                      <div className="flex items-center gap-1 shrink-0">
-                        {autoplayBlocked && activeRoom?.isPlaying && (
-                          <button
-                            type="button"
-                            onClick={resumeBlockedAudio}
-                            className="h-7 px-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-100 dark:bg-stone-800 text-[10.5px] font-semibold text-stone-800 dark:text-stone-200 cursor-pointer whitespace-nowrap shrink-0"
-                          >
-                            Sync
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (
-                              !track &&
-                              (!activeRoom ||
-                                (activeRoom.queue.length === 0 &&
-                                  !activeRoom.autoplayEnabled))
-                            ) {
-                              showToast(
-                                "Scroll up again to browse online music",
-                                "info",
-                              );
-                              return;
-                            }
-                            togglePlayPause();
-                          }}
-                          className="w-8 h-8 rounded-full bg-stone-900 text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                          aria-label={activeRoom?.isPlaying ? "Pause" : "Play"}
-                        >
-                          {activeRoom?.isPlaying && !duckedForCall ? (
-                            <Pause className="w-3.5 h-3.5 fill-current" />
-                          ) : (
-                            <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                          )}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={nextTrack}
-                          disabled={
-                            !activeRoom ||
-                            (!activeRoom.autoplayEnabled &&
-                              activeRoom.queue.length === 0 &&
-                              !track)
-                          }
-                          className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-100 dark:hover:text-stone-100 dark:hover:bg-stone-800 disabled:opacity-35 transition-colors cursor-pointer shrink-0"
-                          aria-label="Next track"
-                        >
-                          <SkipForward className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Hairline bottom progress bar */}
-                    <div className="relative h-1 bg-stone-200/80 dark:bg-stone-800">
-                      <div
-                        className="tophub-progress-fill absolute inset-y-0 left-0 bg-[#1c1917] dark:bg-[#f5f5f4] transition-[width] duration-200"
-                        style={{ width: `${progressPct}%` }}
-                      />
-                    </div>
-                  </motion.div>
-                ) : (
-                  /* ==================== EXPANDED STUDIO MODE (FITS ABOVE THE FOLD) ==================== */
-                  <motion.div
-                    key="music-expanded-shell"
-                    initial={{ height: 68, opacity: 0.9 }}
-                    animate={{ height: "auto", opacity: 1 }}
-                    transition={{
-                      height: { duration: 0.42, ease: [0.22, 1, 0.36, 1] },
-                      opacity: { duration: 0.26, ease: "easeOut" },
-                    }}
-                    className="flex flex-col flex-1 overflow-hidden"
-                  >
-                    {/* Compact Horizontal Hero Section so Queue / Rooms / Lyrics are immediately visible without page scrolling */}
-                    <div className="px-4 pt-3 pb-2.5 space-y-2.5">
-                      {/* Horizontal Cover Art + Track Info + Room Switch */}
-                      <motion.div
-                        initial={{ opacity: 0, y: -4 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{
-                          duration: 0.26,
-                          ease: [0.22, 1, 0.36, 1],
-                        }}
-                        className="flex items-center gap-3.5"
-                      >
-                        <div className="shadow-xs rounded-xl shrink-0">
-                          <TrackThumbnail
-                            src={track?.artworkUrl}
-                            alt={track?.title || "Music cover"}
-                            size="hero"
+                      {track && totalDuration > 0 && (
+                        <>
+                          <div
+                            className="tophub-slider-point pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#1c1917] dark:bg-[#f5f5f4] ring-1.5 ring-white dark:ring-stone-900 shadow-xs transition-[left,transform] duration-150 group-hover/scrubber:scale-125"
+                            style={{ left: `${progressPct}%` }}
                           />
-                        </div>
-
-                        <div className="min-w-0 flex-1 text-left space-y-1">
-                          {activeRoom ? (
-                            <button
-                              type="button"
-                              onClick={() => setActiveTab("ROOMS")}
-                              className="inline-flex items-center gap-1.5 text-[10.5px] font-medium text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100 transition-colors cursor-pointer min-w-0 max-w-full"
-                            >
-                              <PrivacyIcon
-                                mode={activeRoom.privacyMode}
-                                className="w-3 h-3 text-stone-400 shrink-0"
-                              />
-                              <span className="truncate font-semibold text-stone-700 dark:text-stone-200">
-                                {activeRoom.name}
-                              </span>
-                              <span className="text-stone-300 dark:text-stone-600">
-                                ·
-                              </span>
-                              <span className="whitespace-nowrap">
-                                {getPrivacyShortLabel(activeRoom.privacyMode)}
-                              </span>
-                              {activeRoom.privacyMode !== "PRIVATE" && (
-                                <span className="font-mono tabular-nums whitespace-nowrap">
-                                  · {activeRoom.listenerCount} listening
-                                </span>
+                          {isHost && (
+                            <input
+                              type="range"
+                              min={0}
+                              max={Math.max(1, Math.floor(totalDuration))}
+                              value={Math.min(
+                                Math.floor(currentPositionSec),
+                                Math.floor(totalDuration),
                               )}
-                            </button>
-                          ) : (
-                            <span className="text-[10.5px] font-semibold text-stone-500">
-                              Music Hub
-                            </span>
-                          )}
-
-                          <h3 className="text-sm font-bold text-stone-900 dark:text-stone-100 truncate">
-                            {track ? track.title : "Ready to Stream"}
-                          </h3>
-
-                          <p className="text-[11.5px] text-stone-500 dark:text-stone-400 truncate">
-                            {track
-                              ? track.artist
-                              : "Search online music or paste a YouTube / MP3 link"}
-                            {track?.addedBy?.startsWith("Autoplay")
-                              ? ` · ${track.addedBy}`
-                              : ""}
-                            {duckedForCall ? " · Paused for call" : ""}
-                          </p>
-                        </div>
-                      </motion.div>
-
-                      {/* Scrubber & Tabular Timestamps + Transport Bar */}
-                      <motion.div
-                        initial={{ opacity: 0, y: 6 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{
-                          duration: 0.28,
-                          delay: 0.06,
-                          ease: [0.22, 1, 0.36, 1],
-                        }}
-                        className="space-y-2.5"
-                      >
-                      {/* Scrubber & Tabular Timestamps */}
-                      <div className="space-y-1">
-                        <div className="group/scrubber relative h-3 flex items-center">
-                          <div className="relative w-full h-1.5 rounded-full bg-stone-200/90 dark:bg-stone-800 overflow-hidden">
-                            <div
-                              className="tophub-progress-fill h-full bg-[#1c1917] dark:bg-[#f5f5f4] transition-[width] duration-150 rounded-full"
-                              style={{ width: `${progressPct}%` }}
+                              onChange={handleScrub}
+                              aria-label="Seek track progress"
+                              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                             />
-                          </div>
-                          {track && totalDuration > 0 && (
-                            <>
-                              <div
-                                className="tophub-progress-fill pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-[#1c1917] dark:bg-[#f5f5f4] ring-2 ring-white dark:ring-stone-900 shadow-xs transition-[left,transform] duration-150 group-hover/scrubber:scale-125"
-                                style={{ left: `${progressPct}%` }}
-                              />
-                              <input
-                                type="range"
-                                min={0}
-                                max={Math.max(1, Math.floor(totalDuration))}
-                                value={Math.min(
-                                  Math.floor(currentPositionSec),
-                                  Math.floor(totalDuration),
-                                )}
-                                onChange={handleScrub}
-                                aria-label="Seek track progress"
-                                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                              />
-                            </>
                           )}
-                        </div>
-                        <div className="flex items-center justify-between font-mono text-[11px] tabular-nums">
-                          <span className="font-medium text-stone-600 dark:text-stone-300">
-                            {formatTrackTime(currentPositionSec)}
-                          </span>
-                          <span className="text-stone-400">
-                            {totalDuration > 0
-                              ? formatTrackTime(totalDuration)
-                              : "0:00"}
-                          </span>
-                        </div>
-                      </div>
+                        </>
+                      )}
+                    </div>
+                    <span className="font-mono text-[10px] tabular-nums text-stone-400 shrink-0">
+                      {totalDuration > 0
+                        ? formatTrackTime(totalDuration)
+                        : "0:00"}
+                    </span>
+                  </div>
 
-                      {/* Centered Transport Bar + Local Volume */}
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <button
-                            type="button"
-                            onClick={toggleMute}
-                            className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-100 dark:hover:text-stone-100 dark:hover:bg-stone-800 transition-colors cursor-pointer shrink-0"
-                            aria-label={muted ? "Unmute" : "Mute"}
-                          >
-                            {muted || volume === 0 ? (
-                              <VolumeX className="w-3.5 h-3.5" />
-                            ) : (
-                              <Volume2 className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                          <input
-                            type="range"
-                            min={0}
-                            max={100}
-                            value={muted ? 0 : volume}
-                            onChange={(e) => setVolume(Number(e.target.value))}
-                            aria-label="Volume"
-                            className="w-16 h-1 accent-stone-800 dark:accent-stone-200 cursor-pointer"
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1 min-w-0">
+                      <button
+                        type="button"
+                        onClick={toggleMute}
+                        className="w-5 h-5 rounded inline-flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-100 dark:hover:text-stone-100 dark:hover:bg-stone-800 transition-colors cursor-pointer shrink-0"
+                        aria-label={muted ? "Unmute" : "Mute"}
+                      >
+                        {muted || volume === 0 ? (
+                          <VolumeX className="w-3 h-3" />
+                        ) : (
+                          <Volume2 className="w-3 h-3" />
+                        )}
+                      </button>
+                      <div className="group/volume relative w-14 h-3 flex items-center">
+                        <div className="tophub-slider-track relative w-full h-[3px] rounded-full bg-stone-200/90 dark:bg-stone-800 overflow-hidden">
+                          <div
+                            className="tophub-slider-fill h-full bg-stone-400 dark:bg-stone-500 transition-[width] duration-150 rounded-full"
+                            style={{ width: `${volumePct}%` }}
                           />
                         </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={prevTrack}
-                            disabled={
-                              !activeRoom ||
-                              (activeRoom.queue.length === 0 && !track)
-                            }
-                            className="w-8 h-8 rounded-full inline-flex items-center justify-center text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-35 transition-colors cursor-pointer shrink-0"
-                            aria-label="Previous track"
-                          >
-                            <SkipBack className="w-4 h-4" />
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (
-                                !track &&
-                                (!activeRoom ||
-                                  (activeRoom.queue.length === 0 &&
-                                    !activeRoom.autoplayEnabled))
-                              ) {
-                                setActiveTab("SEARCH");
-                                return;
-                              }
-                              togglePlayPause();
-                            }}
-                            className="w-10 h-10 rounded-full bg-stone-900 text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 inline-flex items-center justify-center transition-transform active:scale-95 cursor-pointer shrink-0"
-                            aria-label={activeRoom?.isPlaying ? "Pause" : "Play"}
-                          >
-                            {activeRoom?.isPlaying && !duckedForCall ? (
-                              <Pause className="w-4 h-4 fill-current" />
-                            ) : (
-                              <Play className="w-4 h-4 fill-current ml-0.5" />
-                            )}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={nextTrack}
-                            disabled={
-                              !activeRoom ||
-                              (!activeRoom.autoplayEnabled &&
-                                activeRoom.queue.length === 0 &&
-                                !track)
-                            }
-                            className="w-8 h-8 rounded-full inline-flex items-center justify-center text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-35 transition-colors cursor-pointer shrink-0"
-                            aria-label="Next track"
-                          >
-                            <SkipForward className="w-4 h-4" />
-                          </button>
-                        </div>
-
-                        <div className="flex items-center justify-end gap-1.5 shrink-0">
-                          {autoplayBlocked && activeRoom?.isPlaying && (
-                            <button
-                              type="button"
-                              onClick={resumeBlockedAudio}
-                              className="h-7 px-2 rounded-md border border-stone-200 dark:border-stone-700 bg-stone-100 dark:bg-stone-800 text-[10.5px] font-semibold text-stone-800 dark:text-stone-200 cursor-pointer whitespace-nowrap"
-                            >
-                              Sync Audio
-                            </button>
-                          )}
-
-                          {activeRoom && (
-                            <button
-                              type="button"
-                              onClick={() => toggleAutoplay()}
-                              aria-pressed={activeRoom.autoplayEnabled}
-                              title={
-                                activeRoom.autoplayEnabled
-                                  ? "Autoplay ON: automatically continues with trending & same-genre tracks"
-                                  : "Autoplay OFF: stops when queue finishes"
-                              }
-                              className={cn(
-                                "h-7 px-2 rounded-md border text-[10.5px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0",
-                                activeRoom.autoplayEnabled
-                                  ? "bg-stone-900 text-white border-stone-900 dark:bg-stone-100 dark:text-stone-900 dark:border-stone-100"
-                                  : "bg-white dark:bg-stone-900 text-stone-500 dark:text-stone-400 border-stone-200 dark:border-stone-700 hover:text-stone-900 dark:hover:text-stone-100",
-                              )}
-                            >
-                              <InfinityIcon className="w-3 h-3 shrink-0" />
-                              <span>Autoplay</span>
-                            </button>
-                          )}
-                        </div>
+                        <div
+                          className="tophub-slider-point pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#1c1917] dark:bg-[#f5f5f4] ring-1.5 ring-white dark:ring-stone-900 shadow-xs transition-[left,transform] duration-150 group-hover/volume:scale-125"
+                          style={{ left: `${volumePct}%` }}
+                        />
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={muted ? 0 : volume}
+                          onChange={(e) => setVolume(Number(e.target.value))}
+                          aria-label="Volume"
+                          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                        />
                       </div>
-                      </motion.div>
+                      {!isHost && activeRoom && (
+                        <span className="ml-1 text-[10px] text-stone-400 dark:text-stone-500 truncate">
+                          · Host:{" "}
+                          {activeRoom.hostUsername || activeRoom.ownerUsername}
+                        </span>
+                      )}
                     </div>
 
-                    {/* Square Drawer Section: Tabs + Compact Panel */}
-                    <motion.div
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{
-                        duration: 0.32,
-                        delay: 0.11,
-                        ease: [0.22, 1, 0.36, 1],
-                      }}
-                      className="border-t border-stone-200/80 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-950/40 p-3 space-y-2.5 flex-1 flex flex-col"
-                    >
-                      <div className="flex justify-center">
+                    <div className="flex items-center gap-1 shrink-0">
+                      {activeRoom && (
+                        <button
+                          type="button"
+                          disabled={!isHost}
+                          onClick={() => toggleAutoplay()}
+                          aria-pressed={activeRoom.autoplayEnabled}
+                          title={
+                            !isHost
+                              ? `Only room host (${activeRoom.hostUsername || activeRoom.ownerUsername}) can toggle autoplay`
+                              : activeRoom.autoplayEnabled
+                                ? "Autoplay ON: automatically continues with trending & same-genre tracks"
+                                : "Autoplay OFF: stops when queue finishes"
+                          }
+                          className={cn(
+                            "h-5 px-1.5 rounded border text-[9.5px] font-semibold inline-flex items-center gap-1 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap shrink-0",
+                            activeRoom.autoplayEnabled
+                              ? "bg-stone-900 text-white border-stone-900 dark:bg-stone-100 dark:text-stone-900 dark:border-stone-100"
+                              : "bg-white dark:bg-stone-900 text-stone-500 dark:text-stone-400 border-stone-200 dark:border-stone-700 hover:text-stone-900 dark:hover:text-stone-100",
+                          )}
+                        >
+                          <InfinityIcon className="w-2.5 h-2.5 shrink-0" />
+                          <span>Autoplay</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        </div>
+
+        {/* Hairline bottom progress bar in compact mode (dissolves cleanly at y=68px when expanded) */}
+        <div
+          className={cn(
+            "absolute inset-x-0 bottom-0 h-1 bg-stone-200/80 dark:bg-stone-800 transition-opacity duration-150 pointer-events-none",
+            expanded ? "opacity-0" : "opacity-100",
+          )}
+        >
+          <div
+            className="tophub-progress-fill absolute inset-y-0 left-0 bg-[#1c1917] dark:bg-[#f5f5f4] transition-[width] duration-200"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+      </motion.div>
+
+      {/* ==================== FIXED 252px STUDIO DRAWER (ZERO PER-FRAME FLEX REFLOW) ==================== */}
+      <AnimatePresence initial={false}>
+        {expanded && (
+          <motion.div
+            key="music-expanded-drawer"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18, ease: "easeOut" }}
+            className="h-[252px] shrink-0 border-t border-stone-200/80 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-950/40 p-2.5 space-y-2 flex flex-col"
+          >
+                      <div className="flex justify-center shrink-0">
                         <SegmentedTabs
                           size="sm"
                           mobileColumns={4}
@@ -860,7 +911,6 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                               id: "QUEUE",
                               label: "Queue",
                               icon: <ListMusic />,
-                              count: activeRoom?.queue.length || 0,
                             },
                             {
                               id: "ROOMS",
@@ -885,9 +935,9 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                             animate={{ opacity: 1, y: 0 }}
                             exit={{ opacity: 0, y: -4 }}
                             transition={{ duration: 0.16 }}
-                            className="space-y-2 flex-1 flex flex-col"
+                            className="space-y-1.5 flex-1 min-h-0 flex flex-col"
                           >
-                            <div ref={searchBoxRef} className="relative">
+                            <div ref={searchBoxRef} className="relative shrink-0">
                               <form
                                 onSubmit={(e) => {
                                   e.preventDefault();
@@ -910,10 +960,14 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                                     }}
                                     onKeyDown={handleSearchInputKeyDown}
                                     onChange={(e) => setSearchQuery(e.target.value)}
-                                    placeholder="Search song, artist, or paste URL..."
+                                    placeholder={
+                                      isHost
+                                        ? "Search song, artist, or paste URL..."
+                                        : `Host (${activeRoom?.hostUsername || activeRoom?.ownerUsername || "Host"}) controls playback & queue`
+                                    }
                                     aria-autocomplete="list"
                                     aria-expanded={previewOpen}
-                                    className="w-full h-8 pl-8 pr-7 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:border-stone-400"
+                                    className="w-full h-7 pl-8 pr-7 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:border-stone-400"
                                   />
                                   {previewLoading ? (
                                     <Loader2 className="w-3.5 h-3.5 text-stone-400 animate-spin absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -937,7 +991,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                                 <button
                                   type="submit"
                                   disabled={searching || !searchQuery.trim()}
-                                  className="h-8 px-3 rounded-lg bg-stone-900 text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 text-[11.5px] font-semibold inline-flex items-center gap-1 disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
+                                  className="h-7 px-2.5 rounded-lg bg-stone-900 text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
                                 >
                                   {searching && (
                                     <Loader2 className="w-3 h-3 animate-spin" />
@@ -951,14 +1005,16 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                                 <div
                                   role="listbox"
                                   aria-label="Live music search preview"
-                                  className="absolute left-0 right-0 top-full mt-1.5 z-30 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-xl shadow-lg overflow-hidden"
+                                  className="absolute left-0 right-0 top-full mt-1 z-30 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-xl shadow-lg overflow-hidden"
                                 >
-                                  <div className="px-2.5 py-1.5 border-b border-stone-200/80 dark:border-stone-800 flex items-center justify-between gap-2 bg-stone-50/70 dark:bg-stone-950/50">
+                                  <div className="px-2.5 py-1 border-b border-stone-200/80 dark:border-stone-800 flex items-center justify-between gap-2 bg-stone-50/70 dark:bg-stone-950/50">
                                     <span className="text-[10.5px] font-medium text-stone-500 dark:text-stone-400 truncate">
                                       {previewLoading
                                         ? "Looking up matching songs & artists..."
                                         : previewResults.length > 0
-                                          ? `Quick matches (${previewResults.length}) · Play or add to queue`
+                                          ? isHost
+                                            ? `Quick matches (${previewResults.length}) · Play or add to queue`
+                                            : `Preview (${previewResults.length}) · Host-only playback`
                                           : "No live preview matches"}
                                     </span>
                                     <button
@@ -972,15 +1028,15 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
 
                                   <div
                                     data-music-scrollable="true"
-                                    className="max-h-[152px] overflow-y-auto divide-y divide-stone-200/70 dark:divide-stone-800"
+                                    className="max-h-[124px] overflow-y-auto divide-y divide-stone-200/70 dark:divide-stone-800"
                                   >
                                     {previewLoading && previewResults.length === 0 ? (
-                                      <div className="py-5 flex items-center justify-center gap-2 text-[11.5px] text-stone-500">
+                                      <div className="py-4 flex items-center justify-center gap-2 text-[11px] text-stone-500">
                                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                                         <span>Fetching live preview...</span>
                                       </div>
                                     ) : previewResults.length === 0 ? (
-                                      <div className="py-4 px-3 text-center text-[11px] text-stone-500 dark:text-stone-400">
+                                      <div className="py-3 px-3 text-center text-[11px] text-stone-500 dark:text-stone-400">
                                         Press Enter to search full online catalog
                                       </div>
                                     ) : (
@@ -1006,13 +1062,17 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                                             />
                                             <button
                                               type="button"
+                                              disabled={!isHost}
                                               onClick={() => handlePreviewPlay(item)}
-                                              className="min-w-0 flex-1 text-left cursor-pointer"
+                                              className={cn(
+                                                "min-w-0 flex-1 text-left",
+                                                isHost ? "cursor-pointer" : "cursor-default",
+                                              )}
                                             >
-                                              <p className="text-[11.5px] font-semibold text-stone-900 dark:text-stone-100 truncate">
+                                              <p className="text-[11px] font-semibold text-stone-900 dark:text-stone-100 truncate">
                                                 {item.title}
                                               </p>
-                                              <p className="text-[10.5px] text-stone-500 dark:text-stone-400 truncate font-mono tabular-nums">
+                                              <p className="text-[10px] text-stone-500 dark:text-stone-400 truncate font-mono tabular-nums">
                                                 <span className="font-sans">
                                                   {item.artist}
                                                 </span>
@@ -1022,22 +1082,24 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                                                   : ""}
                                               </p>
                                             </button>
-                                            <div className="flex items-center gap-1 shrink-0">
-                                              <button
-                                                type="button"
-                                                onClick={() => addToQueue(item)}
-                                                className="h-6 px-1.5 rounded border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-[10.5px] font-semibold text-stone-600 dark:text-stone-300 cursor-pointer whitespace-nowrap"
-                                              >
-                                                + Queue
-                                              </button>
-                                              <button
-                                                type="button"
-                                                onClick={() => handlePreviewPlay(item)}
-                                                className="h-6 px-2 rounded bg-stone-900 text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 text-[10.5px] font-semibold cursor-pointer whitespace-nowrap"
-                                              >
-                                                Play
-                                              </button>
-                                            </div>
+                                            {isHost && (
+                                              <div className="flex items-center gap-1 shrink-0">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => addToQueue(item)}
+                                                  className="h-6 px-1.5 rounded border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-[10px] font-semibold text-stone-600 dark:text-stone-300 cursor-pointer whitespace-nowrap"
+                                                >
+                                                  + Queue
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handlePreviewPlay(item)}
+                                                  className="h-6 px-2 rounded bg-stone-900 text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 text-[10px] font-semibold cursor-pointer whitespace-nowrap"
+                                                >
+                                                  Play
+                                                </button>
+                                              </div>
+                                            )}
                                           </div>
                                         );
                                       })
@@ -1048,7 +1110,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                                     <button
                                       type="button"
                                       onClick={() => executeSearch()}
-                                      className="w-full px-2.5 py-1.5 border-t border-stone-200/80 dark:border-stone-800 bg-stone-50/60 dark:bg-stone-950/40 hover:bg-stone-100 dark:hover:bg-stone-800 text-left text-[10.5px] font-semibold text-stone-700 dark:text-stone-200 cursor-pointer truncate"
+                                      className="w-full px-2.5 py-1 border-t border-stone-200/80 dark:border-stone-800 bg-stone-50/60 dark:bg-stone-950/40 hover:bg-stone-100 dark:hover:bg-stone-800 text-left text-[10.5px] font-semibold text-stone-700 dark:text-stone-200 cursor-pointer truncate"
                                     >
                                       Show full results for “{searchQuery.trim()}”
                                     </button>
@@ -1057,13 +1119,13 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                               )}
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-1">
+                            <div className="flex flex-wrap items-center gap-1 shrink-0">
                               {PRESET_QUERIES.map((preset) => (
                                 <button
                                   key={preset}
                                   type="button"
                                   onClick={() => executeSearch(preset)}
-                                  className="px-2 py-0.5 rounded-md border border-stone-200/80 dark:border-stone-700 bg-white dark:bg-stone-900 hover:bg-stone-100 dark:hover:bg-stone-800 text-[10.5px] font-medium text-stone-600 dark:text-stone-300 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                                  className="px-2 py-0.5 rounded-md border border-stone-200/80 dark:border-stone-700 bg-white dark:bg-stone-900 hover:bg-stone-100 dark:hover:bg-stone-800 text-[10px] font-medium text-stone-600 dark:text-stone-300 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                                 >
                                   {preset}
                                 </button>
@@ -1072,7 +1134,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
 
                             <div
                               data-music-scrollable="true"
-                              className="bg-white dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 rounded-lg h-40 flex-1 min-h-[160px] overflow-y-auto divide-y divide-stone-200/70 dark:divide-stone-800"
+                              className="bg-white dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 rounded-lg flex-1 min-h-0 overflow-y-auto divide-y divide-stone-200/70 dark:divide-stone-800"
                             >
                               {searching ? (
                                 <div className="h-full flex items-center justify-center gap-2 text-xs text-stone-500">
@@ -1080,7 +1142,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                                   <span>Searching online...</span>
                                 </div>
                               ) : searchResults.length === 0 ? (
-                                <div className="h-full px-4 flex items-center justify-center text-center text-[11.5px] text-stone-500 dark:text-stone-400">
+                                <div className="h-full px-4 flex items-center justify-center text-center text-[11px] text-stone-500 dark:text-stone-400">
                                   {hasSearched
                                     ? "No tracks matched. Try another query or paste a direct link."
                                     : "Search any online song or paste a YouTube / audio link."}
@@ -1089,7 +1151,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                                 searchResults.map((item) => (
                                   <div
                                     key={`${item.trackSource}-${item.externalId}`}
-                                    className="px-2.5 py-2 flex items-center gap-2.5 hover:bg-stone-50 dark:hover:bg-stone-800/60 transition-colors"
+                                    className="px-2.5 py-1.5 flex items-center gap-2 hover:bg-stone-50 dark:hover:bg-stone-800/60 transition-colors"
                                   >
                                     <TrackThumbnail
                                       src={item.artworkUrl}
@@ -1097,10 +1159,10 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                                       size="sm"
                                     />
                                     <div className="min-w-0 flex-1">
-                                      <p className="text-[11.5px] font-semibold text-stone-900 dark:text-stone-100 truncate">
+                                      <p className="text-[11px] font-semibold text-stone-900 dark:text-stone-100 truncate">
                                         {item.title}
                                       </p>
-                                      <p className="text-[10.5px] text-stone-500 dark:text-stone-400 truncate font-mono tabular-nums">
+                                      <p className="text-[10px] text-stone-500 dark:text-stone-400 truncate font-mono tabular-nums">
                                         <span className="font-sans">
                                           {item.artist}
                                         </span>
@@ -1113,19 +1175,26 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                                     <div className="flex items-center gap-1 shrink-0">
                                       <button
                                         type="button"
+                                        disabled={!isHost}
                                         onClick={() => addToQueue(item)}
-                                        className="h-6 px-1.5 rounded border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-[10.5px] font-semibold text-stone-600 dark:text-stone-300 cursor-pointer whitespace-nowrap"
-                                        title="Add to queue"
+                                        className="h-6 px-1.5 rounded border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-[10px] font-semibold text-stone-600 dark:text-stone-300 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+                                        title={
+                                          !isHost
+                                            ? `Only room host (${activeRoom?.hostUsername || activeRoom?.ownerUsername}) can edit queue`
+                                            : "Add to queue"
+                                        }
                                       >
                                         + Queue
                                       </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => playTrackNow(item)}
-                                        className="h-6 px-2 rounded bg-stone-900 text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 text-[10.5px] font-semibold cursor-pointer whitespace-nowrap"
-                                      >
-                                        Play
-                                      </button>
+                                      {isHost && (
+                                        <button
+                                          type="button"
+                                          onClick={() => playTrackNow(item)}
+                                          className="h-6 px-2 rounded bg-stone-900 text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 text-[10px] font-semibold cursor-pointer whitespace-nowrap"
+                                        >
+                                          Play
+                                        </button>
+                                      )}
                                     </div>
                                   </div>
                                 ))
@@ -1141,25 +1210,26 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                             animate={{ opacity: 1, y: 0 }}
                             exit={{ opacity: 0, y: -4 }}
                             transition={{ duration: 0.16 }}
-                            className="space-y-2 flex-1 flex flex-col"
+                            className="space-y-1.5 flex-1 min-h-0 flex flex-col"
                           >
-                            <div className="flex items-center justify-between gap-2 text-[11px] text-stone-500">
+                            <div className="flex items-center justify-between gap-2 text-[10.5px] text-stone-500 shrink-0">
                               <span className="truncate">
-                                {activeRoom?.privacyMode === "PRIVATE"
-                                  ? "Personal queue"
-                                  : "Shared collaborative queue"}
-                                {activeRoom?.autoplayEnabled
-                                  ? " · Autoplay ID & Global"
-                                  : ""}
+                                Queue
                               </span>
-                              <div className="flex items-center gap-2.5 shrink-0">
+                              <div className="flex items-center gap-2 shrink-0">
                                 {activeRoom && (
                                   <button
                                     type="button"
+                                    disabled={!isHost}
                                     onClick={() => toggleAutoplay()}
                                     aria-pressed={activeRoom.autoplayEnabled}
+                                    title={
+                                      !isHost
+                                        ? `Only room host (${activeRoom.hostUsername || activeRoom.ownerUsername}) can change autoplay`
+                                        : undefined
+                                    }
                                     className={cn(
-                                      "text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap",
+                                      "text-[10.5px] font-semibold inline-flex items-center gap-1 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap",
                                       activeRoom.autoplayEnabled
                                         ? "text-stone-900 dark:text-stone-100"
                                         : "text-stone-400 hover:text-stone-600 dark:hover:text-stone-300",
@@ -1173,13 +1243,13 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                                     </span>
                                   </button>
                                 )}
-                                {activeRoom && activeRoom.queue.length > 0 && (
+                                {isHost && activeRoom && activeRoom.queue.length > 0 && (
                                   <button
                                     type="button"
                                     onClick={clearQueue}
-                                    className="text-[11px] font-semibold text-stone-500 hover:text-red-600 cursor-pointer whitespace-nowrap shrink-0"
+                                    className="text-[10.5px] font-semibold text-stone-500 hover:text-red-600 cursor-pointer whitespace-nowrap shrink-0"
                                   >
-                                    Clear all
+                                    Clear
                                   </button>
                                 )}
                               </div>
@@ -1187,37 +1257,50 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
 
                             <div
                               data-music-scrollable="true"
-                              className="bg-white dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 rounded-lg h-44 flex-1 min-h-[168px] overflow-y-auto divide-y divide-stone-200/70 dark:divide-stone-800"
+                              className="bg-white dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 rounded-lg flex-1 min-h-0 overflow-y-auto divide-y divide-stone-200/70 dark:divide-stone-800"
                             >
                               {!activeRoom || activeRoom.queue.length === 0 ? (
                                 <div className="h-full px-4 flex flex-col items-center justify-center gap-1.5 text-center">
-                                  <p className="text-[11.5px] text-stone-500 dark:text-stone-400">
-                                    Queue is empty
+                                  <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                                    {isHost
+                                      ? "Queue is empty"
+                                      : `Waiting for host (${activeRoom?.hostUsername || activeRoom?.ownerUsername || "Host"}) to queue tracks`}
                                   </p>
-                                  <button
-                                    type="button"
-                                    onClick={() => setActiveTab("SEARCH")}
-                                    className="text-[11.5px] font-semibold text-stone-900 dark:text-stone-100 underline underline-offset-2 cursor-pointer"
-                                  >
-                                    Browse online music
-                                  </button>
+                                  {isHost && (
+                                    <div className="flex items-center gap-3">
+                                      <button
+                                        type="button"
+                                        onClick={() => setActiveTab("SEARCH")}
+                                        className="text-[11px] font-semibold text-stone-900 dark:text-stone-100 underline underline-offset-2 cursor-pointer"
+                                      >
+                                        Browse music
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={reshufflingNext}
+                                        onClick={reshuffleNextTrack}
+                                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100 cursor-pointer disabled:opacity-45"
+                                      >
+                                        {reshufflingNext ? (
+                                          <Loader2 className="w-3 h-3 animate-spin" />
+                                        ) : (
+                                          <Shuffle className="w-3 h-3" />
+                                        )}
+                                        <span>Suggest next</span>
+                                      </button>
+                                    </div>
+                                  )}
                                 </div>
                               ) : (
-                                activeRoom.queue.map((qTrack, idx) => {
-                                  const isCurrent =
-                                    track?.id && qTrack.id && track.id === qTrack.id;
-                                  return (
+                                <>
+                                  {/* -3 Previous Tracks */}
+                                  {queueWindow.prev.map(({ track: qTrack, queueIndex }) => (
                                     <div
-                                      key={qTrack.id || `${qTrack.externalId}-${idx}`}
-                                      className={cn(
-                                        "px-2.5 py-2 flex items-center gap-2.5 transition-colors",
-                                        isCurrent
-                                          ? "bg-stone-100/90 dark:bg-stone-800/80"
-                                          : "hover:bg-stone-50 dark:hover:bg-stone-800/40",
-                                      )}
+                                      key={qTrack.id || `prev-${qTrack.externalId}-${queueIndex}`}
+                                      className="px-2.5 py-1.5 flex items-center gap-2 opacity-70 hover:opacity-100 hover:bg-stone-50 dark:hover:bg-stone-800/40 transition-colors"
                                     >
-                                      <span className="w-4 text-center font-mono text-[10.5px] tabular-nums text-stone-400 shrink-0">
-                                        {idx + 1}
+                                      <span className="w-7 text-left font-mono text-[9.5px] uppercase tracking-tight text-stone-400 shrink-0">
+                                        Prev
                                       </span>
                                       <TrackThumbnail
                                         src={qTrack.artworkUrl}
@@ -1226,31 +1309,179 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                                       />
                                       <button
                                         type="button"
+                                        disabled={!isHost}
                                         onClick={() =>
-                                          qTrack.id && selectQueuedTrack(qTrack.id)
+                                          isHost && qTrack.id && selectQueuedTrack(qTrack.id)
                                         }
-                                        className="min-w-0 flex-1 text-left cursor-pointer"
+                                        title={
+                                          !isHost
+                                            ? `Only room host (${activeRoom.hostUsername || activeRoom.ownerUsername}) can switch tracks`
+                                            : "Play previous track"
+                                        }
+                                        className={cn(
+                                          "min-w-0 flex-1 text-left",
+                                          isHost ? "cursor-pointer" : "cursor-default",
+                                        )}
                                       >
-                                        <p className="text-[11.5px] font-semibold text-stone-900 dark:text-stone-100 truncate">
+                                        <p className="text-[11px] font-medium text-stone-700 dark:text-stone-300 truncate">
                                           {qTrack.title}
                                         </p>
-                                        <p className="text-[10.5px] text-stone-500 dark:text-stone-400 truncate">
-                                          {qTrack.artist} · {qTrack.addedBy || "system"}
+                                        <p className="text-[10px] text-stone-400 truncate">
+                                          {qTrack.artist}
                                         </p>
                                       </button>
-                                      {qTrack.id && (
+                                      {isHost && qTrack.id && (
                                         <button
                                           type="button"
                                           onClick={() => removeFromQueue(qTrack.id!)}
-                                          className="w-6 h-6 rounded inline-flex items-center justify-center text-stone-400 hover:text-red-600 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer shrink-0"
+                                          className="w-5 h-5 rounded inline-flex items-center justify-center text-stone-400 hover:text-red-600 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer shrink-0"
                                           title="Remove from queue"
+                                          aria-label={`Remove ${qTrack.title}`}
                                         >
                                           <X className="w-3 h-3" />
                                         </button>
                                       )}
                                     </div>
-                                  );
-                                })
+                                  ))}
+
+                                  {/* Current Playing Track */}
+                                  {queueWindow.current && (
+                                    <div
+                                      key={queueWindow.current.track.id || `cur-${queueWindow.current.queueIndex}`}
+                                      className="px-2.5 py-1.5 flex items-center gap-2 bg-stone-100/90 dark:bg-stone-800/80"
+                                    >
+                                      <span className="w-7 text-left font-mono text-[9.5px] font-bold uppercase tracking-tight text-emerald-700 dark:text-emerald-400 shrink-0">
+                                        Now
+                                      </span>
+                                      <TrackThumbnail
+                                        src={queueWindow.current.track.artworkUrl}
+                                        alt={queueWindow.current.track.title}
+                                        size="sm"
+                                      />
+                                      <div className="min-w-0 flex-1 text-left">
+                                        <p className="text-[11px] font-semibold text-stone-900 dark:text-stone-100 truncate">
+                                          {queueWindow.current.track.title}
+                                        </p>
+                                        <p className="text-[10px] text-stone-500 dark:text-stone-400 truncate">
+                                          {queueWindow.current.track.artist} · {queueWindow.current.track.addedBy || "system"}
+                                        </p>
+                                      </div>
+                                      {isHost && queueWindow.current.track.id && (
+                                        <button
+                                          type="button"
+                                          onClick={() => removeFromQueue(queueWindow.current!.track.id!)}
+                                          className="w-5 h-5 rounded inline-flex items-center justify-center text-stone-400 hover:text-red-600 hover:bg-stone-200/70 dark:hover:bg-stone-700 cursor-pointer shrink-0"
+                                          title="Remove current track"
+                                          aria-label={`Remove ${queueWindow.current.track.title}`}
+                                        >
+                                          <X className="w-3 h-3" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  {/* +1 Upcoming Next Track + Minimalist Reshuffle Button */}
+                                  {queueWindow.next ? (
+                                    <div
+                                      key={queueWindow.next.track.id || `next-${queueWindow.next.queueIndex}`}
+                                      className="px-2.5 py-1.5 flex items-center gap-2 hover:bg-stone-50 dark:hover:bg-stone-800/40 transition-colors"
+                                    >
+                                      <span className="w-7 text-left font-mono text-[9.5px] font-semibold uppercase tracking-tight text-stone-500 dark:text-stone-400 shrink-0">
+                                        Next
+                                      </span>
+                                      <TrackThumbnail
+                                        src={queueWindow.next.track.artworkUrl}
+                                        alt={queueWindow.next.track.title}
+                                        size="sm"
+                                      />
+                                      <button
+                                        type="button"
+                                        disabled={!isHost}
+                                        onClick={() =>
+                                          isHost &&
+                                          queueWindow.next?.track.id &&
+                                          selectQueuedTrack(queueWindow.next.track.id)
+                                        }
+                                        title={
+                                          !isHost
+                                            ? `Only room host (${activeRoom.hostUsername || activeRoom.ownerUsername}) can switch tracks`
+                                            : "Play next track now"
+                                        }
+                                        className={cn(
+                                          "min-w-0 flex-1 text-left",
+                                          isHost ? "cursor-pointer" : "cursor-default",
+                                        )}
+                                      >
+                                        <p className="text-[11px] font-semibold text-stone-900 dark:text-stone-100 truncate">
+                                          {queueWindow.next.track.title}
+                                        </p>
+                                        <p className="text-[10px] text-stone-500 dark:text-stone-400 truncate">
+                                          {queueWindow.next.track.artist} · {queueWindow.next.track.addedBy || "system"}
+                                        </p>
+                                      </button>
+                                      <div className="flex items-center gap-0.5 shrink-0">
+                                        <button
+                                          type="button"
+                                          disabled={!isHost || reshufflingNext}
+                                          onClick={reshuffleNextTrack}
+                                          title={
+                                            !isHost
+                                              ? `Only room host (${activeRoom.hostUsername || activeRoom.ownerUsername}) can reshuffle next track`
+                                              : "Reshuffle next track"
+                                          }
+                                          aria-label="Reshuffle next track"
+                                          className="w-6 h-6 rounded inline-flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-100 dark:text-stone-400 dark:hover:text-stone-100 dark:hover:bg-stone-800 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
+                                        >
+                                          {reshufflingNext ? (
+                                            <Loader2 className="w-3 h-3 animate-spin" />
+                                          ) : (
+                                            <Shuffle className="w-3 h-3" />
+                                          )}
+                                        </button>
+                                        {isHost && queueWindow.next.track.id && (
+                                          <button
+                                            type="button"
+                                            onClick={() => removeFromQueue(queueWindow.next!.track.id!)}
+                                            className="w-5 h-5 rounded inline-flex items-center justify-center text-stone-400 hover:text-red-600 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer shrink-0"
+                                            title="Remove from queue"
+                                            aria-label={`Remove ${queueWindow.next.track.title}`}
+                                          >
+                                            <X className="w-3 h-3" />
+                                          </button>
+                                        )}
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10.5px] text-stone-400 dark:text-stone-500">
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <span className="w-7 text-left font-mono text-[9.5px] uppercase tracking-tight shrink-0">
+                                          Next
+                                        </span>
+                                        <span className="truncate">
+                                          {activeRoom.autoplayEnabled
+                                            ? "Autoplay picks next track automatically"
+                                            : "End of queue"}
+                                        </span>
+                                      </div>
+                                      {isHost && (
+                                        <button
+                                          type="button"
+                                          disabled={reshufflingNext}
+                                          onClick={reshuffleNextTrack}
+                                          title="Discover & stage next track"
+                                          aria-label="Discover next track"
+                                          className="w-6 h-6 rounded inline-flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-100 dark:text-stone-400 dark:hover:text-stone-100 dark:hover:bg-stone-800 disabled:opacity-40 cursor-pointer shrink-0"
+                                        >
+                                          {reshufflingNext ? (
+                                            <Loader2 className="w-3 h-3 animate-spin" />
+                                          ) : (
+                                            <Shuffle className="w-3 h-3" />
+                                          )}
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </>
                               )}
                             </div>
                           </motion.div>
@@ -1263,17 +1494,17 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                             animate={{ opacity: 1, y: 0 }}
                             exit={{ opacity: 0, y: -4 }}
                             transition={{ duration: 0.16 }}
-                            className="space-y-2 flex-1 flex flex-col"
+                            className="space-y-1.5 flex-1 min-h-0 flex flex-col"
                           >
                             {passwordPromptRoom && (
                               <form
                                 onSubmit={handleConfirmPasswordJoin}
-                                className="bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded-lg p-2.5 space-y-2"
+                                className="bg-white dark:bg-stone-900 border border-stone-300 dark:border-stone-700 rounded-lg p-2 space-y-1.5 shrink-0"
                               >
                                 <div className="flex items-center justify-between gap-2">
                                   <div className="flex items-center gap-1.5 min-w-0">
                                     <KeyRound className="w-3.5 h-3.5 text-stone-500 shrink-0" />
-                                    <span className="text-[11.5px] font-semibold text-stone-900 dark:text-stone-100 truncate">
+                                    <span className="text-[11px] font-semibold text-stone-900 dark:text-stone-100 truncate">
                                       Password for "{passwordPromptRoom.name}"
                                     </span>
                                   </div>
@@ -1289,7 +1520,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                                   </button>
                                 </div>
                                 {passwordError && (
-                                  <p className="text-[11px] text-red-600 dark:text-red-400">
+                                  <p className="text-[10.5px] text-red-600 dark:text-red-400">
                                     {passwordError}
                                   </p>
                                 )}
@@ -1318,8 +1549,8 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                               </form>
                             )}
 
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] text-stone-500 truncate">
+                            <div className="flex items-center justify-between gap-2 shrink-0">
+                              <span className="text-[10.5px] text-stone-500 truncate">
                                 {activeRoom && activeRoom.listeners.length > 0 && activeRoom.privacyMode !== "PRIVATE" ? (
                                   <span className="inline-flex items-center gap-1">
                                     <Headphones className="w-3 h-3 shrink-0" />
@@ -1334,7 +1565,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setShowCreateRoom((v) => !v)}
-                                className="h-6 px-2 rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 hover:bg-stone-100 dark:hover:bg-stone-800 text-[11px] font-semibold text-stone-800 dark:text-stone-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                                className="h-6 px-2 rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 hover:bg-stone-100 dark:hover:bg-stone-800 text-[10.5px] font-semibold text-stone-800 dark:text-stone-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
                               >
                                 <Plus className="w-3 h-3" />
                                 <span>{showCreateRoom ? "Cancel" : "New Room"}</span>
@@ -1344,7 +1575,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                             {showCreateRoom && (
                               <form
                                 onSubmit={handleCreateRoom}
-                                className="bg-white dark:bg-stone-900 border border-stone-200/80 dark:border-stone-700 rounded-lg p-2.5 space-y-2"
+                                className="bg-white dark:bg-stone-900 border border-stone-200/80 dark:border-stone-700 rounded-lg p-2 space-y-1.5 shrink-0"
                               >
                                 <input
                                   type="text"
@@ -1368,7 +1599,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                                       type="button"
                                       onClick={() => setNewPrivacyMode(opt.id)}
                                       className={cn(
-                                        "h-7 px-1.5 rounded-md border text-[10.5px] font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap",
+                                        "h-6 px-1.5 rounded-md border text-[10px] font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap",
                                         newPrivacyMode === opt.id
                                           ? "bg-stone-900 text-white border-stone-900 dark:bg-stone-100 dark:text-stone-900 dark:border-stone-100"
                                           : "bg-white dark:bg-stone-800 text-stone-600 dark:text-stone-300 border-stone-200 dark:border-stone-700",
@@ -1401,7 +1632,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                                   <button
                                     type="submit"
                                     disabled={creatingRoom || !newRoomName.trim()}
-                                    className="h-7 px-3 rounded-md bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+                                    className="h-6 px-2.5 rounded-md bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900 text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
                                   >
                                     {creatingRoom && (
                                       <Loader2 className="w-3 h-3 animate-spin" />
@@ -1414,7 +1645,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
 
                             <div
                               data-music-scrollable="true"
-                              className="bg-white dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 rounded-lg h-40 flex-1 min-h-[160px] overflow-y-auto divide-y divide-stone-200/70 dark:divide-stone-800"
+                              className="bg-white dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 rounded-lg flex-1 min-h-0 overflow-y-auto divide-y divide-stone-200/70 dark:divide-stone-800"
                             >
                               {loadingRooms && rooms.length === 0 ? (
                                 <div className="h-full flex items-center justify-center gap-2 text-xs text-stone-500">
@@ -1440,39 +1671,39 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                                     <div
                                       key={room.id}
                                       className={cn(
-                                        "px-2.5 py-2 flex items-center justify-between gap-2 transition-colors",
+                                        "px-2.5 py-1.5 flex items-center justify-between gap-2 transition-colors",
                                         isActive
                                           ? "bg-stone-100/80 dark:bg-stone-800/70"
                                           : "hover:bg-stone-50 dark:hover:bg-stone-800/40",
                                       )}
                                     >
                                       <div className="flex items-center gap-2 min-w-0 flex-1">
-                                        <div className="w-7 h-7 rounded-md bg-stone-100 dark:bg-stone-800 border border-stone-200/80 dark:border-stone-700 flex items-center justify-center text-stone-500 shrink-0">
+                                        <div className="w-6 h-6 rounded-md bg-stone-100 dark:bg-stone-800 border border-stone-200/80 dark:border-stone-700 flex items-center justify-center text-stone-500 shrink-0">
                                           <PrivacyIcon
                                             mode={room.privacyMode}
-                                            className="w-3.5 h-3.5"
+                                            className="w-3 h-3"
                                           />
                                         </div>
                                         <div className="min-w-0 flex-1">
                                           <div className="flex items-center gap-1 min-w-0">
-                                            <span className="text-[11.5px] font-semibold text-stone-900 dark:text-stone-100 truncate">
+                                            <span className="text-[11px] font-semibold text-stone-900 dark:text-stone-100 truncate">
                                               {room.name}
                                             </span>
-                                            <span className="text-[10.5px] text-stone-400 whitespace-nowrap shrink-0">
+                                            <span className="text-[10px] text-stone-400 whitespace-nowrap shrink-0">
                                               · {getPrivacyShortLabel(room.privacyMode)}
                                             </span>
                                           </div>
-                                          <p className="text-[10.5px] text-stone-500 dark:text-stone-400 truncate">
+                                          <p className="text-[10px] text-stone-500 dark:text-stone-400 truncate">
                                             {room.currentTrack
                                               ? room.currentTrack.title
-                                              : `Host: ${room.ownerUsername}`}
+                                              : `Host: ${room.hostUsername || room.ownerUsername}`}
                                           </p>
                                         </div>
                                       </div>
 
                                       <div className="flex items-center gap-1.5 shrink-0">
                                         {room.privacyMode !== "PRIVATE" && (
-                                          <span className="inline-flex items-center gap-0.5 font-mono text-[10.5px] tabular-nums text-stone-500">
+                                          <span className="inline-flex items-center gap-0.5 font-mono text-[10px] tabular-nums text-stone-500">
                                             <Users className="w-3 h-3 text-stone-400" />
                                             {room.listenerCount}
                                           </span>
@@ -1507,7 +1738,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                                           }
                                           onClick={() => handleRoomClick(room)}
                                           className={cn(
-                                            "h-6 px-2 rounded text-[10.5px] font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0",
+                                            "h-6 px-2 rounded text-[10px] font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0",
                                             isActive
                                               ? "bg-stone-200/80 dark:bg-stone-700 text-stone-700 dark:text-stone-200 cursor-default"
                                               : "bg-stone-900 text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 cursor-pointer",
@@ -1549,7 +1780,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                             exit={{ opacity: 0, y: -4 }}
                             transition={{ duration: 0.16 }}
                             data-music-scrollable="true"
-                            className="bg-white dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 rounded-lg p-3 h-44 flex-1 min-h-[168px] overflow-y-auto"
+                            className="bg-white dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 rounded-lg p-2.5 flex-1 min-h-0 overflow-y-auto"
                           >
                             {!track ? (
                               <div className="h-full flex items-center justify-center text-xs text-stone-400">
@@ -1579,9 +1810,10 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                                           ease: [0.22, 1, 0.36, 1],
                                         }}
                                         ref={isCurrentLine ? activeLyricRef : null}
-                                        onClick={() => seekTo(line.timeSec)}
+                                        onClick={() => isHost && seekTo(line.timeSec)}
                                         className={cn(
-                                          "cursor-pointer transition-colors duration-200 px-2.5 py-0.5 rounded max-w-full leading-snug",
+                                          "transition-colors duration-200 px-2.5 py-0.5 rounded max-w-full leading-snug",
+                                          isHost ? "cursor-pointer" : "cursor-default",
                                           isCurrentLine
                                             ? "text-[13.5px] font-bold text-stone-900 dark:text-stone-100"
                                             : isPrevLine
@@ -1609,9 +1841,9 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                           </motion.div>
                         )}
                       </AnimatePresence>
-                    </motion.div>
-                  </motion.div>
-                )}
-    </section>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.section>
   );
 };

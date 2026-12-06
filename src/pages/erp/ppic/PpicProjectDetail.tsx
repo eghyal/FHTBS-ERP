@@ -519,7 +519,7 @@ export default function PpicProjectDetail() {
             onClick={() => navigate("/ppic")}
             leftIcon={<ArrowLeft className="w-4 h-4" />}
           >
-            Back to PPIC Planning Hub
+            Back to Production Plan
           </Button>
         }
       />
@@ -549,7 +549,7 @@ export default function PpicProjectDetail() {
             onClick={() => navigate("/ppic")}
             leftIcon={<ArrowLeft className="w-4 h-4" />}
           >
-            Back to PPIC Planning Hub
+            Back to Production Plan
           </Button>
         }
       />
@@ -583,7 +583,7 @@ export default function PpicProjectDetail() {
               onClick={() => navigate("/ppic")}
               leftIcon={<ArrowLeft className="w-3.5 h-3.5" />}
             >
-              PPIC Planning Hub
+              Production Plan
             </Button>
             <Button
               size="sm"

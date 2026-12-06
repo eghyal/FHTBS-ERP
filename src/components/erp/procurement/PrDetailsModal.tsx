@@ -78,7 +78,13 @@ export const PrDetailsModal = memo(function PrDetailsModal({
             </span>
             <div className="text-xs font-bold text-stone-900 dark:text-stone-100 font-mono tabular-nums">
               {canViewPrPrices ? (
-                estimatedCost > 0 ? formatIDR(estimatedCost) : "-"
+                estimatedCost > 0 ? (
+                  formatIDR(estimatedCost)
+                ) : (
+                  <span className="text-amber-700 dark:text-amber-400 font-sans text-[11px] font-medium">
+                    Menunggu Penawaran
+                  </span>
+                )
               ) : (
                 <ConfidentialBadge size="xs" />
               )}

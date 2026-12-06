@@ -1,7 +1,12 @@
-import React, { createContext, useContext, useState, useEffect, useMemo } from "react";
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useCallback,
+} from "react";
 import { apiFetch, setApiAuthSession } from "../utils/api";
 import { invalidateSmartCache } from "../utils/smartCache";
-import { getDailyAuthKey, setClientDailyAuthKeyCache } from "../utils/auth";
 
 export type Role =
   | "FC"
@@ -31,6 +36,8 @@ export interface User {
   department?: string;
   email?: string;
   status?: string;
+  avatar_url?: string | null;
+  has_daily_pin?: boolean;
   menu_permissions?: Record<string, string>;
   custom_permissions?: Record<string, string>;
 }
@@ -43,6 +50,16 @@ interface AuthContextType {
   login: (userData: User, authToken?: string, dailyAuthKey?: string) => void;
   logout: () => void;
   hasPermission: (menuKey: string, requiredLevel?: "READ" | "WRITE") => boolean;
+  updateUserProfileLocal: (patch: Partial<User>) => void;
+  refreshUser: () => Promise<void>;
+  isProfileModalOpen: boolean;
+  profileModalInitialTab: "profile" | "pin";
+  openProfileModal: (initialTab?: "profile" | "pin") => void;
+  closeProfileModal: () => void;
+  missingPinWarning: { isOpen: boolean; contextLabel?: string };
+  openMissingPinWarning: (contextLabel?: string) => void;
+  closeMissingPinWarning: () => void;
+  requireDailyPin: (contextLabel?: string) => boolean;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
@@ -69,8 +86,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   });
 
-  const [dailyKeyVersion, setDailyKeyVersion] = useState(0);
-
   const [isAuthChecking, setIsAuthChecking] = useState<boolean>(() => {
     try {
       return Boolean(localStorage.getItem("erp_user"));
@@ -79,9 +94,49 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   });
 
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [profileModalInitialTab, setProfileModalInitialTab] = useState<
+    "profile" | "pin"
+  >("profile");
+  const [missingPinWarning, setMissingPinWarning] = useState<{
+    isOpen: boolean;
+    contextLabel?: string;
+  }>({ isOpen: false });
+
   useEffect(() => {
     setApiAuthSession(user, token);
   }, [user, token]);
+
+  const updateUserProfileLocal = useCallback((patch: Partial<User>) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const merged = { ...prev, ...patch };
+      try {
+        localStorage.setItem("erp_user", JSON.stringify(merged));
+      } catch {}
+      return merged;
+    });
+  }, []);
+
+  const refreshUser = useCallback(async () => {
+    try {
+      const res = await apiFetch<{ success?: boolean; user?: User }>(
+        "/api/auth/me",
+        { skipCache: true },
+      );
+      if (res.ok && res.data?.user) {
+        setUser((prev) => {
+          const merged = prev
+            ? { ...prev, ...res.data!.user }
+            : res.data!.user!;
+          try {
+            localStorage.setItem("erp_user", JSON.stringify(merged));
+          } catch {}
+          return merged;
+        });
+      }
+    } catch {}
+  }, []);
 
   // Verify restored localStorage session against backend on mount before mounting ERP views
   useEffect(() => {
@@ -90,19 +145,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     let cancelled = false;
     (async () => {
       try {
-        const res = await apiFetch<{ success?: boolean; user?: User; dailyAuthKey?: string }>(
+        const res = await apiFetch<{ success?: boolean; user?: User }>(
           "/api/auth/me",
           { skipCache: true },
         );
         if (cancelled) return;
 
         if (res.ok && res.data?.user) {
-          if (res.data.dailyAuthKey) {
-            setClientDailyAuthKeyCache(res.data.user.username, res.data.dailyAuthKey);
-            setDailyKeyVersion((v) => v + 1);
-          }
           setUser((prev) => {
-            const merged = prev ? { ...prev, ...res.data!.user } : res.data!.user!;
+            const merged = prev
+              ? { ...prev, ...res.data!.user }
+              : res.data!.user!;
             try {
               localStorage.setItem("erp_user", JSON.stringify(merged));
             } catch {}
@@ -132,12 +185,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [isAuthChecking]);
 
-  const login = (userData: User, authToken?: string, serverDailyAuthKey?: string) => {
+  const login = (
+    userData: User,
+    authToken?: string,
+    _serverDailyAuthKey?: string,
+  ) => {
     setIsAuthChecking(false);
-    if (serverDailyAuthKey) {
-      setClientDailyAuthKeyCache(userData.username, serverDailyAuthKey);
-      setDailyKeyVersion((v) => v + 1);
-    }
     setUser(userData);
     try {
       localStorage.setItem("erp_user", JSON.stringify(userData));
@@ -153,6 +206,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const logout = () => {
     setIsAuthChecking(false);
+    setIsProfileModalOpen(false);
+    setMissingPinWarning({ isOpen: false });
     try {
       fetch("/api/users/logout", {
         method: "POST",
@@ -169,10 +224,44 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     invalidateSmartCache();
   };
 
-  // Listen for global 401 unauthorized events
+  const openProfileModal = useCallback(
+    (initialTab: "profile" | "pin" = "profile") => {
+      setMissingPinWarning({ isOpen: false });
+      setProfileModalInitialTab(initialTab);
+      setIsProfileModalOpen(true);
+    },
+    [],
+  );
+
+  const closeProfileModal = useCallback(() => {
+    setIsProfileModalOpen(false);
+  }, []);
+
+  const openMissingPinWarning = useCallback((contextLabel?: string) => {
+    setMissingPinWarning({ isOpen: true, contextLabel });
+  }, []);
+
+  const closeMissingPinWarning = useCallback(() => {
+    setMissingPinWarning({ isOpen: false });
+  }, []);
+
+  const requireDailyPin = useCallback(
+    (contextLabel?: string): boolean => {
+      if (user?.has_daily_pin) {
+        return true;
+      }
+      setMissingPinWarning({ isOpen: true, contextLabel });
+      return false;
+    },
+    [user?.has_daily_pin],
+  );
+
+  // Listen for global 401 unauthorized events & missing PIN events
   useEffect(() => {
     const handleUnauthorized = () => {
       setIsAuthChecking(false);
+      setIsProfileModalOpen(false);
+      setMissingPinWarning({ isOpen: false });
       setUser(null);
       setToken(null);
       try {
@@ -183,9 +272,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       invalidateSmartCache();
     };
 
+    const handleDailyPinRequired = (evt: Event) => {
+      const detail = (evt as CustomEvent)?.detail;
+      setMissingPinWarning({
+        isOpen: true,
+        contextLabel:
+          typeof detail?.error === "string" ? undefined : undefined,
+      });
+    };
+
     window.addEventListener("api:unauthorized", handleUnauthorized);
+    window.addEventListener("auth:daily-pin-required", handleDailyPinRequired);
     return () => {
       window.removeEventListener("api:unauthorized", handleUnauthorized);
+      window.removeEventListener(
+        "auth:daily-pin-required",
+        handleDailyPinRequired,
+      );
     };
   }, []);
 
@@ -220,28 +323,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => clearInterval(interval);
   }, [user?.username, token, isAuthChecking]);
 
-  // Sync server-issued Daily Auth Key whenever user logs in so auto-generated local secrets stay aligned
-  useEffect(() => {
-    if (!user?.username || isAuthChecking) return;
-    let cancelled = false;
-    apiFetch<{ success?: boolean; key?: string }>("/api/auth/daily-key", { skipCache: true })
-      .then((res) => {
-        if (!cancelled && res.ok && res.data?.key) {
-          setClientDailyAuthKeyCache(user.username, res.data.key);
-          setDailyKeyVersion((v) => v + 1);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [user?.username, isAuthChecking]);
-
-  const dailyAuthKey = useMemo(
-    () => getDailyAuthKey(user?.username),
-    [user?.username, dailyKeyVersion],
-  );
-
   const hasPermission = (
     menuKey: string,
     requiredLevel: "READ" | "WRITE" = "READ",
@@ -271,10 +352,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         user,
         token,
         isAuthChecking,
-        dailyAuthKey,
+        dailyAuthKey: "",
         login,
         logout,
         hasPermission,
+        updateUserProfileLocal,
+        refreshUser,
+        isProfileModalOpen,
+        profileModalInitialTab,
+        openProfileModal,
+        closeProfileModal,
+        missingPinWarning,
+        openMissingPinWarning,
+        closeMissingPinWarning,
+        requireDailyPin,
       }}
     >
       {children}

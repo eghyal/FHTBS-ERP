@@ -9,9 +9,12 @@ forumRouter.get("/api/forum/posts", (req, res) => {
     const posts = db
       .prepare(
         `
-    SELECT p.*, COUNT(c.id) as comment_count 
+    SELECT p.*, COUNT(c.id) as comment_count,
+           u.avatar_url as author_avatar_url,
+           COALESCE(u.name, p.author_username) as author_name
     FROM forum_posts p
     LEFT JOIN forum_comments c ON p.id = c.post_id
+    LEFT JOIN users u ON LOWER(TRIM(u.username)) = LOWER(TRIM(p.author_username))
     GROUP BY p.id
     ORDER BY 
       CASE WHEN p.pinned_until > datetime('now') THEN 0 ELSE 1 END,
@@ -92,7 +95,10 @@ forumRouter.get("/api/forum/posts/:id/comments", (req, res) => {
   try {
     const comments = db
       .prepare(
-        "SELECT * FROM forum_comments WHERE post_id = ? ORDER BY created_at ASC",
+        `SELECT c.*, u.avatar_url as author_avatar_url, COALESCE(u.name, c.author_username) as author_name
+         FROM forum_comments c
+         LEFT JOIN users u ON LOWER(TRIM(u.username)) = LOWER(TRIM(c.author_username))
+         WHERE c.post_id = ? ORDER BY c.created_at ASC`,
       )
       .all(req.params.id);
     res.json(comments);

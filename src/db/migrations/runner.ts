@@ -8,6 +8,8 @@ import { runIsa95HardeningMigrations } from "./07_isa95_hardening.ts";
 import { runTeamMeetingsMigrations } from "./08_team_meetings.ts";
 import { runMusicPlayerMigrations } from "./09_music_player.ts";
 import { runCalendarNotesMigrations } from "./10_calendar_notes.ts";
+import { runWarehouseLocationsMigrations } from "./11_warehouse_locations.ts";
+import { runWarehouseLayoutsMigrations } from "./12_warehouse_layouts.ts";
 
 // Helper to safely execute schema migrations without noisy error logs for duplicate columns/indexes
 export const safeExec = (targetDb: any, sql: string) => {
@@ -45,6 +47,19 @@ export function runPostTableMigrations(targetDb: any) {
   safeExec(targetDb, "ALTER TABLE items ADD COLUMN operational_status TEXT DEFAULT 'AVAILABLE';");
   safeExec(targetDb, "ALTER TABLE items ADD COLUMN selling_price REAL;");
   safeExec(targetDb, "ALTER TABLE items ADD COLUMN barcode TEXT;");
+  safeExec(targetDb, "ALTER TABLE items ADD COLUMN assigned_operator TEXT;");
+  safeExec(targetDb, "ALTER TABLE items ADD COLUMN tracking_type TEXT NOT NULL DEFAULT 'bulk';");
+  safeExec(targetDb, "ALTER TABLE items ADD COLUMN is_published_shop INTEGER DEFAULT 0;");
+  safeExec(targetDb, "ALTER TABLE items ADD COLUMN shop_image_url TEXT;");
+  safeExec(targetDb, "ALTER TABLE items ADD COLUMN shop_gallery_urls TEXT DEFAULT '[]';");
+  safeExec(targetDb, "ALTER TABLE items ADD COLUMN shop_promo_price REAL DEFAULT 0;");
+  safeExec(targetDb, "ALTER TABLE items ADD COLUMN shop_weight_kg REAL DEFAULT 2.5;");
+  safeExec(targetDb, "ALTER TABLE items ADD COLUMN shop_badge TEXT;");
+  safeExec(targetDb, "ALTER TABLE items ADD COLUMN shop_featured INTEGER DEFAULT 0;");
+  safeExec(targetDb, "ALTER TABLE items ADD COLUMN shop_availability_type TEXT DEFAULT 'AUTO';");
+  safeExec(targetDb, "ALTER TABLE items ADD COLUMN shop_lead_time_days INTEGER DEFAULT 3;");
+  safeExec(targetDb, "ALTER TABLE items ADD COLUMN shop_moq REAL DEFAULT 1;");
+  safeExec(targetDb, "ALTER TABLE items ADD COLUMN shop_specs TEXT;");
 
   safeExec(targetDb, "ALTER TABLE stations ADD COLUMN machine_ids TEXT DEFAULT '[]';");
   safeExec(targetDb, "ALTER TABLE stations ADD COLUMN station_sequence INTEGER DEFAULT 1;");
@@ -156,6 +171,8 @@ export function runPostTableMigrations(targetDb: any) {
   safeExec(targetDb, "ALTER TABLE users ADD COLUMN level TEXT DEFAULT 'STAFF';");
   safeExec(targetDb, "ALTER TABLE users ADD COLUMN last_seen_at TEXT;");
   safeExec(targetDb, "ALTER TABLE users ADD COLUMN device_type TEXT DEFAULT 'Desktop';");
+  safeExec(targetDb, "ALTER TABLE users ADD COLUMN avatar_url TEXT;");
+  safeExec(targetDb, "ALTER TABLE users ADD COLUMN daily_auth_pin_hash TEXT;");
   safeExec(targetDb, "ALTER TABLE hr_applications ADD COLUMN archived_at DATETIME;");
   safeExec(targetDb, "ALTER TABLE hr_jobs ADD COLUMN archived_at DATETIME;");
   safeExec(targetDb, "ALTER TABLE customers ADD COLUMN archived_at DATETIME;");
@@ -708,4 +725,6 @@ export function runAllMigrations(db: any) {
   runTeamMeetingsMigrations(db);
   runMusicPlayerMigrations(db);
   runCalendarNotesMigrations(db);
+  runWarehouseLocationsMigrations(db);
+  runWarehouseLayoutsMigrations(db);
 }

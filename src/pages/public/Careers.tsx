@@ -1,24 +1,20 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Briefcase,
   MapPin,
   Clock,
-  Banknote,
   Coins,
   ArrowLeft,
   CheckCircle2,
   Send,
   FileText,
   ChevronRight,
-  Sparkles,
   Building,
   ArrowRight,
   AlertCircle,
   UploadCloud,
   X,
   Printer,
-  ShieldCheck,
-  Calendar,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { useToast } from "@/contexts/ToastContext";
@@ -30,6 +26,9 @@ import { Textarea } from "@/components/ui/Textarea";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { generatePDF } from "@/lib/pdfGenerator";
+import { gsap, useGSAP } from "@/lib/gsap";
+import { useSmoothScroll } from "@/contexts/SmoothScrollContext";
+import { ParallaxLayer, useStaggerBatch } from "@/components/motion/GsapMotion";
 
 import {
   PublicHeader,
@@ -77,6 +76,10 @@ interface Job {
 }
 
 export default function Careers() {
+  const { scrollTo } = useSmoothScroll();
+  const careersHeroRef = useRef<HTMLElement | null>(null);
+  const jobsGridRef = useRef<HTMLDivElement | null>(null);
+
   const [jobs, setJobs] = useState<Job[]>([]);
   const [loading, setLoading] = useState(true);
   const [apiError, setApiError] = useState(false); // Graceful Degradation
@@ -437,15 +440,49 @@ export default function Careers() {
         badgeText: "#8d1d1c",
       };
 
+  useGSAP(
+    () => {
+      const mm = gsap.matchMedia();
+      mm.add(
+        {
+          reduce: "(prefers-reduced-motion: reduce)",
+          motion: "(prefers-reduced-motion: no-preference)",
+        },
+        (context) => {
+          if (context.conditions?.reduce) {
+            gsap.set(".careers-hero-item", { clearProps: "all" });
+            return;
+          }
+          gsap.from(".careers-hero-item", {
+            autoAlpha: 0,
+            y: 20,
+            duration: 0.6,
+            stagger: 0.08,
+            ease: "power3.out",
+            clearProps: "transform,opacity,visibility",
+          });
+        },
+      );
+      return () => mm.revert();
+    },
+    { scope: careersHeroRef },
+  );
+
+  useStaggerBatch(jobsGridRef, {
+    selector: "[data-gsap-card]",
+    deps: [loading, filteredJobs.length, selectedJob?.id, selectedDept],
+  });
+
   return (
-    <div className="bg-stone-50 min-h-screen text-stone-900 font-sans pb-0 flex flex-col">
+    <div className="bg-[#FAF9F6] min-h-screen text-stone-900 font-sans pb-0 flex flex-col">
       <PublicHeader />
 
       {/* Hero Banner with Harmonized Monochromatic Scene Gradient & Seamless Top/Bottom Dissolve */}
       <section
-        className="text-white pt-16 pb-24 lg:pt-24 lg:pb-32 px-4 relative overflow-hidden"
+        ref={careersHeroRef}
+        className="text-white pt-14 pb-20 lg:pt-20 lg:pb-24 px-4 relative overflow-hidden"
         style={{
-          background: `linear-gradient(175deg, ${harmonized.primary} 0%, ${harmonized.secondary} 78%, #292524 100%)`,
+          background: `linear-gradient(175deg, ${harmonized.primary} 0%, ${harmonized.secondary} 78%, #1c1917 100%)`,
         }}
       >
         {/* Top Soft Atmospheric Feather from Header/Ornament into Hero */}
@@ -457,7 +494,7 @@ export default function Careers() {
           aria-hidden="true"
         />
 
-        <div className="absolute inset-0 opacity-10 pointer-events-none">
+        <ParallaxLayer speed={-28} ariaHidden className="absolute inset-0 opacity-10 pointer-events-none">
           {/* Subtle grid pattern background */}
           <div
             className="w-full h-full"
@@ -467,71 +504,59 @@ export default function Careers() {
               backgroundSize: "16px 16px",
             }}
           />
-        </div>
+        </ParallaxLayer>
 
         <div className="container mx-auto max-w-5xl text-center relative z-10 transition-all duration-300">
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="public-glass-badge-dark inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-bold text-white mb-6 uppercase tracking-widest"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-white/95 relative z-10" />
-            <span className="relative z-10">
+          <div className="careers-hero-item inline-flex items-center gap-3 text-[11px] font-mono font-bold text-white/85 mb-5 uppercase tracking-[0.22em]">
+            <span className="h-px w-6 bg-white/60" aria-hidden="true" />
+            <span>
               {cmsContent?.hero_label || "Bergabung Bersama Kami"}
             </span>
-          </motion.div>
-          <motion.h1
-            initial={{ opacity: 0, y: 15 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.1 }}
-            className="text-3xl md:text-5xl font-extrabold tracking-tight leading-tight mb-4"
-          >
+            <span className="h-px w-6 bg-white/60" aria-hidden="true" />
+          </div>
+          <h1 className="careers-hero-item public-editorial-heading text-3xl md:text-5xl font-semibold text-white mb-4">
             {cmsContent?.hero_title || "Membangun Masa Depan Infrastruktur Berkualitas"}
-          </motion.h1>
-          <motion.p
-            initial={{ opacity: 0, y: 15 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.2 }}
-            className="text-white/90 text-sm md:text-base max-w-2xl mx-auto leading-relaxed"
-          >
+          </h1>
+          <p className="careers-hero-item text-white/90 text-sm md:text-base max-w-2xl mx-auto leading-relaxed">
             {cmsContent?.hero_subtitle ||
               "Kami percaya keunggulan bermula dari dedikasi insan terbaik. Bergabunglah bersama CV Batu Emas Group untuk membangun karir cemerlang di industri manufaktur paving block dan beton pracetak modern."}
-          </motion.p>
-          <div className="mt-8 flex flex-wrap justify-center gap-4">
+          </p>
+          <div className="careers-hero-item mt-8 flex flex-wrap justify-center gap-3.5">
             <button
+              type="button"
               onClick={() => {
-                const el = document.getElementById("jobs-section");
-                el?.scrollIntoView({ behavior: "smooth" });
+                scrollTo("#jobs-section", { offset: -20 });
               }}
-              className="px-6 py-3 bg-white hover:bg-stone-100 font-extrabold rounded-xl text-sm uppercase tracking-wider transition-all shadow-md cursor-pointer"
+              className="public-focus-ring min-h-[44px] px-6 bg-white hover:bg-stone-100 font-bold rounded-lg text-xs sm:text-sm uppercase tracking-wider transition-all cursor-pointer"
               style={{ color: harmonized.badgeText }}
             >
               Jelajahi Lowongan Kerja
             </button>
             <button
+              type="button"
               onClick={() => setIsTracking(true)}
-              className="px-6 py-3 bg-white/12 border border-white/25 hover:bg-white/20 text-white font-bold rounded-xl text-sm uppercase tracking-wider transition-colors cursor-pointer"
+              className="public-focus-ring min-h-[44px] px-6 bg-white/12 border border-white/30 hover:bg-white/20 text-white font-semibold rounded-lg text-xs sm:text-sm uppercase tracking-wider transition-colors cursor-pointer"
             >
               Lacak Status Berkas Lamaran
             </button>
           </div>
         </div>
 
-        {/* Seamless Multi-Stop Bottom Fade-Out Gradient from Banner into Stone-50 Page Background */}
+        {/* Seamless Bottom Fade-Out Gradient into #FAF9F6 Mineral Canvas */}
         <div
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-28"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-20"
           style={{
             background:
-              "linear-gradient(180deg, rgba(250,250,249,0) 0%, rgba(250,250,249,0.45) 55%, #fafaf9 100%)",
+              "linear-gradient(180deg, rgba(250,249,246,0) 0%, rgba(250,249,246,0.5) 60%, #faf9f6 100%)",
           }}
           aria-hidden="true"
         />
       </section>
 
-      {/* Main Content Area */}
+      {/* Main Content Area (Clean composed spacing without negative overlap) */}
       <main
         id="jobs-section"
-        className="container mx-auto px-4 py-16 lg:py-24 max-w-7xl flex-1 -mt-8 lg:-mt-12 relative z-20"
+        className="container mx-auto px-4 py-10 lg:py-14 max-w-7xl flex-1 relative z-20"
       >
         <AnimatePresence mode="wait">
           {apiError ? (
@@ -564,8 +589,8 @@ export default function Careers() {
               exit={{ opacity: 0 }}
               className="space-y-8"
             >
-              {/* Search & Theme Headers */}
-              <div className="bg-white border border-stone-200/80 rounded-2xl p-6 shadow-sm flex flex-col md:flex-row gap-4 items-center justify-between">
+              {/* Search & Filter Bar */}
+              <div className="bg-white border border-stone-200 rounded-xl p-5 flex flex-col md:flex-row gap-4 items-center justify-between">
                 <div className="w-full md:max-w-md">
                   <Input
                     type="text"
@@ -594,15 +619,16 @@ export default function Careers() {
                 <div className="flex flex-wrap gap-2 w-full md:w-auto justify-start md:justify-end overflow-x-auto pb-1 md:pb-0">
                   {departments.map((dept) => (
                     <button
+                      type="button"
                       key={dept}
                       onClick={() => {
                         setSelectedDept(dept);
                         trackFilter("Departemen Karir", dept, "CAREERS");
                       }}
-                      className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap uppercase tracking-wider ${
+                      className={`public-focus-ring min-h-[40px] px-3.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap uppercase tracking-wider cursor-pointer ${
                         selectedDept === dept
-                          ? "bg-[#b02524] text-white shadow-md"
-                          : "bg-stone-100 hover:bg-stone-200 text-stone-600"
+                          ? "bg-[#b02524] text-white"
+                          : "bg-stone-50 hover:bg-stone-100 text-stone-700 border border-stone-200"
                       }`}
                     >
                       {dept === "All" ? "Semua Divisi" : getDepartmentLabel(dept)}
@@ -620,54 +646,52 @@ export default function Careers() {
                   </p>
                 </div>
               ) : filteredJobs.length === 0 ? (
-                <div className="bg-white border border-stone-200 rounded-2xl p-12 text-center max-w-xl mx-auto shadow-sm">
-                  <div className="w-16 h-16 bg-stone-50 rounded-2xl flex items-center justify-center mx-auto mb-4 border border-stone-100">
-                    <Briefcase className="w-7 h-7 text-stone-400" />
+                <div className="bg-white border border-stone-200 rounded-2xl p-12 text-center max-w-xl mx-auto">
+                  <div className="w-14 h-14 bg-stone-50 rounded-xl flex items-center justify-center mx-auto mb-4 border border-stone-200">
+                    <Briefcase className="w-6 h-6 text-stone-400" />
                   </div>
-                  <h3 className="font-bold text-lg text-stone-800 mb-1">
+                  <h3 className="public-editorial-heading text-xl font-semibold text-stone-900 mb-1.5">
                     Belum Ada Lowongan Terbuka
                   </h3>
-                  <p className="text-stone-500 text-sm mb-6">
+                  <p className="text-stone-600 text-sm mb-6">
                     Saat ini belum ada posisi lowongan yang cocok dengan kriteria pencarian Anda. Silakan cek kembali secara berkala atau atur ulang filter pencarian!
                   </p>
                   <button
+                    type="button"
                     onClick={() => {
                       setSearchQuery("");
                       setSelectedDept("All");
                     }}
-                    className="px-4 py-2.5 bg-[#b02524] hover:bg-[#961f1e] text-white text-xs font-bold uppercase tracking-widest rounded-xl transition-all shadow-xs cursor-pointer"
+                    className="public-focus-ring min-h-[44px] px-5 bg-[#b02524] hover:bg-[#8e1d1c] text-white text-xs font-bold uppercase tracking-wider rounded-lg transition-all cursor-pointer"
                   >
                     Atur Ulang Filter
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                <div ref={jobsGridRef} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
                   {filteredJobs.map((job) => (
-                    <motion.div
-                      layout
+                    <div
                       key={job.id}
+                      data-gsap-card
                       onClick={() => {
                         setSelectedJob(job);
                         trackJobView({ id: job.id, title: job.title, department: job.department, location: job.location });
                       }}
-                      className="bg-white border border-stone-200 hover:border-[#b02524]/50 rounded-2xl p-6 shadow-sm hover:shadow-lg transition-all duration-300 cursor-pointer flex flex-col justify-between group"
+                      className="bg-white border border-stone-200 hover:border-stone-400 rounded-xl p-6 hover:shadow-[0_14px_30px_-14px_rgba(28,25,23,0.12)] transition-all duration-200 cursor-pointer flex flex-col justify-between group"
                     >
                       <div>
-                        {/* Bullet / Division Tag */}
-                        <div className="flex items-center justify-between mb-4">
-                          <span className="px-3 py-1 bg-stone-100 text-[10px] font-bold text-stone-600 rounded-lg uppercase tracking-wider">
-                            {getDepartmentLabel(job.department)}
-                          </span>
-                          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                        {/* Clean Unboxed Division Eyebrow */}
+                        <div className="text-[11px] font-mono font-bold text-[#b02524] uppercase tracking-[0.14em] mb-2">
+                          {getDepartmentLabel(job.department)}
                         </div>
 
                         {/* Position Title */}
-                        <h3 className="font-extrabold text-lg text-stone-900 group-hover:text-[#b02524] transition-colors line-clamp-2 leading-snug">
+                        <h3 className="font-bold text-lg text-stone-900 group-hover:text-[#b02524] transition-colors line-clamp-2 leading-snug">
                           {job.title}
                         </h3>
 
                         {/* Specs */}
-                        <div className="flex flex-col gap-2.5 mt-4 text-xs text-stone-500 font-semibold uppercase tracking-wider">
+                        <div className="flex flex-col gap-2 mt-4 text-xs text-stone-600 font-medium">
                           <div className="flex items-center gap-2">
                             <MapPin className="w-3.5 h-3.5 text-stone-400 shrink-0" />
                             <span>{job.location}</span>
@@ -678,7 +702,7 @@ export default function Careers() {
                           </div>
                           <div className="flex items-center gap-2">
                             <Coins className="w-3.5 h-3.5 text-stone-400 shrink-0" />
-                            <span className="text-stone-800 font-mono tabular-nums lowercase first-letter:uppercase">
+                            <span className="text-stone-900 font-mono tabular-nums font-semibold">
                               {formatSalaryString(job.salary_string)}
                             </span>
                           </div>
@@ -690,16 +714,16 @@ export default function Careers() {
                       </div>
 
                       {/* Apply button link */}
-                      <div className="mt-6 pt-4 border-t border-stone-100 flex items-center justify-between">
-                        <span className="text-[10px] font-extrabold font-mono tabular-nums text-stone-400 uppercase tracking-widest">
+                      <div className="mt-5 pt-4 border-t border-stone-100 flex items-center justify-between">
+                        <span className="text-[11px] font-semibold font-mono tabular-nums text-stone-400 uppercase tracking-wider">
                           ID: {job.id.slice(0, 10)}
                         </span>
-                        <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#b02524] group-hover:translate-x-1 transition-transform">
+                        <div className="inline-flex items-center gap-1 text-xs font-bold text-[#b02524] group-hover:translate-x-0.5 transition-transform">
                           <span>Selengkapnya</span>
                           <ChevronRight className="w-4 h-4" />
                         </div>
                       </div>
-                    </motion.div>
+                    </div>
                   ))}
                 </div>
               )}
@@ -714,30 +738,31 @@ export default function Careers() {
             >
               {/* Back Button */}
               <button
+                type="button"
                 onClick={() => {
                   setSelectedJob(null);
                   setIsApplying(false);
                   setFormSuccess(false);
                 }}
-                className="inline-flex items-center gap-2 text-stone-500 hover:text-stone-900 transition-colors font-bold text-xs uppercase tracking-widest mb-6"
+                className="public-focus-ring min-h-[40px] px-2 -ml-2 rounded-lg inline-flex items-center gap-2 text-stone-600 hover:text-stone-900 transition-colors font-semibold text-xs uppercase tracking-wider mb-5 cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" />
                 Kembali ke Daftar Lowongan
               </button>
 
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 {/* Description Column */}
-                <div className="lg:col-span-2 space-y-6">
+                <div className="lg:col-span-2 space-y-5">
                   {/* Job Detail Header Card */}
-                  <div className="bg-white border border-stone-200 rounded-3xl p-8 shadow-sm">
-                    <span className="inline-block px-3 py-1 bg-stone-100 text-[10px] font-bold uppercase tracking-wider text-stone-600 rounded-lg mb-4">
+                  <div className="bg-white border border-stone-200 rounded-2xl p-6 sm:p-8">
+                    <span className="inline-block text-[11px] font-mono font-bold uppercase tracking-[0.16em] text-[#b02524] mb-2">
                       {getDepartmentLabel(selectedJob.department)}
                     </span>
-                    <h2 className="text-2xl md:text-3xl font-extrabold text-stone-900 tracking-tight leading-snug mb-4">
+                    <h2 className="public-editorial-heading text-2xl md:text-3xl font-semibold text-stone-900 mb-4">
                       {selectedJob.title}
                     </h2>
 
-                    <div className="flex flex-wrap gap-x-6 gap-y-3 text-xs text-stone-500 font-bold uppercase tracking-wider pt-4 border-t border-stone-100">
+                    <div className="flex flex-wrap gap-x-6 gap-y-3 text-xs text-stone-600 font-semibold pt-4 border-t border-stone-100">
                       <div className="flex items-center gap-1.5">
                         <MapPin className="w-4 h-4 text-stone-400" />
                         <span>{selectedJob.location}</span>
@@ -748,7 +773,7 @@ export default function Careers() {
                       </div>
                       <div className="flex items-center gap-1.5">
                         <Coins className="w-4 h-4 text-stone-400" />
-                        <span className="text-stone-800 lowercase first-letter:uppercase">
+                        <span className="text-stone-900 font-mono tabular-nums">
                           {formatSalaryString(selectedJob.salary_string)}
                         </span>
                       </div>
@@ -756,8 +781,8 @@ export default function Careers() {
                   </div>
 
                   {/* Responsibilities */}
-                  <div className="bg-white border border-stone-200 rounded-3xl p-8 shadow-sm space-y-4">
-                    <h3 className="font-extrabold text-base text-stone-900 uppercase tracking-wider pb-2 border-b border-stone-100">
+                  <div className="bg-white border border-stone-200 rounded-2xl p-6 sm:p-8 space-y-4">
+                    <h3 className="font-bold text-sm text-stone-900 uppercase tracking-wider pb-2 border-b border-stone-100">
                       Tanggung Jawab &amp; Ruang Lingkup Pekerjaan
                     </h3>
                     <p className="text-stone-600 text-sm leading-relaxed whitespace-pre-line">
@@ -767,8 +792,8 @@ export default function Careers() {
 
                   {/* Requirements list */}
                   {parseList(selectedJob.requirements).length > 0 && (
-                    <div className="bg-white border border-stone-200 rounded-3xl p-8 shadow-sm space-y-4">
-                      <h3 className="font-extrabold text-base text-stone-900 uppercase tracking-wider pb-2 border-b border-stone-100">
+                    <div className="bg-white border border-stone-200 rounded-2xl p-6 sm:p-8 space-y-4">
+                      <h3 className="font-bold text-sm text-stone-900 uppercase tracking-wider pb-2 border-b border-stone-100">
                         Kualifikasi &amp; Persyaratan Kandidat
                       </h3>
                       <ul className="space-y-3">
@@ -787,8 +812,8 @@ export default function Careers() {
 
                   {/* Benefits */}
                   {parseList(selectedJob.benefits).length > 0 && (
-                    <div className="bg-white border border-stone-200 rounded-3xl p-8 shadow-sm space-y-4">
-                      <h3 className="font-extrabold text-base text-stone-900 uppercase tracking-wider pb-2 border-b border-stone-100">
+                    <div className="bg-white border border-stone-200 rounded-2xl p-6 sm:p-8 space-y-4">
+                      <h3 className="font-bold text-sm text-stone-900 uppercase tracking-wider pb-2 border-b border-stone-100">
                         Fasilitas &amp; Kompensasi Kerja
                       </h3>
                       <ul className="space-y-3">
@@ -797,7 +822,7 @@ export default function Careers() {
                             key={idx}
                             className="flex gap-3 text-stone-600 text-sm leading-relaxed"
                           >
-                            <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                             <span>{benefit}</span>
                           </li>
                         ))}
@@ -808,10 +833,10 @@ export default function Careers() {
 
                 {/* Sidebar Sticky Apply Form */}
                 <div className="lg:col-span-1">
-                  <div className="bg-white border border-stone-200 rounded-3xl p-6 shadow-sm sticky top-24 space-y-6">
+                  <div className="bg-white border border-stone-200 rounded-2xl p-6 sticky top-24 space-y-6">
                     {!isApplying ? (
                       <div className="text-center py-4 space-y-4">
-                        <div className="w-12 h-12 bg-stone-50 border border-stone-100 rounded-2xl flex items-center justify-center mx-auto text-stone-400">
+                        <div className="w-12 h-12 bg-stone-50 border border-stone-200 rounded-xl flex items-center justify-center mx-auto text-stone-500">
                           <Building className="w-5 h-5" />
                         </div>
                         <div className="space-y-1">
@@ -823,8 +848,9 @@ export default function Careers() {
                           </p>
                         </div>
                         <button
+                          type="button"
                           onClick={() => setIsApplying(true)}
-                          className="w-full py-3.5 bg-[#b02524] hover:bg-[#921e1d] text-white font-bold text-xs uppercase tracking-widest rounded-xl transition-all shadow-md active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer"
+                          className="public-focus-ring w-full min-h-[44px] bg-[#b02524] hover:bg-[#8e1d1c] text-white font-bold text-xs uppercase tracking-widest rounded-lg transition-all active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer"
                         >
                           <span>Lamar Posisi Ini</span>
                           <ArrowRight className="w-4 h-4" />

@@ -354,8 +354,8 @@ export const ScannerModal = ({
                     type="text"
                     value={manualCode}
                     onChange={(e) => setManualCode(e.target.value)}
-                    placeholder="e.g. PR-0001, ITEM-001"
-                    className="no-base-style w-full bg-stone-50 border border-stone-200 text-stone-900 placeholder:text-stone-400 rounded-lg px-4 py-3 text-xs font-mono font-bold uppercase tracking-wider text-center focus:bg-white focus:border-stone-900 focus:ring-2 focus:ring-stone-900/10 outline-none transition-all"
+                    placeholder="e.g. PR-0001, ITEM-001, QRSIG1..."
+                    className="no-base-style w-full bg-stone-50 border border-stone-200 text-stone-900 placeholder:text-stone-400 rounded-lg px-4 py-3 text-xs font-mono font-bold placeholder:uppercase tracking-wider text-center focus:bg-white focus:border-stone-900 focus:ring-2 focus:ring-stone-900/10 outline-none transition-all"
                     autoFocus
                   />
                   <button

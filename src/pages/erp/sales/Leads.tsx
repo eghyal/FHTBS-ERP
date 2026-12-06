@@ -266,28 +266,6 @@ export default function PotentialCustomers() {
     [showToast]
   );
 
-  // Convert to Formal Quotation
-  const handleConvertToQuotation = useCallback(
-    async (customer: PotentialCustomer) => {
-      try {
-        const res = await apiFetch(`/api/sales/potential-customers/${customer.id}/convert-to-quotation`, {
-          method: "POST",
-        }, user?.username);
-
-        if (res.ok && res.data?.success) {
-          showToast(`Converted to Quotation (${res.data.quotation_number})`, "success");
-          setSelectedLead(null);
-          fetchLeads(true);
-        } else {
-          showToast(res.data?.error || res.error || "Failed to convert to Quotation", "error");
-        }
-      } catch (err: any) {
-        showToast(err.message || "Error occurred during quotation conversion", "error");
-      }
-    },
-    [showToast, fetchLeads, user?.username]
-  );
-
   // Update Lead Status
   const handleUpdateStatus = useCallback(
     async (id: string, status: PotentialCustomerStatus) => {
@@ -463,7 +441,6 @@ export default function PotentialCustomers() {
         onScoutSingle={handleScoutLead}
         scoutingIds={scoutingIds}
         onQuickWhatsApp={handleQuickWhatsApp}
-        onConvertToQuotation={handleConvertToQuotation}
         onDeleteProfile={(customer) => setLeadToDelete(customer)}
       />
 
@@ -476,7 +453,6 @@ export default function PotentialCustomers() {
         onUpdateStatus={handleUpdateStatus}
         onSaveNotes={handleSaveNotes}
         onSendOutreach={handleSendOutreach}
-        onConvertToQuotation={handleConvertToQuotation}
         onFeedback={handleFeedback}
         onDeleteProfile={(customer) => setLeadToDelete(customer)}
       />

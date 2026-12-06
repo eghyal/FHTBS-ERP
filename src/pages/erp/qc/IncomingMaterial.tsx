@@ -13,12 +13,11 @@ import { GrnReportModal } from "@/components/erp/procurement/GrnReportModal";
 import { IncomingPoQueuePane } from "@/components/erp/qc/IncomingPoQueuePane";
 import { IssuedGrnLedgerPane } from "@/components/erp/qc/IssuedGrnLedgerPane";
 import { generatePDF } from "@/lib/pdfGenerator";
-import { getDailyAuthKey } from "@/utils/auth";
 import { cn, useEscapeKey } from "@/lib/utils";
 import { Action, hasGodMode, hasPermission } from "@/utils/pbac";
 
 export default function IncomingMaterial() {
-  const { user } = useAuth();
+  const { user, requireDailyPin } = useAuth();
   const { language } = useLanguage();
   const { showToast } = useToast();
 
@@ -241,8 +240,9 @@ export default function IncomingMaterial() {
 
   const handleCompleteGrn = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (grnAuthPin !== getDailyAuthKey(user?.username)) {
-      showToast("Validation Failed: Invalid Authorization PIN.", "error");
+    if (!requireDailyPin("Goods Receipt Note (GRN)")) return;
+    if (!/^\d{6}$/.test(grnAuthPin)) {
+      showToast("Please enter a valid 6-digit Daily Auth PIN.", "error");
       return;
     }
     setIsSubmitting(true);
@@ -255,6 +255,7 @@ export default function IncomingMaterial() {
             po_id: selectedPoDetails.id,
             ...grnForm,
             items: grnItems,
+            pin: grnAuthPin,
           }),
         },
         user?.username

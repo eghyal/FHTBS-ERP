@@ -32,6 +32,8 @@ const EXACT_PUBLIC_API_PATHS = new Set([
   "/api/hr/track",
   "/api/hr/track/respond",
   "/api/hr/apply",
+  "/api/qrsig/keys",
+  "/api/qrsig/verify",
 ]);
 
 const PUBLIC_API_PREFIXES = [
@@ -208,6 +210,17 @@ export function runServerStartupTasks(): void {
       .then(({ initKbbiEngine }) => initKbbiEngine())
       .catch((err) => {
         console.warn("[KBBI-V] Startup initialization notice:", err?.message);
+      });
+
+    import("../utils/qrsig.ts")
+      .then(({ backfillAllUserQrSigKeypairs }) => {
+        const count = backfillAllUserQrSigKeypairs();
+        if (count > 0) {
+          console.log(`[QRSig] Provisioned Ed25519 signing keypairs for ${count} approved user(s).`);
+        }
+      })
+      .catch((err) => {
+        console.warn("[QRSig] Startup key provisioning notice:", err?.message);
       });
 
     setTimeout(() => {

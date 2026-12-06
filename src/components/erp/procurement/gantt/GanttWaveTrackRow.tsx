@@ -6,7 +6,12 @@ import type {
   EffectiveWaveDates,
   WaveGanttRow,
 } from "./ganttTypes";
-import { addDays, daysDiff, formatShortDate } from "./ganttDateUtils";
+import { addDays, formatShortDate } from "./ganttDateUtils";
+import {
+  addWorkingDaysIso,
+  resolveQcBufferDays,
+  workingDaysBetweenIso,
+} from "@/utils/procurementCalcEngine";
 
 interface GanttWaveTrackRowProps {
   wave: WaveGanttRow;
@@ -56,26 +61,47 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
 
   const orderDate = eff.orderDate;
   const arrivalDate = eff.arrivalDate;
-  const prodNeedDate = wave.production_need_date || arrivalDate;
+  const qcBufferDays = resolveQcBufferDays(
+    leadTimeBufferDays,
+    wave.qc_buffer_days,
+  );
+  const qcReadyDate =
+    wave.qc_ready_date &&
+    !eff.isDragging &&
+    arrivalDate === wave.target_arrival_date
+      ? wave.qc_ready_date
+      : qcBufferDays > 0
+        ? addWorkingDaysIso(arrivalDate, qcBufferDays)
+        : arrivalDate;
+  const prodNeedDate = wave.production_need_date || qcReadyDate;
   const prodDurationDays = Math.max(1, Number(wave.process_duration_days || 3));
   const prodEndDate =
     wave.process_end_date || addDays(prodNeedDate, prodDurationDays);
 
-  const procDurationDays = Math.max(1, daysDiff(orderDate, arrivalDate));
+  const procDurationDays = Math.max(
+    1,
+    workingDaysBetweenIso(orderDate, arrivalDate),
+  );
   const maxItemLt = Math.max(1, Number(wave.max_lead_time_days || 4));
 
   const procStartPct = getPct(orderDate);
   const procEndPct = getPct(arrivalDate);
   const procWidthPct = Math.max(2.6, procEndPct - procStartPct);
 
+  const qcEndPct = getPct(qcReadyDate);
+  const qcBarLeftPct = Math.max(procEndPct, procStartPct + procWidthPct > procEndPct ? procEndPct : procEndPct);
+  const qcBarWidthPct =
+    qcBufferDays > 0 ? Math.max(1.4, qcEndPct - qcBarLeftPct) : 0;
+
   const prodStartPct = getPct(prodNeedDate);
   const prodEndPct = getPct(prodEndDate);
   const prodWidthPct = Math.max(2.6, prodEndPct - prodStartPct);
 
-  const corridorLeft = Math.min(procEndPct, prodStartPct);
-  const corridorWidth = Math.max(0.5, Math.abs(prodStartPct - procEndPct));
-  const isStarving = procEndPct > prodStartPct + 0.1;
-  const slackDeltaDays = daysDiff(arrivalDate, prodNeedDate);
+  const corridorLeft = Math.min(qcEndPct, prodStartPct);
+  const corridorWidth = Math.max(0.5, Math.abs(prodStartPct - qcEndPct));
+  const isStarving = qcEndPct > prodStartPct + 0.1;
+  const slackDeltaDays = workingDaysBetweenIso(qcReadyDate, prodNeedDate);
+  const minFloorStagingDays = Math.max(0, leadTimeBufferDays - qcBufferDays);
   const severity = metric?.severity || "OPTIMAL";
 
   return (
@@ -146,33 +172,33 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
           }`}
         />
 
-        {/* Stepped Orthogonal Dependency Connector (Procurement Arrival End -> Handover Gap -> BOP Plan Start) */}
+        {/* Stepped Orthogonal Dependency Connector (GRN/QC Ready -> Floor Readiness Gap -> Prod Lot & BOP Need) */}
         {showConnectors && (
           <svg
             className="absolute inset-0 w-full h-full pointer-events-none z-10 overflow-hidden"
             preserveAspectRatio="none"
           >
-            {/* Vertical drop from Top Track right edge to middle handover corridor */}
+            {/* Vertical drop from GRN/QC Ready right edge to middle corridor */}
             <line
-              x1={`${procEndPct}%`}
+              x1={`${qcEndPct}%`}
               y1="23px"
-              x2={`${procEndPct}%`}
+              x2={`${qcEndPct}%`}
               y2="48px"
               stroke={
                 isLocked
                   ? "#78716c"
                   : isStarving
                     ? "#e11d48"
-                    : slackDeltaDays < leadTimeBufferDays
+                    : slackDeltaDays < minFloorStagingDays
                       ? "#d97706"
                       : "#059669"
               }
               strokeWidth="1.75"
               strokeDasharray={isStarving ? "3,2" : "none"}
             />
-            {/* Horizontal span across the Handover Gap */}
+            {/* Horizontal span across the Post-QC Floor Staging Gap */}
             <line
-              x1={`${procEndPct}%`}
+              x1={`${qcEndPct}%`}
               y1="48px"
               x2={`${prodStartPct}%`}
               y2="48px"
@@ -181,14 +207,14 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
                   ? "#78716c"
                   : isStarving
                     ? "#e11d48"
-                    : slackDeltaDays < leadTimeBufferDays
+                    : slackDeltaDays < minFloorStagingDays
                       ? "#d97706"
                       : "#059669"
               }
               strokeWidth="1.75"
               strokeDasharray={isStarving ? "3,2" : "none"}
             />
-            {/* Vertical drop from middle handover corridor into Bottom Track BOP Plan start */}
+            {/* Vertical drop from middle corridor into Bottom Track Prod Lot / BOP Floor Need */}
             <line
               x1={`${prodStartPct}%`}
               y1="48px"
@@ -204,9 +230,9 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
               strokeWidth="1.75"
               strokeDasharray={isStarving ? "3,2" : "none"}
             />
-            {/* Origin Node on Procurement Arrival */}
+            {/* Origin Node on Materials QC-Ready */}
             <circle
-              cx={`${procEndPct}%`}
+              cx={`${qcEndPct}%`}
               cy="23px"
               r="3"
               fill={
@@ -214,12 +240,12 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
                   ? "#78716c"
                   : isStarving
                     ? "#e11d48"
-                    : slackDeltaDays < leadTimeBufferDays
+                    : slackDeltaDays < minFloorStagingDays
                       ? "#d97706"
                       : "#059669"
               }
             />
-            {/* Destination Node on BOP Plan Start */}
+            {/* Destination Node on Floor Need */}
             <circle
               cx={`${prodStartPct}%`}
               cy="73px"
@@ -235,26 +261,26 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
           </svg>
         )}
 
-        {/* Handover Gap Pill Badge (Centered in Middle Zone between Procurement & BOP Plan) */}
+        {/* Floor Readiness Gap Badge (Centered in Middle Zone between QC Ready & Prod Floor Need) */}
         {showConnectors && !isLocked && (
           <div
             style={{
-              left: `${(procEndPct + prodStartPct) / 2}%`,
+              left: `${(qcEndPct + prodStartPct) / 2}%`,
               top: "48px",
             }}
-            className={`absolute -translate-y-1/2 -translate-x-1/2 z-20 px-1.5 py-0.5 rounded text-[8.5px] font-mono font-bold tabular-nums pointer-events-none border shadow-2xs whitespace-nowrap ${
+            className={`absolute -translate-y-1/2 -translate-x-1/2 z-20 px-1.5 py-0.5 rounded text-[8.5px] font-mono font-semibold tabular-nums pointer-events-none border shadow-2xs whitespace-nowrap ${
               isStarving
                 ? "bg-rose-600 text-white border-rose-700"
-                : slackDeltaDays < leadTimeBufferDays
+                : slackDeltaDays < minFloorStagingDays
                   ? "bg-amber-50 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700"
                   : "bg-emerald-50 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700"
             }`}
           >
             {slackDeltaDays < 0
-              ? `${slackDeltaDays}d Overlap`
+              ? `${slackDeltaDays}d Late`
               : slackDeltaDays === 0
-                ? "0d JIT Handover"
-                : `+${slackDeltaDays}d Handover`}
+                ? "JIT"
+                : `+${slackDeltaDays}d Ready`}
           </div>
         )}
 
@@ -262,13 +288,12 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
         {isDragging && (
           <div
             style={{
-              left: `${Math.max(6, Math.min(92, (procStartPct + procEndPct) / 2))}%`,
+              left: `${Math.max(6, Math.min(92, (procStartPct + qcEndPct) / 2))}%`,
               top: "2px",
             }}
             className="absolute -translate-x-1/2 z-30 px-2 py-0.5 rounded bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900 text-[9px] font-mono font-bold tabular-nums shadow-md pointer-events-none whitespace-nowrap"
           >
-            W{wave.wave_number}: {formatShortDate(orderDate)} →{" "}
-            {formatShortDate(arrivalDate)} ({procDurationDays}d Dur)
+            W{wave.wave_number}: {formatShortDate(orderDate)} → {formatShortDate(arrivalDate)}
           </div>
         )}
 
@@ -296,8 +321,8 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
           } ${isSelected ? "ring-2 ring-stone-900 dark:ring-stone-100" : ""}`}
           title={
             effectiveLocked
-              ? `Wave ${wave.wave_number} Locked: Procurement ${orderDate} → ${arrivalDate} (${procDurationDays}d duration)`
-              : `Wave ${wave.wave_number} Procurement Duration: ${procDurationDays}d (${orderDate} → ${arrivalDate}) — Drag bar to shift, or drag edges to change duration`
+              ? `Wave ${wave.wave_number} Locked: Order ${orderDate} → ETA ${arrivalDate} (${procDurationDays}d)`
+              : `Wave ${wave.wave_number}: Order ${orderDate} → ETA ${arrivalDate} (LT ${maxItemLt}d · ${waveBudgetShare}% budget) — Drag to shift or resize edges`
           }
         >
           {/* Left Resize Handle (Adjusts Order Release Date & Duration) */}
@@ -307,7 +332,7 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
                 onStartDrag(e, wave.wave_number, "RESIZE_LEFT")
               }
               className="absolute left-0 top-0 bottom-0 w-3 cursor-ew-resize hover:bg-black/25 rounded-l-md flex items-center justify-center"
-              title="Drag left edge to adjust PR/PO release date and procurement duration"
+              title="Drag left edge to adjust PO release date"
             >
               <span className="w-0.5 h-3 bg-white/80 rounded-full" />
             </div>
@@ -320,30 +345,50 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
               <Move className="w-3 h-3 text-white/80 shrink-0" />
             ) : null}
             <span className="truncate font-semibold">
-              W{wave.wave_number} · {procDurationDays}d (
-              {formatShortDate(orderDate)} → {formatShortDate(arrivalDate)})
+              W{wave.wave_number} · {wave.station_focus || wave.material_summary || `Wave ${wave.wave_number}`}
             </span>
           </div>
 
-          <span className="font-mono font-bold shrink-0 ml-1 text-[9.5px] opacity-95">
-            LT {maxItemLt}d · {waveBudgetShare}%
+          <span className="font-mono font-medium shrink-0 ml-1 text-[9.5px] opacity-90">
+            {formatShortDate(orderDate)} → {formatShortDate(arrivalDate)}
           </span>
 
-          {/* Right Resize Handle (Adjusts Arrival Date, Duration & Handover Gap) */}
+          {/* Right Resize Handle (Adjusts Vendor ETA Date, Duration & Floor Gap) */}
           {!effectiveLocked && (
             <div
               onMouseDown={(e) =>
                 onStartDrag(e, wave.wave_number, "RESIZE_RIGHT")
               }
               className="absolute right-0 top-0 bottom-0 w-3 cursor-ew-resize hover:bg-black/25 rounded-r-md flex items-center justify-center"
-              title="Drag right edge to adjust arrival date, procurement duration, and handover gap"
+              title="Drag right edge to adjust vendor delivery ETA"
             >
               <span className="w-0.5 h-3 bg-white/80 rounded-full" />
             </div>
           )}
         </div>
 
-        {/* TRACK 2 (BOTTOM): PLAN BOP EXECUTION BLOCK (h-[28px], bottom: 9px) */}
+        {/* STAGE 3 (TOP CONTINUATION): GRN & INCOMING QC BUFFER BLOCK (h-[28px], top: 9px) */}
+        {qcBufferDays > 0 && qcBarWidthPct > 0 && (
+          <div
+            style={{
+              left: `${qcBarLeftPct}%`,
+              width: `${qcBarWidthPct}%`,
+              top: "9px",
+            }}
+            className={`absolute h-7 rounded-r-md border border-dashed flex items-center justify-center px-1 text-[9px] font-mono font-bold tabular-nums pointer-events-none select-none z-10 overflow-hidden ${
+              isLocked
+                ? "bg-stone-300/35 dark:bg-stone-700/35 border-stone-400 dark:border-stone-600 text-stone-700 dark:text-stone-300"
+                : isStarving
+                  ? "bg-rose-500/20 dark:bg-rose-500/25 border-rose-500 text-rose-900 dark:text-rose-200"
+                  : "bg-amber-500/20 dark:bg-amber-400/20 border-amber-600/80 dark:border-amber-400/70 text-amber-900 dark:text-amber-200"
+            }`}
+            title={`GRN & QC Buffer: ${arrivalDate} → ${qcReadyDate} (${qcBufferDays}d)`}
+          >
+            {qcBarWidthPct >= 2.8 ? `QC ${qcBufferDays}d` : ""}
+          </div>
+        )}
+
+        {/* TRACK 2 (BOTTOM): PRODUCTION PLAN & BOP FLOOR NEED BLOCK (h-[28px], bottom: 9px) */}
         <div
           style={{
             left: `${prodStartPct}%`,
@@ -355,14 +400,13 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
               ? "bg-stone-400 dark:bg-stone-700"
               : "bg-stone-800 dark:bg-stone-700 hover:bg-stone-700 dark:hover:bg-stone-600"
           }`}
-          title={`Downstream BOP Execution Plan: ${wave.bop_process_summary} (${prodNeedDate} → ${prodEndDate}, ${prodDurationDays}d)`}
+          title={`Production Plan Floor Need: ${wave.bop_process_summary} (${prodNeedDate} → ${prodEndDate}, ${prodDurationDays}d)`}
         >
           <span className="truncate font-semibold">
-            BOP Plan: {formatShortDate(prodNeedDate)} →{" "}
-            {formatShortDate(prodEndDate)}
+            {wave.bop_process_summary || wave.wot_lot_range || "Production Need"}
           </span>
-          <span className="opacity-90 shrink-0 ml-1 text-[9.5px] font-bold">
-            {wave.wot_lot_range || "Station"} · {prodDurationDays}d
+          <span className="opacity-90 shrink-0 ml-1 text-[9.5px]">
+            {formatShortDate(prodNeedDate)} → {formatShortDate(prodEndDate)}
           </span>
         </div>
       </div>
@@ -372,17 +416,32 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
         <div className="divide-y divide-stone-100 dark:divide-stone-800/70 bg-stone-50/70 dark:bg-stone-900/50 border-t border-stone-200/70 dark:border-stone-800">
           {(wave.items || []).map((it, idx) => {
             const itemLt = Math.max(1, Number(it.lead_time_days || 4));
-            const itemOrderDate = addDays(arrivalDate, -itemLt);
+            const itemOrderDate =
+              it.target_order_date &&
+              !eff.isDragging &&
+              arrivalDate === wave.target_arrival_date
+                ? it.target_order_date
+                : addWorkingDaysIso(arrivalDate, -itemLt);
+            const itemQcReadyDate =
+              it.qc_ready_date &&
+              !eff.isDragging &&
+              arrivalDate === wave.target_arrival_date
+                ? it.qc_ready_date
+                : qcReadyDate;
             const itemNeedDate = it.station_need_date || prodNeedDate;
 
             const itemStartPct = getPct(itemOrderDate);
             const itemEndPct = getPct(arrivalDate);
             const itemWidthPct = Math.max(2.2, itemEndPct - itemStartPct);
+            const itemQcPct = getPct(itemQcReadyDate);
             const itemNeedPct = getPct(itemNeedDate);
 
             const isCriticalDriver =
               itemLt >= Number(wave.max_lead_time_days || 4);
-            const itemSlack = daysDiff(arrivalDate, itemNeedDate);
+            const itemSlack = workingDaysBetweenIso(
+              itemQcReadyDate,
+              itemNeedDate,
+            );
 
             return (
               <div
@@ -400,10 +459,10 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
                 {showConnectors && (
                   <div
                     style={{
-                      left: `${Math.min(itemEndPct, itemNeedPct)}%`,
+                      left: `${Math.min(itemQcPct, itemNeedPct)}%`,
                       width: `${Math.max(
                         0.5,
-                        Math.abs(itemNeedPct - itemEndPct),
+                        Math.abs(itemNeedPct - itemQcPct),
                       )}%`,
                     }}
                     className={`absolute h-0.5 top-1/2 -translate-y-1/2 pointer-events-none ${
@@ -417,7 +476,7 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
                     left: `${itemStartPct}%`,
                     width: `${itemWidthPct}%`,
                   }}
-                  className={`absolute h-5 rounded flex items-center justify-between px-2 text-[9px] font-mono tabular-nums text-white shadow-2xs ${
+                  className={`absolute h-5 rounded-l flex items-center justify-between px-2 text-[9px] font-mono tabular-nums text-white shadow-2xs ${
                     isLocked
                       ? "bg-stone-400 dark:bg-stone-600"
                       : itemSlack < 0
@@ -426,7 +485,7 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
                           ? "bg-amber-600 dark:bg-amber-700"
                           : "bg-emerald-500/90 dark:bg-emerald-600/90"
                   }`}
-                  title={`${it.item_code}: Order ${itemOrderDate} → Arrival ${arrivalDate} (Vendor LT: ${itemLt}d, Handover: ${itemSlack >= 0 ? `+${itemSlack}d` : `${itemSlack}d`})`}
+                  title={`${it.item_code}: Release ${itemOrderDate} → ETA ${arrivalDate} → QC Ready ${itemQcReadyDate} (Vendor LT: ${itemLt}wd, Post-QC Staging: ${itemSlack >= 0 ? `+${itemSlack}wd` : `${itemSlack}wd`})`}
                 >
                   <span className="truncate">
                     {it.item_code} ({formatShortDate(itemOrderDate)} →{" "}
@@ -435,10 +494,20 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
                   <span className="font-bold shrink-0 ml-1">{itemLt}d</span>
                 </div>
 
+                {qcBufferDays > 0 && itemQcPct > itemEndPct && (
+                  <div
+                    style={{
+                      left: `${itemEndPct}%`,
+                      width: `${Math.max(1, itemQcPct - itemEndPct)}%`,
+                    }}
+                    className="absolute h-5 rounded-r border border-dashed border-amber-600/70 bg-amber-500/20 pointer-events-none"
+                  />
+                )}
+
                 <div
                   style={{ left: `${itemNeedPct}%` }}
                   className="absolute top-2 bottom-2 w-1 -translate-x-1/2 rounded-xs bg-stone-800 dark:bg-stone-200 z-10"
-                  title={`BOP Station Need Date: ${itemNeedDate}`}
+                  title={`Prod & BOP Floor Need Date: ${itemNeedDate}`}
                 />
               </div>
             );

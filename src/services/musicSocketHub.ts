@@ -42,6 +42,7 @@ export interface HydratedMusicRoomState {
   name: string;
   privacyMode: MusicPrivacyMode;
   ownerUsername: string;
+  hostUsername: string;
   hasPassword: boolean;
   autoplayEnabled: boolean;
   currentTrack: MusicTrackPayload | null;
@@ -58,6 +59,7 @@ export interface MusicRoomSummary {
   name: string;
   privacyMode: MusicPrivacyMode;
   ownerUsername: string;
+  hostUsername: string;
   hasPassword: boolean;
   autoplayEnabled: boolean;
   hasJoined: boolean;
@@ -81,10 +83,13 @@ interface ListenerSocketEntry {
 const activeMusicListeners = new Map<string, Map<string, ListenerSocketEntry>>();
 // Reverse index for O(1) disconnect cleanup: socketId -> Set<roomId>
 const socketMusicRooms = new Map<string, Set<string>>();
+// Stable session host username for system-seeded rooms (e.g. MROOM-LOUNGE)
+const activeSessionHostByRoom = new Map<string, string>();
 // In-memory anti-repeat externalId window (last 25 played per room)
 const roomRecentExternalIds = new Map<string, string[]>();
-// Per-room lock preventing duplicate autoplay appends from concurrent listeners
+// Per-room locks preventing concurrent autoplay or reshuffle operations
 const roomAutoplayInFlight = new Map<string, boolean>();
+const roomReshuffleInFlight = new Map<string, boolean>();
 
 function recordPlayedExternalId(roomId: string, externalId?: string | null) {
   if (!roomId || !externalId) return;
@@ -113,6 +118,52 @@ export function getRoomListeners(roomId: string): MusicListenerInfo[] {
 
 export function getRoomListenerCount(roomId: string): number {
   return getRoomListeners(roomId).length;
+}
+
+/**
+ * Resolves the authoritative Host username for a room:
+ * - User-created & Private rooms: the room creator (`owner_username`).
+ * - System-seeded Team Lounge (`owner_username === 'system'`): the earliest active
+ *   connected listener currently in the room (auto-promotes on leave/disconnect).
+ */
+export function resolveEffectiveHostUsername(roomRow: any): string {
+  const owner = String(roomRow?.owner_username || "").trim();
+  if (owner && owner.toLowerCase() !== "system") {
+    return owner;
+  }
+  const roomId = String(roomRow?.id || "");
+  const listeners = getRoomListeners(roomId);
+  if (listeners.length === 0) {
+    activeSessionHostByRoom.delete(roomId);
+    return owner || "system";
+  }
+  const trackedHost = activeSessionHostByRoom.get(roomId);
+  if (trackedHost) {
+    const stillConnected = listeners.find(
+      (l) => l.username.trim().toLowerCase() === trackedHost.trim().toLowerCase(),
+    );
+    if (stillConnected) {
+      return stillConnected.username;
+    }
+  }
+  const promoted = listeners[0].username;
+  activeSessionHostByRoom.set(roomId, promoted);
+  return promoted;
+}
+
+export function isUserRoomHost(roomRow: any, username: string): boolean {
+  const cleanUser = String(username || "").trim().toLowerCase();
+  if (!cleanUser) return false;
+  const host = resolveEffectiveHostUsername(roomRow).trim().toLowerCase();
+  return Boolean(host) && host === cleanUser;
+}
+
+export function isHostCurrentlyConnected(roomRow: any): boolean {
+  const host = resolveEffectiveHostUsername(roomRow).trim().toLowerCase();
+  if (!host || host === "system") return false;
+  return getRoomListeners(String(roomRow?.id || "")).some(
+    (l) => l.username.trim().toLowerCase() === host,
+  );
 }
 
 function parseTrackJson(raw: string | null | undefined): MusicTrackPayload | null {
@@ -262,6 +313,7 @@ export function buildHydratedRoomState(roomId: string): HydratedMusicRoomState |
     name: String(room.name),
     privacyMode: (room.privacy_mode || "PUBLIC") as MusicPrivacyMode,
     ownerUsername: String(room.owner_username),
+    hostUsername: resolveEffectiveHostUsername(room),
     hasPassword: Boolean(room.password_hash),
     autoplayEnabled: room.autoplay_enabled === undefined ? true : Number(room.autoplay_enabled) !== 0,
     currentTrack,
@@ -306,6 +358,7 @@ export function listVisibleRoomsForUser(username: string, displayName?: string):
       name: String(row.name),
       privacyMode,
       ownerUsername: String(row.owner_username),
+      hostUsername: resolveEffectiveHostUsername(row),
       hasPassword: Boolean(row.password_hash),
       autoplayEnabled: row.autoplay_enabled === undefined ? true : Number(row.autoplay_enabled) !== 0,
       hasJoined: privacyMode !== "PUBLIC_PASSWORD" || isOwner || Boolean(row.is_member),
@@ -347,11 +400,14 @@ function removeSocketFromMusicRoom(io: SocketIOServer, socket: Socket, roomId: s
     tracked.delete(roomId);
     if (tracked.size === 0) socketMusicRooms.delete(socket.id);
   }
+  const roomRow = db.prepare("SELECT * FROM music_rooms WHERE id = ?").get(roomId) as any;
   const listeners = getRoomListeners(roomId);
+  const hostUsername = roomRow ? resolveEffectiveHostUsername(roomRow) : listeners[0]?.username || "system";
   io.to(`music:${roomId}`).emit("music:listeners_update", {
     roomId,
     listeners,
     listenerCount: listeners.length,
+    hostUsername,
   });
 }
 
@@ -433,12 +489,18 @@ export function attachMusicSocketHandlers(
       );
     } catch {}
 
+    // Ensure system-seeded Lounge locks the earliest connected listener as active session host
+    if (String(room.owner_username || "").trim().toLowerCase() === "system") {
+      resolveEffectiveHostUsername(room);
+    }
+
     const state = buildHydratedRoomState(roomId);
     if (state) {
       io.to(`music:${roomId}`).emit("music:listeners_update", {
         roomId,
         listeners: state.listeners,
         listenerCount: state.listenerCount,
+        hostUsername: state.hostUsername,
       });
     }
     broadcastMusicRoomsChanged(io);
@@ -473,6 +535,16 @@ export function attachMusicSocketHandlers(
       const room = db.prepare("SELECT * FROM music_rooms WHERE id = ?").get(roomId) as any;
       if (!room || !canUserAccessRoom(room, username)) {
         if (typeof ack === "function") ack({ ok: false, error: "Not authorized for this room" });
+        return;
+      }
+      if (!isUserRoomHost(room, username)) {
+        const hostName = resolveEffectiveHostUsername(room);
+        if (typeof ack === "function") {
+          ack({
+            ok: false,
+            error: `Only the room host (${hostName}) can change autoplay settings`,
+          });
+        }
         return;
       }
 
@@ -522,6 +594,7 @@ export function attachMusicSocketHandlers(
         return;
       }
 
+      const isHost = isUserRoomHost(room, username);
       const queueRows = db
         .prepare(
           "SELECT * FROM music_room_tracks WHERE room_id = ? ORDER BY sort_order ASC, created_at ASC",
@@ -535,17 +608,43 @@ export function attachMusicSocketHandlers(
         room.autoplay_enabled === undefined ? true : Number(room.autoplay_enabled) !== 0;
       const nowMs = Date.now();
 
-      // Deduplicate concurrent ENDED reports across multiple room listeners
-      if (action === "ENDED" && payload.finishedTrackId && currentTrack) {
-        const curKey = currentTrack.id || currentTrack.externalId;
-        if (
-          payload.finishedTrackId !== currentTrack.id &&
-          payload.finishedTrackId !== currentTrack.externalId &&
-          payload.finishedTrackId !== curKey
-        ) {
-          const currentState = buildHydratedRoomState(roomId);
-          if (typeof ack === "function") ack({ ok: true, roomState: currentState });
-          return;
+      // Strictly block non-host users from controlling Play, Pause, Seek, Track Switch, Next, or Prev
+      if (action !== "ENDED" && !isHost) {
+        const hostName = resolveEffectiveHostUsername(room);
+        const currentState = buildHydratedRoomState(roomId);
+        if (typeof ack === "function") {
+          ack({
+            ok: false,
+            error: `Only the room host (${hostName}) can control playback`,
+            roomState: currentState,
+          });
+        }
+        return;
+      }
+
+      // Deduplicate & verify ENDED reports: non-host can never prematurely skip a song
+      if (action === "ENDED") {
+        if (!isHost) {
+          const hostOnline = isHostCurrentlyConnected(room);
+          const trackDur = currentTrack?.durationSec || 0;
+          const actuallyFinished = trackDur > 0 && nextPosSec >= Math.max(0, trackDur - 3);
+          if (hostOnline || !actuallyFinished) {
+            const currentState = buildHydratedRoomState(roomId);
+            if (typeof ack === "function") ack({ ok: true, roomState: currentState });
+            return;
+          }
+        }
+        if (payload.finishedTrackId && currentTrack) {
+          const curKey = currentTrack.id || currentTrack.externalId;
+          if (
+            payload.finishedTrackId !== currentTrack.id &&
+            payload.finishedTrackId !== currentTrack.externalId &&
+            payload.finishedTrackId !== curKey
+          ) {
+            const currentState = buildHydratedRoomState(roomId);
+            if (typeof ack === "function") ack({ ok: true, roomState: currentState });
+            return;
+          }
         }
       }
 
@@ -711,10 +810,10 @@ export function attachMusicSocketHandlers(
 
   socket.on(
     "music:queue_mutate",
-    (
+    async (
       payload: {
         roomId?: string;
-        op?: "ADD" | "PLAY_NOW" | "REMOVE" | "CLEAR";
+        op?: "ADD" | "PLAY_NOW" | "REMOVE" | "CLEAR" | "RESHUFFLE_NEXT";
         track?: Partial<MusicTrackPayload>;
         trackId?: string;
       },
@@ -733,7 +832,22 @@ export function attachMusicSocketHandlers(
         return;
       }
 
+      const isHost = isUserRoomHost(room, username);
+      const hostName = resolveEffectiveHostUsername(room);
       const nowMs = Date.now();
+
+      // Strictly block non-host listeners from all queue edits and track switches
+      if (!isHost) {
+        const currentState = buildHydratedRoomState(roomId);
+        if (typeof ack === "function") {
+          ack({
+            ok: false,
+            error: `Only the room host (${hostName}) can modify the queue`,
+            roomState: currentState,
+          });
+        }
+        return;
+      }
 
       if ((op === "ADD" || op === "PLAY_NOW") && payload.track?.title && payload.track?.externalId) {
         const trackSource: MusicTrackSource =
@@ -811,6 +925,16 @@ export function attachMusicSocketHandlers(
           );
         }
       } else if (op === "REMOVE" && payload.trackId) {
+        const targetRow = db
+          .prepare("SELECT * FROM music_room_tracks WHERE room_id = ? AND id = ?")
+          .get(roomId, payload.trackId) as any;
+        if (!targetRow) {
+          if (typeof ack === "function") ack({ ok: true, roomState: buildHydratedRoomState(roomId) });
+          return;
+        }
+        const currentTrack = parseTrackJson(room.current_track_json);
+        const isCurrentTrack = Boolean(currentTrack && currentTrack.id === payload.trackId);
+
         const remaining = db
           .prepare(
             "SELECT * FROM music_room_tracks WHERE room_id = ? AND id != ? ORDER BY sort_order ASC, created_at ASC",
@@ -821,8 +945,7 @@ export function attachMusicSocketHandlers(
           payload.trackId,
         );
 
-        const currentTrack = parseTrackJson(room.current_track_json);
-        if (currentTrack && currentTrack.id === payload.trackId) {
+        if (isCurrentTrack) {
           const fallbackTrack = remaining.length > 0 ? rowToTrack(remaining[0]) : null;
           db.prepare(
             `UPDATE music_rooms
@@ -850,6 +973,101 @@ export function attachMusicSocketHandlers(
                updated_at = CURRENT_TIMESTAMP
            WHERE id = ?`,
         ).run(nowMs, roomId);
+      } else if (op === "RESHUFFLE_NEXT") {
+        if (roomReshuffleInFlight.get(roomId)) {
+          if (typeof ack === "function") ack({ ok: true, roomState: buildHydratedRoomState(roomId) });
+          return;
+        }
+        roomReshuffleInFlight.set(roomId, true);
+        try {
+          const queueRows = db
+            .prepare(
+              "SELECT * FROM music_room_tracks WHERE room_id = ? ORDER BY sort_order ASC, created_at ASC",
+            )
+            .all(roomId) as any[];
+          const currentTrack = parseTrackJson(room.current_track_json);
+          const curIdx = currentTrack
+            ? queueRows.findIndex((r) => String(r.id) === String(currentTrack.id))
+            : -1;
+          const nextIdx = curIdx === -1 ? 0 : curIdx + 1;
+
+          if (queueRows.length - nextIdx >= 2 && nextIdx >= 0) {
+            // Rotate/swap next (+1) track with another upcoming queued track
+            const candidates = queueRows.slice(nextIdx + 1);
+            const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+            const chosenIdx = queueRows.findIndex((r) => String(r.id) === String(chosen.id));
+
+            db.transaction(() => {
+              // Ensure deterministic distinct sort_order values before swapping
+              const updateSortStmt = db.prepare(
+                "UPDATE music_room_tracks SET sort_order = ? WHERE room_id = ? AND id = ?",
+              );
+              const reordered = [...queueRows];
+              const temp = reordered[nextIdx];
+              reordered[nextIdx] = reordered[chosenIdx];
+              reordered[chosenIdx] = temp;
+              for (let i = 0; i < reordered.length; i++) {
+                updateSortStmt.run((i + 1) * 10, roomId, reordered[i].id);
+              }
+            })();
+          } else {
+            // Fewer than 2 upcoming tracks -> discover a fresh trending/same-genre replacement track
+            const excludeIds = new Set<string>(roomRecentExternalIds.get(roomId) || []);
+            if (currentTrack?.externalId) excludeIds.add(currentTrack.externalId);
+            for (const qRow of queueRows) {
+              if (qRow.external_id) excludeIds.add(String(qRow.external_id));
+            }
+
+            const resolution = await resolveNextAutoplayTrack(currentTrack, excludeIds);
+            const resolved = resolution.track;
+            const genreLabel = inferGenreLabel(
+              resolved.title,
+              resolved.artist,
+              resolved.album,
+              resolved.genre,
+            );
+            const newTrackId = `MTRK-${crypto.randomBytes(5).toString("hex").toUpperCase()}`;
+            const existingNextRow = nextIdx < queueRows.length ? queueRows[nextIdx] : null;
+            const maxOrderRow = db
+              .prepare(
+                "SELECT COALESCE(MAX(sort_order), 0) AS max_order FROM music_room_tracks WHERE room_id = ?",
+              )
+              .get(roomId) as { max_order: number };
+            const targetSortOrder = existingNextRow
+              ? Number(existingNextRow.sort_order || (nextIdx + 1) * 10)
+              : Number(maxOrderRow?.max_order || 0) + 10;
+
+            db.transaction(() => {
+              if (existingNextRow) {
+                db.prepare("DELETE FROM music_room_tracks WHERE room_id = ? AND id = ?").run(
+                  roomId,
+                  existingNextRow.id,
+                );
+              }
+              db.prepare(
+                `INSERT INTO music_room_tracks (
+                   id, room_id, track_source, external_id, title, artist, album, genre, artwork_url, stream_url, duration_sec, added_by, sort_order
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              ).run(
+                newTrackId,
+                roomId,
+                resolved.trackSource,
+                String(resolved.externalId),
+                String(resolved.title).slice(0, 220),
+                String(resolved.artist || "Unknown Artist").slice(0, 180),
+                resolved.album ? String(resolved.album).slice(0, 180) : null,
+                genreLabel.slice(0, 80),
+                resolved.artworkUrl ? String(resolved.artworkUrl).slice(0, 500) : null,
+                resolved.streamUrl ? String(resolved.streamUrl).slice(0, 1000) : null,
+                Number(resolved.durationSec || 0),
+                resolution.addedByLabel,
+                targetSortOrder,
+              );
+            })();
+          }
+        } finally {
+          roomReshuffleInFlight.delete(roomId);
+        }
       }
 
       const updatedState = buildHydratedRoomState(roomId);

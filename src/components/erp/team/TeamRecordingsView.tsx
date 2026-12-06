@@ -22,8 +22,10 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { useShare } from "@/contexts/ShareContext";
 import { Button } from "@/components/ui/Button";
+import { Modal } from "@/components/ui/Modal";
 import { SegmentedTabs } from "@/components/ui/Tabs";
 import { cn } from "@/lib/utils";
+import { UserAvatar } from "@/components/shared/UserAvatar";
 import {
   type TeamMeeting,
   type TeamUserDirectory,
@@ -115,6 +117,8 @@ export const TeamRecordingsView: React.FC<TeamRecordingsViewProps> = ({
   const [draftRows, setDraftRows] = useState<EditableDraftRow[]>([]);
   const [postToThread, setPostToThread] = useState(true);
   const [publishingTasks, setPublishingTasks] = useState(false);
+  const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
+  const [removingMinutes, setRemovingMinutes] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -277,6 +281,30 @@ export const TeamRecordingsView: React.FC<TeamRecordingsViewProps> = ({
     );
   }, [detailMeeting, user]);
 
+  const canRemoveMinutes = useMemo(() => {
+    if (!detailMeeting || !user) return false;
+    const role = String(user.role || "").toUpperCase();
+    const isAdmin = [
+      "ADMIN",
+      "SUPERADMIN",
+      "SUPER_ADMIN",
+      "GOD_MODE",
+      "DIRECTOR",
+      "BOD",
+      "FC",
+    ].includes(role);
+    const isHost =
+      String(detailMeeting.host_username || "").trim().toLowerCase() ===
+      user.username.trim().toLowerCase();
+    return isHost || isAdmin;
+  }, [detailMeeting, user]);
+
+  const hasRemovableMinutes =
+    recordings.length > 0 ||
+    transcriptSegments.length > 0 ||
+    summaries.length > 0 ||
+    Boolean(rawTranscriptDraft.trim());
+
   const handleSeekTo = (sec: number) => {
     if (mediaRef.current) {
       mediaRef.current.currentTime = Math.max(0, sec);
@@ -432,6 +460,37 @@ export const TeamRecordingsView: React.FC<TeamRecordingsViewProps> = ({
       URL.revokeObjectURL(url);
     } catch {
       showToast("Export failed.", "error");
+    }
+  };
+
+  const handleConfirmRemoveMinutes = async () => {
+    if (!detailMeeting || removingMinutes) return;
+    setRemovingMinutes(true);
+    try {
+      const res = await apiFetch(
+        `/api/team/meetings/${encodeURIComponent(detailMeeting.id)}/minutes`,
+        { method: "DELETE" },
+      );
+      const data = res.data;
+      if (res.ok && data?.success) {
+        setMediaBlobUrl(null);
+        setRecordings([]);
+        setSelectedRecordingId(null);
+        setTranscriptSegments([]);
+        setRawTranscriptDraft("");
+        setSummaries([]);
+        setDraftRows([]);
+        setEditingTranscript(false);
+        setConfirmRemoveOpen(false);
+        showToast("Meeting minutes and recordings cleared.", "success");
+        await Promise.all([loadMeetingDetail(detailMeeting.id), fetchArchive(searchQuery)]);
+      } else {
+        showToast(res.error || data?.error || "Failed to remove meeting minutes.", "error");
+      }
+    } catch {
+      showToast("Error removing meeting minutes.", "error");
+    } finally {
+      setRemovingMinutes(false);
     }
   };
 
@@ -727,6 +786,19 @@ export const TeamRecordingsView: React.FC<TeamRecordingsViewProps> = ({
                   >
                     Export .md
                   </Button>
+
+                  {canRemoveMinutes && hasRemovableMinutes && (
+                    <Button
+                      type="button"
+                      variant="danger_soft"
+                      size="xs"
+                      onClick={() => setConfirmRemoveOpen(true)}
+                      leftIcon={<Trash2 className="w-3 h-3" />}
+                      title="Clear recordings, transcript, and minutes summary"
+                    >
+                      Remove
+                    </Button>
+                  )}
                 </div>
               </div>
 
@@ -993,7 +1065,9 @@ export const TeamRecordingsView: React.FC<TeamRecordingsViewProps> = ({
                     </div>
                   ) : (
                     <div className="divide-y divide-stone-100 border border-stone-200/80 rounded-xl overflow-hidden">
-                      {transcriptSegments.map((seg) => (
+                      {transcriptSegments.map((seg) => {
+                        const speakerDir = directory.find((u) => u.username === seg.speakerUsername);
+                        return (
                         <div
                           key={seg.id}
                           className="p-3 hover:bg-stone-50/70 flex items-start gap-3 transition-colors"
@@ -1009,6 +1083,13 @@ export const TeamRecordingsView: React.FC<TeamRecordingsViewProps> = ({
                           </button>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5 text-[11px]">
+                              <UserAvatar
+                                src={speakerDir?.avatar_url}
+                                name={seg.speakerName}
+                                username={seg.speakerUsername}
+                                size="xs"
+                                rounded="full"
+                              />
                               <span className="font-semibold text-stone-900">
                                 {seg.speakerName}
                               </span>
@@ -1022,7 +1103,8 @@ export const TeamRecordingsView: React.FC<TeamRecordingsViewProps> = ({
                             </p>
                           </div>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -1225,6 +1307,43 @@ export const TeamRecordingsView: React.FC<TeamRecordingsViewProps> = ({
           </>
         )}
       </div>
+
+      <Modal
+        isOpen={confirmRemoveOpen}
+        onClose={() => !removingMinutes && setConfirmRemoveOpen(false)}
+        title="Remove Meeting Minutes"
+        description={detailMeeting?.title}
+        size="sm"
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={removingMinutes}
+              onClick={() => setConfirmRemoveOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
+              isLoading={removingMinutes}
+              onClick={handleConfirmRemoveMinutes}
+              leftIcon={<Trash2 className="w-3.5 h-3.5" />}
+            >
+              Remove Minutes
+            </Button>
+          </>
+        }
+      >
+        <p className="text-xs leading-relaxed text-stone-600">
+          This will permanently clear the stored recordings, transcript segments, and generated
+          minutes summaries for this meeting. Any published ERP action tasks will remain intact in
+          the task tracker.
+        </p>
+      </Modal>
     </div>
   );
 };

@@ -95,17 +95,18 @@ const uploadRecording = multer({
   },
 });
 
-function getAuthUser(req: any): { username: string; role: string; level: string; name: string } | null {
+function getAuthUser(req: any): { username: string; role: string; level: string; name: string; avatar_url: string | null } | null {
   const username = req.username || req.user?.username || (req.headers?.["x-user-email"] as string);
   if (!username) return null;
   const row = db
-    .prepare("SELECT username, role, level, name FROM users WHERE TRIM(username) = TRIM(?) COLLATE NOCASE")
+    .prepare("SELECT username, role, level, name, avatar_url FROM users WHERE TRIM(username) = TRIM(?) COLLATE NOCASE")
     .get(username) as any;
   return {
     username: row?.username || username,
     role: String(row?.role || req.userRole || "GENERAL").toUpperCase(),
     level: String(row?.level || "STAFF").toUpperCase(),
     name: row?.name || username,
+    avatar_url: row?.avatar_url || null,
   };
 }
 
@@ -145,9 +146,12 @@ function hydrateMeeting(meetingRow: any) {
   if (!meetingRow) return null;
   const participants = db
     .prepare(
-      `SELECT p.*, COALESCE(u.name, p.display_name, p.username) as full_name, COALESCE(u.role, p.department, 'GENERAL') as user_dept
+      `SELECT p.*, COALESCE(u.name, p.display_name, p.username) as full_name,
+              COALESCE(u.role, p.department, 'GENERAL') as user_dept,
+              u.avatar_url as avatar_url,
+              u.level as user_level
        FROM meeting_participants p
-       LEFT JOIN users u ON u.username = p.username
+       LEFT JOIN users u ON LOWER(TRIM(u.username)) = LOWER(TRIM(p.username))
        WHERE p.meeting_id = ?
        ORDER BY CASE p.role WHEN 'HOST' THEN 0 WHEN 'CO_HOST' THEN 1 ELSE 2 END, p.username ASC`,
     )
@@ -684,8 +688,8 @@ teamRouter.get("/api/team/meetings/check/:roomCode", (req, res) => {
 
   const hydrated = hydrateMeeting(row);
   const hostRow = db
-    .prepare("SELECT username, name FROM users WHERE username = ?")
-    .get(row.host_username) as { username?: string; name?: string } | undefined;
+    .prepare("SELECT username, name, avatar_url FROM users WHERE LOWER(TRIM(username)) = LOWER(TRIM(?))")
+    .get(row.host_username) as { username?: string; name?: string; avatar_url?: string | null } | undefined;
 
   const participantRow = (hydrated?.participants || []).find(
     (p: any) => p.username === user.username,
@@ -736,6 +740,7 @@ teamRouter.get("/api/team/meetings/check/:roomCode", (req, res) => {
       status: row.status,
       host_username: row.host_username,
       host_name: hostRow?.name || row.host_username,
+      host_avatar_url: hostRow?.avatar_url || null,
       lobby_enabled: Boolean(row.lobby_enabled),
       is_locked: Boolean(row.is_locked),
       participant_count: (hydrated?.participants || []).length,
@@ -1073,8 +1078,8 @@ teamRouter.post("/api/team/calls/direct", (req, res) => {
   }
 
   const targetUser = db
-    .prepare("SELECT username, name, role FROM users WHERE username = ?")
-    .get(targetUsername) as { username: string; name?: string; role?: string } | undefined;
+    .prepare("SELECT username, name, role, avatar_url FROM users WHERE username = ?")
+    .get(targetUsername) as { username: string; name?: string; role?: string; avatar_url?: string | null } | undefined;
   if (!targetUser) {
     return res.status(404).json({ success: false, error: "Recipient user not found." });
   }
@@ -1154,11 +1159,13 @@ teamRouter.post("/api/team/calls/direct", (req, res) => {
     username: user.username,
     name: user.name,
     department: user.role || "GENERAL",
+    avatarUrl: user.avatar_url || null,
   };
   const calleeProfile = {
     username: targetUser.username,
     name: targetUser.name || targetUser.username,
     department: String(targetUser.role || "GENERAL").toUpperCase(),
+    avatarUrl: targetUser.avatar_url || null,
   };
 
   const runtime = startDirectCallSession(io, {
@@ -2037,6 +2044,59 @@ teamRouter.get("/api/team/meetings/:id/minutes.md", (req, res) => {
   res.send(mdParts.join("\n"));
 });
 
+// Remove Meeting Minutes (clears recordings, transcripts, speaker events, and summaries for host or admin; preserves published ERP tasks)
+teamRouter.delete("/api/team/meetings/:id/minutes", (req, res) => {
+  const user = getAuthUser(req);
+  if (!user) return res.status(401).json({ success: false, error: "Unauthorized" });
+
+  const meeting = db.prepare("SELECT * FROM team_meetings WHERE id = ?").get(req.params.id) as any;
+  if (!meeting) {
+    return res.status(404).json({ success: false, error: "Meeting not found." });
+  }
+
+  const isHost =
+    String(meeting.host_username || "").trim().toLowerCase() ===
+    user.username.trim().toLowerCase();
+  const isAdmin = ["FC", "ADMIN", "SUPERADMIN", "GOD_MODE", "DIRECTOR", "BOD"].includes(user.role);
+  if (!isHost && !isAdmin) {
+    return res.status(403).json({
+      success: false,
+      error: "Only the meeting host or an administrator can remove meeting minutes.",
+    });
+  }
+
+  const recRows = db
+    .prepare("SELECT id, file_name FROM meeting_recordings WHERE meeting_id = ?")
+    .all(meeting.id) as Array<{ id: string; file_name: string }>;
+
+  db.transaction(() => {
+    db.prepare("DELETE FROM meeting_summaries WHERE meeting_id = ?").run(meeting.id);
+    db.prepare("DELETE FROM meeting_transcripts WHERE meeting_id = ?").run(meeting.id);
+    db.prepare("DELETE FROM meeting_speaker_events WHERE meeting_id = ?").run(meeting.id);
+    db.prepare("DELETE FROM meeting_recordings WHERE meeting_id = ?").run(meeting.id);
+    db.prepare("UPDATE meeting_action_tasks SET summary_id = NULL WHERE meeting_id = ?").run(meeting.id);
+  })();
+
+  for (const rec of recRows) {
+    const safeName = path.basename(String(rec.file_name || ""));
+    if (!safeName) continue;
+    const resolvedPath = path.resolve(RECORDINGS_DIR, safeName);
+    if (resolvedPath.startsWith(RECORDINGS_DIR + path.sep)) {
+      try {
+        if (fs.existsSync(resolvedPath)) {
+          fs.unlinkSync(resolvedPath);
+        }
+      } catch {}
+    }
+  }
+
+  res.json({
+    success: true,
+    clearedMeetingId: meeting.id,
+    removedRecordings: recRows.length,
+  });
+});
+
 // Recordings Archive Listing (with full-text transcript search)
 teamRouter.get("/api/team/archive", (req, res) => {
   const user = getAuthUser(req);
@@ -2272,10 +2332,11 @@ teamRouter.get("/api/team/tasks", (req, res) => {
   const rows = db
     .prepare(
       `SELECT t.*, m.title as meeting_title, m.room_code as meeting_room_code,
-              COALESCE(u.name, t.assignee_username) as assignee_name
+              COALESCE(u.name, t.assignee_username) as assignee_name,
+              u.avatar_url as assignee_avatar_url
        FROM meeting_action_tasks t
        LEFT JOIN team_meetings m ON m.id = t.meeting_id
-       LEFT JOIN users u ON u.username = t.assignee_username
+       LEFT JOIN users u ON LOWER(TRIM(u.username)) = LOWER(TRIM(t.assignee_username))
        ORDER BY
          CASE WHEN t.status = 'COMPLETED' THEN 1 ELSE 0 END,
          t.due_date ASC`,

@@ -1018,19 +1018,11 @@ export function DocumentWorkspace() {
     const preset = doc.layout_preset || "A4_PORTRAIT";
     const paperDims = getPaperDimensions(preset, doc.custom_width_mm, doc.custom_height_mm);
 
-    const activeSeal = (doc.content || []).find((b: any) => b?.signatureSeal)?.signatureSeal;
-    const pdfMetadata = activeSeal
-      ? {
-          title: doc.title || filename,
-          subject: `ERP_SEAL:${activeSeal.sealCode}`,
-          author: activeSeal.signerName || doc.approved_by || doc.department,
-          keywords: `ERP_SEAL=${activeSeal.sealCode};FP=${activeSeal.signerFingerprint};SHA256=${activeSeal.contentSha256}`,
-        }
-      : {
-          title: doc.title || filename,
-          subject: `ERP_DOCUMENT:${safeCode}`,
-          author: doc.department,
-        };
+    const pdfMetadata = {
+      title: doc.title || filename,
+      subject: `ERP_DOCUMENT:${safeCode}`,
+      author: doc.approved_by || doc.department,
+    };
 
     if (previewSheetRef.current && previewDoc?.id === doc.id) {
       try {

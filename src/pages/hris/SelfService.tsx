@@ -455,8 +455,11 @@ export default function EmployeeSelfService() {
           {/* Top Dynamic Bento Dashboard Grid */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {/* Kehadiran Hari ini (Clocking state) */}
-            <div className="bg-white/95 backdrop-blur-md p-6 rounded-3xl border border-emerald-100/90 shadow-sm hover:shadow-md hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between group relative overflow-hidden">
-              <div className="absolute -top-12 -right-12 w-36 h-36 bg-emerald-400/12 dark:bg-emerald-400/26 rounded-full blur-2xl pointer-events-none group-hover:scale-125 transition-transform" />
+            <div className="bg-white p-6 rounded-3xl border border-emerald-100/90 shadow-sm hover:shadow-md hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between group relative overflow-hidden">
+              <div
+                className="absolute -top-12 -right-12 w-36 h-36 rounded-full pointer-events-none opacity-65"
+                style={{ background: "radial-gradient(circle, rgba(52,211,153,0.16) 0%, transparent 70%)" }}
+              />
               <div className="relative z-10">
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700/80">
@@ -547,8 +550,11 @@ export default function EmployeeSelfService() {
             </div>
 
             {/* Sisa Kuota Cuti */}
-            <div className="bg-white/95 backdrop-blur-md p-6 rounded-3xl border border-amber-100/90 shadow-sm hover:shadow-md hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between group relative overflow-hidden">
-              <div className="absolute -top-12 -right-12 w-36 h-36 bg-amber-400/12 dark:bg-amber-400/26 rounded-full blur-2xl pointer-events-none group-hover:scale-125 transition-transform" />
+            <div className="bg-white p-6 rounded-3xl border border-amber-100/90 shadow-sm hover:shadow-md hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between group relative overflow-hidden">
+              <div
+                className="absolute -top-12 -right-12 w-36 h-36 rounded-full pointer-events-none opacity-65"
+                style={{ background: "radial-gradient(circle, rgba(251,191,36,0.16) 0%, transparent 70%)" }}
+              />
               <div className="relative z-10">
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-amber-800/80">
@@ -601,8 +607,11 @@ export default function EmployeeSelfService() {
             </div>
 
             {/* Slip Gaji Terbaru */}
-            <div className="bg-white/95 backdrop-blur-md p-6 rounded-3xl border border-stone-200/90 shadow-sm hover:shadow-md hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between group relative overflow-hidden">
-              <div className="absolute -top-12 -right-12 w-36 h-36 bg-emerald-400/12 dark:bg-emerald-400/20 rounded-full blur-2xl pointer-events-none group-hover:scale-125 transition-transform" />
+            <div className="bg-white p-6 rounded-3xl border border-stone-200/90 shadow-sm hover:shadow-md hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between group relative overflow-hidden">
+              <div
+                className="absolute -top-12 -right-12 w-36 h-36 rounded-full pointer-events-none opacity-65"
+                style={{ background: "radial-gradient(circle, rgba(52,211,153,0.14) 0%, transparent 70%)" }}
+              />
               <div className="relative z-10">
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800/80">

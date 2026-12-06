@@ -170,14 +170,245 @@ export function applyMoqRounding(
   };
 }
 
-export interface WaveScheduleEvaluation {
+export type LotSizingPolicy =
+  | "LOT_FOR_LOT"
+  | "MOQ_MULTIPLE"
+  | "FIXED_ORDER_QTY"
+  | "PERIOD_CONSOLIDATED";
+
+export function normalizeLotSizingPolicy(raw?: string | null): LotSizingPolicy {
+  const upper = String(raw || "").trim().toUpperCase();
+  if (upper === "LOT_FOR_LOT") return "LOT_FOR_LOT";
+  if (upper === "FIXED_ORDER_QTY") return "FIXED_ORDER_QTY";
+  if (upper === "PERIOD_CONSOLIDATED") return "PERIOD_CONSOLIDATED";
+  return "MOQ_MULTIPLE";
+}
+
+export interface LotSizingResult {
+  netQty: number;
+  orderedQty: number;
+  surplusQty: number;
+  effectivePolicy: LotSizingPolicy;
+  ruleApplied: boolean;
+  factorUsed: number;
+}
+
+export function applyLotSizingRule(params: {
+  netQtyRaw: number;
+  policy?: string | null;
+  moqRaw?: number | null;
+  orderMultipleRaw?: number | null;
+  fixedLotQtyRaw?: number | null;
+}): LotSizingResult {
+  const netQty = Number(Math.max(0, Number(params.netQtyRaw) || 0).toFixed(2));
+  const effectivePolicy = normalizeLotSizingPolicy(params.policy);
+  const moq = Math.max(1, Number(params.moqRaw) || 1);
+  const orderMultiple = Math.max(1, Number(params.orderMultipleRaw) || 1);
+  const fixedLotQty = Math.max(0, Number(params.fixedLotQtyRaw) || 0);
+
+  if (netQty <= 0) {
+    return {
+      netQty: 0,
+      orderedQty: 0,
+      surplusQty: 0,
+      effectivePolicy,
+      ruleApplied: false,
+      factorUsed: 1,
+    };
+  }
+
+  if (effectivePolicy === "LOT_FOR_LOT" || effectivePolicy === "PERIOD_CONSOLIDATED") {
+    return {
+      netQty,
+      orderedQty: netQty,
+      surplusQty: 0,
+      effectivePolicy,
+      ruleApplied: false,
+      factorUsed: 1,
+    };
+  }
+
+  if (effectivePolicy === "FIXED_ORDER_QTY") {
+    const lotUnit = fixedLotQty > 1 ? fixedLotQty : moq;
+    if (lotUnit <= 1) {
+      return {
+        netQty,
+        orderedQty: netQty,
+        surplusQty: 0,
+        effectivePolicy,
+        ruleApplied: false,
+        factorUsed: 1,
+      };
+    }
+    const lotCount = Math.max(1, Math.ceil((netQty - 1e-9) / lotUnit));
+    const orderedQty = Number((lotCount * lotUnit).toFixed(2));
+    const surplusQty = Number(Math.max(0, orderedQty - netQty).toFixed(2));
+    return {
+      netQty,
+      orderedQty,
+      surplusQty,
+      effectivePolicy,
+      ruleApplied: surplusQty > 0.001,
+      factorUsed: lotUnit,
+    };
+  }
+
+  // MOQ_MULTIPLE: ensure >= moq and rounded up to orderMultiple (or moq if orderMultiple <= 1)
+  const step = orderMultiple > 1 ? orderMultiple : moq;
+  if (moq <= 1 && step <= 1) {
+    return {
+      netQty,
+      orderedQty: netQty,
+      surplusQty: 0,
+      effectivePolicy,
+      ruleApplied: false,
+      factorUsed: 1,
+    };
+  }
+
+  const minFloor = Math.max(netQty, moq);
+  const orderedQty = Number(
+    (Math.ceil((minFloor - 1e-9) / step) * step).toFixed(2),
+  );
+  const surplusQty = Number(Math.max(0, orderedQty - netQty).toFixed(2));
+  return {
+    netQty,
+    orderedQty,
+    surplusQty,
+    effectivePolicy,
+    ruleApplied: surplusQty > 0.001,
+    factorUsed: step,
+  };
+}
+
+export function resolveQcBufferDays(
+  bufferWorkingDays?: number | null,
+  explicitQcBufferDays?: number | null,
+): number {
+  const bufferDays = Math.max(0, Math.round(Number(bufferWorkingDays ?? 3)));
+  if (
+    explicitQcBufferDays !== undefined &&
+    explicitQcBufferDays !== null &&
+    Number.isFinite(Number(explicitQcBufferDays))
+  ) {
+    return Math.max(0, Math.min(Math.max(0, bufferDays), Math.round(Number(explicitQcBufferDays))));
+  }
+  if (bufferDays <= 0) return 0;
+  if (bufferDays >= 4) return 2;
+  return 1;
+}
+
+/**
+ * Returns the Monday working-day ISO date for the week containing `isoDate`.
+ * Used to group purchasing items into cohesive weekly material order release cohorts.
+ */
+export function getOrderReleaseCohortIso(isoDate?: string | null): string {
+  const clean = snapToWorkingDayIso(isoDate || new Date().toISOString().split("T")[0], "PREV");
+  const d = new Date(`${clean}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return clean;
+  const dow = d.getUTCDay(); // 1 = Mon .. 5 = Fri
+  const diffToMon = dow === 0 ? -6 : 1 - dow;
+  d.setUTCDate(d.getUTCDate() + diffToMon);
+  return d.toISOString().split("T")[0];
+}
+
+export interface ClampedItemDeliveryResult {
   target_order_date: string;
   target_arrival_date: string;
+  target_qc_ready_date: string;
+  qc_buffer_days: number;
   production_need_date: string;
   feasible_order_date: string;
   feasible_arrival_date: string;
+  feasible_qc_ready_date: string;
+  expected_delivery_date: string;
+  delay_gap_days: number;
+  is_expedite_required: boolean;
+  is_bottleneck: boolean;
+  bottleneck_severity: "CRITICAL" | "WARNING" | "OPTIMAL";
+}
+
+/**
+ * Computes backward working-day 4-stage preparation dates for an item/line:
+ * Order Release -> Vendor ETA (Dock) -> GRN/QC Buffer -> Floor Need Date,
+ * clamping to today's working day + supplier lead time whenever the ideal
+ * order date has already passed. Never returns a past or unfeasible ETA.
+ */
+export function resolveClampedItemDeliveryDate(params: {
+  productionNeedDate: string;
+  bufferWorkingDays?: number | null;
+  qcBufferDays?: number | null;
+  leadTimeDays?: number | null;
+  todayIso?: string | null;
+}): ClampedItemDeliveryResult {
+  const today = snapToWorkingDayIso(
+    params.todayIso || new Date().toISOString().split("T")[0],
+    "NEXT",
+  );
+  const bufferDays = Math.max(
+    0,
+    Math.round(Number(params.bufferWorkingDays ?? 3)),
+  );
+  const qcBufferDays = resolveQcBufferDays(bufferDays, params.qcBufferDays);
+  const ltDays = Math.max(1, Math.round(Number(params.leadTimeDays ?? 4)));
+  const prodNeed = snapToWorkingDayIso(params.productionNeedDate, "NEXT");
+  const targetArrival = addWorkingDaysIso(prodNeed, -bufferDays);
+  const targetQcReady =
+    qcBufferDays > 0 ? addWorkingDaysIso(targetArrival, qcBufferDays) : targetArrival;
+  const targetOrder = addWorkingDaysIso(targetArrival, -ltDays);
+
+  const isExpediteRequired = targetOrder < today;
+  const feasibleOrder = isExpediteRequired ? today : targetOrder;
+  const feasibleArrival = addWorkingDaysIso(feasibleOrder, ltDays);
+  const expectedDelivery =
+    feasibleArrival > targetArrival ? feasibleArrival : targetArrival;
+  const feasibleQcReady =
+    qcBufferDays > 0
+      ? addWorkingDaysIso(expectedDelivery, qcBufferDays)
+      : expectedDelivery;
+
+  const delayGapDays = Math.max(
+    0,
+    workingDaysBetweenIso(prodNeed, feasibleQcReady),
+  );
+  const floorSlackDays = workingDaysBetweenIso(feasibleQcReady, prodNeed);
+  const isBottleneck = feasibleQcReady > prodNeed || delayGapDays > 0;
+
+  const severity: "CRITICAL" | "WARNING" | "OPTIMAL" = isBottleneck
+    ? "CRITICAL"
+    : isExpediteRequired || floorSlackDays < Math.max(0, bufferDays - qcBufferDays)
+      ? "WARNING"
+      : "OPTIMAL";
+
+  return {
+    target_order_date: targetOrder,
+    target_arrival_date: targetArrival,
+    target_qc_ready_date: targetQcReady,
+    qc_buffer_days: qcBufferDays,
+    production_need_date: prodNeed,
+    feasible_order_date: feasibleOrder,
+    feasible_arrival_date: feasibleArrival,
+    feasible_qc_ready_date: feasibleQcReady,
+    expected_delivery_date: expectedDelivery,
+    delay_gap_days: delayGapDays,
+    is_expedite_required: isExpediteRequired,
+    is_bottleneck: isBottleneck,
+    bottleneck_severity: severity,
+  };
+}
+
+export interface WaveScheduleEvaluation {
+  target_order_date: string;
+  target_arrival_date: string;
+  qc_ready_date: string;
+  qc_buffer_days: number;
+  production_need_date: string;
+  feasible_order_date: string;
+  feasible_arrival_date: string;
+  feasible_qc_ready_date: string;
   planned_slack_days: number;
   feasible_slack_days: number;
+  floor_slack_days: number;
   bottleneck_delay_days: number;
   is_expedite_required: boolean;
   is_bottleneck: boolean;
@@ -185,7 +416,8 @@ export interface WaveScheduleEvaluation {
 }
 
 /**
- * Evaluates a wave's working-day feasibility, slack, expedite warning, and bottleneck severity.
+ * Evaluates a wave's 4-stage working-day feasibility (Release -> Vendor ETA -> GRN/QC Ready -> Floor Need),
+ * slack, expedite warning, and bottleneck severity.
  */
 export function evaluateWaveWorkingDaySchedule(params: {
   orderDate: string;
@@ -193,6 +425,7 @@ export function evaluateWaveWorkingDaySchedule(params: {
   productionNeedDate?: string | null;
   maxLeadTimeDays: number;
   bufferWorkingDays: number;
+  qcBufferDays?: number | null;
   todayIso?: string;
 }): WaveScheduleEvaluation {
   const today = snapToWorkingDayIso(
@@ -201,6 +434,7 @@ export function evaluateWaveWorkingDaySchedule(params: {
   );
   const maxLt = Math.max(1, Math.round(Number(params.maxLeadTimeDays) || 4));
   const bufferDays = Math.max(1, Math.round(Number(params.bufferWorkingDays) || 3));
+  const qcBufferDays = resolveQcBufferDays(bufferDays, params.qcBufferDays);
 
   const targetOrder = snapToWorkingDayIso(params.orderDate, "PREV");
   let targetArrival = snapToWorkingDayIso(params.arrivalDate, "PREV");
@@ -214,28 +448,45 @@ export function evaluateWaveWorkingDaySchedule(params: {
 
   const feasibleOrder = targetOrder < today ? today : targetOrder;
   const feasibleArrival = addWorkingDaysIso(feasibleOrder, maxLt);
+  const effectiveDockArrival =
+    feasibleArrival > targetArrival ? feasibleArrival : targetArrival;
 
-  const plannedSlack = workingDaysBetweenIso(targetArrival, prodNeed);
-  const feasibleSlack = workingDaysBetweenIso(feasibleArrival, prodNeed);
+  const qcReadyDate =
+    qcBufferDays > 0 ? addWorkingDaysIso(targetArrival, qcBufferDays) : targetArrival;
+  const feasibleQcReadyDate =
+    qcBufferDays > 0
+      ? addWorkingDaysIso(effectiveDockArrival, qcBufferDays)
+      : effectiveDockArrival;
+
+  const plannedSlack = workingDaysBetweenIso(qcReadyDate, prodNeed);
+  const feasibleSlack = workingDaysBetweenIso(feasibleQcReadyDate, prodNeed);
+  const dockSlack = workingDaysBetweenIso(effectiveDockArrival, prodNeed);
   const delayDays = Math.max(0, -feasibleSlack, -plannedSlack);
   const isBottleneck =
-    feasibleArrival > prodNeed || targetArrival > prodNeed || delayDays > 0;
+    feasibleQcReadyDate > prodNeed || qcReadyDate > prodNeed || delayDays > 0;
   const isExpediteRequired = targetOrder < today;
 
+  const minFloorStagingDays = Math.max(0, bufferDays - qcBufferDays);
   const severity: "CRITICAL" | "WARNING" | "OPTIMAL" = isBottleneck
     ? "CRITICAL"
-    : isExpediteRequired || feasibleSlack < bufferDays || plannedSlack < bufferDays
+    : isExpediteRequired ||
+        feasibleSlack < minFloorStagingDays ||
+        dockSlack < bufferDays
       ? "WARNING"
       : "OPTIMAL";
 
   return {
     target_order_date: targetOrder,
     target_arrival_date: targetArrival,
+    qc_ready_date: qcReadyDate,
+    qc_buffer_days: qcBufferDays,
     production_need_date: prodNeed,
     feasible_order_date: feasibleOrder,
-    feasible_arrival_date: feasibleArrival,
+    feasible_arrival_date: effectiveDockArrival,
+    feasible_qc_ready_date: feasibleQcReadyDate,
     planned_slack_days: plannedSlack,
     feasible_slack_days: feasibleSlack,
+    floor_slack_days: feasibleSlack,
     bottleneck_delay_days: delayDays,
     is_expedite_required: isExpediteRequired,
     is_bottleneck: isBottleneck,
@@ -252,6 +503,7 @@ export interface ReconciliationCheckRow {
   baseline_required_qty: number;
   total_allocated_qty: number;
   moq: number;
+  lot_sizing_policy?: LotSizingPolicy;
   expected_min_ordered_qty: number;
   moq_surplus_qty: number;
   variance_qty: number;
@@ -278,9 +530,8 @@ export interface ProcurementReconciliationSummary {
 
 /**
  * Evaluates 100% baseline BOM/PR reconciliation across all waves.
- * - For non-MOQ items (moq <= 1): requires exact match (|allocated - baseline| <= 0.01).
- * - For MOQ-constrained items (moq > 1): requires allocated >= baseline AND
- *   allocated <= expectedMoqCeiling (sum of valid MOQ multiples across splits, or exact baseline).
+ * - For LOT_FOR_LOT / non-MOQ items: requires exact match (|allocated - baseline| <= 0.01).
+ * - For MOQ_MULTIPLE / FIXED_ORDER_QTY items: allows valid lot/MOQ rounded multiples >= baseline.
  */
 export function evaluateProcurementReconciliation(
   waves: any[],
@@ -296,6 +547,9 @@ export function evaluateProcurementReconciliation(
       baseline_required_qty: number;
       total_allocated_qty: number;
       moq: number;
+      lot_sizing_policy: LotSizingPolicy;
+      order_multiple: number;
+      fixed_lot_qty: number;
       moq_surplus_qty: number;
       wave_splits: ReconciliationCheckRow["wave_splits"];
     }
@@ -309,6 +563,9 @@ export function evaluateProcurementReconciliation(
         it.total_project_qty ?? it.net_required_qty ?? it.allocated_wave_qty ?? 0,
       );
       const itemMoq = Math.max(1, Number(it.moq || it.min_order_qty || 1));
+      const policy = normalizeLotSizingPolicy(it.lot_sizing_policy);
+      const orderMultiple = Math.max(1, Number(it.order_multiple || 1));
+      const fixedLotQty = Math.max(0, Number(it.fixed_lot_qty || 0));
       const lineSurplus = Number(it.moq_surplus_qty || 0);
 
       if (!map.has(code)) {
@@ -321,6 +578,9 @@ export function evaluateProcurementReconciliation(
           baseline_required_qty: base,
           total_allocated_qty: 0,
           moq: itemMoq,
+          lot_sizing_policy: policy,
+          order_multiple: orderMultiple,
+          fixed_lot_qty: fixedLotQty,
           moq_surplus_qty: 0,
           wave_splits: [],
         });
@@ -333,6 +593,12 @@ export function evaluateProcurementReconciliation(
       if (itemMoq > entry.moq) {
         entry.moq = itemMoq;
       }
+      if (orderMultiple > entry.order_multiple) {
+        entry.order_multiple = orderMultiple;
+      }
+      if (fixedLotQty > entry.fixed_lot_qty) {
+        entry.fixed_lot_qty = fixedLotQty;
+      }
       entry.total_allocated_qty = Number(
         (entry.total_allocated_qty + alloc).toFixed(2),
       );
@@ -343,7 +609,8 @@ export function evaluateProcurementReconciliation(
         wave_number: Number(w.wave_number),
         station_focus: w.station_focus || `Wave ${w.wave_number}`,
         allocated_qty: alloc,
-        target_arrival_date: w.target_arrival_date || "",
+        target_arrival_date:
+          it.feasible_delivery_date || w.feasible_arrival_date || w.target_arrival_date || "",
         wave_status: w.status || "PLANNED",
       });
     }
@@ -359,10 +626,16 @@ export function evaluateProcurementReconciliation(
       (r.total_allocated_qty - r.baseline_required_qty).toFixed(2),
     );
     const splitCount = Math.max(1, r.wave_splits.length);
-    const moqObj = applyMoqRounding(r.baseline_required_qty, r.moq);
-    // Max allowed MOQ surplus when split across N waves (each wave rounded up by at most moq)
-    const maxAllowedMoqSurplus =
-      r.moq > 1 ? Number((r.moq * splitCount).toFixed(2)) : 0;
+    const lotObj = applyLotSizingRule({
+      netQtyRaw: r.baseline_required_qty,
+      policy: r.lot_sizing_policy,
+      moqRaw: r.moq,
+      orderMultipleRaw: r.order_multiple,
+      fixedLotQtyRaw: r.fixed_lot_qty,
+    });
+    const effectiveFactor = Math.max(1, lotObj.factorUsed);
+    const maxAllowedLotSurplus =
+      effectiveFactor > 1 ? Number((effectiveFactor * splitCount).toFixed(2)) : 0;
 
     let isBalanced = false;
     let balanceReason = "Exact 100% Match";
@@ -376,16 +649,16 @@ export function evaluateProcurementReconciliation(
       isBalanced = true;
       balanceReason = "Exact 100% Match";
     } else if (
-      r.moq > 1 &&
-      variance <= maxAllowedMoqSurplus + 0.01 &&
+      effectiveFactor > 1 &&
+      variance <= maxAllowedLotSurplus + 0.01 &&
       r.wave_splits.every((sp) => {
-        const rem = sp.allocated_qty % r.moq;
-        return rem <= 0.01 || Math.abs(rem - r.moq) <= 0.01;
+        const rem = sp.allocated_qty % effectiveFactor;
+        return rem <= 0.01 || Math.abs(rem - effectiveFactor) <= 0.01;
       })
     ) {
       isBalanced = true;
       effectiveMoqSurplus = variance;
-      balanceReason = `MOQ Rounded (+${variance.toFixed(2)} ${r.uom} buffer)`;
+      balanceReason = `${r.lot_sizing_policy === "FIXED_ORDER_QTY" ? "Fixed Lot" : "MOQ/Mult"} Rounded (+${variance.toFixed(2)} ${r.uom})`;
     } else {
       isBalanced = false;
       excessNonMoqCount++;
@@ -405,7 +678,8 @@ export function evaluateProcurementReconciliation(
       baseline_required_qty: r.baseline_required_qty,
       total_allocated_qty: r.total_allocated_qty,
       moq: r.moq,
-      expected_min_ordered_qty: moqObj.orderedQty,
+      lot_sizing_policy: r.lot_sizing_policy,
+      expected_min_ordered_qty: lotObj.orderedQty,
       moq_surplus_qty: effectiveMoqSurplus,
       variance_qty: variance,
       is_balanced: isBalanced,

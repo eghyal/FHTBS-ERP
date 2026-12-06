@@ -12,13 +12,7 @@ import {
   Clock,
   User,
   Home,
-  Bell,
   CheckCircle2,
-  CheckCheck,
-  AlertCircle,
-  Info,
-  MessageSquare,
-  Trash2,
   CalendarDays,
   DollarSign,
   UserCheck,
@@ -32,13 +26,17 @@ import {
   Moon,
   Sun,
   Receipt,
+  ChevronRight,
+  KeyRound,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { useTheme } from "@/contexts/ThemeContext";
+import { ScopedLenisProvider } from "@/contexts/SmoothScrollContext";
+import { ActivityNotificationsList } from "@/components/layouts/header/ActivityNotificationsList";
 
 export default function HrLayout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
-  const { user, logout } = useAuth();
+  const { user, logout, openProfileModal } = useAuth();
   const { isDark, toggleTheme, appLogo } = useTheme();
   const {
     notifications,
@@ -56,6 +54,7 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
   const userMenuRef = useRef<HTMLDivElement>(null);
   const dockRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
+  const mainContentRef = useRef<HTMLDivElement>(null);
 
   // Live WIB clock (ERP HeaderClock standard)
   const updateTime = useCallback(() => {
@@ -260,23 +259,34 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
   };
 
   return (
+    <ScopedLenisProvider
+      wrapperRef={mainRef}
+      contentRef={mainContentRef}
+      refreshKey={`${location.pathname}${location.search}`}
+    >
     <div className="hris-theme h-screen bg-[#F5F5F8] dark:bg-[#0c0e13] text-[#121318] dark:text-[#eaedf5] font-sans selection:bg-[#FFE3DA] selection:text-[#F25730] flex overflow-hidden relative">
-      {/* Multi-Layered Ambient Frosted Glass Backlight Blobs (Apple visionOS / Amie style) with Vibrant Aurora Glow in Dark Mode */}
-      <div className="fixed top-[-15%] left-[-6%] w-[600px] h-[600px] bg-gradient-to-br from-[#FF7852]/22 via-[#FFC5B3]/20 to-amber-200/16 dark:from-[#FF5722]/35 dark:via-[#FF7852]/26 dark:to-amber-500/20 rounded-full blur-[140px] hris-blob-1 pointer-events-none z-0" />
-      <div className="fixed top-[12%] right-[-8%] w-[540px] h-[540px] bg-gradient-to-bl from-emerald-400/18 via-stone-200/20 to-amber-200/16 dark:from-emerald-400/25 dark:via-stone-500/20 dark:to-amber-400/18 rounded-full blur-[135px] hris-blob-2 pointer-events-none z-0" />
-      <div className="fixed bottom-[-18%] left-[25%] w-[660px] h-[660px] bg-gradient-to-tr from-[#FF7852]/14 via-amber-200/16 to-emerald-300/16 dark:from-[#FF5722]/25 dark:via-amber-500/20 dark:to-emerald-400/22 rounded-full blur-[145px] hris-blob-1 pointer-events-none z-0" />
+      {/* Lightweight single-layer radial aurora backlight (zero animated blur-[140px] GPU textures) */}
+      <div
+        className="fixed inset-0 pointer-events-none z-0 opacity-90 dark:opacity-100"
+        style={{
+          backgroundImage:
+            "radial-gradient(620px 620px at 8% 4%, rgba(255, 120, 82, 0.14), transparent 72%), radial-gradient(560px 560px at 94% 28%, rgba(16, 185, 129, 0.11), transparent 72%), radial-gradient(640px 640px at 42% 96%, rgba(251, 191, 36, 0.10), transparent 72%)",
+        }}
+        aria-hidden="true"
+      />
 
       {/* Main Scrollable Content Area */}
       <main
         ref={mainRef}
         className="flex-1 flex flex-col min-w-0 overflow-y-auto custom-scrollbar relative z-10 w-full"
       >
+        <div ref={mainContentRef} className="min-h-full flex flex-col w-full">
         {/* Minimal Airy Top Bar (NO Redundant Navigation Bar) */}
-        <header className="sticky top-0 z-30 bg-white/55 backdrop-blur-2xl border-b border-white/80 shadow-[0_4px_24px_rgba(18,19,24,0.03)] w-full px-4 py-3 sm:px-6 md:px-10">
+        <header className="sticky top-0 z-30 bg-white/85 backdrop-blur-md border-b border-white/80 shadow-[0_4px_24px_rgba(18,19,24,0.03)] w-full px-4 py-3 sm:px-6 md:px-10">
           <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-4">
             {/* Brand Identity — FHTBS "People & Culture" */}
             <Link to="/hr" className="flex items-center gap-3.5 group">
-              <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-white/90 backdrop-blur-xl border border-white shadow-[0_8px_20px_rgba(18,19,24,0.06)] flex items-center justify-center group-hover:scale-105 transition-transform">
+              <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-white border border-white shadow-[0_8px_20px_rgba(18,19,24,0.06)] flex items-center justify-center group-hover:scale-105 transition-transform">
                 <img
                   src={appLogo}
                   alt="Logo"
@@ -291,7 +301,7 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
                   <span className="text-lg sm:text-xl font-extrabold tracking-[-0.03em] text-[#121318]">
                     FHTBS
                   </span>
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-white/85 border border-white text-[10px] font-bold tracking-wider uppercase text-[#F25730] shadow-2xs">
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-white/95 border border-white text-[10px] font-bold tracking-wider uppercase text-[#F25730] shadow-2xs">
                     People &amp; Culture
                   </span>
                 </div>
@@ -305,7 +315,7 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
             >
               <Link
                 to="/operational"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/85 hover:bg-white border border-stone-200/80 text-[11px] font-bold text-stone-700 hover:text-stone-950 shadow-2xs transition-all"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/90 hover:bg-white border border-stone-200/80 text-[11px] font-bold text-stone-700 hover:text-stone-950 shadow-2xs transition-all"
                 title="Open Operational OPEX Hub (/operational)"
               >
                 <Receipt className="w-3.5 h-3.5 text-[#F25730]" />
@@ -314,7 +324,7 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
 
               <Link
                 to="/erp"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/85 hover:bg-white border border-stone-200/80 text-[11px] font-bold text-stone-700 hover:text-stone-950 shadow-2xs transition-all"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/90 hover:bg-white border border-stone-200/80 text-[11px] font-bold text-stone-700 hover:text-stone-950 shadow-2xs transition-all"
                 title="Switch to ERP Workspace (Dashboard, Message, General, ESS)"
               >
                 <Home className="w-3.5 h-3.5 text-[#F25730]" />
@@ -334,215 +344,194 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
                 onClick={() => setShowUserMenu(!showUserMenu)}
                 className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-br from-[#1E2028] to-[#121318] text-white flex items-center justify-center text-xs sm:text-sm font-extrabold shadow-[0_8px_20px_rgba(18,19,24,0.16)] hover:scale-105 transition-all relative cursor-pointer border border-white/20"
               >
-                {String(user?.username || "US")
-                  .substring(0, 2)
-                  .toUpperCase()}
+                <div className="w-full h-full rounded-2xl overflow-hidden flex items-center justify-center">
+                  {user?.avatar_url ? (
+                    <img
+                      src={user.avatar_url}
+                      alt={user?.name || user?.username || "Avatar"}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    String(user?.username || "US")
+                      .substring(0, 2)
+                      .toUpperCase()
+                  )}
+                </div>
                 {historyCount > 0 && (
                   <span className="absolute -top-1 -right-1 w-3.5 h-3.5 bg-[#F25730] border-2 border-white rounded-full z-20" />
                 )}
               </button>
 
-              {/* Frosted Glass User Menu Dropdown */}
-              {showUserMenu && user && (
-                <div className="absolute top-[calc(100%+12px)] right-0 w-76 sm:w-84 bg-white/88 backdrop-blur-3xl rounded-3xl border border-white shadow-[0_28px_70px_rgba(18,19,24,0.16)] z-[100] overflow-hidden animate-in fade-in slide-in-from-top-3 duration-200">
-                  <div className="p-4 flex items-center justify-between bg-gradient-to-r from-[#1E2028] to-[#121318] text-white">
-                    <div>
-                      <p className="text-sm sm:text-base font-extrabold tracking-tight text-white">
-                        {String(user?.name || user?.username || "User")}
-                      </p>
-                      <span className="inline-block mt-0.5 text-[11px] font-medium text-white/70">
-                        People &amp; Culture Studio
-                      </span>
-                    </div>
+              {/* Unified Minimalist User Menu Dropdown */}
+              <AnimatePresence>
+                {showUserMenu && user && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 8, scale: 0.97 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 8, scale: 0.97 }}
+                    transition={{ duration: 0.18, ease: "easeOut" }}
+                    className="absolute top-[calc(100%+10px)] right-0 w-80 bg-white/95 backdrop-blur-xl rounded-2xl border border-stone-200/80 shadow-[0_20px_50px_-12px_rgba(28,25,23,0.16)] z-[100] overflow-hidden"
+                  >
+                    {/* Profile Header */}
                     <button
-                      onClick={handleSignOut}
-                      className="p-2.5 bg-white/10 hover:bg-rose-500 text-white rounded-2xl transition-colors cursor-pointer"
-                      title="Sign Out"
+                      type="button"
+                      onClick={() => {
+                        setShowUserMenu(false);
+                        openProfileModal("profile");
+                      }}
+                      className="w-full px-4 py-3.5 border-b border-stone-100 flex items-center gap-3 text-left hover:bg-stone-50/70 transition-colors cursor-pointer group"
                     >
-                      <LogOut className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <div className="px-4 py-2.5 border-b border-stone-200/60 bg-white/70 space-y-1.5">
-                    <Link
-                      to="/operational"
-                      onClick={() => setShowUserMenu(false)}
-                      className="flex items-center justify-between px-3 py-2 rounded-xl bg-stone-100/80 hover:bg-stone-200/70 text-xs font-bold text-stone-800 transition-colors"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Receipt className="w-3.5 h-3.5 text-[#F25730]" />
-                        <span>Operational OPEX</span>
-                      </span>
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-stone-500">
-                        /operational
-                      </span>
-                    </Link>
-                    <Link
-                      to="/erp"
-                      onClick={() => setShowUserMenu(false)}
-                      className="flex items-center justify-between px-3 py-2 rounded-xl bg-stone-100/80 hover:bg-stone-200/70 text-xs font-bold text-stone-800 transition-colors"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Home className="w-3.5 h-3.5 text-[#F25730]" />
-                        <span>Open ERP Workspace</span>
-                      </span>
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-stone-500">
-                        /erp
-                      </span>
-                    </Link>
-                  </div>
-
-                  <div className="px-4 py-3.5 border-b border-stone-200/60 bg-white/50 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div
-                        className={cn(
-                          "w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 transition-colors",
-                          isDark
-                            ? "bg-stone-800 border-stone-700 text-stone-200"
-                            : "bg-white border-stone-200/80 text-stone-700 shadow-2xs",
-                        )}
-                      >
-                        {isDark ? (
-                          <Moon className="w-4 h-4 stroke-[1.8]" />
+                      <div className="w-9 h-9 rounded-full bg-stone-100 text-stone-800 border border-stone-200/70 flex items-center justify-center text-xs font-semibold shrink-0 overflow-hidden">
+                        {user?.avatar_url ? (
+                          <img
+                            src={user.avatar_url}
+                            alt={user?.name || user?.username || "Avatar"}
+                            className="w-full h-full object-cover"
+                          />
                         ) : (
-                          <Sun className="w-4 h-4 stroke-[1.8]" />
+                          String(user?.username || "US")
+                            .substring(0, 2)
+                            .toUpperCase()
                         )}
                       </div>
-                      <div className="min-w-0">
-                        <span className="text-xs font-bold text-[#121318] tracking-tight">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-stone-900 truncate">
+                          {String(user?.name || user?.username || "User")}
+                        </p>
+                        <p className="text-[11px] font-normal text-stone-400 truncate mt-0.5">
+                          People &amp; Culture
+                        </p>
+                      </div>
+                      <ChevronRight className="w-3.5 h-3.5 text-stone-300 group-hover:text-stone-500 transition-colors shrink-0" />
+                    </button>
+
+                    {/* Flat Quick Navigation Rows */}
+                    <div className="divide-y divide-stone-100 border-b border-stone-100">
+                      <Link
+                        to="/operational"
+                        onClick={() => setShowUserMenu(false)}
+                        className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs hover:bg-stone-50/80 transition-colors"
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <Receipt className="w-4 h-4 text-stone-400 shrink-0" />
+                          <span className="font-medium text-stone-700 truncate">
+                            Operational OPEX
+                          </span>
+                        </span>
+                        <ChevronRight className="w-3.5 h-3.5 text-stone-300 shrink-0" />
+                      </Link>
+                      <Link
+                        to="/erp"
+                        onClick={() => setShowUserMenu(false)}
+                        className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs hover:bg-stone-50/80 transition-colors"
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <Home className="w-4 h-4 text-stone-400 shrink-0" />
+                          <span className="font-medium text-stone-700 truncate">
+                            ERP Workspace
+                          </span>
+                        </span>
+                        <ChevronRight className="w-3.5 h-3.5 text-stone-300 shrink-0" />
+                      </Link>
+                    </div>
+
+                    {/* Unified Activity & Notifications Feed */}
+                    <ActivityNotificationsList
+                      notifications={notifications}
+                      unreadCount={historyCount}
+                      markAsRead={markAsRead}
+                      markAllAsRead={markAllAsRead}
+                      clearAll={clearAll}
+                      onClose={() => setShowUserMenu(false)}
+                    />
+
+                    {/* Profile & Daily Auth PIN Link */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowUserMenu(false);
+                        openProfileModal("pin");
+                      }}
+                      className="w-full px-4 py-2.5 border-t border-stone-100 flex items-center justify-between gap-3 text-left hover:bg-stone-50/80 transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <KeyRound className="w-4 h-4 text-stone-400 shrink-0 stroke-[1.7]" />
+                        <span className="text-xs font-medium text-stone-700 truncate">
+                          Profile &amp; Auth PIN
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span
+                          className={cn(
+                            "w-1.5 h-1.5 rounded-full",
+                            user?.has_daily_pin ? "bg-emerald-500" : "bg-amber-500",
+                          )}
+                        />
+                        <span
+                          className={cn(
+                            "text-[11px] font-medium",
+                            user?.has_daily_pin ? "text-stone-500" : "text-amber-600",
+                          )}
+                        >
+                          {user?.has_daily_pin ? "PIN Active" : "Not Set"}
+                        </span>
+                        <ChevronRight className="w-3.5 h-3.5 text-stone-300" />
+                      </div>
+                    </button>
+
+                    {/* Appearance Toggle */}
+                    <div className="px-4 py-2.5 border-t border-stone-100 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {isDark ? (
+                          <Moon className="w-4 h-4 text-stone-500 shrink-0 stroke-[1.7]" />
+                        ) : (
+                          <Sun className="w-4 h-4 text-stone-500 shrink-0 stroke-[1.7]" />
+                        )}
+                        <span className="text-xs font-medium text-stone-700 tracking-tight truncate">
                           {isDark ? "Dark Mode" : "Light Mode"}
                         </span>
                       </div>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={isDark}
+                        aria-label={
+                          isDark ? "Switch to Light Mode" : "Switch to Dark Mode"
+                        }
+                        onClick={(e) => toggleTheme(e)}
+                        className="theme-toggle-switch"
+                      >
+                        <span className="theme-toggle-thumb">
+                          {isDark ? (
+                            <Moon
+                              key="moon"
+                              className="w-3.5 h-3.5 stroke-[2] theme-toggle-icon-anim"
+                            />
+                          ) : (
+                            <Sun
+                              key="sun"
+                              className="w-3.5 h-3.5 stroke-[2] theme-toggle-icon-anim"
+                            />
+                          )}
+                        </span>
+                      </button>
                     </div>
 
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={isDark}
-                      aria-label={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
-                      onClick={(e) => toggleTheme(e)}
-                      className="theme-toggle-switch"
-                    >
-                      <span className="theme-toggle-thumb">
-                        {isDark ? (
-                          <Moon
-                            key="moon"
-                            className="w-3.5 h-3.5 stroke-[2] theme-toggle-icon-anim"
-                          />
-                        ) : (
-                          <Sun
-                            key="sun"
-                            className="w-3.5 h-3.5 stroke-[2] theme-toggle-icon-anim"
-                          />
-                        )}
-                      </span>
-                    </button>
-                  </div>
-
-                  <div className="px-4 py-2.5 bg-white/60 border-b border-stone-200/60 flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-[#646876] flex items-center gap-1.5">
-                      <Bell className="w-3.5 h-3.5 text-[#F25730]" />
-                      <span>
-                        Notifications {historyCount > 0 && `(${historyCount})`}
-                      </span>
-                    </span>
-                    <div className="flex items-center gap-2">
-                      {historyCount > 0 && (
-                        <button
-                          onClick={markAllAsRead}
-                          className="text-[11px] font-semibold text-emerald-600 hover:underline cursor-pointer flex items-center gap-1"
-                        >
-                          <CheckCheck className="w-3 h-3" />
-                          <span>Read All</span>
-                        </button>
-                      )}
-                      {notifications && notifications.length > 0 && (
-                        <button
-                          onClick={clearAll}
-                          className="text-[11px] font-semibold text-[#8E929F] hover:text-rose-600 cursor-pointer flex items-center gap-1"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                          <span>Clear</span>
-                        </button>
-                      )}
+                    {/* Sign Out Footer */}
+                    <div className="p-2 border-t border-stone-100">
+                      <button
+                        type="button"
+                        onClick={handleSignOut}
+                        className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-rose-50/70 text-stone-600 hover:text-rose-600 transition-colors rounded-xl text-xs font-medium cursor-pointer"
+                      >
+                        <LogOut className="w-4 h-4 shrink-0" />
+                        <span>Sign Out</span>
+                      </button>
                     </div>
-                  </div>
-
-                  <div className="p-2.5 max-h-[280px] overflow-y-auto custom-scrollbar">
-                    {!notifications || notifications.length === 0 ? (
-                      <div className="text-center py-8">
-                        <p className="text-xs font-medium text-[#8E929F]">
-                          No new notifications
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="space-y-1.5">
-                        {notifications.map((notif, index) => {
-                          if (!notif) return null;
-                          const safeId = notif.id || `notif-${index}`;
-                          const safeTitle =
-                            typeof notif.title === "string"
-                              ? notif.title
-                              : String(notif.title || "Notification");
-                          const safeMsg =
-                            typeof notif.message === "string"
-                              ? notif.message
-                              : String(notif.message || "");
-
-                          return (
-                            <div
-                              key={safeId}
-                              onClick={() => notif.id && markAsRead(notif.id)}
-                              className={cn(
-                                "p-3 rounded-2xl border transition-all flex gap-3 cursor-pointer",
-                                notif.isRead
-                                  ? "bg-transparent border-transparent opacity-60 hover:bg-white/60"
-                                  : "bg-white/90 border-white shadow-xs",
-                              )}
-                            >
-                              <div
-                                className={cn(
-                                  "w-8 h-8 rounded-xl flex items-center justify-center shrink-0",
-                                  notif.type === "SUCCESS"
-                                    ? "bg-emerald-50 text-emerald-600"
-                                    : notif.type === "ERROR"
-                                      ? "bg-rose-50 text-rose-600"
-                                      : notif.type === "CHAT"
-                                        ? "bg-amber-50 text-amber-600"
-                                        : "bg-[#FFF2EE] text-[#F25730]",
-                                )}
-                              >
-                                {notif.type === "SUCCESS" && (
-                                  <CheckCircle2 className="w-4 h-4" />
-                                )}
-                                {notif.type === "ERROR" && (
-                                  <AlertCircle className="w-4 h-4" />
-                                )}
-                                {notif.type === "CHAT" && (
-                                  <MessageSquare className="w-4 h-4" />
-                                )}
-                                {notif.type !== "SUCCESS" &&
-                                  notif.type !== "ERROR" &&
-                                  notif.type !== "CHAT" && (
-                                    <Info className="w-4 h-4" />
-                                  )}
-                              </div>
-                              <div className="flex-1 min-w-0">
-                                <p className="text-xs font-bold text-[#121318] truncate">
-                                  {safeTitle}
-                                </p>
-                                <p className="text-[11px] text-[#646876] line-clamp-2 mt-0.5">
-                                  {safeMsg}
-                                </p>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           </div>
         </header>
@@ -550,6 +539,7 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
         {/* Main Workspace Container */}
         <div className="flex-1 relative z-10 pt-5 pb-36 px-4 sm:px-6 md:pt-8 md:pb-40 md:px-10">
           <div className="max-w-[1440px] mx-auto w-full">{children}</div>
+        </div>
         </div>
       </main>
 
@@ -806,5 +796,6 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
         </nav>
       </div>
     </div>
+    </ScopedLenisProvider>
   );
 }

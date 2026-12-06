@@ -32,7 +32,8 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { DocBlock } from "@/types/workspace";
-import { SignatureSealBadge } from "./SignatureSealBadge";
+import { QrSigBadge, QrSigStampCard } from "@/components/shared/QrSigBadge";
+import { normalizeDepartmentTitle } from "@/utils/signatureIdentity";
 import {
   normalizeHorizontalAlign,
   normalizeVerticalAlign,
@@ -209,6 +210,8 @@ interface BlockContentProps {
   onJumpToBlock?: (blockId: string) => void;
   onRefreshToc?: () => void;
   equationNumber?: number;
+  approvedByName?: string;
+  createdByName?: string;
 }
 
 function BlockContent({
@@ -229,6 +232,8 @@ function BlockContent({
   onJumpToBlock,
   onRefreshToc,
   equationNumber,
+  approvedByName,
+  createdByName,
 }: BlockContentProps) {
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -407,11 +412,12 @@ function BlockContent({
             </div>
             {isApproved ? (
               <div className="w-11 h-11 bg-white border border-stone-300 p-0.5 flex items-center justify-center shrink-0 rounded-xs shadow-2xs">
-                <QRCodeSVG
-                  value={`https://fhtbs-erp.shared/doc/${effectiveRef}`}
+                <QrSigBadge
+                  docType={docType || "WORKSPACE_DOC"}
+                  docId={effectiveRef}
+                  docRef={effectiveRef}
+                  signerIdentifier={approvedByName || "Authorized Manager"}
                   size={38}
-                  level="M"
-                  fgColor="#000000"
                 />
               </div>
             ) : (
@@ -786,29 +792,23 @@ function BlockContent({
         DEPARTMENT_ROUTING_CONFIG.HR;
       const roleTier = extractTierFromRole(block.targetRole, targetDeptKey);
       const effectiveRef = documentCode || documentId || `DOC/ERP/${new Date().getFullYear()}`;
+
       return (
         <div className="mt-6 pt-3 border-t border-stone-200">
           <div className={cn("flex", flexRowJustifyClass)}>
             <div className="w-64 text-center">
-              <div className="text-xs font-black uppercase tracking-wider text-stone-900 mb-0.5">
+              <div className="text-xs font-black uppercase tracking-wider text-stone-900 mb-2">
                 Authorized By
               </div>
-              <InlineInput
-                editable={editable}
-                value={block.signatoryTitle || deptCfg.signatoryTitleEn}
-                onChange={(v) => onUpdate({ signatoryTitle: v })}
-                onFocus={onSelectBlock}
-                placeholder="Signatory title"
-                className="text-[10px] text-stone-500 uppercase font-bold mb-1 text-center"
-              />
               <div className="min-h-14 flex items-center justify-center my-1.5">
                 {isApproved ? (
-                  <SignatureSealBadge
-                    seal={block.signatureSeal}
-                    fallbackRef={effectiveRef}
-                    department={targetDeptKey}
-                    roleTier={roleTier}
-                    signatoryName={block.signatoryName || block.signatureData?.approvedBy}
+                  <QrSigStampCard
+                    docType={docType || "WORKSPACE_DOC"}
+                    docId={effectiveRef}
+                    slot="AUTH"
+                    signerIdentifier={block.signatoryName}
+                    title="Electronically Authorized"
+                    subtitle={`${targetDeptKey} • ${roleTier}`}
                     compact
                   />
                 ) : (
@@ -825,14 +825,22 @@ function BlockContent({
                   </div>
                 )}
               </div>
-              <div className="mt-1 text-xs font-bold uppercase text-stone-900 border-t border-stone-300 pt-1">
+              <div className="mt-1 border-t border-stone-300 pt-1.5 flex flex-col items-center normal-case">
                 <InlineInput
                   editable={editable}
                   value={block.signatoryName || ""}
                   onChange={(v) => onUpdate({ signatoryName: v })}
                   onFocus={onSelectBlock}
-                  placeholder="( Officer Name )"
-                  className="text-center uppercase"
+                  placeholder="( Signer Full Name )"
+                  className="text-[13px] font-bold text-stone-900 leading-tight normal-case text-center tracking-normal"
+                />
+                <InlineInput
+                  editable={editable}
+                  value={block.signatoryTitle || deptCfg.signatoryTitleEn}
+                  onChange={(v) => onUpdate({ signatoryTitle: v })}
+                  onFocus={onSelectBlock}
+                  placeholder="Department Level"
+                  className="text-[10px] font-medium text-stone-600 leading-tight mt-0.5 normal-case text-center tracking-normal"
                 />
               </div>
             </div>
@@ -849,16 +857,14 @@ function BlockContent({
         DEPARTMENT_ROUTING_CONFIG.HR;
       const roleTier = extractTierFromRole(block.targetRole, targetDeptKey);
       const effectiveRef = documentCode || documentId || `DOC/ERP/${new Date().getFullYear()}`;
+
       return (
         <div className="mt-6 pt-3 border-t border-stone-200 grid grid-cols-2 gap-8 text-center">
           <div>
-            <div className="text-xs font-black uppercase tracking-wider text-stone-900 mb-0.5">
+            <div className="text-xs font-black uppercase tracking-wider text-stone-900 mb-2">
               Prepared By
             </div>
-            <div className="text-[10px] text-stone-500 uppercase font-bold mb-1">
-              {department || "General"} Department
-            </div>
-            <div className="h-12 flex items-center justify-center my-1">
+            <div className="h-14 flex items-center justify-center my-1.5">
               <div className="flex items-center gap-2 border border-stone-200 bg-stone-50 px-3 py-1.5 rounded-lg">
                 <CheckCircle2 className="w-3.5 h-3.5 text-stone-600 shrink-0" />
                 <div className="text-left">
@@ -871,31 +877,29 @@ function BlockContent({
                 </div>
               </div>
             </div>
-            <div className="mt-1 text-xs font-bold uppercase text-stone-900 border-t border-stone-300 pt-1">
-              {department || "General"} Officer
+            <div className="mt-1 border-t border-stone-300 pt-1.5 flex flex-col items-center normal-case">
+              <div className="text-[13px] font-bold text-stone-900 leading-tight normal-case text-center tracking-normal">
+                {createdByName || `${department || "General"} Officer`}
+              </div>
+              <div className="text-[10px] font-medium text-stone-600 leading-tight mt-0.5 normal-case text-center tracking-normal">
+                {normalizeDepartmentTitle(department || "General")} Staff
+              </div>
             </div>
           </div>
 
           <div>
-            <div className="text-xs font-black uppercase tracking-wider text-stone-900 mb-0.5">
+            <div className="text-xs font-black uppercase tracking-wider text-stone-900 mb-2">
               Authorized By
             </div>
-            <InlineInput
-              editable={editable}
-              value={block.signatoryTitle || deptCfg.signatoryTitleEn}
-              onChange={(v) => onUpdate({ signatoryTitle: v })}
-              onFocus={onSelectBlock}
-              placeholder="Signatory title"
-              className="text-[10px] text-stone-500 uppercase font-bold mb-1 text-center"
-            />
             <div className="min-h-14 flex items-center justify-center my-1.5">
               {isApproved ? (
-                <SignatureSealBadge
-                  seal={block.signatureSeal}
-                  fallbackRef={effectiveRef}
-                  department={targetDeptKey}
-                  roleTier={roleTier}
-                  signatoryName={block.signatoryName || block.signatureData?.approvedBy}
+                <QrSigStampCard
+                  docType={docType || "WORKSPACE_DOC"}
+                  docId={effectiveRef}
+                  slot="AUTH"
+                  signerIdentifier={block.signatoryName}
+                  title="Electronically Authorized"
+                  subtitle={`${targetDeptKey} • ${roleTier}`}
                   compact
                 />
               ) : (
@@ -912,14 +916,22 @@ function BlockContent({
                 </div>
               )}
             </div>
-            <div className="mt-1 text-xs font-bold uppercase text-stone-900 border-t border-stone-300 pt-1">
+            <div className="mt-1 border-t border-stone-300 pt-1.5 flex flex-col items-center normal-case">
               <InlineInput
                 editable={editable}
                 value={block.signatoryName || ""}
                 onChange={(v) => onUpdate({ signatoryName: v })}
                 onFocus={onSelectBlock}
-                placeholder="( Officer Name )"
-                className="text-center uppercase"
+                placeholder="( Signer Full Name )"
+                className="text-[13px] font-bold text-stone-900 leading-tight normal-case text-center tracking-normal"
+              />
+              <InlineInput
+                editable={editable}
+                value={block.signatoryTitle || deptCfg.signatoryTitleEn}
+                onChange={(v) => onUpdate({ signatoryTitle: v })}
+                onFocus={onSelectBlock}
+                placeholder="Department Level"
+                className="text-[10px] font-medium text-stone-600 leading-tight mt-0.5 normal-case text-center tracking-normal"
               />
             </div>
           </div>
@@ -2164,6 +2176,8 @@ export function StudioCanvas({ state }: { state: CanvaStudioState }) {
               onJumpToBlock={jumpToBlock}
               onRefreshToc={refreshTocBlocks}
               equationNumber={equationNumberMap.get(block.id)}
+              approvedByName={(state as any).approvedByName || (state as any).approvedBy}
+              createdByName={(state as any).createdByName || (state as any).createdBy}
             />
 
             {/* Footnote & Endnote Superscript Reference Badges */}

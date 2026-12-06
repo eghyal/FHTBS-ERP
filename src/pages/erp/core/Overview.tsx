@@ -59,6 +59,7 @@ import {
   OverviewActionRequiredPanel,
 } from "@/components/erp/dashboard/OverviewSubComponents";
 import { OverviewTopHub } from "@/components/erp/dashboard/OverviewTopHub";
+import { useSmoothScroll } from "@/contexts/SmoothScrollContext";
 
 
 interface WorkCenter {
@@ -248,6 +249,7 @@ export default function Overview() {
   const { user, isAuthChecking } = useAuth();
   const { showToast } = useToast();
   const { shareToForum } = useShare();
+  const { refreshScrollTrigger } = useSmoothScroll();
 
   const canAccessFinance =
     hasGodMode(user) ||
@@ -463,6 +465,11 @@ export default function Overview() {
   useEffect(() => {
     fetchData();
   }, [fetchData, refreshUserStatuses]);
+
+  useEffect(() => {
+    if (isLoading) return;
+    refreshScrollTrigger();
+  }, [isLoading, monitorData.length, archivedProjects.length, refreshScrollTrigger]);
 
   useInterval(refreshUserStatuses, 20000);
 
@@ -1067,6 +1074,7 @@ export default function Overview() {
                         Active Workloads
                       </div>
                       <div
+                        data-lenis-prevent={isFullscreenGantt ? "" : undefined}
                         className={cn(
                           "flex-1 py-2",
                           isFullscreenGantt
@@ -1151,6 +1159,7 @@ export default function Overview() {
                     {/* Right: Timeline Visualization */}
                     <div
                       ref={ganttContainerRef}
+                      data-lenis-prevent=""
                       className={cn(
                         "gantt-timeline-canvas flex-1 flex flex-col relative bg-stone-50/40",
                         isFullscreenGantt

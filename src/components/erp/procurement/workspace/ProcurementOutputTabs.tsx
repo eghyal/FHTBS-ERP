@@ -21,6 +21,7 @@ import { formatIDR } from "@/lib/utils";
 import { CONFIDENTIAL_PRICE_MASK } from "@/utils/rbacFinancials";
 import {
   MasterPrPreviewLine,
+  ConsolidatedPrLine,
   ReconciliationRow,
 } from "../MasterPrOutputPreviewModal";
 import { PartialDeliveryValueChainPanel } from "../PartialDeliveryValueChainPanel";
@@ -40,18 +41,32 @@ export function daysBetweenClientIso(startIso: string, endIso: string): number {
 
 export function formatStrategyLabel(mode?: string): string {
   if (mode === "BOP_PROCESS_SEQUENCE" || mode === "STATION_SEQUENCE") {
-    return "BOP Station Sequence";
+    return "JIT BOP Process Need";
   }
   if (mode === "WOT_BATCH_CADENCE" || mode === "LOT_SPLITTING") {
-    return "WOT Batch Cadence";
+    return "Wave-Consolidated Release";
   }
-  return "BOP Stage & WOT Lot";
+  return "Material Window & Batch";
 }
 
 export function formatPriorityLabel(tier?: string): string {
   if (tier === "CRITICAL_MAIN") return "Critical";
   if (tier === "SUPPORTING") return "Supporting";
   return "Core";
+}
+
+function formatLotPolicyShort(policy?: string): string {
+  switch (policy) {
+    case "LOT_FOR_LOT":
+      return "L4L";
+    case "FIXED_ORDER_QTY":
+      return "FOQ";
+    case "PERIOD_CONSOLIDATED":
+      return "POQ";
+    case "MOQ_MULTIPLE":
+    default:
+      return "MOQ·Mult";
+  }
 }
 
 interface PrOutputScheduleTabProps {
@@ -61,6 +76,7 @@ interface PrOutputScheduleTabProps {
     masterPrNumber: string;
     masterPrStatus: string;
     lines: MasterPrPreviewLine[];
+    consolidatedLines?: ConsolidatedPrLine[];
   };
   canViewPrPrices: boolean;
   displayedSavedPlan: any;
@@ -78,6 +94,10 @@ export const PrOutputScheduleTab = React.memo<PrOutputScheduleTabProps>(
     pushingPrWaveId,
     onPushWaveToPr,
   }) => {
+    const [viewMode, setViewMode] = React.useState<"CONSOLIDATED" | "WAVES">(
+      "CONSOLIDATED",
+    );
+
     const filteredWaves = React.useMemo(
       () =>
         waves.filter(
@@ -88,222 +108,410 @@ export const PrOutputScheduleTab = React.memo<PrOutputScheduleTabProps>(
       [waves, selectedWaveNumbers],
     );
 
+    const consolidatedLines = React.useMemo(() => {
+      const list = computedMasterPrSummary.consolidatedLines || [];
+      if (selectedWaveNumbers.length === 0) return list;
+      return list.filter((cl) =>
+        cl.wave_numbers.some((wn) => selectedWaveNumbers.includes(wn)),
+      );
+    }, [computedMasterPrSummary.consolidatedLines, selectedWaveNumbers]);
+
     return (
-      <div className="divide-y divide-stone-200 dark:divide-stone-800">
-        {filteredWaves.map((wave: any) => {
-          const waveLines = computedMasterPrSummary.lines.filter(
-            (l) => l.wave_number === Number(wave.wave_number),
-          );
-          const waveStatus = String(wave.status || "PLANNED");
-          const isWaveSynced = waveStatus !== "PLANNED";
+      <div>
+        <div className="px-4 py-2.5 bg-stone-50/70 dark:bg-stone-850/40 border-b border-stone-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+          <div className="inline-flex items-center gap-1 p-1 bg-stone-200/70 dark:bg-stone-800 rounded-lg">
+            <button
+              type="button"
+              onClick={() => setViewMode("CONSOLIDATED")}
+              className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                viewMode === "CONSOLIDATED"
+                  ? "bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-xs"
+                  : "text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100"
+              }`}
+            >
+              Consolidated Master PR ({consolidatedLines.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("WAVES")}
+              className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                viewMode === "WAVES"
+                  ? "bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-xs"
+                  : "text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100"
+              }`}
+            >
+              Wave-by-Wave Breakdown ({computedMasterPrSummary.lines.length})
+            </button>
+          </div>
 
-          return (
-            <div key={`pr-output-wave-${wave.id || wave.wave_number}`}>
-              <div className="bg-stone-50/70 dark:bg-stone-850/50 px-4 py-2 border-b border-stone-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono font-bold px-2 py-0.5 rounded bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-[11px]">
-                    WAVE {wave.wave_number}
-                  </span>
-                  <span className="font-semibold text-stone-900 dark:text-stone-100">
-                    {wave.station_focus}
-                  </span>
-                  {wave.wot_lot_range && (
-                    <span className="font-mono text-[11px] text-stone-500 dark:text-stone-400">
-                      ({wave.wot_lot_range})
-                    </span>
-                  )}
+          <div className="text-[11px] font-mono tabular-nums text-stone-500 dark:text-stone-400">
+            {viewMode === "CONSOLIDATED"
+              ? "Grouped by (SKU · Clamped Working-Day ETA) for Purchasing PO release"
+              : "Per-wave BOP schedule & lot split lineage"}
+          </div>
+        </div>
 
-                  {waveStatus === "GRN_RECEIVED" ? (
-                    <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-300 font-mono text-[11px] font-bold">
-                      GRN RECEIVED
-                    </span>
-                  ) : waveStatus === "PO_ISSUED" ? (
-                    <span className="px-2 py-0.5 rounded bg-stone-200 dark:bg-stone-800 text-stone-900 dark:text-stone-100 font-mono text-[11px] font-bold">
-                      PO LINKED
-                    </span>
-                  ) : waveStatus === "PR_AUTHORIZED" ||
-                    (isWaveSynced &&
-                      computedMasterPrSummary.masterPrStatus ===
-                        "AUTHORIZED") ? (
-                    <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-300 font-mono text-[11px] font-bold">
-                      PR AUTHORIZED
-                    </span>
-                  ) : isWaveSynced ? (
-                    <span className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 font-mono text-[11px] font-bold">
-                      DRAFT PR LINE SYNCED
-                    </span>
-                  ) : (
-                    <span className="px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 font-mono text-[11px] font-semibold">
-                      UNSYNCED WAVE
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
-                  <span className="text-stone-600 dark:text-stone-400">
-                    Order Release:{" "}
-                    <strong className="text-stone-900 dark:text-stone-100">
-                      {wave.target_order_date}
-                    </strong>
-                  </span>
-                  <span className="text-stone-300 dark:text-stone-700">·</span>
-                  <span className="text-stone-600 dark:text-stone-400">
-                    PR Delivery ETA:{" "}
-                    <strong className="text-emerald-700 dark:text-emerald-400">
-                      {wave.target_arrival_date}
-                    </strong>
-                  </span>
-                  <span className="text-stone-300 dark:text-stone-700">·</span>
-                  <span className="text-stone-600 dark:text-stone-400">
-                    Wave Subtotal:{" "}
-                    <strong className="text-stone-900 dark:text-stone-100">
-                      {canViewPrPrices
-                        ? formatIDR(wave.estimated_cost || 0)
-                        : CONFIDENTIAL_PRICE_MASK}
-                    </strong>
-                  </span>
-
-                  {displayedSavedPlan && (
-                    <Button
-                      size="xs"
-                      variant={isWaveSynced ? "secondary" : "primary"}
-                      isLoading={pushingPrWaveId === wave.id}
-                      leftIcon={<Send className="w-3 h-3" />}
-                      onClick={() =>
-                        onPushWaveToPr(displayedSavedPlan.id, wave)
+        {viewMode === "CONSOLIDATED" ? (
+          <Table unbordered>
+            <TableHeader>
+              <TableRow hoverable={false}>
+                <TableHead>Master PR Line</TableHead>
+                <TableHead>Material &amp; Lot Policy</TableHead>
+                <TableHead>Source Waves</TableHead>
+                <TableHead className="text-right">Feasible Delivery ETA</TableHead>
+                <TableHead className="text-right">Consolidated Qty</TableHead>
+                <TableHead className="text-right">Est. Line Cost</TableHead>
+                <TableHead className="text-right">Line Status</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {consolidatedLines.map((cline, idx) => (
+                <TableRow key={cline.consolidated_key || idx}>
+                  <TableCell className="font-mono text-xs font-bold text-stone-800 dark:text-stone-200 tabular-nums">
+                    <div>{computedMasterPrSummary.masterPrNumber}</div>
+                    <div className="text-[11px] text-stone-500 dark:text-stone-400 font-normal">
+                      Line C.{String(idx + 1).padStart(2, "0")}
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <div className="font-mono font-bold text-stone-900 dark:text-stone-100 text-xs">
+                      {cline.item_code} — {cline.item_name}
+                    </div>
+                    <div className="text-[11px] text-stone-500 dark:text-stone-400 font-mono">
+                      {[formatLotPolicyShort(cline.lot_sizing_policy), cline.spec]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </div>
+                  </TableCell>
+                  <TableCell className="font-mono text-[11px] text-stone-600 dark:text-stone-300">
+                    <div>{cline.wave_numbers.map((w) => `W${w}`).join(", ")}</div>
+                    <div className="text-stone-500 dark:text-stone-400 truncate max-w-[200px]">
+                      {cline.source_allocations
+                        .map(
+                          (sa) =>
+                            `W${sa.wave_number}: ${sa.qty.toLocaleString("en-US")}${sa.product_node_name ? ` (${sa.product_node_name})` : ""}`,
+                        )
+                        .join(" · ")}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-right font-mono tabular-nums text-xs">
+                    <div
+                      className={
+                        cline.delay_gap_days > 0 || cline.is_expedite_required
+                          ? "font-bold text-rose-700 dark:text-rose-400"
+                          : "font-bold text-emerald-800 dark:text-emerald-400"
                       }
                     >
-                      {isWaveSynced
-                        ? "Update Wave in Master PR"
-                        : "Sync Wave to Master PR"}
-                    </Button>
-                  )}
-                </div>
-              </div>
+                      {cline.expected_delivery_date}
+                    </div>
+                    <div className="text-[11px] text-stone-500 dark:text-stone-400">
+                      {cline.delay_gap_days > 0
+                        ? `+${cline.delay_gap_days}wd late vs ${cline.station_need_date || "BOP Need"} · Expedite`
+                        : cline.station_need_date
+                          ? `BOP Need: ${cline.station_need_date}`
+                          : "Feasible Working Date"}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-right font-mono tabular-nums text-xs font-bold text-stone-900 dark:text-stone-100">
+                    {Number(cline.total_qty || 0).toLocaleString("en-US")}{" "}
+                    <span className="font-normal text-stone-500">{cline.uom}</span>
+                  </TableCell>
+                  <TableCell className="text-right font-mono tabular-nums text-xs font-bold text-stone-900 dark:text-stone-100">
+                    {canViewPrPrices
+                      ? formatIDR(cline.subtotal_cost || 0)
+                      : CONFIDENTIAL_PRICE_MASK}
+                  </TableCell>
+                  <TableCell className="text-right font-mono text-[11px]">
+                    <span className="font-semibold text-stone-700 dark:text-stone-300">
+                      {cline.line_status === "PO_LINKED"
+                        ? cline.po_number || "PO LINKED"
+                        : cline.line_status === "GRN_RECEIVED"
+                          ? "GRN RECEIVED"
+                          : cline.line_status === "PR_AUTHORIZED"
+                            ? "AUTHORIZED"
+                            : cline.line_status === "PR_DRAFTED"
+                              ? "DRAFT PR"
+                              : "UNSYNCED"}
+                    </span>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        ) : (
+          <div className="divide-y divide-stone-200 dark:divide-stone-800">
+            {filteredWaves.map((wave: any) => {
+              const waveLines = computedMasterPrSummary.lines.filter(
+                (l) => l.wave_number === Number(wave.wave_number),
+              );
+              const waveStatus = String(wave.status || "PLANNED");
+              const isWaveSynced = waveStatus !== "PLANNED";
+              const clampedArrival =
+                wave.feasible_arrival_date &&
+                wave.feasible_arrival_date > wave.target_arrival_date
+                  ? wave.feasible_arrival_date
+                  : wave.target_arrival_date;
+              const waveDelay = Number(wave.bottleneck_delay_days || 0);
 
-              <Table unbordered>
-                <TableHeader>
-                  <TableRow hoverable={false}>
-                    <TableHead>PR Schedule Line</TableHead>
-                    <TableHead>Material Code &amp; Spec</TableHead>
-                    <TableHead>BOP Card / Station</TableHead>
-                    <TableHead>Preferred Supplier</TableHead>
-                    <TableHead className="text-right">
-                      PR Delivery Date
-                    </TableHead>
-                    <TableHead className="text-right">
-                      Wave Split Qty
-                    </TableHead>
-                    <TableHead className="text-right">
-                      Est. Line Cost
-                    </TableHead>
-                    <TableHead className="text-right">Line Status</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {waveLines.map((line, lIdx) => (
-                    <TableRow key={line.id || lIdx}>
-                      <TableCell className="font-mono text-xs font-bold text-stone-700 dark:text-stone-300">
-                        <div>{computedMasterPrSummary.masterPrNumber}</div>
-                        <div className="text-[11px] text-stone-500">
-                          Line W{line.wave_number}.
-                          {String(lIdx + 1).padStart(2, "0")}
-                        </div>
-                      </TableCell>
-
-                      <TableCell>
-                        <div className="font-mono font-bold text-stone-900 dark:text-stone-100 text-xs">
-                          {line.item_code} — {line.item_name}
-                        </div>
-                        {line.spec && (
-                          <div className="text-[11px] text-stone-500 dark:text-stone-400">
-                            {line.spec}
-                          </div>
-                        )}
-                      </TableCell>
-
-                      <TableCell>
-                        {line.product_node_name ? (
-                          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-950 dark:text-amber-200 font-mono text-[11px] font-bold">
-                            Card {line.product_node_name}
+              return (
+                <div key={`pr-output-wave-${wave.id || wave.wave_number}`}>
+                  <div className="bg-stone-50/70 dark:bg-stone-850/50 px-4 py-2 border-b border-stone-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-2 font-mono">
+                      <span className="font-bold text-stone-900 dark:text-stone-100 text-[11px]">
+                        WAVE {wave.wave_number}
+                      </span>
+                      <span className="text-stone-300 dark:text-stone-700">·</span>
+                      <span className="font-sans font-semibold text-stone-900 dark:text-stone-100">
+                        {wave.supplier_name || wave.station_focus}
+                      </span>
+                      {wave.material_summary && (
+                        <>
+                          <span className="text-stone-300 dark:text-stone-700">·</span>
+                          <span className="font-sans text-[11px] text-stone-600 dark:text-stone-400 truncate max-w-[260px]">
+                            {wave.material_summary}
                           </span>
-                        ) : (
-                          <span className="text-xs text-stone-700 dark:text-stone-300">
-                            {line.station_focus}
+                        </>
+                      )}
+                      {wave.wot_lot_range && (
+                        <>
+                          <span className="text-stone-300 dark:text-stone-700">·</span>
+                          <span className="text-[11px] text-stone-500 dark:text-stone-400">
+                            {wave.wot_lot_range}
+                          </span>
+                        </>
+                      )}
+                      <span className="text-stone-300 dark:text-stone-700">·</span>
+                      <span
+                        className={
+                          waveStatus === "GRN_RECEIVED" ||
+                          waveStatus === "PR_AUTHORIZED" ||
+                          (isWaveSynced &&
+                            computedMasterPrSummary.masterPrStatus === "AUTHORIZED")
+                            ? "text-emerald-700 dark:text-emerald-400 text-[11px] font-bold"
+                            : isWaveSynced
+                              ? "text-amber-700 dark:text-amber-400 text-[11px] font-bold"
+                              : "text-stone-500 dark:text-stone-400 text-[11px] font-semibold"
+                        }
+                      >
+                        {waveStatus === "GRN_RECEIVED"
+                          ? "GRN RECEIVED"
+                          : waveStatus === "PO_ISSUED"
+                            ? "PO LINKED"
+                            : waveStatus === "PR_AUTHORIZED" ||
+                                (isWaveSynced &&
+                                  computedMasterPrSummary.masterPrStatus ===
+                                    "AUTHORIZED")
+                              ? "PR AUTHORIZED"
+                              : isWaveSynced
+                                ? "DRAFT PR SYNCED"
+                                : "UNSYNCED WAVE"}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3 font-mono text-xs tabular-nums">
+                      <span className="text-stone-600 dark:text-stone-400">
+                        Order:{" "}
+                        <strong className="text-stone-900 dark:text-stone-100">
+                          {wave.feasible_order_date || wave.target_order_date}
+                        </strong>
+                      </span>
+                      <span className="text-stone-300 dark:text-stone-700">·</span>
+                      <span className="text-stone-600 dark:text-stone-400">
+                        Vendor ETA:{" "}
+                        <strong
+                          className={
+                            waveDelay > 0 || wave.is_expedite_required
+                              ? "text-rose-700 dark:text-rose-400"
+                              : "text-emerald-700 dark:text-emerald-400"
+                          }
+                        >
+                          {clampedArrival}
+                        </strong>
+                        {wave.qc_ready_date && (
+                          <span className="ml-1.5 text-amber-700 dark:text-amber-400">
+                            (QC Ready {wave.feasible_qc_ready_date || wave.qc_ready_date})
                           </span>
                         )}
-                      </TableCell>
-
-                      <TableCell className="text-xs font-medium text-stone-800 dark:text-stone-200">
-                        {line.preferred_supplier_name ||
-                          "Open / Purchasing Selection"}
-                      </TableCell>
-
-                      <TableCell className="text-right font-mono tabular-nums text-xs">
-                        <div className="font-bold text-emerald-800 dark:text-emerald-400">
-                          {line.expected_delivery_date}
-                        </div>
-                        {line.production_need_date && (
-                          <div className="text-[11px] text-stone-500">
-                            BOP Need: {line.production_need_date}
-                          </div>
+                        {waveDelay > 0 && (
+                          <span className="ml-1 text-rose-700 dark:text-rose-400 font-bold">
+                            (+{waveDelay}wd Expedite)
+                          </span>
                         )}
-                      </TableCell>
+                      </span>
+                      <span className="text-stone-300 dark:text-stone-700">·</span>
+                      <span className="text-stone-600 dark:text-stone-400">
+                        Subtotal:{" "}
+                        <strong className="text-stone-900 dark:text-stone-100">
+                          {canViewPrPrices
+                            ? formatIDR(wave.estimated_cost || 0)
+                            : CONFIDENTIAL_PRICE_MASK}
+                        </strong>
+                      </span>
 
-                      <TableCell className="text-right font-mono tabular-nums text-xs">
-                        <div className="font-bold text-stone-900 dark:text-stone-100">
-                          {line.allocated_wave_qty.toLocaleString("en-US")}{" "}
-                          {line.uom}
-                        </div>
-                        {line.baseline_required_qty &&
-                          line.baseline_required_qty >
-                            line.allocated_wave_qty && (
+                      {displayedSavedPlan && (
+                        <Button
+                          size="xs"
+                          variant={isWaveSynced ? "secondary" : "primary"}
+                          isLoading={pushingPrWaveId === wave.id}
+                          leftIcon={<Send className="w-3 h-3" />}
+                          onClick={() =>
+                            onPushWaveToPr(displayedSavedPlan.id, wave)
+                          }
+                        >
+                          {isWaveSynced
+                            ? "Update Wave in Master PR"
+                            : "Sync Wave to Master PR"}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  <Table unbordered>
+                    <TableHeader>
+                      <TableRow hoverable={false}>
+                        <TableHead>PR Schedule Line</TableHead>
+                        <TableHead>Material Code &amp; Policy</TableHead>
+                        <TableHead>BOP Card / Station</TableHead>
+                        <TableHead>Preferred Supplier</TableHead>
+                        <TableHead className="text-right">
+                          Feasible Delivery Date
+                        </TableHead>
+                        <TableHead className="text-right">
+                          Wave Split Qty
+                        </TableHead>
+                        <TableHead className="text-right">
+                          Est. Line Cost
+                        </TableHead>
+                        <TableHead className="text-right">Line Status</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {waveLines.map((line, lIdx) => (
+                        <TableRow key={line.id || lIdx}>
+                          <TableCell className="font-mono text-xs font-bold text-stone-700 dark:text-stone-300 tabular-nums">
+                            <div>{computedMasterPrSummary.masterPrNumber}</div>
                             <div className="text-[11px] text-stone-500">
-                              of{" "}
-                              {line.baseline_required_qty.toLocaleString(
-                                "en-US",
-                              )}{" "}
-                              {line.uom} total
+                              Line W{line.wave_number}.
+                              {String(lIdx + 1).padStart(2, "0")}
                             </div>
-                          )}
-                      </TableCell>
+                          </TableCell>
 
-                      <TableCell className="text-right font-mono tabular-nums text-xs font-bold text-stone-900 dark:text-stone-100">
-                        {canViewPrPrices
-                          ? formatIDR(line.subtotal_cost || 0)
-                          : CONFIDENTIAL_PRICE_MASK}
-                      </TableCell>
+                          <TableCell>
+                            <div className="font-mono font-bold text-stone-900 dark:text-stone-100 text-xs">
+                              {line.item_code} — {line.item_name}
+                            </div>
+                            <div className="text-[11px] text-stone-500 dark:text-stone-400 font-mono">
+                              {[
+                                formatLotPolicyShort(line.lot_sizing_policy),
+                                Number(line.open_po_credit_qty || 0) > 0
+                                  ? `Open PO -${line.open_po_credit_qty}`
+                                  : null,
+                                line.spec,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </div>
+                          </TableCell>
 
-                      <TableCell className="text-right font-mono text-[11px]">
-                        {line.line_status === "PO_LINKED" ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded bg-stone-200 dark:bg-stone-800 text-stone-900 dark:text-stone-100 font-bold">
-                            {line.po_number || "PO LINKED"}
-                          </span>
-                        ) : line.line_status === "GRN_RECEIVED" ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-300 font-bold">
-                            GRN RECEIVED
-                          </span>
-                        ) : line.line_status === "PR_AUTHORIZED" ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-bold">
-                            AUTHORIZED PR
-                          </span>
-                        ) : line.line_status === "PR_DRAFTED" ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 font-bold">
-                            DRAFT PR
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-400">
-                            UNSYNCED
-                          </span>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          );
-        })}
+                          <TableCell>
+                            {line.product_node_name ? (
+                              <span className="font-mono text-xs font-semibold text-amber-800 dark:text-amber-300">
+                                Card {line.product_node_name}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-stone-700 dark:text-stone-300">
+                                {line.station_focus}
+                              </span>
+                            )}
+                          </TableCell>
+
+                          <TableCell className="text-xs font-medium text-stone-800 dark:text-stone-200">
+                            {line.preferred_supplier_name ||
+                              "Open / Purchasing Selection"}
+                          </TableCell>
+
+                          <TableCell className="text-right font-mono tabular-nums text-xs">
+                            <div
+                              className={
+                                Number(line.delay_gap_days || 0) > 0 ||
+                                line.is_expedite_required
+                                  ? "font-bold text-rose-700 dark:text-rose-400"
+                                  : "font-bold text-emerald-800 dark:text-emerald-400"
+                              }
+                            >
+                              {line.feasible_delivery_date ||
+                                line.expected_delivery_date}
+                            </div>
+                            {Number(line.delay_gap_days || 0) > 0 ? (
+                              <div className="text-[11px] text-rose-700 dark:text-rose-400 font-semibold">
+                                +{line.delay_gap_days}wd late vs {line.production_need_date} · Expedite
+                              </div>
+                            ) : (
+                              line.production_need_date && (
+                                <div className="text-[11px] text-stone-500">
+                                  BOP Need: {line.production_need_date}
+                                </div>
+                              )
+                            )}
+                          </TableCell>
+
+                          <TableCell className="text-right font-mono tabular-nums text-xs">
+                            <div className="font-bold text-stone-900 dark:text-stone-100">
+                              {line.allocated_wave_qty.toLocaleString("en-US")}{" "}
+                              {line.uom}
+                            </div>
+                            {line.baseline_required_qty &&
+                              line.baseline_required_qty >
+                                line.allocated_wave_qty && (
+                                <div className="text-[11px] text-stone-500">
+                                  of{" "}
+                                  {line.baseline_required_qty.toLocaleString(
+                                    "en-US",
+                                  )}{" "}
+                                  {line.uom} total
+                                </div>
+                              )}
+                          </TableCell>
+
+                          <TableCell className="text-right font-mono tabular-nums text-xs font-bold text-stone-900 dark:text-stone-100">
+                            {canViewPrPrices
+                              ? formatIDR(line.subtotal_cost || 0)
+                              : CONFIDENTIAL_PRICE_MASK}
+                          </TableCell>
+
+                          <TableCell className="text-right font-mono text-[11px] font-semibold">
+                            <span
+                              className={
+                                line.line_status === "PO_LINKED"
+                                  ? "text-stone-900 dark:text-stone-100"
+                                  : line.line_status === "GRN_RECEIVED" ||
+                                      line.line_status === "PR_AUTHORIZED"
+                                    ? "text-emerald-700 dark:text-emerald-400"
+                                    : line.line_status === "PR_DRAFTED"
+                                      ? "text-amber-700 dark:text-amber-400"
+                                      : "text-stone-500 dark:text-stone-400"
+                              }
+                            >
+                              {line.line_status === "PO_LINKED"
+                                ? line.po_number || "PO LINKED"
+                                : line.line_status === "GRN_RECEIVED"
+                                  ? "GRN RECEIVED"
+                                  : line.line_status === "PR_AUTHORIZED"
+                                    ? "AUTHORIZED PR"
+                                    : line.line_status === "PR_DRAFTED"
+                                      ? "DRAFT PR"
+                                      : "UNSYNCED"}
+                            </span>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     );
   },
@@ -374,12 +582,12 @@ export const ReconciliationMatrixTab = React.memo<ReconciliationMatrixTabProps>(
               return (
                 <TableRow key={row.item_code}>
                   <TableCell>
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono font-bold text-stone-900 dark:text-stone-100 text-xs">
                         {row.item_code}
                       </span>
                       {hasMoq && (
-                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 font-mono tabular-nums text-[11px] font-bold text-stone-700 dark:text-stone-300">
+                        <span className="font-mono tabular-nums text-[11px] font-semibold text-stone-500 dark:text-stone-400">
                           MOQ {row.moq}
                         </span>
                       )}
@@ -391,7 +599,7 @@ export const ReconciliationMatrixTab = React.memo<ReconciliationMatrixTabProps>(
 
                   <TableCell>
                     {row.product_node_name ? (
-                      <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-950 dark:text-amber-200 font-mono text-[11px] font-bold">
+                      <span className="font-mono text-xs font-semibold text-amber-800 dark:text-amber-300">
                         Card {row.product_node_name}
                       </span>
                     ) : (
@@ -405,17 +613,17 @@ export const ReconciliationMatrixTab = React.memo<ReconciliationMatrixTabProps>(
                   </TableCell>
 
                   <TableCell>
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums text-[11px] text-stone-700 dark:text-stone-300">
                       {row.wave_splits.map((ws, idx) => (
                         <span
                           key={`${row.item_code}-w${ws.wave_number}-${idx}`}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 font-mono text-[11px] text-stone-800 dark:text-stone-200"
+                          className="inline-flex items-center gap-1"
                         >
                           <strong className="text-stone-900 dark:text-stone-100">
                             W{ws.wave_number}:
                           </strong>{" "}
                           {ws.allocated_qty.toLocaleString("en-US")} {row.uom}
-                          <span className="text-[11px] text-stone-500">
+                          <span className="text-stone-400 dark:text-stone-500">
                             ({ws.target_arrival_date})
                           </span>
                         </span>
@@ -458,21 +666,21 @@ export const ReconciliationMatrixTab = React.memo<ReconciliationMatrixTabProps>(
 
                   <TableCell className="text-right font-mono text-[11px]">
                     {row.is_balanced && moqSurplus > 0 ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 border border-stone-200 dark:border-stone-700 font-bold">
-                        <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                      <span className="inline-flex items-center justify-end gap-1 font-bold text-stone-700 dark:text-stone-300">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                         MOQ ROUNDED
                       </span>
                     ) : row.is_balanced ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-bold">
-                        <CheckCircle2 className="w-3 h-3" />
+                      <span className="inline-flex items-center justify-end gap-1 font-bold text-emerald-700 dark:text-emerald-400">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
                         BALANCED
                       </span>
                     ) : row.variance_qty < 0 ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-50 dark:bg-rose-950/50 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800 font-bold">
+                      <span className="font-bold text-rose-700 dark:text-rose-400">
                         UNDER-ALLOCATED
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 font-bold">
+                      <span className="font-bold text-amber-700 dark:text-amber-400">
                         OVER-ALLOCATED
                       </span>
                     )}
@@ -491,17 +699,10 @@ ReconciliationMatrixTab.displayName = "ReconciliationMatrixTab";
 interface WaveItemEditorTabProps {
   waves: any[];
   selectedWaveNumbers: number[];
-  suppliers: any[];
   canViewPrPrices: boolean;
   displayedSavedPlan: any;
   pushingPrWaveId: string | null;
   onPushWaveToPr: (planId: string, wave: any) => void;
-  onItemVendorChange: (
-    waveNumber: number,
-    itemIndex: number,
-    item: any,
-    supplierId: string,
-  ) => void;
   onWaveItemQtyChange: (
     waveNumber: number,
     itemIndex: number,
@@ -513,12 +714,10 @@ export const WaveItemEditorTab = React.memo<WaveItemEditorTabProps>(
   ({
     waves,
     selectedWaveNumbers,
-    suppliers,
     canViewPrPrices,
     displayedSavedPlan,
     pushingPrWaveId,
     onPushWaveToPr,
-    onItemVendorChange,
     onWaveItemQtyChange,
   }) => {
     const filteredWaves = React.useMemo(
@@ -540,18 +739,21 @@ export const WaveItemEditorTab = React.memo<WaveItemEditorTabProps>(
           return (
             <div key={wave.id || `wave-table-${wave.wave_number}`}>
               <div className="bg-stone-50/50 dark:bg-stone-850/40 px-4 py-2 border-b border-stone-100 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-mono font-bold text-stone-900 dark:text-stone-100">
                     Wave {wave.wave_number}
                   </span>
                   <span className="text-stone-300 dark:text-stone-700">·</span>
                   <span className="font-semibold text-stone-800 dark:text-stone-200">
-                    {wave.station_focus}
+                    {wave.station_focus || `Stage ${wave.wave_number}`}
                   </span>
-                  {wave.bop_process_summary && (
-                    <span className="font-mono text-[11px] text-amber-900 dark:text-amber-300 bg-amber-100/70 dark:bg-amber-950/60 px-1.5 py-0.5 rounded">
-                      {wave.bop_process_summary}
-                    </span>
+                  {(wave.material_summary || wave.bop_process_summary) && (
+                    <>
+                      <span className="text-stone-300 dark:text-stone-700">·</span>
+                      <span className="font-mono text-[11px] font-medium text-stone-600 dark:text-stone-400 truncate max-w-[320px]">
+                        {wave.material_summary || wave.bop_process_summary}
+                      </span>
+                    </>
                   )}
                 </div>
 
@@ -564,11 +766,22 @@ export const WaveItemEditorTab = React.memo<WaveItemEditorTabProps>(
                   </span>
                   <span className="text-stone-300 dark:text-stone-700">·</span>
                   <span>
-                    Delivery:{" "}
+                    ETA:{" "}
                     <strong className="text-emerald-800 dark:text-emerald-400">
                       {wave.target_arrival_date}
                     </strong>
                   </span>
+                  {wave.qc_ready_date && (
+                    <>
+                      <span className="text-stone-300 dark:text-stone-700">·</span>
+                      <span>
+                        QC Ready:{" "}
+                        <strong className="text-amber-700 dark:text-amber-400">
+                          {wave.qc_ready_date}
+                        </strong>
+                      </span>
+                    </>
+                  )}
                   <span className="text-stone-300 dark:text-stone-700">·</span>
                   <span>
                     Cost:{" "}
@@ -603,7 +816,6 @@ export const WaveItemEditorTab = React.memo<WaveItemEditorTabProps>(
                     <TableHead>Item Code &amp; Name</TableHead>
                     <TableHead>BOP Product Card</TableHead>
                     <TableHead>BOP Priority</TableHead>
-                    <TableHead>Supplier</TableHead>
                     <TableHead className="text-right">Lead Time</TableHead>
                     <TableHead className="text-right">
                       Planned Delivery
@@ -623,12 +835,12 @@ export const WaveItemEditorTab = React.memo<WaveItemEditorTabProps>(
                     return (
                       <TableRow key={it.id || `${wave.wave_number}-${idx}`}>
                         <TableCell>
-                          <div className="flex flex-wrap items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="font-mono font-bold text-stone-900 dark:text-stone-100 text-xs">
                               {it.item_code} — {it.item_name}
                             </span>
                             {Number(it.moq || 1) > 1 && (
-                              <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 font-mono tabular-nums text-[11px] font-bold text-stone-700 dark:text-stone-300">
+                              <span className="font-mono tabular-nums text-[11px] font-semibold text-stone-500 dark:text-stone-400">
                                 MOQ {it.moq}
                               </span>
                             )}
@@ -642,7 +854,7 @@ export const WaveItemEditorTab = React.memo<WaveItemEditorTabProps>(
 
                         <TableCell>
                           {it.product_node_name ? (
-                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-950 dark:text-amber-200 font-mono text-[11px] font-bold">
+                            <span className="font-mono text-xs font-semibold text-amber-800 dark:text-amber-300">
                               Card {it.product_node_name}
                             </span>
                           ) : (
@@ -654,44 +866,16 @@ export const WaveItemEditorTab = React.memo<WaveItemEditorTabProps>(
 
                         <TableCell>
                           <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded border text-[11px] font-medium ${
+                            className={`font-mono text-[11px] font-semibold ${
                               priorityVal === "CRITICAL_MAIN"
-                                ? "bg-amber-50/60 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800"
+                                ? "text-amber-700 dark:text-amber-300"
                                 : priorityVal === "SUPPORTING"
-                                  ? "bg-stone-100/60 dark:bg-stone-800 text-stone-600 dark:text-stone-300 border-stone-200 dark:border-stone-700"
-                                  : "bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 border-stone-300 dark:border-stone-700"
+                                  ? "text-stone-500 dark:text-stone-400"
+                                  : "text-stone-800 dark:text-stone-200"
                             }`}
                           >
                             {formatPriorityLabel(priorityVal)}
                           </span>
-                        </TableCell>
-
-                        <TableCell>
-                          <select
-                            value={
-                              it.preferred_supplier_id ||
-                              suppliers[0]?.id ||
-                              ""
-                            }
-                            onChange={(e) =>
-                              onItemVendorChange(
-                                wave.wave_number,
-                                idx,
-                                it,
-                                e.target.value,
-                              )
-                            }
-                            className="no-base-style h-7 px-2 text-xs bg-white dark:bg-stone-850 border border-stone-300 dark:border-stone-700 rounded-lg text-stone-800 dark:text-stone-200 max-w-[170px]"
-                          >
-                            {suppliers.length === 0 && (
-                              <option value="">Default Supplier</option>
-                            )}
-                            {suppliers.map((sup) => (
-                              <option key={sup.id} value={sup.id}>
-                                {sup.name}
-                              </option>
-                            ))}
-                          </select>
                         </TableCell>
 
                         <TableCell className="text-right font-mono tabular-nums text-xs text-stone-600 dark:text-stone-300">
@@ -699,9 +883,33 @@ export const WaveItemEditorTab = React.memo<WaveItemEditorTabProps>(
                         </TableCell>
 
                         <TableCell className="text-right font-mono tabular-nums text-xs">
-                          <span className="font-semibold text-emerald-800 dark:text-emerald-400">
-                            {wave.target_arrival_date}
-                          </span>
+                          {(() => {
+                            const eta =
+                              it.feasible_delivery_date ||
+                              wave.feasible_arrival_date ||
+                              wave.target_arrival_date;
+                            const delayGap = Number(it.delay_gap_days || 0);
+                            const needsExpedite =
+                              delayGap > 0 || Boolean(it.is_expedite_required);
+                            return (
+                              <div className="inline-flex flex-col items-end">
+                                <span
+                                  className={
+                                    needsExpedite
+                                      ? "font-semibold text-amber-800 dark:text-amber-300"
+                                      : "font-semibold text-emerald-800 dark:text-emerald-400"
+                                  }
+                                >
+                                  {eta}
+                                </span>
+                                {needsExpedite && (
+                                  <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-400">
+                                    +{delayGap}wd Expedite
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </TableCell>
 
                         <TableCell className="text-right font-mono tabular-nums font-bold text-stone-900 dark:text-stone-100">
