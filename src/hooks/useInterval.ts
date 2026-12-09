@@ -1,4 +1,8 @@
 import { useEffect, useRef } from "react";
+import {
+  isAnyLenisScrolling,
+  subscribeLenisScrollSettled,
+} from "@/contexts/SmoothScrollContext";
 
 let lastActivityTime = Date.now();
 
@@ -31,34 +35,57 @@ export function useInterval(callback: () => void, delay: number | null) {
     if (delay === null) {
       return;
     }
-    
+
     let skippedTicks = 0;
+    let hasDeferredTick = false;
+
+    const runIfReady = () => {
+      if (typeof document !== "undefined" && document.hidden) {
+        return;
+      }
+      if (isAnyLenisScrolling()) {
+        hasDeferredTick = true;
+        return;
+      }
+      hasDeferredTick = false;
+      if (typeof savedCallback.current === "function") {
+        savedCallback.current();
+      }
+    };
+
+    const unsubSettled = subscribeLenisScrollSettled(() => {
+      if (!hasDeferredTick) return;
+      runIfReady();
+    });
 
     const id = setInterval(() => {
       // Pause polling if the document is hidden to save API resources and reduce load
       if (typeof document !== "undefined" && document.hidden) {
         return;
       }
-      
+
       // Idle Decay: Slow down polling when user is inactive
       const idleTime = Date.now() - lastActivityTime;
-      if (idleTime > 10 * 60 * 1000) { // 10 minutes idle -> slow down 10x
-         skippedTicks++;
-         if (skippedTicks < 10) return;
-         skippedTicks = 0;
-      } else if (idleTime > 3 * 60 * 1000) { // 3 minutes idle -> slow down 5x
-         skippedTicks++;
-         if (skippedTicks < 5) return;
-         skippedTicks = 0;
+      if (idleTime > 10 * 60 * 1000) {
+        // 10 minutes idle -> slow down 10x
+        skippedTicks++;
+        if (skippedTicks < 10) return;
+        skippedTicks = 0;
+      } else if (idleTime > 3 * 60 * 1000) {
+        // 3 minutes idle -> slow down 5x
+        skippedTicks++;
+        if (skippedTicks < 5) return;
+        skippedTicks = 0;
       } else {
-         skippedTicks = 0;
+        skippedTicks = 0;
       }
 
-      if (typeof savedCallback.current === "function") {
-        savedCallback.current();
-      }
+      runIfReady();
     }, delay);
 
-    return () => clearInterval(id);
+    return () => {
+      clearInterval(id);
+      unsubSettled();
+    };
   }, [delay]);
 }

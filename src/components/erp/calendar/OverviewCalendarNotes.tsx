@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { apiFetch } from "@/utils/api";
 import { useToast } from "@/contexts/ToastContext";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 
 export interface CalendarNoteItem {
   id: string;

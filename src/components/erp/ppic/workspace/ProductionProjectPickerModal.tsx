@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
-import type { ActiveProjectItem } from "@/pages/erp/ppic/PpicPlanningHub";
+import type { ActiveProjectItem } from "@/pages/erp/ppic/PpicPlanningHubPage";
 
 type PickerFilter = "ALL" | "NEEDS_SETUP" | "COMMITTED" | "AWAITING_BOP";
 

@@ -11,7 +11,7 @@ import {
   TableCell,
 } from "@/components/ui/Table";
 import { BopEngineeringEditor } from "@/components/erp/BopEditor";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { ProcessConfigRow } from "./ProcessRouteConfigTable";
 
 interface SetupPlanModalsProps {

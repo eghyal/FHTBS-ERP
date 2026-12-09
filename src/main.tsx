@@ -171,6 +171,65 @@ try {
   // In environments where window.fetch is non-configurable, apiFetch handles auth headers directly
 }
 
+if (typeof window !== "undefined") {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("scrollperf") === "1") {
+      let frames = 0;
+      let minFps = Infinity;
+      let windowStart = performance.now();
+      let lastFrame = windowStart;
+
+      const tickPerf = (now: number) => {
+        if (!document.hidden) {
+          frames += 1;
+          const delta = now - lastFrame;
+          if (delta > 0) {
+            const instFps = 1000 / delta;
+            if (instFps < minFps) minFps = instFps;
+          }
+          if (now - windowStart >= 2000) {
+            const avgFps = (frames * 1000) / (now - windowStart);
+            console.info(
+              `[ScrollPerf] avg=${avgFps.toFixed(1)} fps | min=${
+                Number.isFinite(minFps) ? minFps.toFixed(1) : "n/a"
+              } fps | frames=${frames}`,
+            );
+            frames = 0;
+            minFps = Infinity;
+            windowStart = now;
+          }
+        } else {
+          windowStart = now;
+          frames = 0;
+        }
+        lastFrame = now;
+        requestAnimationFrame(tickPerf);
+      };
+      requestAnimationFrame(tickPerf);
+
+      if (typeof PerformanceObserver !== "undefined") {
+        try {
+          const ltObserver = new PerformanceObserver((list) => {
+            for (const entry of list.getEntries()) {
+              if (entry.duration >= 50) {
+                console.warn(
+                  `[ScrollPerf][LongTask] duration=${entry.duration.toFixed(1)}ms name=${entry.name}`,
+                );
+              }
+            }
+          });
+          ltObserver.observe({ entryTypes: ["longtask"] });
+        } catch {
+          // longtask observation unsupported in this browser
+        }
+      }
+    }
+  } catch {
+    // non-fatal diagnostic setup error
+  }
+}
+
 const rootElement = document.getElementById("root");
 if (rootElement) {
   createRoot(rootElement).render(

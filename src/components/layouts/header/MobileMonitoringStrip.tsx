@@ -1,7 +1,7 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import { Eye, Monitor, Smartphone, CheckCircle2 } from "lucide-react";
-import { hasGodMode } from "@/utils/pbac";
+import { hasGodMode } from "@/utils/permissions";
 
 export interface MobileMonitoringStripProps {
   user: any;

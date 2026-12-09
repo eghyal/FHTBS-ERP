@@ -7,8 +7,8 @@
 import type { Server as SocketIOServer, Socket } from "socket.io";
 import crypto from "crypto";
 import db from "../db/database.ts";
-import { repairIndonesianSentenceWithKbbi } from "./kbbiEngine.ts";
-import { refineUtteranceLocally } from "./localMlNlpEngine.ts";
+import { repairIndonesianSentenceWithKbbi } from "./kbbiDictionaryService.ts";
+import { refineUtteranceLocally } from "./localNlpService.ts";
 import { attachMusicSocketHandlers, leaveAllMusicRooms } from "./musicSocketHub.ts";
 
 export interface LivePeerState {

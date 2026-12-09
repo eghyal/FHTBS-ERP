@@ -16,7 +16,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { PotentialCustomer } from "@/types/scout";
-import { formatIDR, cn } from "@/lib/utils";
+import { formatIDR, cn } from "@/utils/format";
 import {
   Table,
   TableHeader,
@@ -41,7 +41,7 @@ interface PotentialCustomersTableProps {
   onDeleteProfile: (customer: PotentialCustomer) => void;
 }
 
-export function PotentialCustomersTable({
+export const PotentialCustomersTable = React.memo(function PotentialCustomersTable({
   customers,
   selectedIds,
   onSelectAll,
@@ -278,5 +278,5 @@ export function PotentialCustomersTable({
       </TableBody>
     </Table>
   );
-}
+});
 

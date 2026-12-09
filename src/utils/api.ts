@@ -1,4 +1,4 @@
-import { getCachedData, setCachedData, invalidateSmartCache } from "./smartCache";
+import { getCachedData, setCachedData, invalidateSmartCache } from "./clientCache";
 
 export interface ApiResponse<T = any> {
   data: T | null;

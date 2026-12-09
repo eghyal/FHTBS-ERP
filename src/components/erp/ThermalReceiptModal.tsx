@@ -3,7 +3,7 @@ import { Modal } from "@/components/ui/Modal";
 import { apiFetch } from "@/utils/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 import { QRCodeSVG } from "qrcode.react";
 import {
   Printer,

@@ -14,8 +14,8 @@ import {
   MapPin,
   AlertTriangle
 } from "lucide-react";
-import { formatIDR } from "@/lib/utils";
-import { generatePDF } from "@/lib/pdfGenerator";
+import { formatIDR } from "@/utils/format";
+import { generatePDF } from "@/services/pdfExportService";
 import { Modal } from "@/components/ui/Modal";
 
 // Comprehensive Indonesian-wide postal details mapping & validation helper

@@ -1,5 +1,5 @@
 import React, { memo } from "react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 
 export interface TableProps extends React.HTMLAttributes<HTMLTableElement> {
   wrapperClassName?: string;
@@ -59,17 +59,25 @@ export const TableHeader = memo(
 );
 TableHeader.displayName = "TableHeader";
 
+export interface TableBodyProps
+  extends React.HTMLAttributes<HTMLTableSectionElement> {
+  disableRowContainment?: boolean;
+}
+
 export const TableBody = memo(
-  React.forwardRef<
-    HTMLTableSectionElement,
-    React.HTMLAttributes<HTMLTableSectionElement>
-  >(({ className, ...props }, ref) => (
-    <tbody
-      ref={ref}
-      className={cn("divide-y divide-stone-100 bg-white", className)}
-      {...props}
-    />
-  )),
+  React.forwardRef<HTMLTableSectionElement, TableBodyProps>(
+    ({ className, disableRowContainment = false, ...props }, ref) => (
+      <tbody
+        ref={ref}
+        className={cn(
+          "divide-y divide-stone-100 bg-white",
+          !disableRowContainment && "cv-tbody",
+          className,
+        )}
+        {...props}
+      />
+    ),
+  ),
 );
 TableBody.displayName = "TableBody";
 

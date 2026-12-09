@@ -4,7 +4,7 @@ import React, { useMemo, useCallback, useState,
   useEffect,
 } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { localDb } from "../lib/localDb";
+import { localDb } from "../services/localOfflineDbService";
 
 export type NotificationType = "CHAT" | "SUCCESS" | "ERROR" | "INFO";
 

@@ -13,7 +13,7 @@ import {
   Phone,
   Calendar,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { useAuth } from "@/contexts/AuthContext";
 import { useMeetingSession } from "@/contexts/MeetingSessionContext";
 import { UserAvatar } from "@/components/shared/UserAvatar";

@@ -17,7 +17,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/Table";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 import { CONFIDENTIAL_PRICE_MASK } from "@/utils/rbacFinancials";
 import type { ConsolidatedPrLine } from "../MasterPrOutputPreviewModal";
 

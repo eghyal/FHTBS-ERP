@@ -10,7 +10,7 @@ import {
   Unlock,
   Wallet,
 } from "lucide-react";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 import { ConfidentialBadge } from "@/components/shared/ConfidentialBadge";
 import type { WaveBottleneckMetric } from "../WaveBottleneckInsightPanel";
 import type {
@@ -23,7 +23,7 @@ import {
   addWorkingDaysIso,
   resolveQcBufferDays,
   workingDaysBetweenIso,
-} from "@/utils/procurementCalcEngine";
+} from "@/utils/procurementCalculator";
 
 interface GanttLeftMenuPaneProps {
   leftPanelWidthPx: number;

@@ -1,7 +1,7 @@
 import React from "react";
 import { Users, Award, TrendingUp, ShoppingBag, ShieldCheck } from "lucide-react";
 import { StatsSummary } from "@/types/scout";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 import { StatCard } from "@/components/ui/StatCard";
 
 interface PotentialCustomersStatsProps {

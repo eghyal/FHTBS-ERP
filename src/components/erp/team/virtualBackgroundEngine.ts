@@ -1,10 +1,92 @@
-import {
-  FilesetResolver,
-  ImageSegmenter,
-  ObjectDetector,
-  type Detection,
-} from "@mediapipe/tasks-vision";
-import * as ort from "onnxruntime-web";
+// Vision WASM runtimes loaded lazily from CDN to keep production build lightweight
+const MEDIAPIPE_CDN_BASE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3";
+const ORT_CDN_BASE = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist";
+
+interface Detection {
+  categories?: Array<{ categoryName?: string; score?: number }>;
+  boundingBox?: { originX: number; originY: number; width: number; height: number };
+}
+
+interface ImageSegmenterMask {
+  width: number;
+  height: number;
+  getAsFloat32Array(): Float32Array;
+}
+
+interface ImageSegmenterResult {
+  confidenceMasks?: ImageSegmenterMask[];
+  close?(): void;
+}
+
+interface ImageSegmenter {
+  segmentForVideo(video: HTMLVideoElement, timestampMs: number): ImageSegmenterResult;
+}
+
+interface ObjectDetector {
+  detectForVideo(video: HTMLVideoElement, timestampMs: number): { detections?: Detection[] };
+}
+
+interface MediaPipeVisionModule {
+  FilesetResolver: {
+    forVisionTasks(wasmPath: string): Promise<unknown>;
+  };
+  ImageSegmenter: {
+    createFromOptions(vision: unknown, options: Record<string, unknown>): Promise<ImageSegmenter>;
+  };
+  ObjectDetector: {
+    createFromOptions(vision: unknown, options: Record<string, unknown>): Promise<ObjectDetector>;
+  };
+}
+
+interface OrtTensor {
+  data: Float32Array | ArrayLike<number>;
+  dims: readonly number[];
+  dispose?(): void;
+}
+
+interface OrtInferenceSession {
+  inputNames: readonly string[];
+  run(feeds: Record<string, OrtTensor>): Promise<Record<string, OrtTensor>>;
+}
+
+interface OrtModule {
+  env: {
+    wasm: {
+      wasmPaths: string;
+      numThreads: number;
+      simd: boolean;
+    };
+    logLevel: string;
+  };
+  InferenceSession: {
+    create(modelPath: string, options: Record<string, unknown>): Promise<OrtInferenceSession>;
+  };
+  Tensor: new (type: string, data: Float32Array, dims: number[]) => OrtTensor;
+}
+
+let mediaPipeModulePromise: Promise<MediaPipeVisionModule> | null = null;
+let ortModulePromise: Promise<OrtModule> | null = null;
+let loadedOrtModule: OrtModule | null = null;
+
+async function loadMediaPipeVision(): Promise<MediaPipeVisionModule> {
+  if (!mediaPipeModulePromise) {
+    const cdnUrl = `${MEDIAPIPE_CDN_BASE}/vision_bundle.mjs`;
+    mediaPipeModulePromise = import(/* @vite-ignore */ cdnUrl) as Promise<MediaPipeVisionModule>;
+  }
+  return mediaPipeModulePromise;
+}
+
+async function loadOrtModule(): Promise<OrtModule> {
+  if (loadedOrtModule) return loadedOrtModule;
+  if (!ortModulePromise) {
+    const cdnUrl = `${ORT_CDN_BASE}/ort.all.min.mjs`;
+    ortModulePromise = (import(/* @vite-ignore */ cdnUrl) as Promise<OrtModule>).then((mod) => {
+      loadedOrtModule = mod;
+      return mod;
+    });
+  }
+  return ortModulePromise;
+}
 
 export type VirtualBackgroundMode = "NONE" | "BLUR" | "IMAGE" | "HOST_BANNER";
 export type VideoQualityPreset = "AUTO" | "PERFORMANCE_540P" | "HD_720P";
@@ -64,9 +146,9 @@ export interface VirtualBackgroundStatus {
   error: string | null;
 }
 
-// Same-origin WASM & allowlisted model asset URLs
-const MEDIAPIPE_WASM_PATH = "/mediapipe/wasm";
-const LOCAL_ONNX_WASM_PATH = "/onnx/wasm/";
+// External CDN WASM runtimes + same-origin allowlisted model endpoints
+const MEDIAPIPE_WASM_PATH = `${MEDIAPIPE_CDN_BASE}/wasm`;
+const LOCAL_ONNX_WASM_PATH = `${ORT_CDN_BASE}/`;
 const MEDIAPIPE_SEGMENTER_MODEL = "/models/vision/selfie_segmenter_landscape.tflite";
 const MEDIAPIPE_DETECTOR_MODEL = "/models/vision/efficientdet_lite0.tflite";
 const MMPOSE_RTMPOSE_MODEL = "/models/vision/rtmpose-s.onnx";
@@ -128,7 +210,7 @@ interface NormalizedBox {
 interface SharedUnifiedEngineBundle {
   segmenter: ImageSegmenter;
   detector: ObjectDetector | null;
-  poseSession: ort.InferenceSession | null;
+  poseSession: OrtInferenceSession | null;
   poseInputName: string;
   engine: VisionEngineName;
 }
@@ -143,7 +225,7 @@ function nextMonotonicTimestampMs(): number {
   return lastMpTimestampMs;
 }
 
-function configureOrtEnv() {
+function configureOrtEnv(ort: OrtModule) {
   ort.env.wasm.wasmPaths = LOCAL_ONNX_WASM_PATH;
   // Single-threaded SIMD avoids SharedArrayBuffer errors inside embedded iframes
   ort.env.wasm.numThreads = 1;
@@ -152,10 +234,11 @@ function configureOrtEnv() {
 }
 
 async function createMediaPipeSegmenter(
-  vision: Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>,
+  mp: MediaPipeVisionModule,
+  vision: unknown,
 ): Promise<ImageSegmenter> {
   try {
-    return await ImageSegmenter.createFromOptions(vision, {
+    return await mp.ImageSegmenter.createFromOptions(vision, {
       baseOptions: {
         modelAssetPath: MEDIAPIPE_SEGMENTER_MODEL,
         delegate: "GPU",
@@ -165,7 +248,7 @@ async function createMediaPipeSegmenter(
       outputCategoryMask: false,
     });
   } catch {
-    return await ImageSegmenter.createFromOptions(vision, {
+    return await mp.ImageSegmenter.createFromOptions(vision, {
       baseOptions: {
         modelAssetPath: MEDIAPIPE_SEGMENTER_MODEL,
         delegate: "CPU",
@@ -178,7 +261,8 @@ async function createMediaPipeSegmenter(
 }
 
 async function createMediaPipeDetector(
-  vision: Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>,
+  mp: MediaPipeVisionModule,
+  vision: unknown,
 ): Promise<ObjectDetector | null> {
   const commonOptions = {
     runningMode: "VIDEO" as const,
@@ -197,7 +281,7 @@ async function createMediaPipeDetector(
   };
 
   try {
-    return await ObjectDetector.createFromOptions(vision, {
+    return await mp.ObjectDetector.createFromOptions(vision, {
       baseOptions: {
         modelAssetPath: MEDIAPIPE_DETECTOR_MODEL,
         delegate: "GPU",
@@ -206,7 +290,7 @@ async function createMediaPipeDetector(
     });
   } catch {
     try {
-      return await ObjectDetector.createFromOptions(vision, {
+      return await mp.ObjectDetector.createFromOptions(vision, {
         baseOptions: {
           modelAssetPath: MEDIAPIPE_DETECTOR_MODEL,
           delegate: "CPU",
@@ -220,11 +304,17 @@ async function createMediaPipeDetector(
 }
 
 async function createMmposeSession(): Promise<{
-  session: ort.InferenceSession | null;
+  session: OrtInferenceSession | null;
   backend: "WebGPU" | "WASM" | null;
   inputName: string;
 }> {
-  configureOrtEnv();
+  let ort: OrtModule;
+  try {
+    ort = await loadOrtModule();
+  } catch {
+    return { session: null, backend: null, inputName: "input" };
+  }
+  configureOrtEnv(ort);
 
   const hasWebGpu = typeof navigator !== "undefined" && "gpu" in navigator;
   if (hasWebGpu) {
@@ -262,11 +352,12 @@ async function getSharedUnifiedEngine(): Promise<SharedUnifiedEngineBundle> {
   if (sharedEnginePromise) return sharedEnginePromise;
 
   sharedEnginePromise = (async () => {
-    const vision = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_PATH);
+    const mp = await loadMediaPipeVision();
+    const vision = await mp.FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_PATH);
 
     const [segmenter, detector, mmpose] = await Promise.all([
-      createMediaPipeSegmenter(vision),
-      createMediaPipeDetector(vision),
+      createMediaPipeSegmenter(mp, vision),
+      createMediaPipeDetector(mp, vision),
       createMmposeSession(),
     ]);
 
@@ -1633,6 +1724,9 @@ export class VirtualBackgroundProcessor {
       buf[planeSize * 2 + i] = (imgData[p + 2] - m2) * s2;
     }
 
+    const ort = loadedOrtModule;
+    if (!ort) return;
+
     const inputTensor = new ort.Tensor("float32", new Float32Array(buf), [
       1,
       3,
@@ -2080,7 +2174,7 @@ export class VirtualBackgroundProcessor {
     this.isProcessingFrame = true;
     this.frameCounter += 1;
 
-    let segResult: ReturnType<ImageSegmenter["segmentForVideo"]> | null = null;
+    let segResult: ImageSegmenterResult | null = null;
 
     try {
       this.syncDimensionsFromVideo();

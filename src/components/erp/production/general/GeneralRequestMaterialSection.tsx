@@ -1,7 +1,7 @@
 import React from "react";
 import { RotateCcw, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { cn, formatNumberWithDots } from "@/lib/utils";
+import { cn, formatNumberWithDots } from "@/utils/format";
 
 export interface GeneralRequestBomRow {
   id: string;

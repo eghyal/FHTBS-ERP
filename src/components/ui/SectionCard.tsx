@@ -1,5 +1,5 @@
 import React, { memo } from "react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 
 export interface SectionCardProps extends Omit<React.HTMLAttributes<HTMLElement>, "title"> {
   title?: React.ReactNode;
@@ -10,6 +10,7 @@ export interface SectionCardProps extends Omit<React.HTMLAttributes<HTMLElement>
   footer?: React.ReactNode;
   /** Remove default inner body padding (ideal when wrapping <Table unbordered />) */
   flush?: boolean;
+  disableContainment?: boolean;
   bodyClassName?: string;
   headerClassName?: string;
 }
@@ -26,6 +27,7 @@ export const SectionCard = memo(function SectionCard({
   actions,
   footer,
   flush = false,
+  disableContainment = false,
   className,
   bodyClassName,
   headerClassName,
@@ -38,6 +40,7 @@ export const SectionCard = memo(function SectionCard({
     <section
       className={cn(
         "bg-white dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 rounded-2xl shadow-2xs overflow-hidden",
+        !disableContainment && "cv-section",
         className,
       )}
       {...props}

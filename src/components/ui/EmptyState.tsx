@@ -1,5 +1,5 @@
 import React, { memo } from "react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 
 export interface EmptyStateProps extends React.HTMLAttributes<HTMLDivElement> {
   icon?: React.ReactNode;

@@ -24,9 +24,9 @@ import {
   Bookmark,
   Link2,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import type { DocBlock } from "@/types/workspace";
-import { getPaperDimensions } from "./config";
+import { getPaperDimensions } from "./studioConfig";
 import type { CanvaStudioState } from "./useStudioState";
 
 function renderMiniatureBlock(block: DocBlock) {

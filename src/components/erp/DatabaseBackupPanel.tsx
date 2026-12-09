@@ -21,7 +21,7 @@ import {
   TableCell,
   TableEmpty,
 } from "@/components/ui";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 
 interface BackupSnapshot {
   backup_id: string;

@@ -15,7 +15,7 @@ import {
 import { apiFetch } from "@/utils/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 
 interface ActiveProjectOption {
   project_id: string;

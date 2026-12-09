@@ -27,7 +27,7 @@ import { useAuth } from "./AuthContext";
 import { useToast } from "./ToastContext";
 import { useMeetingSession } from "./MeetingSessionContext";
 import { Modal } from "@/components/ui/Modal";
-import { formatIDR, cn } from "@/lib/utils";
+import { formatIDR, cn } from "@/utils/format";
 import { canViewDocFinancials, ConfidentialBadge } from "@/utils/rbacFinancials";
 import {
   ERP_DEPARTMENT_OPTIONS,

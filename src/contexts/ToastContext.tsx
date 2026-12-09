@@ -8,7 +8,7 @@ import React, {
 } from "react";
 import { createPortal } from "react-dom";
 import { CheckCircle2, XCircle, X, Info, AlertTriangle } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { motion, AnimatePresence } from "motion/react";
 import { useNotifications } from "./NotificationContext";
 

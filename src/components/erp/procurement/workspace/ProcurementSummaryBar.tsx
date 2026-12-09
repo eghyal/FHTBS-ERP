@@ -14,7 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 import { CONFIDENTIAL_PRICE_MASK } from "@/utils/rbacFinancials";
 
 interface ProcurementSummaryBarProps {

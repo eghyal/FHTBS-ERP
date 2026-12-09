@@ -17,6 +17,9 @@ import type {
   MusicRoomSummary,
   HydratedMusicRoomState,
   MusicLyricsData,
+  MusicPlaylist,
+  MusicPlaylistDetail,
+  MusicLikedTrack,
 } from "@/components/erp/music/musicTypes";
 
 declare global {
@@ -96,7 +99,23 @@ interface MusicPlayerContextValue {
   loadingLyrics: boolean;
   reshufflingNext: boolean;
 
+  playlists: MusicPlaylist[];
+  likedTracks: MusicTrack[];
+  likedKeySet: Set<string>;
+  loadingPlaylists: boolean;
+  loadingLikes: boolean;
+
   refreshRooms: () => Promise<void>;
+  refreshPlaylists: () => Promise<void>;
+  refreshLikes: () => Promise<void>;
+  createPlaylist: (name: string, description?: string) => Promise<MusicPlaylist | null>;
+  deletePlaylist: (playlistId: string) => Promise<boolean>;
+  renamePlaylist: (playlistId: string, name: string, description?: string) => Promise<boolean>;
+  getPlaylistDetails: (playlistId: string) => Promise<MusicPlaylistDetail | null>;
+  addTrackToPlaylist: (playlistId: string, track: MusicTrack) => Promise<boolean>;
+  removeTrackFromPlaylist: (playlistId: string, trackId: string) => Promise<boolean>;
+  toggleLikeTrack: (track: MusicTrack) => Promise<boolean>;
+
   joinRoom: (roomId: string, password?: string) => Promise<boolean>;
   createRoom: (payload: {
     name: string;
@@ -112,6 +131,9 @@ interface MusicPlayerContextValue {
   selectQueuedTrack: (trackId: string) => void;
   addToQueue: (track: MusicTrack) => void;
   playTrackNow: (track: MusicTrack) => void;
+  playNextTrack: (track: MusicTrack) => void;
+  playPlaylistNow: (tracks: MusicTrack[]) => void;
+  addPlaylistToQueue: (tracks: MusicTrack[]) => void;
   removeFromQueue: (trackId: string) => void;
   clearQueue: () => void;
   reshuffleNextTrack: () => Promise<void>;
@@ -157,6 +179,19 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
   const [lyrics, setLyrics] = useState<MusicLyricsData>({ synced: [], plain: null });
   const [loadingLyrics, setLoadingLyrics] = useState(false);
   const [reshufflingNext, setReshufflingNext] = useState(false);
+
+  const [playlists, setPlaylists] = useState<MusicPlaylist[]>([]);
+  const [likedTracks, setLikedTracks] = useState<MusicTrack[]>([]);
+  const [loadingPlaylists, setLoadingPlaylists] = useState(false);
+  const [loadingLikes, setLoadingLikes] = useState(false);
+
+  const likedKeySet = useMemo(() => {
+    const set = new Set<string>();
+    for (const t of likedTracks) {
+      set.add(`${t.trackSource}:${t.externalId}`);
+    }
+    return set;
+  }, [likedTracks]);
 
   const duckedForCall = Boolean(activeSession || incomingCall || outgoingCall);
 
@@ -220,6 +255,192 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
       setLoadingRooms(false);
     }
   }, [user?.username]);
+
+  const refreshPlaylists = useCallback(async () => {
+    if (!user?.username) return;
+    setLoadingPlaylists(true);
+    try {
+      const res = await apiFetch("/api/music/playlists");
+      if (res.ok && res.data?.success && Array.isArray(res.data.playlists)) {
+        setPlaylists(res.data.playlists);
+      }
+    } catch {
+      // silent
+    } finally {
+      setLoadingPlaylists(false);
+    }
+  }, [user?.username]);
+
+  const refreshLikes = useCallback(async () => {
+    if (!user?.username) return;
+    setLoadingLikes(true);
+    try {
+      const res = await apiFetch("/api/music/likes");
+      if (res.ok && res.data?.success && Array.isArray(res.data.tracks)) {
+        setLikedTracks(res.data.tracks);
+      }
+    } catch {
+      // silent
+    } finally {
+      setLoadingLikes(false);
+    }
+  }, [user?.username]);
+
+  const createPlaylist = useCallback(
+    async (name: string, description?: string): Promise<MusicPlaylist | null> => {
+      try {
+        const res = await apiFetch("/api/music/playlists", {
+          method: "POST",
+          body: JSON.stringify({ name, description }),
+        });
+        if (res.ok && res.data?.success && res.data.playlist) {
+          showToast(`Playlist "${name}" created`, "success");
+          await refreshPlaylists();
+          return res.data.playlist;
+        }
+        showToast(res.error || res.data?.error || "Failed to create playlist", "error");
+        return null;
+      } catch (err: any) {
+        showToast(err?.message || "Failed to create playlist", "error");
+        return null;
+      }
+    },
+    [refreshPlaylists, showToast],
+  );
+
+  const deletePlaylist = useCallback(
+    async (playlistId: string): Promise<boolean> => {
+      try {
+        const res = await apiFetch(`/api/music/playlists/${encodeURIComponent(playlistId)}`, {
+          method: "DELETE",
+        });
+        if (res.ok && res.data?.success) {
+          showToast("Playlist removed", "info");
+          setPlaylists((prev) => prev.filter((p) => p.id !== playlistId));
+          return true;
+        }
+        showToast(res.error || res.data?.error || "Failed to delete playlist", "error");
+        return false;
+      } catch (err: any) {
+        showToast(err?.message || "Failed to delete playlist", "error");
+        return false;
+      }
+    },
+    [showToast],
+  );
+
+  const renamePlaylist = useCallback(
+    async (playlistId: string, name: string, description?: string): Promise<boolean> => {
+      try {
+        const res = await apiFetch(`/api/music/playlists/${encodeURIComponent(playlistId)}`, {
+          method: "PUT",
+          body: JSON.stringify({ name, description }),
+        });
+        if (res.ok && res.data?.success) {
+          showToast("Playlist updated", "success");
+          await refreshPlaylists();
+          return true;
+        }
+        showToast(res.error || res.data?.error || "Failed to update playlist", "error");
+        return false;
+      } catch (err: any) {
+        showToast(err?.message || "Failed to update playlist", "error");
+        return false;
+      }
+    },
+    [refreshPlaylists, showToast],
+  );
+
+  const getPlaylistDetails = useCallback(
+    async (playlistId: string): Promise<MusicPlaylistDetail | null> => {
+      try {
+        const res = await apiFetch(`/api/music/playlists/${encodeURIComponent(playlistId)}`);
+        if (res.ok && res.data?.success && res.data.playlist) {
+          return res.data.playlist;
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
+
+  const addTrackToPlaylist = useCallback(
+    async (playlistId: string, track: MusicTrack): Promise<boolean> => {
+      try {
+        const res = await apiFetch(`/api/music/playlists/${encodeURIComponent(playlistId)}/tracks`, {
+          method: "POST",
+          body: JSON.stringify({ track }),
+        });
+        if (res.ok && res.data?.success) {
+          showToast(`Added "${track.title}" to playlist`, "success");
+          await refreshPlaylists();
+          return true;
+        }
+        showToast(res.error || res.data?.error || "Failed to add track", "error");
+        return false;
+      } catch (err: any) {
+        showToast(err?.message || "Failed to add track", "error");
+        return false;
+      }
+    },
+    [refreshPlaylists, showToast],
+  );
+
+  const removeTrackFromPlaylist = useCallback(
+    async (playlistId: string, trackId: string): Promise<boolean> => {
+      try {
+        const res = await apiFetch(
+          `/api/music/playlists/${encodeURIComponent(playlistId)}/tracks/${encodeURIComponent(trackId)}`,
+          { method: "DELETE" },
+        );
+        if (res.ok && res.data?.success) {
+          await refreshPlaylists();
+          return true;
+        }
+        return false;
+      } catch {
+        return false;
+      }
+    },
+    [refreshPlaylists],
+  );
+
+  const toggleLikeTrack = useCallback(
+    async (track: MusicTrack): Promise<boolean> => {
+      const key = `${track.trackSource}:${track.externalId}`;
+      const isCurrentlyLiked = likedKeySet.has(key);
+
+      // Optimistic update
+      if (isCurrentlyLiked) {
+        setLikedTracks((prev) =>
+          prev.filter((t) => `${t.trackSource}:${t.externalId}` !== key),
+        );
+      } else {
+        setLikedTracks((prev) => [track, ...prev]);
+      }
+
+      try {
+        const res = await apiFetch("/api/music/likes/toggle", {
+          method: "POST",
+          body: JSON.stringify({ track }),
+        });
+        if (res.ok && res.data?.success) {
+          const nowLiked = Boolean(res.data.liked);
+          showToast(nowLiked ? "Added to Liked Songs" : "Removed from Liked Songs", "info");
+          return nowLiked;
+        } else {
+          refreshLikes();
+          return isCurrentlyLiked;
+        }
+      } catch {
+        refreshLikes();
+        return isCurrentlyLiked;
+      }
+    },
+    [likedKeySet, refreshLikes, showToast],
+  );
 
   const joinSocketChannel = useCallback(
     (roomId: string): Promise<{ ok: boolean; roomState?: HydratedMusicRoomState; error?: string }> => {
@@ -433,9 +654,11 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const emitQueueMutation = useCallback(
     (payload: {
-      op: "ADD" | "PLAY_NOW" | "REMOVE" | "CLEAR" | "RESHUFFLE_NEXT";
+      op: "ADD" | "PLAY_NOW" | "PLAY_NEXT" | "REMOVE" | "CLEAR" | "RESHUFFLE_NEXT" | "LOAD_PLAYLIST";
       track?: MusicTrack;
+      tracks?: MusicTrack[];
       trackId?: string;
+      playImmediately?: boolean;
     }): Promise<boolean> => {
       return new Promise((resolve) => {
         const room = activeRoomRef.current;
@@ -571,6 +794,57 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
       emitQueueMutation({ op: "PLAY_NOW", track });
     },
     [emitQueueMutation, notifyHostOnly],
+  );
+
+  const playNextTrack = useCallback(
+    (track: MusicTrack) => {
+      const room = activeRoomRef.current;
+      if (!room) return;
+      if (!isHostRef.current) {
+        notifyHostOnly(room);
+        return;
+      }
+      setAutoplayBlocked(false);
+      setMiniBarDismissed(false);
+      emitQueueMutation({ op: "PLAY_NEXT", track }).then((ok) => {
+        if (ok) showToast(`"${track.title}" will play next`, "success");
+      });
+    },
+    [emitQueueMutation, showToast, notifyHostOnly],
+  );
+
+  const playPlaylistNow = useCallback(
+    (tracks: MusicTrack[]) => {
+      const room = activeRoomRef.current;
+      if (!room) return;
+      if (!isHostRef.current) {
+        notifyHostOnly(room);
+        return;
+      }
+      if (!tracks || tracks.length === 0) return;
+      setAutoplayBlocked(false);
+      setMiniBarDismissed(false);
+      emitQueueMutation({ op: "LOAD_PLAYLIST", tracks, playImmediately: true }).then((ok) => {
+        if (ok) showToast(`Playing playlist (${tracks.length} tracks)`, "success");
+      });
+    },
+    [emitQueueMutation, showToast, notifyHostOnly],
+  );
+
+  const addPlaylistToQueue = useCallback(
+    (tracks: MusicTrack[]) => {
+      const room = activeRoomRef.current;
+      if (!room) return;
+      if (!isHostRef.current) {
+        notifyHostOnly(room);
+        return;
+      }
+      if (!tracks || tracks.length === 0) return;
+      emitQueueMutation({ op: "LOAD_PLAYLIST", tracks, playImmediately: false }).then((ok) => {
+        if (ok) showToast(`Added ${tracks.length} tracks to queue`, "success");
+      });
+    },
+    [emitQueueMutation, showToast, notifyHostOnly],
   );
 
   const stopAndCloseMiniBar = useCallback(() => {
@@ -715,6 +989,8 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
   useEffect(() => {
     if (!user?.username) {
       setRooms([]);
+      setPlaylists([]);
+      setLikedTracks([]);
       setActiveRoom(null);
       setCurrentPositionSec(0);
       setDetectedDurationSec(0);
@@ -731,7 +1007,9 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
       return;
     }
     refreshRooms();
-  }, [user?.username, refreshRooms]);
+    refreshPlaylists();
+    refreshLikes();
+  }, [user?.username, refreshRooms, refreshPlaylists, refreshLikes]);
 
   // Auto-join default or previously used accessible room on connect
   useEffect(() => {
@@ -1157,7 +1435,21 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
         lyrics,
         loadingLyrics,
         reshufflingNext,
+        playlists,
+        likedTracks,
+        likedKeySet,
+        loadingPlaylists,
+        loadingLikes,
         refreshRooms,
+        refreshPlaylists,
+        refreshLikes,
+        createPlaylist,
+        deletePlaylist,
+        renamePlaylist,
+        getPlaylistDetails,
+        addTrackToPlaylist,
+        removeTrackFromPlaylist,
+        toggleLikeTrack,
         joinRoom,
         createRoom,
         deleteRoom,
@@ -1168,6 +1460,9 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
         selectQueuedTrack,
         addToQueue,
         playTrackNow,
+        playNextTrack,
+        playPlaylistNow,
+        addPlaylistToQueue,
         removeFromQueue,
         clearQueue,
         reshuffleNextTrack,

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { CheckCircle2, ShieldCheck, KeyRound, Loader2, Share2, ShieldAlert, ArrowRight } from "lucide-react";
-import { formatIDR, cn } from "@/lib/utils";
+import { formatIDR, cn } from "@/utils/format";
 import { useAuth } from "@/contexts/AuthContext";
 import { useShare } from "@/contexts/ShareContext";
 

@@ -67,6 +67,25 @@ export interface MusicLyricsData {
   plain: string | null;
 }
 
+export interface MusicPlaylist {
+  id: string;
+  ownerUsername: string;
+  name: string;
+  description?: string | null;
+  coverArtworkUrl?: string | null;
+  trackCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MusicPlaylistDetail extends MusicPlaylist {
+  tracks: MusicTrack[];
+}
+
+export interface MusicLikedTrack extends MusicTrack {
+  likedAt?: string;
+}
+
 export function formatTrackTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return "0:00";
   const whole = Math.floor(seconds);

@@ -17,7 +17,7 @@ import {
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { Textarea } from "@/components/ui/Textarea";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 import { CONFIDENTIAL_PRICE_MASK } from "@/utils/rbacFinancials";
 import {
   MasterPrPreviewLine,
@@ -29,7 +29,7 @@ import type { ManufacturingPriorityTier } from "../ProcurementPlanWorkspace";
 import {
   addWorkingDaysIso,
   workingDaysBetweenIso,
-} from "@/utils/procurementCalcEngine";
+} from "@/utils/procurementCalculator";
 
 export function addDaysClientIso(isoDate: string, days: number): string {
   return addWorkingDaysIso(isoDate, days);

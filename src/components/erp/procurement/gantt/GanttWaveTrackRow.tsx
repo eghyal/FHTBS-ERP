@@ -11,7 +11,7 @@ import {
   addWorkingDaysIso,
   resolveQcBufferDays,
   workingDaysBetweenIso,
-} from "@/utils/procurementCalcEngine";
+} from "@/utils/procurementCalculator";
 
 interface GanttWaveTrackRowProps {
   wave: WaveGanttRow;

@@ -22,7 +22,7 @@ import {
   TableCell,
   TableEmpty,
 } from "@/components/ui";
-import { cn, formatIDR } from "@/lib/utils";
+import { cn, formatIDR } from "@/utils/format";
 
 interface StockDiscrepancy {
   item_id: string;

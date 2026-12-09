@@ -43,7 +43,7 @@ import {
   getRoleMonitoringProfile,
   hasDesktopPermission,
   hasGodMode,
-} from "@/utils/pbac";
+} from "@/utils/permissions";
 import { copyToClipboard } from "@/utils/clipboard";
 import {
   DesktopModeNoticeModal,
@@ -54,7 +54,7 @@ import {
   HubCategory,
 } from "@/components/mobile/MobileMonitorHub";
 import { OfflineIndicator } from "@/components/pwa/OfflineIndicator";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 
 interface MobileAppShellProps {
   children: React.ReactNode;
@@ -288,8 +288,8 @@ export const MobileAppShell: React.FC<MobileAppShellProps> = ({
           )}
 
           <div className="min-w-0">
-            <div className="text-sm font-bold text-stone-900 truncate leading-tight">
-              {getScreenTitle()}
+            <div className="text-sm font-bold uppercase tracking-wide text-stone-900 dark:text-stone-100 truncate leading-tight">
+              {getScreenTitle().toUpperCase()}
             </div>
             <div className="text-[10px] font-mono font-semibold text-stone-500 truncate">
               {role} · {isExecutive ? "EXEC" : user?.level || "STAFF"}

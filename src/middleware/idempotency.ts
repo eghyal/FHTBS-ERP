@@ -1,5 +1,5 @@
 import { type Request, type Response, type NextFunction } from "express";
-import { IdempotencyGuard } from "../lib/idempotency.ts";
+import { IdempotencyGuard } from "../utils/idempotencyGuard.ts";
 
 const idempotencyResponseCache = new Map<
   string,

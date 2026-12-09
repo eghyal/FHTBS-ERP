@@ -1,7 +1,7 @@
 import React from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Search, Package, AlertCircle } from "lucide-react";
-import { cn, formatIDR } from "@/lib/utils";
+import { cn, formatIDR } from "@/utils/format";
 
 interface BomRegistrySearchModalProps {
   isOpen: boolean;

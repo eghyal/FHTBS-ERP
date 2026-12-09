@@ -15,7 +15,7 @@ import { AuthorizeDocModal } from "@/components/erp/AuthorizeDocModal";
 import { ConfirmModal } from "@/components/shared/ConfirmModal";
 import { StationManagementModal } from "../StationManagementModal";
 import { BopRoutingPreviewModal } from "@/components/erp/BopPreviewModal";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { PRESET_TEMPLATES, type BoPStepRow } from "../bopTypes";
 
 interface BopModalsProps {

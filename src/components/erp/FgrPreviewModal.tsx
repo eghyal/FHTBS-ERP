@@ -6,8 +6,8 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Printer, Download, X, Award } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
-import { getShortCode } from "@/lib/utils";
-import { generatePDF } from "@/lib/pdfGenerator";
+import { getShortCode } from "@/utils/format";
+import { generatePDF } from "@/services/pdfExportService";
 
 interface FgrPreviewModalProps {
   isOpen: boolean;

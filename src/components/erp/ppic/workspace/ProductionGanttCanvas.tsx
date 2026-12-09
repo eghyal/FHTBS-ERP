@@ -13,8 +13,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { cn } from "@/lib/utils";
-import type { GanttPipelineItem } from "@/pages/erp/ppic/PpicPlanningHub";
+import { cn } from "@/utils/format";
+import type { GanttPipelineItem } from "@/pages/erp/ppic/PpicPlanningHubPage";
 
 interface DayColumn {
   dateStr: string;
@@ -246,7 +246,7 @@ export const ProductionGanttCanvas: React.FC<ProductionGanttCanvasProps> = ({
                 return (
                   <div
                     key={item.project_id}
-                    className="bg-white dark:bg-stone-900"
+                    className="cv-row bg-white dark:bg-stone-900"
                   >
                     {/* Parent Project Summary Row */}
                     <div className="grid grid-cols-12 hover:bg-stone-50/70 dark:hover:bg-stone-800/40 transition-colors">

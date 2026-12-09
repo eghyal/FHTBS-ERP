@@ -3,7 +3,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useToast } from "@/contexts/ToastContext";
-import { generatePDF } from "@/lib/pdfGenerator";
+import { generatePDF } from "@/services/pdfExportService";
 import { Download, ShieldCheck } from "lucide-react";
 import { PrintTemplate } from "@/components/erp/PrintTemplate";
 import { PdfPreviewWrapper } from "@/components/shared/PdfPreviewWrapper";

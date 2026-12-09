@@ -73,62 +73,62 @@ function lazyRetry<T extends React.ComponentType<any>>(
 }
 
 // Lazy load pages
-const Overview = lazyRetry(() => import("./pages/erp/core/Overview"));
-const Quotations = lazyRetry(() => import("./pages/erp/sales/Quotations"));
-const DataCenter = lazyRetry(() => import("./pages/erp/admin/DataCenter"));
-const ShopFloorExecution = lazyRetry(() => import("./pages/erp/production/ShopFloorExecution"));
-const ManPower = lazyRetry(() => import("./pages/erp/production/ManPower"));
-const MachineFleet = lazyRetry(() => import("./pages/erp/production/MachineFleet"));
-const Procurement = lazyRetry(() => import("./pages/erp/procurement/Procurement"));
-const ProcurementPlan = lazyRetry(() => import("./pages/erp/procurement/ProcurementPlan"));
-const PpicPlanningHub = lazyRetry(() => import("./pages/erp/ppic/PpicPlanningHub"));
-const PpicProjectDetail = lazyRetry(() => import("./pages/erp/ppic/PpicProjectDetail"));
-const Engineering = lazyRetry(() => import("./pages/erp/production/Engineering"));
+const Overview = lazyRetry(() => import("./pages/erp/core/DashboardPage"));
+const Quotations = lazyRetry(() => import("./pages/erp/sales/QuotationsPage"));
+const DataCenter = lazyRetry(() => import("./pages/erp/admin/DataCenterPage"));
+const ShopFloorExecution = lazyRetry(() => import("./pages/erp/production/ShopFloorExecutionPage"));
+const ManPower = lazyRetry(() => import("./pages/erp/production/ManPowerPage"));
+const MachineFleet = lazyRetry(() => import("./pages/erp/production/MachineFleetPage"));
+const Procurement = lazyRetry(() => import("./pages/erp/procurement/ProcurementPage"));
+const ProcurementPlan = lazyRetry(() => import("./pages/erp/procurement/ProcurementPlanPage"));
+const PpicPlanningHub = lazyRetry(() => import("./pages/erp/ppic/PpicPlanningHubPage"));
+const PpicProjectDetail = lazyRetry(() => import("./pages/erp/ppic/PpicProjectDetailPage"));
+const Engineering = lazyRetry(() => import("./pages/erp/production/EngineeringPage"));
 const BopEngineeringPage = lazyRetry(() => import("./pages/erp/production/BopPage"));
-const ProjectDetails = lazyRetry(() => import("./pages/erp/production/ProjectDetails"));
-const ShopFloorProjectDetail = lazyRetry(() => import("./pages/erp/production/ShopFloorProjectDetail"));
-const ShopFloorTerminal = lazyRetry(() => import("./pages/erp/production/terminal/FloorTerminal"));
-const IncomingMaterial = lazyRetry(() => import("./pages/erp/qc/IncomingMaterial"));
-const ProcessQualityControl = lazyRetry(() => import("./pages/erp/qc/ProcessQualityControl"));
-const Customers = lazyRetry(() => import("./pages/erp/sales/Customers"));
-const Deliveries = lazyRetry(() => import("./pages/erp/sales/Deliveries"));
-const Pricing = lazyRetry(() => import("./pages/erp/procurement/Pricing"));
-const Warehouse = lazyRetry(() => import("./pages/erp/inventory/Warehouse"));
-const WarehouseExplorer = lazyRetry(() => import("./components/erp/warehouse/FileManagerPage"));
-const Vendors = lazyRetry(() => import("./pages/erp/procurement/Vendors"));
-const Logs = lazyRetry(() => import("./pages/erp/admin/Logs"));
-const Login = lazyRetry(() => import("./pages/auth/Login"));
-const Team = lazyRetry(() => import("./pages/erp/core/Team"));
-const ManageAccounts = lazyRetry(() => import("./pages/erp/admin/Accounts"));
-const CloudMigrationHub = lazyRetry(() => import("./pages/erp/admin/MigrationHub"));
-const Workflow = lazyRetry(() => import("./pages/erp/admin/Workflow"));
-const Invoices = lazyRetry(() => import("./pages/erp/sales/Invoices"));
-const Payables = lazyRetry(() => import("./pages/erp/finance/Payables"));
-const Payroll = lazyRetry(() => import("./pages/erp/finance/Payroll"));
-const Finance = lazyRetry(() => import("./pages/erp/finance/Finance"));
-const GeneralLedger = lazyRetry(() => import("./pages/erp/finance/GeneralLedger"));
-const ReceivablesAging = lazyRetry(() => import("./pages/erp/finance/Receivables"));
-const CashflowForecasting = lazyRetry(() => import("./pages/erp/finance/Cashflow"));
-const BookClosing = lazyRetry(() => import("./pages/erp/finance/BookClosing"));
-const ImportData = lazyRetry(() => import("./pages/erp/admin/ImportData"));
-const HumanResource = lazyRetry(() => import("./pages/hris/HrPortal"));
+const ProjectDetails = lazyRetry(() => import("./pages/erp/production/ProjectDetailsPage"));
+const ShopFloorProjectDetail = lazyRetry(() => import("./pages/erp/production/ShopFloorProjectDetailPage"));
+const ShopFloorTerminal = lazyRetry(() => import("./pages/erp/production/terminal/FloorTerminalPage"));
+const IncomingMaterial = lazyRetry(() => import("./pages/erp/qc/IncomingMaterialQcPage"));
+const ProcessQualityControl = lazyRetry(() => import("./pages/erp/qc/ProcessQualityControlPage"));
+const Customers = lazyRetry(() => import("./pages/erp/sales/CustomersPage"));
+const Deliveries = lazyRetry(() => import("./pages/erp/sales/DeliveriesPage"));
+const Pricing = lazyRetry(() => import("./pages/erp/procurement/PricingPage"));
+const Warehouse = lazyRetry(() => import("./pages/erp/inventory/WarehousePage"));
+const WarehouseExplorer = lazyRetry(() => import("./pages/erp/inventory/WarehouseExplorerPage"));
+const Vendors = lazyRetry(() => import("./pages/erp/procurement/VendorsPage"));
+const Logs = lazyRetry(() => import("./pages/erp/admin/LogsPage"));
+const Login = lazyRetry(() => import("./pages/auth/LoginPage"));
+const Team = lazyRetry(() => import("./pages/erp/core/TeamPage"));
+const ManageAccounts = lazyRetry(() => import("./pages/erp/admin/AccountsPage"));
+const CloudMigrationHub = lazyRetry(() => import("./pages/erp/admin/MigrationHubPage"));
+const Workflow = lazyRetry(() => import("./pages/erp/admin/WorkflowPage"));
+const Invoices = lazyRetry(() => import("./pages/erp/sales/InvoicesPage"));
+const Payables = lazyRetry(() => import("./pages/erp/finance/PayablesPage"));
+const Payroll = lazyRetry(() => import("./pages/erp/finance/PayrollPage"));
+const Finance = lazyRetry(() => import("./pages/erp/finance/FinancePage"));
+const GeneralLedger = lazyRetry(() => import("./pages/erp/finance/GeneralLedgerPage"));
+const ReceivablesAging = lazyRetry(() => import("./pages/erp/finance/ReceivablesPage"));
+const CashflowForecasting = lazyRetry(() => import("./pages/erp/finance/CashflowPage"));
+const BookClosing = lazyRetry(() => import("./pages/erp/finance/BookClosingPage"));
+const ImportData = lazyRetry(() => import("./pages/erp/admin/ImportDataPage"));
+const HumanResource = lazyRetry(() => import("./pages/hris/HrPortalPage"));
 const EmployeeSelfService = lazyRetry(
-  () => import("./pages/hris/SelfService"),
+  () => import("./pages/hris/SelfServicePage"),
 );
-const PublicHome = lazyRetry(() => import("./pages/public/Home"));
-const Careers = lazyRetry(() => import("./pages/public/Careers"));
-const Shop = lazyRetry(() => import("./pages/public/Shop"));
-const ShopManagement = lazyRetry(() => import("./pages/erp/sales/ShopAdmin"));
-const PotentialCustomers = lazyRetry(() => import("./pages/erp/sales/Leads"));
-const HrLogin = lazyRetry(() => import("./pages/auth/HrLogin"));
-const NotFound = lazyRetry(() => import("./pages/NotFound"));
-const GeneralRequest = lazyRetry(() => import("./pages/erp/production/GeneralRequest"));
-const Operational = lazyRetry(() => import("./pages/erp/hr/Operational"));
-const DocumentWorkspace = lazyRetry(() => import("./pages/general/Workspace").then(m => ({ default: m.DocumentWorkspace })));
-const PublicCmsAdmin = lazyRetry(() => import("./pages/erp/admin/PublicCmsAdmin"));
+const PublicHome = lazyRetry(() => import("./pages/public/LandingPage"));
+const Careers = lazyRetry(() => import("./pages/public/CareersPage"));
+const Shop = lazyRetry(() => import("./pages/public/StorefrontPage"));
+const ShopManagement = lazyRetry(() => import("./pages/erp/sales/ShopAdminPage"));
+const PotentialCustomers = lazyRetry(() => import("./pages/erp/sales/LeadsPage"));
+const HrLogin = lazyRetry(() => import("./pages/auth/HrLoginPage"));
+const NotFound = lazyRetry(() => import("./pages/NotFoundPage"));
+const GeneralRequest = lazyRetry(() => import("./pages/erp/production/GeneralRequestPage"));
+const Operational = lazyRetry(() => import("./pages/erp/hr/HrOperationalPage"));
+const DocumentWorkspace = lazyRetry(() => import("./pages/erp/workspace/DocumentWorkspacePage").then(m => ({ default: m.DocumentWorkspace })));
+const PublicCmsAdmin = lazyRetry(() => import("./pages/erp/admin/PublicCmsAdminPage"));
 
 import HrLayout from "@/components/layouts/HrLayout";
-import { Action, hasGodMode, hasPermission } from "./utils/pbac";
+import { Action, hasGodMode, hasPermission } from "./utils/permissions";
 
 function ProtectedRoute({
   children,

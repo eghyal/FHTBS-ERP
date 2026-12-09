@@ -22,7 +22,7 @@ import { AuthorizeDocModal } from "@/components/erp/AuthorizeDocModal";
 import { ReviseDocModal } from "@/components/erp/ReviseDocModal";
 import { PdfPreviewWrapper } from "@/components/shared/PdfPreviewWrapper";
 import { DocumentSheetRenderer } from "@/components/erp/workspace/BlockRenderer";
-import { extractTierFromRole } from "@/components/erp/workspace/studio/config";
+import { extractTierFromRole } from "@/components/erp/workspace/studio/studioConfig";
 import {
   compareDocumentVersions,
   exportBlocksToHtml,
@@ -30,7 +30,7 @@ import {
   exportBlocksToPlainText,
   extractDocumentMeta,
   runDocumentPreflight,
-} from "@/services/workspaceDocumentUtils";
+} from "@/services/documentExportService";
 import {
   WorkspaceDocument,
   WorkspaceDocumentVersion,

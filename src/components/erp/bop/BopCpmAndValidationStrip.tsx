@@ -15,8 +15,8 @@ import type {
   BopCpmAnalysisResult,
   BopValidationIssue,
   BopValidationResult,
-} from "@/utils/bopGraph";
-import { cn } from "@/lib/utils";
+} from "@/utils/bopGraphUtils";
+import { cn } from "@/utils/format";
 
 interface BopCpmAndValidationStripProps {
   cpm: BopCpmAnalysisResult;

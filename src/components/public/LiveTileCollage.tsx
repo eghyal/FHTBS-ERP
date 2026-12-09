@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { Link } from "react-router-dom";
 import { motion, AnimatePresence } from "motion/react";
 import { Box, CheckCircle2, Layers, ArrowUpRight } from "lucide-react";
+import { isAnyLenisScrolling } from "@/contexts/SmoothScrollContext";
 
 export interface CatalogProductItem {
   id: string;
@@ -446,6 +447,7 @@ export const LiveTileCollage: React.FC<LiveTileCollageProps> = ({
   useEffect(() => {
     if (totalPool.length < 4 || !isInView || !isTabActive) return;
     const timer = window.setInterval(() => {
+      if (isAnyLenisScrolling()) return;
       setElapsedMs((prev) => prev + 900);
     }, 900);
     return () => window.clearInterval(timer);

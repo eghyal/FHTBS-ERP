@@ -30,7 +30,7 @@ import {
   TableCell,
   TableEmpty,
 } from "@/components/ui";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 
 interface TodoItem {
   id: number;

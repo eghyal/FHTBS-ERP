@@ -12,7 +12,7 @@ import {
   evaluateWaveWorkingDaySchedule,
   resolveQcBufferDays,
   workingDaysBetweenIso,
-} from "@/utils/procurementCalcEngine";
+} from "@/utils/procurementCalculator";
 
 export function addDays(iso: string, days: number): string {
   const d = new Date(`${String(iso).slice(0, 10)}T00:00:00Z`);

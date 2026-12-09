@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/Table";
 import { apiFetch } from "@/utils/api";
 import { useToast } from "@/contexts/ToastContext";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 
 interface AtpCtpItem {
   quotation_item_id: string | null;

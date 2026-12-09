@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Mail, MessageCircle, Send, Loader2, Info } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 
 export interface SendEmailModalProps {
   isOpen: boolean;

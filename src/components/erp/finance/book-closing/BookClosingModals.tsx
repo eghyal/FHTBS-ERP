@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Textarea } from "@/components/ui/Textarea";
 import { Select } from "@/components/ui/Select";
-import { formatIDR, cn } from "@/lib/utils";
+import { formatIDR, cn } from "@/utils/format";
 import type { ClosingItem, ClosingWorkspaceState } from "./types";
 
 interface BookClosingModalsProps {

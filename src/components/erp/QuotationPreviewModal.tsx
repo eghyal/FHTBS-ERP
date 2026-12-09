@@ -6,12 +6,12 @@ import { useToast } from "@/contexts/ToastContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { canViewDocFinancials } from "@/utils/rbacFinancials";
 import { ConfidentialBadge } from "@/components/shared/ConfidentialBadge";
-import { generatePDF } from "@/lib/pdfGenerator";
+import { generatePDF } from "@/services/pdfExportService";
 import { Download, QrCode, FolderKanban, ShieldCheck, Printer, Calculator } from "lucide-react";
-import { formatIDR, formatIDRWithDecimals } from "@/lib/utils";
+import { formatIDR, formatIDRWithDecimals } from "@/utils/format";
 import { PrintTemplate } from "@/components/erp/PrintTemplate";
 import { PdfPreviewWrapper } from "@/components/shared/PdfPreviewWrapper";
-import { calculateFinancialBreakdown } from "@/lib/financialEngine";
+import { calculateFinancialBreakdown } from "@/services/financialCalculationService";
 
 interface QuotationPreviewModalProps {
   isOpen: boolean;

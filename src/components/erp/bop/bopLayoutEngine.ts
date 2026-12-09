@@ -4,7 +4,7 @@ import { BoPStepRow, BopProductRole } from "../bopTypes";
 import type {
   BopCpmAnalysisResult,
   BopValidationResult,
-} from "@/utils/bopGraph";
+} from "@/utils/bopGraphUtils";
 
 export function isGhostProcurementStep(s: any): boolean {
   const id = String(s?.id || "");

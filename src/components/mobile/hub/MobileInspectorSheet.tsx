@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { useAuth } from "@/contexts/AuthContext";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 import type { InspectorItemType } from "../monitorTypes";
 
 interface MobileInspectorSheetProps {

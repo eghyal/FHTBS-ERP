@@ -21,7 +21,7 @@ import {
   getDesktopRequiredRouteMeta,
   getRoleMonitoringProfile,
   hasGodMode,
-} from "@/utils/pbac";
+} from "@/utils/permissions";
 import { copyToClipboard } from "@/utils/clipboard";
 import { useToast } from "@/contexts/ToastContext";
 

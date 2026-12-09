@@ -1,8 +1,8 @@
 import { Router } from "express";
 import db from "../../db/database.ts";
 import { logAudit } from "../../utils/audit.ts";
-import { validateManpowerSequentialAssignment } from "../../utils/bopGraph.ts";
-import { syncProjectGanttTasks } from "../../utils/ganttUtils.ts";
+import { validateManpowerSequentialAssignment } from "../../utils/bopGraphUtils.ts";
+import { syncProjectGanttTasks } from "../../utils/ganttHelpers.ts";
 import {
   calculateProjectLaborCost,
   calculateProjectMaterialCost,

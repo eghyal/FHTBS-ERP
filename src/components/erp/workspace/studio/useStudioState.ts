@@ -32,7 +32,7 @@ import {
   normalizeHorizontalAlign,
   normalizeVerticalAlign,
   normalizeBlockAlignment,
-} from "@/services/docxEngine";
+} from "@/services/docxExportService";
 import {
   extractDocumentMeta,
   stripMetaBlocks,
@@ -48,11 +48,11 @@ import {
   computeDocumentStats,
   summarizeBlockChange,
   mmToPx,
-} from "@/services/workspaceDocumentUtils";
+} from "@/services/documentExportService";
 import {
   buildStylePatchForPreset,
   getWordcraftTheme,
-} from "@/services/wordcraftThemes";
+} from "@/services/documentThemes";
 import {
   CanvaStudioEditorProps,
   DEPARTMENT_ROUTING_CONFIG,
@@ -71,7 +71,7 @@ import {
   extractTierFromRole,
   getSignatoryTitleForDeptAndTier,
   SignatureApprovalTier,
-} from "./config";
+} from "./studioConfig";
 
 export function useCanvaStudioState({
   documentId,

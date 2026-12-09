@@ -13,8 +13,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Loader } from "@/components/shared/Loader";
-import { cn } from "@/lib/utils";
-import { Action, hasPermission } from "@/utils/pbac";
+import { cn } from "@/utils/format";
+import { Action, hasPermission } from "@/utils/permissions";
 
 export interface ActivePOItem {
   id: string;

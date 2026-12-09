@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { apiFetch } from "@/utils/api";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 import {
   getNextProjectSequence,
   generateSmartProjectId,

@@ -6,7 +6,7 @@ import React, {
   useCallback,
 } from "react";
 import { apiFetch, setApiAuthSession } from "../utils/api";
-import { invalidateSmartCache } from "../utils/smartCache";
+import { invalidateSmartCache } from "../utils/clientCache";
 
 export type Role =
   | "FC"

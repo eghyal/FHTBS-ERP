@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { AlertTriangle, RotateCcw, KeyRound, ShieldAlert, ArrowRight } from "lucide-react";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 import { useAuth } from "@/contexts/AuthContext";
 
 export interface ReviseDocModalProps {

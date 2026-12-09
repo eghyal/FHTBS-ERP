@@ -12,7 +12,7 @@ import {
   TableCell,
 } from "@/components/ui/Table";
 import { WotGenealogyModal } from "@/components/erp/production/GenealogyModal";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import type { ScmReadinessState } from "@/pages/erp/production/hub/shopFloorTypes";
 
 interface ShopFloorScmModalsProps {

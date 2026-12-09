@@ -13,11 +13,11 @@ import {
   resolveSignerIdentity,
   useUserDirectory,
 } from "@/utils/signatureIdentity";
-import { formatIDR, formatIDRWithDecimals } from "@/lib/utils";
+import { formatIDR, formatIDRWithDecimals } from "@/utils/format";
 import {
   calculateFinancialBreakdown,
   TaxScheme,
-} from "@/lib/financialEngine";
+} from "@/services/financialCalculationService";
 
 interface PoDocumentModalProps {
   isOpen: boolean;

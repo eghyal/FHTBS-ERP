@@ -1,10 +1,19 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { RefreshCw, AlertTriangle } from "lucide-react";
+import {
+  RefreshCw,
+  AlertTriangle,
+  FileText,
+  Send,
+  CheckCircle2,
+  ShieldCheck,
+  FolderKanban,
+} from "lucide-react";
 import { apiFetch } from "@/utils/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { canViewDocFinancials } from "@/utils/rbacFinancials";
 import { Button } from "@/components/ui/Button";
+import { Select } from "@/components/ui/Select";
 import {
   addWorkingDaysIso,
   applyMoqRounding,
@@ -12,7 +21,7 @@ import {
   evaluateWaveWorkingDaySchedule,
   resolveQcBufferDays,
   snapToWorkingDayIso,
-} from "@/utils/procurementCalcEngine";
+} from "@/utils/procurementCalculator";
 import { BlueprintZeroState } from "./BlueprintZeroState";
 import {
   InteractiveWaveGanttCanvas,
@@ -25,10 +34,6 @@ import {
   ConsolidatedPrLine,
   ReconciliationRow,
 } from "./MasterPrOutputPreviewModal";
-import {
-  GuidedStepBar,
-  type ProcurementStepNumber,
-} from "./workspace/GuidedStepBar";
 import { ProjectSwitcherDrawer } from "./workspace/ProjectSwitcherDrawer";
 import { ProcurementSummaryBar } from "./workspace/ProcurementSummaryBar";
 import {
@@ -1573,12 +1578,6 @@ export const ProcurementPlanWorkspace: React.FC<
     }
   }, [prCandidates, handleSelectProjectFromQueue]);
 
-  const activeStep: ProcurementStepNumber = !selectedProjectId
-    ? 1
-    : activeSavedPlanId && !isRevisionEditMode
-      ? 3
-      : 2;
-
   const lateWavesCount = liveBottleneckMetrics.filter(
     (m) => m.severity === "CRITICAL",
   ).length;
@@ -1603,41 +1602,65 @@ export const ProcurementPlanWorkspace: React.FC<
   }, [ganttRows, masterEndDate]);
 
   return (
-    <div className="space-y-4">
-      {/* Step 1-2-3 Guided Workflow Bar Above Workspace */}
-      <GuidedStepBar
-        activeStep={activeStep}
-        hasProject={Boolean(selectedProjectId)}
-        hasPlanData={hasActivePlanData}
-        isPrIssued={Boolean(activeSavedPlanId)}
-        projectName={
-          activePlanView?.project_name || selectedCandidate?.project_name
-        }
-        spkNumber={
-          activePlanView?.spk_number ?? selectedCandidate?.spk_number ?? null
-        }
-        candidateCount={prCandidates.length}
-        isLoading={isLoading}
-        onOpenProjectSwitcher={() => setIsProjectSwitcherOpen(true)}
-        onJumpToGantt={() =>
-          ganttSectionRef.current?.scrollIntoView({
-            behavior: "smooth",
-            block: "start",
-          })
-        }
-        onJumpToMasterPr={() =>
-          masterPrSectionRef.current?.scrollIntoView({
-            behavior: "smooth",
-            block: "start",
-          })
-        }
-        onRefresh={() => {
-          fetchCandidatesAndPlans();
-          if (selectedProjectId && !activeSavedPlanId) {
-            runSimulation({ overrideProjectId: selectedProjectId });
-          }
-        }}
-      />
+    <div className="space-y-4 pb-28">
+      {/* Manufacturing Project Inline Selector (BOP Pattern) */}
+      <div className="bg-white dark:bg-stone-900 rounded-2xl p-4 sm:p-5 border border-stone-200/80 dark:border-stone-800">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-stone-900 dark:text-stone-100">
+                MANUFACTURING PROJECT
+              </h3>
+              {selectedCandidate && (
+                <span className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
+                  · {selectedCandidate.spk_number || "NO-SPK"} · {selectedCandidate.total_wot_lots || 1} WOT lots
+                </span>
+              )}
+              {activeSavedPlanId ? (
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200/60 dark:border-emerald-800/60">
+                  Master PR Issued ({displayedSavedPlan?.plan_code || "ACTIVE"})
+                </span>
+              ) : isSubmitBlockedByReadiness ? (
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200/60 dark:border-amber-800/60">
+                  BOM/BOP Blocked
+                </span>
+              ) : selectedCandidate ? (
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-400 border border-blue-200/60 dark:border-blue-800/60">
+                  Ready to Simulate
+                </span>
+              ) : null}
+            </div>
+            <p className="text-xs text-stone-500 dark:text-stone-400">
+              Select an active work order to schedule multi-tier procurement waves, simulate lead times, and issue Master PRs.
+            </p>
+          </div>
+
+          <div className="w-full sm:w-88">
+            <Select
+              value={selectedProjectId}
+              onChange={(e) => handleSelectProjectFromQueue(e.target.value)}
+              leftIcon={<FolderKanban className="w-3.5 h-3.5" />}
+              placeholder="Select manufacturing project..."
+              searchPlaceholder="Search SPK or project..."
+              options={prCandidates.map((c) => ({
+                value: c.project_id,
+                label: `${c.spk_number ? `${c.spk_number} · ` : ""}${c.project_name}`,
+                description: `${c.total_wot_lots || 1} WOT lots · ${c.pending_item_count || c.mrp_summary?.total_bom_items || 0} BOM items`,
+                badge: c.existing_plan
+                  ? c.existing_plan.plan_code
+                  : c.is_ready_for_submit === false
+                    ? "Blocked"
+                    : "Ready",
+                badgeTone: c.existing_plan
+                  ? "info"
+                  : c.is_ready_for_submit === false
+                    ? "warning"
+                    : "success",
+              }))}
+            />
+          </div>
+        </div>
+      </div>
 
       {/* Explicit API Error & Recovery Banner */}
       {(loadError || simError) && (
@@ -1997,6 +2020,104 @@ export const ProcurementPlanWorkspace: React.FC<
           }
           hasSavedPlan={Boolean(displayedSavedPlan)}
         />
+      )}
+
+      {/* Floating Action Dock for Procurement Plan */}
+      {selectedProjectId && hasActivePlanData && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 bg-white/95 dark:bg-stone-900/95 backdrop-blur-md border border-stone-200/90 dark:border-stone-800 rounded-2xl shadow-xl px-4 py-2.5 flex items-center gap-2 max-w-[92vw] overflow-x-auto">
+          {/* Project Summary Chip */}
+          <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-stone-100 dark:bg-stone-800 text-[11px] font-medium text-stone-600 dark:text-stone-300 shrink-0">
+            <span className="font-semibold text-stone-900 dark:text-stone-100 truncate max-w-[140px]">
+              {selectedCandidate?.spk_number || activePlanView?.project_name}
+            </span>
+            <span>·</span>
+            <span>{activePlanView?.waves?.length || 0} Waves</span>
+          </div>
+
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => runSimulation({ overrideProjectId: selectedProjectId })}
+            isLoading={isSimulating}
+            leftIcon={<RefreshCw className="w-3.5 h-3.5 text-stone-500" />}
+            className="shrink-0 text-xs"
+          >
+            Simulate
+          </Button>
+
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setIsPrPreviewOpen(true)}
+            leftIcon={<FileText className="w-3.5 h-3.5 text-stone-500" />}
+            className="shrink-0 text-xs"
+          >
+            Preview A4 PR
+          </Button>
+
+          {displayedSavedPlan && displayedSavedPlan.status === "AUTHORIZED" ? (
+            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200/80 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-semibold shrink-0">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>Master PR Authorized</span>
+            </div>
+          ) : displayedSavedPlan && canAuthorizeMasterPr ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              onClick={() => handleAuthorizeMasterPr(displayedSavedPlan.id)}
+              isLoading={isAuthorizingMasterPr}
+              leftIcon={<ShieldCheck className="w-3.5 h-3.5" />}
+              className="shrink-0 text-xs bg-emerald-700 hover:bg-emerald-800 text-white"
+            >
+              Authorize Master PR
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              disabled={isSubmitBlockedByReadiness || isSaving}
+              onClick={handleSavePlan}
+              isLoading={isSaving}
+              leftIcon={<Send className="w-3.5 h-3.5" />}
+              className="shrink-0 text-xs"
+            >
+              {isRevisionEditMode ? "Resubmit Plan" : "Save & Draft PR"}
+            </Button>
+          )}
+
+          {/* Secondary Actions Menu */}
+          {displayedSavedPlan && (
+            <div className="flex items-center gap-1 border-l border-stone-200 dark:border-stone-800 pl-2 shrink-0">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => handleSyncWaveDatesToMaster(displayedSavedPlan.id)}
+                isLoading={isSyncingMasterDates}
+                title="Sync Wave Dates with Production Plan"
+                className="p-1.5 text-stone-500 hover:text-stone-900 shrink-0 text-xs"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span className="hidden md:inline ml-1">Sync PPIC</span>
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setIsRevisionModalOpen(true)}
+                title="Request Revision / Return"
+                className="p-1.5 text-stone-500 hover:text-amber-600 shrink-0 text-xs"
+              >
+                Revision
+              </Button>
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

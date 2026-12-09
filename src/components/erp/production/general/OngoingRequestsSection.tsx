@@ -8,7 +8,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -21,7 +21,7 @@ import {
   TableCell,
   TableEmpty,
 } from "@/components/ui/Table";
-import { Action, hasPermission } from "@/utils/pbac";
+import { Action, hasPermission } from "@/utils/permissions";
 import { canUserApproveDepartment, getDepartmentLabel } from "@/constants/rbac";
 
 export interface OngoingRequestsSectionProps {

@@ -9,10 +9,10 @@ import {
   AlertCircle,
   Percent,
 } from "lucide-react";
-import { cn, formatIDR, formatIDRWithDecimals } from "@/lib/utils";
+import { cn, formatIDR, formatIDRWithDecimals } from "@/utils/format";
 import {
   calculateFinancialBreakdown,
-} from "@/lib/financialEngine";
+} from "@/services/financialCalculationService";
 
 interface CreatePoModalProps {
   isOpen: boolean;
@@ -148,10 +148,10 @@ export const CreatePoModal = memo(function CreatePoModal({
               {missingPriceItems.length > 0 ? (
                 <div className="space-y-0.5">
                   <span className="text-amber-700 text-xs font-sans font-bold">
-                    Estimasi Belum Lengkap
+                    Incomplete Estimate
                   </span>
                   <div className="text-[10px] text-stone-500 font-sans">
-                    {missingPriceItems.length} item belum memiliki harga riil
+                    {missingPriceItems.length} item(s) pending real unit price
                   </div>
                 </div>
               ) : (
@@ -207,10 +207,10 @@ export const CreatePoModal = memo(function CreatePoModal({
               <AlertTriangle className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
               <div className="text-xs space-y-0.5">
                 <div className="font-bold uppercase tracking-wider text-[11px] text-amber-800">
-                  Pembuatan PO Diblokir: Supplier Belum Dipilih
+                  PO Creation Blocked: Supplier Not Selected
                 </div>
                 <div className="text-[11px] text-stone-600 leading-relaxed">
-                  Sesuai kebijakan pengadaan, PO tidak dapat dibuat tanpa supplier aktif terseleksi. Pilih salah satu vendor rekanan di bawah ini untuk melanjutkan penerbitan PO.
+                  In accordance with procurement policy, a PO cannot be generated without an active selected supplier. Please select a qualified vendor below to proceed.
                 </div>
               </div>
             </div>
@@ -363,7 +363,7 @@ export const CreatePoModal = memo(function CreatePoModal({
                 {hasMissingPrices && (
                   <span className="text-[10px] text-rose-700 font-bold uppercase tracking-wider flex items-center gap-1 font-mono">
                     <AlertCircle className="w-3.5 h-3.5" />
-                    {missingPriceItems.length} Item Perlu Harga Riil
+                    {missingPriceItems.length} Item(s) Require Real Price
                   </span>
                 )}
               </div>
@@ -372,10 +372,10 @@ export const CreatePoModal = memo(function CreatePoModal({
                 <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-800 space-y-1">
                   <div className="font-bold flex items-center gap-1.5 text-[11px] uppercase tracking-wider">
                     <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
-                    Penetapan Harga Riil Diperlukan
+                    Real Price Quotation Required
                   </div>
                   <p className="text-[11px] text-rose-700 leading-relaxed">
-                    Seluruh proses pengadaan melarang asumsi atau harga dummy Rp 0. Masukkan harga penawaran riil yang disepakati dari vendor untuk item berlabel di bawah ini sebelum merilis PO.
+                    Procurement policy strictly prohibits assumptions or dummy Rp 0 prices. Please enter the agreed vendor quotation price for the flagged items below before issuing the PO.
                   </p>
                 </div>
               )}
@@ -414,7 +414,7 @@ export const CreatePoModal = memo(function CreatePoModal({
                         {isUnpriced && (
                           <div className="text-[10px] font-bold text-amber-700 uppercase tracking-wider flex items-center gap-1">
                             <AlertCircle className="w-3 h-3 text-amber-600" />
-                            Belum Ada Harga Resmi (Wajib Isi Harga Penawaran)
+                            No Registered Price (Agreed Vendor Quote Required)
                           </div>
                         )}
                       </div>
@@ -423,7 +423,7 @@ export const CreatePoModal = memo(function CreatePoModal({
                         {isUnpriced || custom !== undefined ? (
                           <div className="flex items-center gap-1.5">
                             <span className="text-[10px] font-bold text-stone-600 uppercase tracking-wider">
-                              Harga Riil:
+                              Unit Price:
                             </span>
                             <div className="relative">
                               <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] font-mono text-stone-400">
@@ -432,7 +432,7 @@ export const CreatePoModal = memo(function CreatePoModal({
                               <input
                                 type="number"
                                 min="1"
-                                placeholder="Harga Satuan"
+                                placeholder="Unit Price"
                                 value={custom || ""}
                                 onChange={(e) => {
                                   const val = e.target.value;
@@ -728,18 +728,18 @@ export const CreatePoModal = memo(function CreatePoModal({
               disabled={isSubmitting || isSupplierBlocked || hasMissingPrices}
               title={
                 isSupplierBlocked
-                  ? "Pilih supplier terlebih dahulu"
+                  ? "Please select a supplier first"
                   : hasMissingPrices
-                    ? "Lengkapi harga riil semua item sebelum merilis PO"
-                    : "Rilis Purchase Order"
+                    ? "Enter registered prices for all items before issuing PO"
+                    : "Issue Purchase Order"
               }
             >
               {isSubmitting
                 ? "Processing..."
                 : isSupplierBlocked
-                  ? "Pilih Supplier Dulu"
+                  ? "Select Supplier First"
                   : hasMissingPrices
-                    ? "Lengkapi Harga Riil"
+                    ? "Fill Required Prices"
                     : revisingPo
                       ? "Save PO Revision"
                       : "Issue PO"}

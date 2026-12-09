@@ -5,9 +5,9 @@ import {
   prefersReducedMotion,
   observeOnceInView,
   requestScrollTriggerRefresh,
-} from "@/lib/gsap";
+} from "@/utils/gsapSetup";
 import { useSmoothScroll } from "@/contexts/SmoothScrollContext";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 
 interface KpiCounterProps {
   value: number;

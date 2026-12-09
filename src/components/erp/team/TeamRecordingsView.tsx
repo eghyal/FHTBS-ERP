@@ -24,7 +24,7 @@ import { useShare } from "@/contexts/ShareContext";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { SegmentedTabs } from "@/components/ui/Tabs";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { UserAvatar } from "@/components/shared/UserAvatar";
 import {
   type TeamMeeting,

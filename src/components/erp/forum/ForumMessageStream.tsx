@@ -27,7 +27,7 @@ import {
   Check,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
-import { cn, formatIDR } from "@/lib/utils";
+import { cn, formatIDR } from "@/utils/format";
 import { useMeetingSession } from "@/contexts/MeetingSessionContext";
 import { useToast } from "@/contexts/ToastContext";
 import { formatClockDuration } from "@/components/erp/team/teamTypes";
@@ -170,7 +170,7 @@ export const ForumMessageStream = React.memo(function ForumMessageStream({
               ref={(el) => {
                 messageRefs.current[msg.id] = el;
               }}
-              className="flex items-center justify-center my-2 group transition-all"
+              className="cv-row flex items-center justify-center my-2 group transition-all"
             >
               <div className="inline-flex items-center gap-2.5 px-4 py-2 rounded-2xl bg-white/90 border border-stone-200/80 shadow-2xs max-w-[92%] sm:max-w-[78%] text-xs text-stone-700">
                 <div className="flex-1 min-w-0 leading-relaxed">
@@ -215,7 +215,7 @@ export const ForumMessageStream = React.memo(function ForumMessageStream({
               messageRefs.current[msg.id] = el;
             }}
             className={cn(
-              "flex items-start gap-2.5 sm:gap-3 max-w-[92%] sm:max-w-[82%] group transition-all min-w-0",
+              "cv-row flex items-start gap-2.5 sm:gap-3 max-w-[92%] sm:max-w-[82%] group transition-all min-w-0",
               isMine ? "ml-auto flex-row-reverse" : "mr-auto",
             )}
           >

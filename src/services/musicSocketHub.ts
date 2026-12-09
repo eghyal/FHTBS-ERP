@@ -813,9 +813,11 @@ export function attachMusicSocketHandlers(
     async (
       payload: {
         roomId?: string;
-        op?: "ADD" | "PLAY_NOW" | "REMOVE" | "CLEAR" | "RESHUFFLE_NEXT";
+        op?: "ADD" | "PLAY_NOW" | "PLAY_NEXT" | "REMOVE" | "CLEAR" | "RESHUFFLE_NEXT" | "LOAD_PLAYLIST";
         track?: Partial<MusicTrackPayload>;
+        tracks?: Array<Partial<MusicTrackPayload>>;
         trackId?: string;
+        playImmediately?: boolean;
       },
       ack?: (res: any) => void,
     ) => {
@@ -849,7 +851,152 @@ export function attachMusicSocketHandlers(
         return;
       }
 
-      if ((op === "ADD" || op === "PLAY_NOW") && payload.track?.title && payload.track?.externalId) {
+      if (op === "PLAY_NEXT" && payload.track?.title && payload.track?.externalId) {
+        const trackSource: MusicTrackSource =
+          payload.track.trackSource === "DIRECT_AUDIO" ? "DIRECT_AUDIO" : "YOUTUBE";
+        const currentTrack = parseTrackJson(room.current_track_json);
+        const existingQueue = db
+          .prepare("SELECT * FROM music_room_tracks WHERE room_id = ? ORDER BY sort_order ASC, created_at ASC")
+          .all(roomId) as any[];
+
+        if (!currentTrack || existingQueue.length === 0) {
+          // If no current track, play immediately
+          const trackId = `MTRK-${crypto.randomBytes(5).toString("hex").toUpperCase()}`;
+          const genreLabel = inferGenreLabel(
+            payload.track.title,
+            payload.track.artist,
+            payload.track.album,
+            payload.track.genre,
+          );
+          db.prepare(
+            `INSERT INTO music_room_tracks (
+               id, room_id, track_source, external_id, title, artist, album, genre, artwork_url, stream_url, duration_sec, added_by, sort_order
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(
+            trackId,
+            roomId,
+            trackSource,
+            String(payload.track.externalId),
+            String(payload.track.title).slice(0, 220),
+            String(payload.track.artist || "Unknown Artist").slice(0, 180),
+            payload.track.album ? String(payload.track.album).slice(0, 180) : null,
+            genreLabel.slice(0, 80),
+            payload.track.artworkUrl ? String(payload.track.artworkUrl).slice(0, 500) : null,
+            payload.track.streamUrl ? String(payload.track.streamUrl).slice(0, 1000) : null,
+            Number(payload.track.durationSec || 0),
+            username,
+            1,
+          );
+          const freshRow = db.prepare("SELECT * FROM music_room_tracks WHERE id = ?").get(trackId);
+          const insertedTrack = rowToTrack(freshRow);
+          recordPlayedExternalId(roomId, insertedTrack.externalId);
+          db.prepare(
+            `UPDATE music_rooms
+             SET current_track_json = ?,
+                 is_playing = 1,
+                 playback_position_sec = 0,
+                 playback_updated_at = ?,
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?`,
+          ).run(JSON.stringify(insertedTrack), nowMs, roomId);
+        } else {
+          // Find currently active track index in existingQueue
+          const curIdx = existingQueue.findIndex((t) => t.id === currentTrack.id);
+          const curSort = curIdx >= 0 ? Number(existingQueue[curIdx].sort_order || 0) : 0;
+          const targetSort = curSort + 1;
+
+          // Shift all items with sort_order >= targetSort by +10
+          db.prepare(
+            `UPDATE music_room_tracks
+             SET sort_order = sort_order + 10
+             WHERE room_id = ? AND sort_order >= ?`,
+          ).run(roomId, targetSort);
+
+          const trackId = `MTRK-${crypto.randomBytes(5).toString("hex").toUpperCase()}`;
+          const genreLabel = inferGenreLabel(
+            payload.track.title,
+            payload.track.artist,
+            payload.track.album,
+            payload.track.genre,
+          );
+          db.prepare(
+            `INSERT INTO music_room_tracks (
+               id, room_id, track_source, external_id, title, artist, album, genre, artwork_url, stream_url, duration_sec, added_by, sort_order
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(
+            trackId,
+            roomId,
+            trackSource,
+            String(payload.track.externalId),
+            String(payload.track.title).slice(0, 220),
+            String(payload.track.artist || "Unknown Artist").slice(0, 180),
+            payload.track.album ? String(payload.track.album).slice(0, 180) : null,
+            genreLabel.slice(0, 80),
+            payload.track.artworkUrl ? String(payload.track.artworkUrl).slice(0, 500) : null,
+            payload.track.streamUrl ? String(payload.track.streamUrl).slice(0, 1000) : null,
+            Number(payload.track.durationSec || 0),
+            username,
+            targetSort,
+          );
+        }
+      } else if (op === "LOAD_PLAYLIST" && Array.isArray(payload.tracks) && payload.tracks.length > 0) {
+        const playImmediately = Boolean(payload.playImmediately);
+        if (playImmediately) {
+          db.prepare("DELETE FROM music_room_tracks WHERE room_id = ?").run(roomId);
+        }
+
+        const maxOrderRow = db
+          .prepare("SELECT COALESCE(MAX(sort_order), 0) AS max_order FROM music_room_tracks WHERE room_id = ?")
+          .get(roomId) as { max_order: number };
+        let baseOrder = Number(maxOrderRow?.max_order || 0);
+
+        let firstInsertedTrack: MusicTrackPayload | null = null;
+        for (const t of payload.tracks) {
+          if (!t.title || !t.externalId) continue;
+          baseOrder += 10;
+          const trackId = `MTRK-${crypto.randomBytes(5).toString("hex").toUpperCase()}`;
+          const trackSource: MusicTrackSource = t.trackSource === "DIRECT_AUDIO" ? "DIRECT_AUDIO" : "YOUTUBE";
+          const genreLabel = inferGenreLabel(t.title, t.artist, t.album, t.genre);
+
+          db.prepare(
+            `INSERT INTO music_room_tracks (
+               id, room_id, track_source, external_id, title, artist, album, genre, artwork_url, stream_url, duration_sec, added_by, sort_order
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(
+            trackId,
+            roomId,
+            trackSource,
+            String(t.externalId),
+            String(t.title).slice(0, 220),
+            String(t.artist || "Unknown Artist").slice(0, 180),
+            t.album ? String(t.album).slice(0, 180) : null,
+            genreLabel.slice(0, 80),
+            t.artworkUrl ? String(t.artworkUrl).slice(0, 500) : null,
+            t.streamUrl ? String(t.streamUrl).slice(0, 1000) : null,
+            Number(t.durationSec || 0),
+            username,
+            baseOrder,
+          );
+
+          if (!firstInsertedTrack) {
+            const freshRow = db.prepare("SELECT * FROM music_room_tracks WHERE id = ?").get(trackId);
+            firstInsertedTrack = rowToTrack(freshRow);
+          }
+        }
+
+        if (playImmediately && firstInsertedTrack) {
+          recordPlayedExternalId(roomId, firstInsertedTrack.externalId);
+          db.prepare(
+            `UPDATE music_rooms
+             SET current_track_json = ?,
+                 is_playing = 1,
+                 playback_position_sec = 0,
+                 playback_updated_at = ?,
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?`,
+          ).run(JSON.stringify(firstInsertedTrack), nowMs, roomId);
+        }
+      } else if ((op === "ADD" || op === "PLAY_NOW") && payload.track?.title && payload.track?.externalId) {
         const trackSource: MusicTrackSource =
           payload.track.trackSource === "DIRECT_AUDIO" ? "DIRECT_AUDIO" : "YOUTUBE";
 

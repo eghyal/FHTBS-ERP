@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/Table";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import type { BopQcParameter } from "@/components/erp/bopTypes";
 import { SPEED_FACTOR_OPTIONS } from "@/constants/production";
 

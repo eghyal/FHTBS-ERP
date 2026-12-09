@@ -1,6 +1,6 @@
 import React from "react";
 import { motion } from "motion/react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 
 interface LoaderProps {
   text?: string;

@@ -1,10 +1,10 @@
 import React from "react";
 import { Trash2 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import {
   getUpstreamProductNodes,
   analyzeBopNodeMaterialPriority,
-} from "@/utils/bopGraph";
+} from "@/utils/bopGraphUtils";
 import { type BoPStepRow, type BopProductRole } from "../bopTypes";
 
 interface BopMaterialAllocationSectionProps {

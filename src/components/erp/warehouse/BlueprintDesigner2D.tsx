@@ -10,7 +10,7 @@ import {
   Save,
   Wand2,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { Button } from "@/components/ui/Button";
 import type {
   BinStatusMetric,

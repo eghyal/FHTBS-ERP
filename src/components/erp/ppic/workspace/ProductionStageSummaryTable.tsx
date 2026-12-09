@@ -21,7 +21,7 @@ import {
 import type {
   ActiveProjectItem,
   GanttPipelineItem,
-} from "@/pages/erp/ppic/PpicPlanningHub";
+} from "@/pages/erp/ppic/PpicPlanningHubPage";
 import type { ProductionTelemetryTab } from "./ProductionTelemetryModal";
 
 interface ProductionStageSummaryTableProps {

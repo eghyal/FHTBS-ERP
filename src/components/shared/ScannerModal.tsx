@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/contexts/ToastContext";
 import { motion, AnimatePresence } from "motion/react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 
 interface ScannerModalProps {
   isOpen: boolean;

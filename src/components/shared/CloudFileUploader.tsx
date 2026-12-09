@@ -1,7 +1,7 @@
 import React, { useState, useRef } from "react";
 import { UploadCloud, CheckCircle2, AlertCircle, Loader2, X, FileText, ExternalLink } from "lucide-react";
-import { uploadUniversalFile } from "@/lib/cloudStorage";
-import { cn } from "@/lib/utils";
+import { uploadUniversalFile } from "@/services/cloudStorageService";
+import { cn } from "@/utils/format";
 
 interface CloudFileUploaderProps {
   id?: string;

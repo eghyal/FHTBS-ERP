@@ -20,7 +20,7 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { apiFetch } from "@/utils/api";
-import { formatIDR, cn } from "@/lib/utils";
+import { formatIDR, cn } from "@/utils/format";
 import { canViewDocFinancials } from "@/utils/rbacFinancials";
 import { ConfidentialBadge } from "@/components/shared/ConfidentialBadge";
 import { Button } from "@/components/ui/Button";

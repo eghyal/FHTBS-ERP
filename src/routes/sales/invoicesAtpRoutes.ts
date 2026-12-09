@@ -3,7 +3,7 @@ import db from "../../db/database.ts";
 import { requireRole, getActor } from "../../middleware/auth.ts";
 import { isValidDailyAuthKey } from "../../utils/auth.ts";
 import { logAudit } from "../../utils/audit.ts";
-import { calculateFinancialBreakdown } from "../../lib/financialEngine.ts";
+import { calculateFinancialBreakdown } from "../../services/financialCalculationService.ts";
 import {
   postCommercialInvoiceJournal,
   postFinalSettlementInvoiceJournal,

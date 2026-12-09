@@ -7,7 +7,7 @@ import {
   resolveSignerIdentity,
   useUserDirectory,
 } from "@/utils/signatureIdentity";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { ConfirmModal } from "@/components/shared/ConfirmModal";
 import { Modal } from "@/components/ui/Modal";
 import { Select } from "@/components/ui/Select";

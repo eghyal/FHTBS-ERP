@@ -1,4 +1,4 @@
-import { calculateFinancialBreakdown } from "@/lib/financialEngine";
+import { calculateFinancialBreakdown } from "@/services/financialCalculationService";
 
 export interface InvoiceFinancialDetails {
   gross_amount: number;

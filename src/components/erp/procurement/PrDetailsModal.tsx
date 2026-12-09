@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/Table";
 import { FileText } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 import { canViewDocFinancials, ConfidentialBadge } from "@/utils/rbacFinancials";
 
 interface PrDetailsModalProps {

@@ -16,7 +16,7 @@ const TOPHUB_REVEAL_SPRING = {
   mass: 0.9,
 };
 
-export const OverviewTopHub: React.FC = () => {
+export const OverviewTopHub = React.memo(function OverviewTopHub() {
   const { isDark } = useTheme();
   const { setPasswordPromptRoom } = useMusicPlayer();
   const { refreshScrollTrigger } = useSmoothScroll();
@@ -41,6 +41,9 @@ export const OverviewTopHub: React.FC = () => {
     },
     [setPasswordPromptRoom],
   );
+
+  const handleRequestExpand = useCallback(() => setStage("EXPANDED"), [setStage]);
+  const handleHide = useCallback(() => setStage("HIDDEN"), [setStage]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -191,7 +194,7 @@ export const OverviewTopHub: React.FC = () => {
               <div className="relative z-10 grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
                 <OverviewMusicPlayer
                   stage={hubStage}
-                  onRequestExpand={() => setStage("EXPANDED")}
+                  onRequestExpand={handleRequestExpand}
                 />
                 <OverviewCalendarNotes stage={hubStage} />
               </div>
@@ -200,7 +203,7 @@ export const OverviewTopHub: React.FC = () => {
                 <div className="tophub-close-bounce-wrap pointer-events-auto">
                   <button
                     type="button"
-                    onClick={() => setStage("HIDDEN")}
+                    onClick={handleHide}
                     className={`tophub-close-btn ${
                       isDark ? "tophub-close-btn--dark" : "tophub-close-btn--light"
                     } w-11 h-11 rounded-full border-0 shadow-lg inline-flex items-center justify-center transition-[opacity,transform,background-color,box-shadow] duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-400`}
@@ -217,4 +220,4 @@ export const OverviewTopHub: React.FC = () => {
       </AnimatePresence>
     </div>
   );
-};
+});

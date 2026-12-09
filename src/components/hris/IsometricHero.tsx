@@ -54,6 +54,9 @@ export const HrIsometricHero = memo(function HrIsometricHero({
   const prevIndexRef = useRef<number>(0);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const touchStartX = useRef<number | null>(null);
+  const heroContainerRef = useRef<HTMLDivElement>(null);
+  const isInViewRef = useRef<boolean>(true);
+  const tiltRafRef = useRef<number | null>(null);
 
   // Keep track of previous index to calculate smooth swoop paths
   useEffect(() => {
@@ -66,13 +69,33 @@ export const HrIsometricHero = memo(function HrIsometricHero({
     prevIndexRef.current = 0;
   }, [activeTab]);
 
+  // Pause auto-roll cleanly when offscreen
+  useEffect(() => {
+    const el = heroContainerRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) {
+          isInViewRef.current = entry.isIntersecting;
+        }
+      },
+      { threshold: 0.02 },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [activeTab]);
+
   // Resettable rolling timer that prevents double-jumps after user interaction
   const resetTimer = useCallback(() => {
     if (intervalRef.current) {
       clearInterval(intervalRef.current);
+      intervalRef.current = null;
     }
     if (!isRollingPaused) {
       intervalRef.current = setInterval(() => {
+        if (typeof document !== "undefined" && document.hidden) return;
+        if (!isInViewRef.current) return;
         setRollingIndex((prev) => (prev + 1) % 3);
       }, 4500);
     }
@@ -93,14 +116,22 @@ export const HrIsometricHero = memo(function HrIsometricHero({
     [resetTimer]
   );
 
-  // 3D Cursor Tilt Handlers
+  // 3D Cursor Tilt Handlers (rAF-throttled to avoid per-pixel mousemove re-renders)
   const handleStageMouseMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = (e.clientX - rect.left) / rect.width - 0.5; // -0.5 to 0.5
-    const y = (e.clientY - rect.top) / rect.height - 0.5; // -0.5 to 0.5
-    setMouseTilt({
-      x: y * -12, // tilt rotateX
-      y: x * 14,  // tilt rotateY
+    const target = e.currentTarget;
+    const clientX = e.clientX;
+    const clientY = e.clientY;
+    if (tiltRafRef.current !== null) return;
+    tiltRafRef.current = window.requestAnimationFrame(() => {
+      tiltRafRef.current = null;
+      const rect = target.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const x = (clientX - rect.left) / rect.width - 0.5;
+      const y = (clientY - rect.top) / rect.height - 0.5;
+      setMouseTilt({
+        x: y * -12,
+        y: x * 14,
+      });
     });
   }, []);
 
@@ -110,9 +141,21 @@ export const HrIsometricHero = memo(function HrIsometricHero({
   }, []);
 
   const handleStageMouseLeave = useCallback(() => {
+    if (tiltRafRef.current !== null) {
+      window.cancelAnimationFrame(tiltRafRef.current);
+      tiltRafRef.current = null;
+    }
     setIsHovered(false);
     setMouseTilt({ x: 0, y: 0 });
     setIsRollingPaused(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (tiltRafRef.current !== null) {
+        window.cancelAnimationFrame(tiltRafRef.current);
+      }
+    };
   }, []);
 
   // Mobile Touch Swipe Handlers
@@ -175,17 +218,28 @@ export const HrIsometricHero = memo(function HrIsometricHero({
 
   return (
     <motion.div
+      ref={heroContainerRef}
       key={`hero-${activeTab}`}
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
       className="hris-glass-panel bg-white dark:bg-[#121620]/95 relative overflow-hidden p-5 sm:p-8 md:p-10 rounded-[28px] sm:rounded-[32px] flex flex-col lg:flex-row justify-between items-start lg:items-center gap-6 sm:gap-8 border border-stone-200/90 dark:border-white/10 shadow-[0_16px_40px_-14px_rgba(18,19,24,0.07)] dark:shadow-[0_24px_60px_-15px_rgba(0,0,0,0.6)]"
     >
-      {/* Vibrant Ambient Accent Glow Layer (Refracting Through Dark Frosted Glass) */}
+      {/* Vibrant Ambient Accent Glow Layer via lightweight radial fade (no blur-[90px] GPU stalls) */}
       <div
-        className={`absolute -right-16 -top-20 w-80 sm:w-96 h-80 sm:h-96 bg-gradient-to-br ${currentTabMeta.glowClass} rounded-full blur-[90px] opacity-65 dark:opacity-85 pointer-events-none z-0`}
+        className={`absolute -right-16 -top-20 w-80 sm:w-96 h-80 sm:h-96 bg-gradient-to-br ${currentTabMeta.glowClass} rounded-full opacity-65 dark:opacity-85 pointer-events-none z-0`}
+        style={{
+          maskImage: "radial-gradient(circle at center, #000 0%, transparent 70%)",
+          WebkitMaskImage: "radial-gradient(circle at center, #000 0%, transparent 70%)",
+        }}
       />
-      <div className="absolute -left-20 -bottom-24 w-72 sm:w-88 h-72 sm:h-88 bg-gradient-to-tr from-[#FF7852]/14 via-emerald-300/14 to-transparent dark:from-[#FF5722]/26 dark:via-emerald-400/20 dark:to-transparent rounded-full blur-[85px] pointer-events-none z-0" />
+      <div
+        className="absolute -left-20 -bottom-24 w-72 sm:w-88 h-72 sm:h-88 bg-gradient-to-tr from-[#FF7852]/14 via-emerald-300/14 to-transparent dark:from-[#FF5722]/26 dark:via-emerald-400/20 dark:to-transparent rounded-full pointer-events-none z-0"
+        style={{
+          maskImage: "radial-gradient(circle at center, #000 0%, transparent 70%)",
+          WebkitMaskImage: "radial-gradient(circle at center, #000 0%, transparent 70%)",
+        }}
+      />
 
       {/* Left Block: Pure Sans-Serif Typography (Size & Weight Contrast) */}
       <div className="relative z-20 w-full lg:max-w-xl space-y-3.5 sm:space-y-4">
@@ -261,9 +315,11 @@ export const HrIsometricHero = memo(function HrIsometricHero({
       >
         {/* Isometric 3D Floor Shadow */}
         <div
-          className="absolute bottom-1 right-2 sm:right-6 lg:right-4 w-[260px] sm:w-[320px] h-[54px] sm:h-[64px] rounded-[36px] bg-[#121318]/[0.08] dark:bg-black/60 blur-2xl pointer-events-none z-0"
+          className="absolute bottom-1 right-2 sm:right-6 lg:right-4 w-[260px] sm:w-[320px] h-[54px] sm:h-[64px] rounded-[36px] bg-[#121318]/[0.07] dark:bg-black/50 pointer-events-none z-0"
           style={{
             transform: "rotateX(58deg) rotateZ(-14deg) translateY(18px)",
+            maskImage: "radial-gradient(ellipse at center, #000 0%, transparent 72%)",
+            WebkitMaskImage: "radial-gradient(ellipse at center, #000 0%, transparent 72%)",
           }}
         />
 
@@ -342,13 +398,13 @@ export const HrIsometricHero = memo(function HrIsometricHero({
                   transformPerspective: 1200,
                 }}
                 title="Click or swipe to roll 3D isometric deck"
-                className={`absolute inset-0 rounded-[22px] sm:rounded-[26px] p-3.5 sm:p-5 flex flex-col justify-between transition-colors duration-300 backdrop-blur-2xl ${
+                className={`absolute inset-0 rounded-[22px] sm:rounded-[26px] p-3.5 sm:p-5 flex flex-col justify-between transition-colors duration-300 ${
                   isDark
                     ? isFront
-                      ? "border border-white/14 shadow-[0_24px_50px_-10px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.22),inset_0_0_24px_rgba(255,255,255,0.02)]"
+                      ? "backdrop-blur-xl border border-white/14 shadow-[0_24px_50px_-10px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.22),inset_0_0_24px_rgba(255,255,255,0.02)]"
                       : isMid
-                        ? "border border-white/9 shadow-[0_16px_36px_-8px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.1)]"
-                        : "border border-white/6 shadow-[0_10px_24px_-6px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.06)]"
+                        ? "backdrop-blur-xl border border-white/9 shadow-[0_16px_36px_-8px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.1)]"
+                        : "backdrop-blur-xl border border-white/6 shadow-[0_10px_24px_-6px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.06)]"
                     : isFront
                       ? "border border-stone-200 border-r-[3px] border-b-[4px] border-r-stone-300/90 border-b-stone-300 shadow-[14px_22px_38px_-10px_rgba(18,19,24,0.18),0_4px_12px_rgba(18,19,24,0.06)]"
                       : isMid

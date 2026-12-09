@@ -13,7 +13,7 @@ import { runFullMigration } from "../db/migrator.ts";
 import { startOutboxWorker } from "../services/outboxService.ts";
 import { initShopCatalogAndSeed } from "../db/shopSeed.ts";
 import { attachTeamSocketHandlers } from "../services/teamSocketHub.ts";
-import { startTeamSlaWorker } from "../services/teamSchedulerEngine.ts";
+import { startTeamSlaWorker } from "../services/teamSchedulerService.ts";
 
 import { isOriginAllowed } from "./securityHardening.ts";
 
@@ -206,13 +206,13 @@ export function runServerStartupTasks(): void {
     startOutboxWorker(6000);
     startTeamSlaWorker(60000);
 
-    import("../services/kbbiEngine.ts")
+    import("../services/kbbiDictionaryService.ts")
       .then(({ initKbbiEngine }) => initKbbiEngine())
       .catch((err) => {
         console.warn("[KBBI-V] Startup initialization notice:", err?.message);
       });
 
-    import("../utils/qrsig.ts")
+    import("../utils/qrSignature.ts")
       .then(({ backfillAllUserQrSigKeypairs }) => {
         const count = backfillAllUserQrSigKeypairs();
         if (count > 0) {
@@ -230,7 +230,7 @@ export function runServerStartupTasks(): void {
         })
         .catch(() => {});
 
-      import("../routes/integrity.ts")
+      import("../routes/integrityRoutes.ts")
         .then(({ performStockAndGlIntegrityCheck, ensureBackupTableExists }) => {
           ensureBackupTableExists().catch(() => {});
           try {

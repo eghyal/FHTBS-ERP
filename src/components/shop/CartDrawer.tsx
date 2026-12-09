@@ -14,7 +14,7 @@ import {
   Percent,
 } from "lucide-react";
 import { CartItem, ShopProduct } from "@/types/shop";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 
 interface CartDrawerProps {
   isOpen: boolean;

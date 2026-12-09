@@ -30,7 +30,7 @@ import { useMeetingSession } from "@/contexts/MeetingSessionContext";
 import { useShare } from "@/contexts/ShareContext";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { UserAvatar } from "@/components/shared/UserAvatar";
 import {
   ERP_DEPARTMENT_OPTIONS,

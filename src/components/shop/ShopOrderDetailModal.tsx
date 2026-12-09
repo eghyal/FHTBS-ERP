@@ -8,7 +8,7 @@ import {
   ArrowRight,
   Truck,
 } from "lucide-react";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 import { Modal } from "@/components/ui/Modal";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";

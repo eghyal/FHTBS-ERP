@@ -11,7 +11,9 @@ import {
   Lock,
   Shield,
   Music2,
+  Heart,
 } from "lucide-react";
+import { cn } from "@/utils/format";
 import { useAuth } from "@/contexts/AuthContext";
 import { useMeetingSession } from "@/contexts/MeetingSessionContext";
 import { useMusicPlayer } from "@/contexts/MusicPlayerContext";
@@ -53,6 +55,8 @@ export const GlobalMusicMiniBar: React.FC = () => {
     toggleMute,
     resumeBlockedAudio,
     stopAndCloseMiniBar,
+    toggleLikeTrack,
+    likedKeySet,
   } = useMusicPlayer();
 
   const track = activeRoom?.currentTrack || null;
@@ -186,6 +190,36 @@ export const GlobalMusicMiniBar: React.FC = () => {
             aria-label="Next track"
           >
             <SkipForward className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => track && toggleLikeTrack(track)}
+            className={cn(
+              "w-7 h-7 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer shrink-0",
+              track && likedKeySet.has(`${track.trackSource}:${track.externalId}`)
+                ? "text-rose-500 hover:text-rose-600"
+                : "text-stone-400 hover:text-stone-900 dark:hover:text-stone-100",
+            )}
+            title={
+              track && likedKeySet.has(`${track.trackSource}:${track.externalId}`)
+                ? "Unlike song"
+                : "Like song"
+            }
+            aria-label={
+              track && likedKeySet.has(`${track.trackSource}:${track.externalId}`)
+                ? "Unlike song"
+                : "Like song"
+            }
+          >
+            <Heart
+              className={cn(
+                "w-3.5 h-3.5",
+                track &&
+                  likedKeySet.has(`${track.trackSource}:${track.externalId}`) &&
+                  "fill-current",
+              )}
+            />
           </button>
 
           <button

@@ -45,7 +45,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { apiFetch } from "@/utils/api";
-import { Action, hasPermission, hasGodMode } from "@/utils/pbac";
+import { Action, hasPermission, hasGodMode } from "@/utils/permissions";
 import { StationGroupOverlays } from "./StationGroupOverlays";
 import { BopFlowNode } from "@/components/erp/BopFlowNode";
 import { BopNodeInspector } from "./bop/BopNodeInspector";
@@ -59,8 +59,8 @@ import {
   computeBopCpmAndBottlenecks,
   validateBopRouting,
   DEFAULT_STANDARD_PROCESS_CT_MINUTES,
-} from "@/utils/bopGraph";
-import { cn } from "@/lib/utils";
+} from "@/utils/bopGraphUtils";
+import { cn } from "@/utils/format";
 import {
   type BoPStepRow,
   type BopEngineeringEditorProps,

@@ -9,7 +9,7 @@ import {
   Clock,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { SignatureIdentityBlock } from "@/components/shared/SignatureIdentityBlock";
 import { QrSigBadge, QrSigStampCard } from "@/components/shared/QrSigBadge";
 import { normalizeDepartmentTitle } from "@/utils/signatureIdentity";
@@ -25,19 +25,19 @@ import {
   formatCellValue,
   normalizeHorizontalAlign,
   normalizeVerticalAlign,
-} from "../../../services/docxEngine.ts";
+} from "../../../services/docxExportService.ts";
 import {
   DEPARTMENT_ROUTING_CONFIG,
   getPaperDimensions,
   extractTierFromRole,
   cleanBoldMarkdown,
-} from "./studio/config.ts";
+} from "./studio/studioConfig.ts";
 import {
   extractDocumentMeta,
   isMetaBlock,
   mmToPx,
   paginateDocumentBlocks,
-} from "../../../services/workspaceDocumentUtils.ts";
+} from "../../../services/documentExportService.ts";
 
 /** Normalize metadata items from both Studio `{ key, value }[]` and legacy `{ label, value }[]` */
 export function normalizeMetadataRows(

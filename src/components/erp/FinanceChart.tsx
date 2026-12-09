@@ -9,7 +9,7 @@ import {
   CartesianGrid,
   Legend,
 } from "recharts";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 
 export default function FinanceChart({ chartData }: { chartData: any[] }) {
   return (

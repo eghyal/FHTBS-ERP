@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { X, Plus, Minus, ShoppingBag, ShieldCheck, Truck, ArrowRight, ChevronLeft, ChevronRight, Image as ImageIcon, Package } from "lucide-react";
 import { ShopProduct } from "@/types/shop";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 import { Modal } from "@/components/ui/Modal";
 
 interface ProductDetailModalProps {

@@ -9,7 +9,7 @@ import {
   Check,
   X,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { UserAvatar } from "@/components/shared/UserAvatar";
 import type {
   IncomingDirectCall,

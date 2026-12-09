@@ -10,12 +10,12 @@ import {
   resolveSignerIdentity,
   useUserDirectory,
 } from "@/utils/signatureIdentity";
-import { generatePDF } from "@/lib/pdfGenerator";
-import { formatNumberWithDots } from "@/lib/utils";
+import { generatePDF } from "@/services/pdfExportService";
+import { formatNumberWithDots } from "@/utils/format";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { canViewDocFinancials, ConfidentialBadge } from "@/utils/rbacFinancials";
-import { angkaKeTerbilangEn as angkaKeTerbilang } from "@/lib/financialEngine";
+import { angkaKeTerbilangEn as angkaKeTerbilang } from "@/services/financialCalculationService";
 import { getInvoiceDetails } from "@/components/erp/sales/invoices/invoiceHelpers";
 
 interface InvoicePreviewModalProps {

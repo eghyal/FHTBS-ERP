@@ -1,69 +1,113 @@
-import React, { useState, useCallback, useEffect } from "react";
-import { useInterval } from "@/hooks/useInterval";
+import React, { useEffect, useRef } from "react";
+
+const LIVE_CLOCK_FORMATTER = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Jakarta",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
+
+const HEADER_CLOCK_FORMATTER = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Jakarta",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
+
+function formatLiveClockWib(date: Date): string {
+  const parts = LIVE_CLOCK_FORMATTER.formatToParts(date);
+  let year = "";
+  let month = "";
+  let day = "";
+  let hour = "";
+  let minute = "";
+  let second = "";
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    if (p.type === "year") year = p.value;
+    else if (p.type === "month") month = p.value;
+    else if (p.type === "day") day = p.value;
+    else if (p.type === "hour") hour = p.value;
+    else if (p.type === "minute") minute = p.value;
+    else if (p.type === "second") second = p.value;
+  }
+  return `${year}-${month}-${day} ${hour}:${minute}:${second} WIB`;
+}
 
 export const LiveClock = React.memo(function LiveClock() {
-  const [time, setTime] = useState("");
-
-  const updateTime = useCallback(() => {
-    const now = new Date();
-    const options: Intl.DateTimeFormatOptions = {
-      timeZone: "Asia/Jakarta",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: false,
-    };
-    const formatter = new Intl.DateTimeFormat("en-GB", options);
-    const parts = formatter.formatToParts(now);
-    const dateObj: Record<string, string> = {};
-    parts.forEach(({ type, value }) => {
-      dateObj[type] = value;
-    });
-    setTime(
-      `${dateObj.year}-${dateObj.month}-${dateObj.day} ${dateObj.hour}:${dateObj.minute}:${dateObj.second} WIB`,
-    );
-  }, []);
+  const spanRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
-    updateTime();
-  }, [updateTime]);
+    const writeTime = () => {
+      if (spanRef.current) {
+        spanRef.current.textContent = formatLiveClockWib(new Date());
+      }
+    };
 
-  useInterval(updateTime, 1000);
+    writeTime();
+    const id = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      writeTime();
+    }, 1000);
+
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        writeTime();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
 
   return (
-    <span className="text-[10px] text-stone-300 font-mono tabular-nums tracking-tighter">
-      {time}
-    </span>
+    <span
+      ref={spanRef}
+      className="text-[10px] text-stone-300 font-mono tabular-nums tracking-tighter"
+    />
   );
 });
 
 export const HeaderClock = React.memo(function HeaderClock() {
-  const [time, setTime] = useState("");
-
-  const updateTime = useCallback(() => {
-    const now = new Date();
-    const options: Intl.DateTimeFormatOptions = {
-      timeZone: "Asia/Jakarta",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: false,
-    };
-    setTime(new Intl.DateTimeFormat("en-GB", options).format(now));
-  }, []);
+  const spanRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
-    updateTime();
-  }, [updateTime]);
+    const writeTime = () => {
+      if (spanRef.current) {
+        spanRef.current.textContent = HEADER_CLOCK_FORMATTER.format(new Date());
+      }
+    };
 
-  useInterval(updateTime, 1000);
+    writeTime();
+    const id = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      writeTime();
+    }, 1000);
+
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        writeTime();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
 
   return (
-    <span className="font-mono tabular-nums text-stone-600">
-      {time || "--:--:--"}
+    <span ref={spanRef} className="font-mono tabular-nums text-stone-600">
+      --:--:--
     </span>
   );
 });

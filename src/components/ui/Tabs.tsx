@@ -1,5 +1,5 @@
 import React, { memo } from "react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 
 export interface TabItem<T extends string = string> {
   id: T;
@@ -68,7 +68,7 @@ export const SegmentedTabs = memo(function SegmentedTabs<T extends string = stri
             disabled={item.disabled}
             onClick={() => !item.disabled && onChange(item.id)}
             className={cn(
-              "inline-flex items-center justify-center gap-1.5 rounded-lg font-bold tracking-wide transition-all cursor-pointer select-none whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-400 disabled:opacity-50 disabled:cursor-not-allowed",
+              "inline-flex items-center justify-center gap-1.5 rounded-lg font-bold uppercase tracking-wider transition-all cursor-pointer select-none whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-400 disabled:opacity-50 disabled:cursor-not-allowed",
               size === "sm"
                 ? "h-7 px-2.5 text-[11px]"
                 : "h-8 px-3 text-xs",
@@ -87,7 +87,9 @@ export const SegmentedTabs = memo(function SegmentedTabs<T extends string = stri
                 {item.icon}
               </span>
             )}
-            <span className="truncate">{item.label}</span>
+            <span className="truncate uppercase tracking-wider">
+              {typeof item.label === "string" ? item.label.toUpperCase() : item.label}
+            </span>
             {displayBadge !== null && (
               <span
                 className={cn(

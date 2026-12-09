@@ -1,6 +1,6 @@
 import { useEffect, useCallback } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { localDb, InventoryItem } from "../lib/localDb";
+import { localDb, InventoryItem } from "../services/localOfflineDbService";
 import { apiFetch } from "../utils/api";
 import { useSyncEngine } from "./useSyncEngine";
 

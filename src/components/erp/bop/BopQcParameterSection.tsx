@@ -1,6 +1,6 @@
 import React from "react";
 import { Plus, Trash2, ShieldCheck } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import {
   type BoPStepRow,
   type BopQcParameter,

@@ -1,6 +1,6 @@
 import { Router } from "express";
 import db from "../../db/database.ts";
-import { isCorporateBusinessEmail } from "../../lib/scoutIntelligence.ts";
+import { isCorporateBusinessEmail } from "../../services/leadIntelligenceService.ts";
 
 function inferCorporateNameFromDomain(domain: string | null): string | null {
   if (!domain) return null;

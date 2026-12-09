@@ -1,4 +1,4 @@
-import { Action, hasPermission, hasGodMode } from "@/utils/pbac";
+import { Action, hasPermission, hasGodMode } from "@/utils/permissions";
 
 export interface NavItemConfig {
   name: string;

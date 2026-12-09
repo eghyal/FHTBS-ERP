@@ -10,11 +10,11 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { Link } from "react-router-dom";
-import { cn, getInitials } from "@/lib/utils";
+import { cn, getInitials } from "@/utils/format";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { Input } from "@/components/ui/Input";
-import { Action, hasPermission } from "@/utils/pbac";
+import { Action, hasPermission } from "@/utils/permissions";
 import { KpiCounter, useStaggerBatch } from "@/components/motion/GsapMotion";
 import { UserAvatar } from "@/components/shared/UserAvatar";
 
@@ -215,7 +215,7 @@ export const OverviewProjectMonitorGrid = React.memo(function OverviewProjectMon
             <div
               key={mon.id || i}
               data-gsap-card=""
-              className="card-elegant p-3.5 sm:p-5 rounded-xl sm:rounded-2xl flex flex-col gap-3.5 sm:gap-4"
+              className="cv-section card-elegant p-3.5 sm:p-5 rounded-xl sm:rounded-2xl flex flex-col gap-3.5 sm:gap-4"
             >
               <div className="flex flex-row justify-between items-start gap-2.5">
                 <div className="min-w-0 flex-1">
@@ -501,7 +501,7 @@ export const OverviewActionRequiredPanel = React.memo(function OverviewActionReq
               data-gsap-card=""
               to={action.link || "/erp"}
               className={cn(
-                "p-3.5 sm:p-4 rounded-xl border shrink-0 flex flex-col justify-between action-required-card group transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-stone-300",
+                "cv-row p-3.5 sm:p-4 rounded-xl border shrink-0 flex flex-col justify-between action-required-card group transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-stone-300",
                 action.priority === "HIGH"
                   ? "border-rose-200/80 bg-rose-50/40 hover:border-rose-300 hover:bg-rose-50/70"
                   : "border-stone-200/80 bg-stone-50/30 hover:border-stone-300 hover:bg-stone-50",
@@ -608,7 +608,7 @@ export const OverviewArchiveSection = React.memo(function OverviewArchiveSection
           <div
             key={p.id}
             data-gsap-card=""
-            className="bg-white border border-stone-200/80 p-3.5 sm:p-4 rounded-xl sm:rounded-2xl hover:border-stone-300 transition-all flex flex-col justify-between group shadow-2xs hover:shadow-xs"
+            className="cv-card bg-white border border-stone-200/80 p-3.5 sm:p-4 rounded-xl sm:rounded-2xl hover:border-stone-300 transition-all flex flex-col justify-between group shadow-2xs hover:shadow-xs"
           >
             <div>
               <div className="text-[10px] bg-stone-100 text-stone-500 font-bold px-2 py-0.5 rounded w-fit mb-2">

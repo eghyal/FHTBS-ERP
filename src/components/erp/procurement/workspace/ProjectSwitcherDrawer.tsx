@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 import { CONFIDENTIAL_PRICE_MASK } from "@/utils/rbacFinancials";
 import type { CandidateProject } from "../ProcurementPlanWorkspace";
 

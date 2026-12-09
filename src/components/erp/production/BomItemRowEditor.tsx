@@ -1,6 +1,6 @@
 import React, { memo } from "react";
 import { Search, AlertCircle, AlertTriangle, Trash2, ExternalLink, Lock } from "lucide-react";
-import { cn, formatNumberWithDots } from "@/lib/utils";
+import { cn, formatNumberWithDots } from "@/utils/format";
 import { Select } from "@/components/ui/Select";
 
 export interface BomRow {

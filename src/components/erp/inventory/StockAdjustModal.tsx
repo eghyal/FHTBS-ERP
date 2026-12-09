@@ -3,7 +3,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Select } from "@/components/ui/Select";
 import { Button } from "@/components/ui/Button";
 import { Sliders, ArrowUpRight, ArrowDownRight, Layers } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 
 export interface StockAdjustModalProps {
   isOpen: boolean;

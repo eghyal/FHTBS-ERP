@@ -45,9 +45,9 @@ import {
   getRoleMonitoringProfile,
   hasDesktopPermission,
   hasGodMode,
-} from "@/utils/pbac";
+} from "@/utils/permissions";
 import { safeFetchJson, apiFetch } from "@/utils/api";
-import { cn, formatIDR } from "@/lib/utils";
+import { cn, formatIDR } from "@/utils/format";
 import type {
   HubCategory,
   ApprovalDocFilter,

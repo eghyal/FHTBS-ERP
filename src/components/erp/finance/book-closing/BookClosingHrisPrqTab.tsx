@@ -9,7 +9,7 @@ import {
   TableHead,
   TableCell,
 } from "@/components/ui/Table";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 import type { ClosingWorkspaceState } from "./types";
 
 interface BookClosingHrisPrqTabProps {

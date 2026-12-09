@@ -21,10 +21,10 @@ import {
   Activity,
   Flame,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 
 import type { BopProductRole, BopQcParameter } from "./bopTypes";
-import type { BopCpmNodeMetrics, BopValidationIssue } from "@/utils/bopGraph";
+import type { BopCpmNodeMetrics, BopValidationIssue } from "@/utils/bopGraphUtils";
 
 export interface BopNodeData extends Record<string, unknown> {
   id: string;

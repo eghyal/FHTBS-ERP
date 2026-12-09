@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { useNotifications } from "@/contexts/NotificationContext";
 import {
   Users,
@@ -33,6 +33,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { useTheme } from "@/contexts/ThemeContext";
 import { ScopedLenisProvider } from "@/contexts/SmoothScrollContext";
 import { ActivityNotificationsList } from "@/components/layouts/header/ActivityNotificationsList";
+import { HeaderClock } from "@/components/layouts/header/HeaderClocks";
 
 export default function HrLayout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
@@ -46,7 +47,6 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
     clearAll,
   } = useNotifications();
 
-  const [time, setTime] = useState("");
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [isGridOpen, setIsGridOpen] = useState(false);
   const [isEditDrawerOpen, setIsEditDrawerOpen] = useState(false);
@@ -55,25 +55,6 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
   const dockRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const mainContentRef = useRef<HTMLDivElement>(null);
-
-  // Live WIB clock (ERP HeaderClock standard)
-  const updateTime = useCallback(() => {
-    const now = new Date();
-    const options: Intl.DateTimeFormatOptions = {
-      timeZone: "Asia/Jakarta",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: false,
-    };
-    setTime(new Intl.DateTimeFormat("en-GB", options).format(now));
-  }, []);
-
-  useEffect(() => {
-    updateTime();
-    const timer = setInterval(updateTime, 1000);
-    return () => clearInterval(timer);
-  }, [updateTime]);
 
   // Click outside to close user dropdown & dock pop-up
   useEffect(() => {
@@ -290,6 +271,9 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
                 <img
                   src={appLogo}
                   alt="Logo"
+                  width={24}
+                  height={24}
+                  decoding="async"
                   onError={(e) => {
                     e.currentTarget.src = "/logo.png";
                   }}
@@ -334,9 +318,7 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
               <div className="flex items-center gap-2 text-[11px] text-stone-500 font-medium">
                 <div className="flex items-center gap-1.5 bg-stone-50 px-3 py-1.5 rounded-full border border-stone-100 shadow-inner">
                   <div className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.5)]" />
-                  <span className="font-mono text-stone-600">
-                    {time || "--:--:--"}
-                  </span>
+                  <HeaderClock />
                 </div>
               </div>
 
@@ -349,6 +331,9 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
                     <img
                       src={user.avatar_url}
                       alt={user?.name || user?.username || "Avatar"}
+                      width={44}
+                      height={44}
+                      decoding="async"
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -386,6 +371,9 @@ export default function HrLayout({ children }: { children: React.ReactNode }) {
                           <img
                             src={user.avatar_url}
                             alt={user?.name || user?.username || "Avatar"}
+                            width={36}
+                            height={36}
+                            decoding="async"
                             className="w-full h-full object-cover"
                           />
                         ) : (

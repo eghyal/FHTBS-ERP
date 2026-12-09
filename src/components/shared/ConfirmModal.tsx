@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { AlertTriangle, X, Loader2 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 

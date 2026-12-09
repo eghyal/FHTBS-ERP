@@ -9,7 +9,7 @@ import {
   TableHead,
   TableCell,
 } from "@/components/ui/Table";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import type { ScmReadinessState } from "@/pages/erp/production/hub/shopFloorTypes";
 import type { ShopFloorControlTab } from "./ControlSection";
 

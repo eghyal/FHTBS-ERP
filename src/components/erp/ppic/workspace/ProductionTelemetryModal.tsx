@@ -23,12 +23,12 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/Table";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import type {
   ActiveProjectItem,
   GanttPipelineItem,
   StationLoadItem,
-} from "@/pages/erp/ppic/PpicPlanningHub";
+} from "@/pages/erp/ppic/PpicPlanningHubPage";
 
 export type ProductionTelemetryTab =
   | "DIAGNOSTICS"

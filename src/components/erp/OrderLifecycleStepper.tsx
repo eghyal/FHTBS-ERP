@@ -12,7 +12,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { apiFetch } from "@/utils/api";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 
 interface PipelineStage {
   key: string;

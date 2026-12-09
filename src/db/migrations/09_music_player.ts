@@ -50,6 +50,52 @@ export function runMusicPlayerMigrations(db: any) {
     CREATE INDEX IF NOT EXISTS idx_music_rooms_privacy ON music_rooms(privacy_mode, owner_username);
     CREATE INDEX IF NOT EXISTS idx_music_tracks_room_sort ON music_room_tracks(room_id, sort_order, created_at);
     CREATE INDEX IF NOT EXISTS idx_music_members_user ON music_room_members(username);
+
+    CREATE TABLE IF NOT EXISTS music_playlists (
+      id TEXT PRIMARY KEY,
+      owner_username TEXT NOT NULL,
+      name TEXT NOT NULL,
+      description TEXT,
+      cover_artwork_url TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS music_playlist_tracks (
+      id TEXT PRIMARY KEY,
+      playlist_id TEXT NOT NULL,
+      track_source TEXT CHECK(track_source IN ('YOUTUBE', 'DIRECT_AUDIO')) NOT NULL,
+      external_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      artist TEXT NOT NULL,
+      album TEXT,
+      genre TEXT,
+      artwork_url TEXT,
+      stream_url TEXT,
+      duration_sec REAL NOT NULL DEFAULT 0,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (playlist_id) REFERENCES music_playlists(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS music_liked_tracks (
+      username TEXT NOT NULL,
+      track_source TEXT CHECK(track_source IN ('YOUTUBE', 'DIRECT_AUDIO')) NOT NULL,
+      external_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      artist TEXT NOT NULL,
+      album TEXT,
+      genre TEXT,
+      artwork_url TEXT,
+      stream_url TEXT,
+      duration_sec REAL NOT NULL DEFAULT 0,
+      liked_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (username, external_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_music_playlists_user ON music_playlists(owner_username, created_at);
+    CREATE INDEX IF NOT EXISTS idx_music_playlist_tracks_sort ON music_playlist_tracks(playlist_id, sort_order);
+    CREATE INDEX IF NOT EXISTS idx_music_liked_tracks_user ON music_liked_tracks(username, liked_at);
   `);
 
   // Safe idempotent column additions for existing databases

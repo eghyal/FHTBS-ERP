@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { cn, getInitials } from "@/lib/utils";
+import { cn, getInitials } from "@/utils/format";
 
 export type UserAvatarSize = "xs" | "sm" | "md" | "lg" | "xl" | "2xl";
 export type UserAvatarRounded = "full" | "lg" | "xl" | "2xl";
@@ -73,6 +73,7 @@ export const UserAvatar: React.FC<UserAvatarProps> = React.memo(function UserAva
           onError={() => setImgError(true)}
           className={cn("w-full h-full object-cover", imgClassName)}
           loading="lazy"
+          decoding="async"
         />
       ) : (
         <span className="leading-none tracking-tight">{initials}</span>

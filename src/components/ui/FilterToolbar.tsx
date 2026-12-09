@@ -1,6 +1,6 @@
 import React, { memo } from "react";
 import { Search, RefreshCw, X } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { Input } from "./Input";
 import { Select, type SelectOption } from "./Select";
 import { Button } from "./Button";

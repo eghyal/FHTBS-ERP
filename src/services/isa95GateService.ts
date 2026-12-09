@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { calculateFinancialBreakdown, type TaxScheme } from "../lib/financialEngine.ts";
+import { calculateFinancialBreakdown, type TaxScheme } from "./financialCalculationService.ts";
 
 export interface GateCheckResult {
   allowed: boolean;

@@ -3,14 +3,14 @@ import db from "../../db/database.ts";
 import { requireRole } from "../../middleware/auth.ts";
 import { isValidDailyAuthKey } from "../../utils/auth.ts";
 import { logAudit } from "../../utils/audit.ts";
-import { syncProcurementTaskGantt } from "../../utils/ganttUtils.ts";
+import { syncProcurementTaskGantt } from "../../utils/ganttHelpers.ts";
 import { cacheService } from "../../services/cacheService.ts";
 import { outboxService } from "../../services/outboxService.ts";
 import {
   getNextEntitySequence,
   generateSmartSupplierCode,
 } from "../../utils/autoCoding.ts";
-import { recordWorkflowStepApproval } from "../../services/workflowEngine.ts";
+import { recordWorkflowStepApproval } from "../../services/workflowService.ts";
 import { computeSupplierBatchMetrics } from "./helpers.ts";
 
 const ALL_PR_ROLES = [

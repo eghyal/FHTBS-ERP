@@ -1,7 +1,7 @@
 import React from "react";
 import { useNavigate } from "react-router-dom";
 import { Bell } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import type { NotificationItem } from "@/contexts/NotificationContext";
 
 export interface ActivityNotificationsListProps {

@@ -13,7 +13,7 @@ import {
   ScrollTrigger,
   cleanupScrollerTriggers,
   requestScrollTriggerRefresh,
-} from "@/lib/gsap";
+} from "@/utils/gsapSetup";
 
 export interface SmoothScrollContextValue {
   lenis: Lenis | null;
@@ -69,6 +69,43 @@ function shouldPreventLenis(node: HTMLElement): boolean {
   );
 }
 
+let activeScrollTickers = 0;
+let lastScrollEventAt = 0;
+const scrollSettledListeners = new Set<() => void>();
+
+/**
+ * Returns true while any Lenis ticker is animating or within 180ms of a scroll event.
+ * Non-reactive helper so polling hooks can defer work during active scrolling without re-renders.
+ */
+export function isAnyLenisScrolling(): boolean {
+  if (activeScrollTickers > 0) return true;
+  if (typeof Date !== "undefined" && Date.now() - lastScrollEventAt < 180) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Invokes callback once active Lenis scroll animation settles.
+ */
+export function subscribeLenisScrollSettled(cb: () => void): () => void {
+  scrollSettledListeners.add(cb);
+  return () => {
+    scrollSettledListeners.delete(cb);
+  };
+}
+
+function notifyScrollSettledIfIdle() {
+  if (activeScrollTickers > 0 || scrollSettledListeners.size === 0) return;
+  scrollSettledListeners.forEach((cb) => {
+    try {
+      cb();
+    } catch {
+      // ignore subscriber errors
+    }
+  });
+}
+
 /**
  * Connects Lenis to gsap.ticker ONLY while actively scrolling/animating or touching,
  * detaching automatically once idle and pausing cleanly on hidden browser tabs.
@@ -99,11 +136,11 @@ function bindDemandSyncedLenisTicker(
     const isSettled =
       !lenis.isScrolling &&
       !lenis.isTouching &&
-      Math.abs(lenis.targetScroll - lenis.animatedScroll) < 0.08;
+      Math.abs(lenis.targetScroll - lenis.animatedScroll) < 0.15;
 
     if (isSettled) {
       idleFrames += 1;
-      if (idleFrames >= 6) {
+      if (idleFrames >= 10) {
         detachTicker();
       }
     } else {
@@ -114,9 +151,11 @@ function bindDemandSyncedLenisTicker(
   const attachTicker = () => {
     if (typeof document !== "undefined" && document.hidden) return;
     idleFrames = 0;
+    lastScrollEventAt = Date.now();
     if (!tickerAttached) {
       needsTimeSync = true;
       tickerAttached = true;
+      activeScrollTickers += 1;
       gsap.ticker.add(onTicker);
     }
   };
@@ -124,10 +163,15 @@ function bindDemandSyncedLenisTicker(
   const detachTicker = () => {
     if (!tickerAttached) return;
     tickerAttached = false;
+    activeScrollTickers = Math.max(0, activeScrollTickers - 1);
     gsap.ticker.remove(onTicker);
+    if (activeScrollTickers === 0) {
+      notifyScrollSettledIfIdle();
+    }
   };
 
   const onLenisScroll = () => {
+    lastScrollEventAt = Date.now();
     if (ScrollTrigger.getAll().length > 0) {
       ScrollTrigger.update();
     }

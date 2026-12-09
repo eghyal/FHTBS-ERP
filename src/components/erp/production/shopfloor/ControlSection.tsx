@@ -1,7 +1,7 @@
 import React from "react";
 import { Wrench, Package } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 
 export type ShopFloorControlTab =
   | "NDP_CASCADE"

@@ -2,7 +2,7 @@ import {
   type BopProductRole,
   resolveBopProductRole,
   checkHasCycle,
-} from "@/utils/bopGraph";
+} from "@/utils/bopGraphUtils";
 
 export { type BopProductRole, resolveBopProductRole, checkHasCycle };
 

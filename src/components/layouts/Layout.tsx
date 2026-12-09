@@ -7,7 +7,7 @@ import React, {
   useMemo,
 } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { useInterval } from "@/hooks/useInterval";
 import { useAuth } from "@/contexts/AuthContext";
 import {

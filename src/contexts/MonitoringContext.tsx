@@ -11,7 +11,7 @@ import {
   FORCE_DESKTOP_SESSION_KEY,
   isExemptMobileInteractivePath,
   isDesktopHeavyWorkPath,
-} from "@/utils/pbac";
+} from "@/utils/permissions";
 
 interface DesktopNoticeState {
   isOpen: boolean;

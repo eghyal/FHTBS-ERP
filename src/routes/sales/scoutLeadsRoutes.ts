@@ -1,7 +1,7 @@
 import { Router } from "express";
 import db from "../../db/database.ts";
 import { requireRole } from "../../middleware/auth.ts";
-import { runScoutIntelligence } from "../../lib/scoutIntelligence.ts";
+import { runScoutIntelligence } from "../../services/leadIntelligenceService.ts";
 import { z } from "zod";
 import { cacheService } from "../../services/cacheService.ts";
 import { outboxService } from "../../services/outboxService.ts";

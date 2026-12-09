@@ -1,7 +1,7 @@
 import React from "react";
 import { ChevronRight, Filter, RefreshCw, Search, X } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import type {
   HubCategory,
   ApprovalDocFilter,

@@ -15,7 +15,7 @@ import {
   Scan,
   ShieldAlert,
 } from "lucide-react";
-import { cn, formatCurrency } from "@/lib/utils";
+import { cn, formatCurrency } from "@/utils/format";
 import { apiFetch } from "@/utils/api";
 import { Button } from "@/components/ui/Button";
 import {

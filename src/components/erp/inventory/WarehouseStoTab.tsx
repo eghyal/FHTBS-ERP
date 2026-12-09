@@ -36,9 +36,9 @@ import {
 } from "@/components/ui/Table";
 import { AuthorizeDocModal } from "@/components/erp/AuthorizeDocModal";
 import { ReviseDocModal } from "@/components/erp/ReviseDocModal";
-import { hasGodMode } from "@/utils/pbac";
+import { hasGodMode } from "@/utils/permissions";
 import { isValidDailyAuthKey } from "@/utils/auth";
-import { cn, formatIDR } from "@/lib/utils";
+import { cn, formatIDR } from "@/utils/format";
 import type { WarehouseInventoryItem } from "./StockTable";
 
 type StoLineType = "RAW_MATERIAL" | "WIP_WOT";
@@ -952,28 +952,28 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
             type="button"
             onClick={() => setSubTab("FORM")}
             className={cn(
-              "px-3.5 py-1.5 rounded-md text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5",
+              "px-3.5 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5",
               subTab === "FORM"
                 ? "bg-white text-stone-900 shadow-2xs"
                 : "text-stone-600 hover:text-stone-900"
             )}
           >
             <FileText className="w-3.5 h-3.5" />
-            <span>{editingStoId ? `Revise ${editingStoNumber}` : "Opname Submission Form"}</span>
+            <span>{editingStoId ? `REVISE ${editingStoNumber}` : "OPNAME SUBMISSION FORM"}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setSubTab("QUEUE")}
             className={cn(
-              "px-3.5 py-1.5 rounded-md text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5",
+              "px-3.5 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5",
               subTab === "QUEUE"
                 ? "bg-white text-stone-900 shadow-2xs"
                 : "text-stone-600 hover:text-stone-900"
             )}
           >
             <Layers className="w-3.5 h-3.5" />
-            <span>Approval Queue &amp; History</span>
+            <span>APPROVAL QUEUE &amp; HISTORY</span>
             <span className="font-mono tabular-nums text-[11px] px-1.5 py-0.2 rounded bg-stone-200/70 text-stone-700">
               {sessions.length}
             </span>

@@ -10,7 +10,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { cn, formatIDR } from "@/lib/utils";
+import { cn, formatIDR } from "@/utils/format";
 import { canViewDocFinancials, ConfidentialBadge } from "@/utils/rbacFinancials";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";

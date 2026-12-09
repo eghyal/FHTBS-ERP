@@ -20,7 +20,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { PotentialCustomer, PotentialCustomerStatus } from "@/types/scout";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";

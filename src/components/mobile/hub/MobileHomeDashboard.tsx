@@ -11,7 +11,7 @@ import {
   UserCheck,
   Zap,
 } from "lucide-react";
-import { cn, formatIDR } from "@/lib/utils";
+import { cn, formatIDR } from "@/utils/format";
 import type { HubCategory, InspectorItemType } from "../monitorTypes";
 
 interface MobileHomeDashboardProps {

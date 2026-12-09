@@ -132,6 +132,8 @@ export function createSecurityHeadersMiddleware(): express.RequestHandler[] {
       "'unsafe-inline'",
       "'wasm-unsafe-eval'",
       "blob:",
+      "https://cdn.jsdelivr.net",
+      "https://www.gstatic.com",
       "https://accounts.google.com/gsi/client",
       "https://www.youtube.com",
       "https://s.ytimg.com",

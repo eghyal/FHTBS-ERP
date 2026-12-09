@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { apiFetch } from "@/utils/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { History, Activity, ChevronDown, ChevronUp } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { useLanguage } from "@/contexts/LanguageContext";
 
 interface AuditLog {

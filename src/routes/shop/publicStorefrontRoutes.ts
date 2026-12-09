@@ -1,7 +1,7 @@
 import { Router } from "express";
 import db from "../../db/database.ts";
 import crypto from "crypto";
-import { calculateFinancialBreakdown } from "../../lib/financialEngine.ts";
+import { calculateFinancialBreakdown } from "../../services/financialCalculationService.ts";
 import {
   getNextEntitySequence,
   generateSmartCustomerCode,

@@ -11,7 +11,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { Select } from "@/components/ui/Select";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import {
   type BoPStepRow,
   type BopQcParameter,

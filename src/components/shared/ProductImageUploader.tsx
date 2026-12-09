@@ -11,8 +11,8 @@ import {
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
-import { uploadUniversalFile } from "@/lib/cloudStorage";
-import { optimizeProductImage } from "@/lib/imageOptimizer";
+import { uploadUniversalFile } from "@/services/cloudStorageService";
+import { optimizeProductImage } from "@/utils/imageCompression";
 
 export interface ProductImageUploaderProps {
   id?: string;

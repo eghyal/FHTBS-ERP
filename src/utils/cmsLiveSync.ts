@@ -1,5 +1,5 @@
 import { io, Socket } from "socket.io-client";
-import { invalidateSmartCache } from "./smartCache";
+import { invalidateSmartCache } from "./clientCache";
 
 export type CmsPageKey = "public" | "shop" | "careers" | string;
 

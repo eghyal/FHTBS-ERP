@@ -180,6 +180,18 @@ export default defineConfig({
         }
       },
     },
+    {
+      name: "external-three-cdn",
+      resolveId(source) {
+        if (
+          source === "three" ||
+          source.startsWith("three/examples/jsm/") ||
+          source === "three-pathfinding"
+        ) {
+          return { id: source, external: true };
+        }
+      },
+    },
     react(),
     tailwindcss(),
     lightweightPwaPlugin(),
@@ -202,15 +214,6 @@ export default defineConfig({
   },
   optimizeDeps: {
     entries: ["index.html"],
-    exclude: [
-      "onnxruntime-web",
-      "@huggingface/transformers",
-      "recast-navigation",
-      "@recast-navigation/core",
-      "@recast-navigation/generators",
-      "@recast-navigation/three",
-      "@recast-navigation/wasm",
-    ],
     include: [
       "react",
       "react-dom",
@@ -221,7 +224,6 @@ export default defineConfig({
       "recharts",
       "qrcode",
       "qrcode.react",
-      "date-fns",
       "socket.io-client",
       "zustand",
       "clsx",
@@ -241,6 +243,7 @@ export default defineConfig({
     reportCompressedSize: false,
     chunkSizeWarningLimit: 1500,
     rollupOptions: {
+      external: ["three", /^three\/examples\/jsm\//, "three-pathfinding"],
       output: {
         manualChunks(id) {
           if (id.includes("node_modules")) {
@@ -258,9 +261,6 @@ export default defineConfig({
             if (id.includes("/node_modules/motion/") || id.includes("/node_modules/framer-motion/")) {
               return "vendor-motion";
             }
-            if (id.includes("/node_modules/three/")) {
-              return "vendor-three";
-            }
             if (
               id.includes("/node_modules/recharts/") ||
               id.includes("/node_modules/@xyflow/") ||
@@ -268,12 +268,7 @@ export default defineConfig({
             ) {
               return "vendor-viz";
             }
-            if (
-              id.includes("/node_modules/jspdf/") ||
-              id.includes("/node_modules/jspdf-autotable/") ||
-              id.includes("/node_modules/html-to-image/") ||
-              id.includes("/node_modules/html2canvas/")
-            ) {
+            if (id.includes("/node_modules/html-to-image/")) {
               return "vendor-pdf";
             }
             if (
@@ -283,27 +278,17 @@ export default defineConfig({
             ) {
               return "vendor-qrcode";
             }
-            if (
-              id.includes("/node_modules/@mediapipe/") ||
-              id.includes("/node_modules/onnxruntime-web/")
-            ) {
-              return "vendor-vision";
-            }
             if (id.includes("/node_modules/@supabase/")) {
               return "vendor-supabase";
             }
             if (id.includes("/node_modules/react-markdown/")) {
               return "vendor-markdown";
             }
-            if (id.includes("/node_modules/firebase/") || id.includes("/node_modules/@firebase/")) {
-              return "vendor-firebase";
-            }
             if (
               id.includes("/node_modules/dexie/") ||
               id.includes("/node_modules/papaparse/") ||
               id.includes("/node_modules/zod/") ||
-              id.includes("/node_modules/zustand/") ||
-              id.includes("/node_modules/date-fns/")
+              id.includes("/node_modules/zustand/")
             ) {
               return "vendor-data";
             }

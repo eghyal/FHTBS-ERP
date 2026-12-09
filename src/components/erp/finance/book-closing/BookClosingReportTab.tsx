@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/Table";
 import { PrintTemplate } from "@/components/erp/PrintTemplate";
 import { PdfPreviewWrapper } from "@/components/shared/PdfPreviewWrapper";
-import { formatIDR, cn } from "@/lib/utils";
+import { formatIDR, cn } from "@/utils/format";
 import type { ClosingWorkspaceState } from "./types";
 
 interface BookClosingReportTabProps {

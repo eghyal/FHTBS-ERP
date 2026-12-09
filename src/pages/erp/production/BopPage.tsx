@@ -108,7 +108,7 @@ export default function BopEngineeringPage() {
   return (
     <div className="space-y-5 pb-20">
       <PageHeader
-        title="Bill of Process"
+        title="BILL OF PROCESS"
         subtitle="Process route, CPM critical path & workstation declaration"
         icon={<GitFork className="w-5 h-5" />}
         actions={
@@ -141,8 +141,8 @@ export default function BopEngineeringPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-0.5">
             <div className="flex items-center gap-2">
-              <h3 className="text-xs font-bold text-stone-900 dark:text-stone-100">
-                Manufacturing Project
+              <h3 className="text-xs font-bold uppercase tracking-wider text-stone-900 dark:text-stone-100">
+                MANUFACTURING PROJECT
               </h3>
               {hasUnsavedBopChanges && (
                 <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
@@ -155,22 +155,36 @@ export default function BopEngineeringPage() {
             </p>
           </div>
 
-          <div className="w-full sm:w-80">
+          <div className="w-full sm:w-88">
             <Select
               value={selectedProject}
               onChange={(e) => handleProjectSelectChange(e.target.value)}
               disabled={isLoadingProjects && projects.length === 0}
-              className="rounded-xl border-stone-200 dark:border-stone-700 focus:ring-stone-900 focus:border-stone-900 font-semibold text-xs"
-            >
-              <option value="">
-                {isLoadingProjects ? "Loading projects..." : "-- Select Project --"}
-              </option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {`[${p.spk_number || p.id}] ${p.name}`}
-                </option>
-              ))}
-            </Select>
+              leftIcon={<Layers className="w-3.5 h-3.5" />}
+              placeholder={
+                isLoadingProjects
+                  ? "Loading projects..."
+                  : "Select manufacturing project..."
+              }
+              searchPlaceholder="Search SPK or project name..."
+              options={projects.map((p) => ({
+                value: p.id,
+                label: `${p.spk_number ? `${p.spk_number} · ` : ""}${p.name}`,
+                description: `${p.customer_name || "Internal Order"} · ${p.qty ?? 1} ${p.uom || "PCS"}`,
+                badge:
+                  p.bop_status === "AUTHORIZED"
+                    ? "Authorized"
+                    : p.bop_status === "DRAFT"
+                      ? "Draft"
+                      : "Pending",
+                badgeTone:
+                  p.bop_status === "AUTHORIZED"
+                    ? "success"
+                    : p.bop_status === "DRAFT"
+                      ? "info"
+                      : "neutral",
+              }))}
+            />
           </div>
         </div>
       </div>

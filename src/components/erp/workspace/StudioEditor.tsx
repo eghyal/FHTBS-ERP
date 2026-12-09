@@ -7,14 +7,14 @@ import {
   CATEGORY_META,
   newBlockId,
   buildBlock,
-} from "./studio/config";
+} from "./studio/studioConfig";
 import { useCanvaStudioState } from "./studio/useStudioState";
-import { StudioToolbar, StudioStatusBar } from "./studio/Toolbar";
-import { StudioCanvas } from "./studio/Canvas";
-import { LayerPanel, StudioInspector } from "./studio/LayerPanel";
+import { StudioToolbar, StudioStatusBar } from "./studio/DocumentToolbar";
+import { StudioCanvas } from "./studio/DocumentCanvas";
+import { LayerPanel, StudioInspector } from "./studio/DocumentOutlinePanel";
 import { LeftReviewRail } from "./studio/LeftReviewRail";
 import { WorkspaceStudioPanels } from "./studio/WorkspaceStudioPanels";
-import { ExportEngine, useExportEngine } from "./studio/ExportEngine";
+import { ExportEngine, useExportEngine } from "./studio/DocumentExportEngine";
 
 export function CanvaStudioEditor(props: CanvaStudioEditorProps) {
   const state = useCanvaStudioState(props);

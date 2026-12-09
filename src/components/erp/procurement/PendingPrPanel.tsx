@@ -17,7 +17,7 @@ import {
   TableHead,
   TableCell,
 } from "@/components/ui/Table";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 
 interface PendingPrQueuePanelProps {
   isLoading: boolean;

@@ -1,6 +1,6 @@
 import React from "react";
 import { Trash2, ShieldCheck, Package, CheckCircle2, Workflow } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { Button } from "@/components/ui/Button";
 import {
   Table,

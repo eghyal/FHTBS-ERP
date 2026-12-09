@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { calculateTieredOvertimePay } from "../lib/hrisEngine.ts";
+import { calculateTieredOvertimePay } from "./hrisCalculationService.ts";
 
 export interface ProjectLaborBreakdown {
   totalLaborCost: number;

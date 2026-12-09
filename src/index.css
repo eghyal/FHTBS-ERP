@@ -230,10 +230,22 @@ html:not(.dark) .hris-theme button.bg-stone-900:hover {
   transform: translate3d(0, 0, 0);
 }
 
-/* Viewport Off-Screen Render Optimization for Long Mobile Lists & Catalogs */
-.cv-auto {
+/* Viewport Off-Screen Render Optimization for Long Lists, Sections & Data Tables */
+.cv-auto,
+.cv-section {
   content-visibility: auto;
   contain-intrinsic-size: auto 360px;
+}
+
+.cv-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 140px;
+}
+
+.cv-row,
+.cv-tbody > tr {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
 }
 
 /* Global visual refinements */

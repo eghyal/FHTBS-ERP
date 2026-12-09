@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { Plus, Check, Eye, Package } from "lucide-react";
 import { ShopProduct } from "@/types/shop";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 
 interface ProductCardProps {
   product: ShopProduct;

@@ -12,7 +12,7 @@ import {
   Briefcase,
   ShieldCheck,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import {
   DEFAULT_PUBLIC_CMS,
   extractScenePaletteFromImage,
@@ -524,6 +524,9 @@ export function PublicHeader({
             <img
               src="/logo.png"
               alt="Paving Joss Logo"
+              width={36}
+              height={36}
+              decoding="async"
               className="h-8 md:h-9 w-auto object-contain shrink-0"
               referrerPolicy="no-referrer"
               crossOrigin="anonymous"
@@ -864,6 +867,10 @@ export function PublicFooter({
             <img
               src="/logo.png"
               alt="Paving Joss Logo"
+              width={24}
+              height={24}
+              loading="lazy"
+              decoding="async"
               className="h-6 w-auto object-contain shrink-0"
               referrerPolicy="no-referrer"
               crossOrigin="anonymous"

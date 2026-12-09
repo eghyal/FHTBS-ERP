@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, Package, Search } from "lucide-react";
-import { cn, formatIDR } from "@/lib/utils";
+import { cn, formatIDR } from "@/utils/format";
 
 export interface QuotationCatalogItem {
   id: string;
@@ -109,7 +109,14 @@ export const QuotationItemAutocomplete = React.memo<QuotationItemAutocompletePro
       if (!isOpen) return;
       updatePosition();
 
-      const handleReposition = () => updatePosition();
+      let repositionRaf = 0;
+      const handleReposition = () => {
+        if (repositionRaf) return;
+        repositionRaf = requestAnimationFrame(() => {
+          repositionRaf = 0;
+          updatePosition();
+        });
+      };
       const handleOutsideMouseDown = (e: MouseEvent) => {
         const target = e.target as Node;
         if (
@@ -122,10 +129,14 @@ export const QuotationItemAutocomplete = React.memo<QuotationItemAutocompletePro
       };
 
       window.addEventListener("resize", handleReposition);
-      window.addEventListener("scroll", handleReposition, true);
+      window.addEventListener("scroll", handleReposition, {
+        capture: true,
+        passive: true,
+      });
       document.addEventListener("mousedown", handleOutsideMouseDown);
 
       return () => {
+        if (repositionRaf) cancelAnimationFrame(repositionRaf);
         window.removeEventListener("resize", handleReposition);
         window.removeEventListener("scroll", handleReposition, true);
         document.removeEventListener("mousedown", handleOutsideMouseDown);

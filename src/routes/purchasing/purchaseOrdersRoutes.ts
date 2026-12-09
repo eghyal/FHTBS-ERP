@@ -3,10 +3,10 @@ import db from "../../db/database.ts";
 import { requireRole } from "../../middleware/auth.ts";
 import { isValidDailyAuthKey } from "../../utils/auth.ts";
 import { logAudit } from "../../utils/audit.ts";
-import { syncProcurementTaskGantt } from "../../utils/ganttUtils.ts";
-import { calculateFinancialBreakdown, type TaxScheme } from "../../lib/financialEngine.ts";
+import { syncProcurementTaskGantt } from "../../utils/ganttHelpers.ts";
+import { calculateFinancialBreakdown, type TaxScheme } from "../../services/financialCalculationService.ts";
 import { outboxService } from "../../services/outboxService.ts";
-import { recordWorkflowStepApproval } from "../../services/workflowEngine.ts";
+import { recordWorkflowStepApproval } from "../../services/workflowService.ts";
 import {
   rollbackPrItemsForPlanOrWave,
   reconcileWaveAndPlanLifecycleByPo,
@@ -39,7 +39,7 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
         // 1. Strict validation: PO cannot be created without a selected supplier
         if (!supplier_id || String(supplier_id).trim() === "") {
           return res.status(400).json({
-            error: "Pembuatan PO diblokir: Supplier wajib dipilih sebelum merilis PO.",
+            error: "PO creation blocked: A supplier must be selected before issuing the PO.",
           });
         }
 
@@ -51,20 +51,20 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
 
         if (!supRow) {
           return res.status(400).json({
-            error: "Pembuatan PO diblokir: Supplier yang dipilih tidak valid atau tidak terdaftar dalam sistem.",
+            error: "PO creation blocked: The selected supplier is invalid or not registered in the system.",
           });
         }
 
         if (supRow.status === "INACTIVE" || Boolean(supRow.is_blacklisted)) {
           return res.status(400).json({
-            error: `Pembuatan PO diblokir: Supplier "${supRow.name}" berstatus non-aktif atau diblacklist. Pilih supplier aktif lainnya.`,
+            error: `PO creation blocked: Supplier "${supRow.name}" is inactive or blacklisted. Please choose an active supplier.`,
           });
         }
 
         // 2. Strict validation: At least one PR item must be selected
         if (!pr_item_ids || !Array.isArray(pr_item_ids) || pr_item_ids.length === 0) {
           return res.status(400).json({
-            error: "Pembuatan PO diblokir: Tidak ada item PR yang dipilih untuk dibuatkan PO.",
+            error: "PO creation blocked: No PR items selected for PO creation.",
           });
         }
 
@@ -145,13 +145,13 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
               .get(prItemId) as any;
               
             if (!prItemInfo) {
-              const err: any = new Error(`Item PR ID ${prItemId} tidak ditemukan.`);
+              const err: any = new Error(`PR item ID ${prItemId} was not found.`);
               err.statusCode = 400;
               throw err;
             }
 
             if (prItemInfo.po_id) {
-               const err: any = new Error("Satu atau lebih item PR sudah teralokasi pada PO lain.");
+               const err: any = new Error("One or more PR items are already assigned to another PO.");
                err.statusCode = 400;
                throw err;
             }
@@ -202,7 +202,7 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
               const itemRow = db.prepare("SELECT item_code, name FROM items WHERE id = ?").get(prItemInfo.item_id) as any;
               const itemLabel = itemRow ? `${itemRow.item_code} (${itemRow.name})` : `Item ID ${prItemInfo.item_id}`;
               const err: any = new Error(
-                `Pembuatan PO diblokir: Item "${itemLabel}" belum memiliki harga satuan riil. Seluruh proses pengadaan melarang asumsi atau harga dummy. Masukkan harga penawaran riil sebelum membuat PO.`,
+                `PO creation blocked: Item "${itemLabel}" does not have a registered unit price. Procurement policy strictly prohibits assumptions or dummy pricing. Please enter the agreed quote price before issuing the PO.`,
               );
               err.statusCode = 400;
               throw err;
@@ -336,8 +336,8 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
 
         res.json({ success: true, id: poId, po_number: finalPoNumber });
       } catch (error: any) {
-        console.error(error);
         const isBlocked =
+          String(error?.message || "").includes("blocked") ||
           String(error?.message || "").includes("diblokir") ||
           String(error?.message || "").includes("HARD STOP");
         const statusCode = Number(error?.statusCode) || (isBlocked ? 400 : 500);

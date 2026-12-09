@@ -13,7 +13,7 @@ import {
   Receipt,
 } from "lucide-react";
 import { CartItem, CheckoutFormState } from "@/types/shop";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 import { getDetailsByPostalCode } from "./OrderSuccessModal";
 import { Modal } from "@/components/ui/Modal";
 

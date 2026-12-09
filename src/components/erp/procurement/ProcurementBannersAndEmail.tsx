@@ -1,7 +1,7 @@
 import React from "react";
 import { Layers } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 
 export interface HighVolumeProjectIndication {
   project_id: string;

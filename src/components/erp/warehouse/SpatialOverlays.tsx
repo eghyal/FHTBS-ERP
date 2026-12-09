@@ -35,7 +35,7 @@ import {
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { Modal } from "@/components/ui/Modal";
 import type {
   BinStatusMetric,

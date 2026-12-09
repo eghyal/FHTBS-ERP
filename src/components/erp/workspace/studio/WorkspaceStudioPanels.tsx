@@ -16,13 +16,13 @@ import {
   Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import type { MailMergeSourceRecord, MailMergeSourceType } from "@/types/workspace";
 import {
   compareDocumentVersions,
   extractMergeTokensFromBlocks,
   stripMetaBlocks,
-} from "@/services/workspaceDocumentUtils";
+} from "@/services/documentExportService";
 import type { CanvaStudioState } from "./useStudioState";
 
 export function WorkspaceStudioPanels({ state }: { state: CanvaStudioState }) {

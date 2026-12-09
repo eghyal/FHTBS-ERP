@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useMemo, useCallback } from "react"
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 import { useAuth } from "@/contexts/AuthContext";
 import { canViewDocFinancials } from "@/utils/rbacFinancials";
 import {
@@ -252,14 +252,31 @@ export const InteractiveWaveGanttCanvas: React.FC<
   // Active Bar Drag/Resize State
   const [dragState, setDragState] = useState<WaveDragState | null>(null);
 
+  const thumbRafRef = useRef<number>(0);
+
   const refreshViewportThumb = useCallback(() => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    const sw = Math.max(1, el.scrollWidth);
-    const cw = el.clientWidth;
-    const leftPct = Math.max(0, Math.min(100, (el.scrollLeft / sw) * 100));
-    const widthPct = Math.max(10, Math.min(100, (cw / sw) * 100));
-    setViewportThumb({ leftPct, widthPct });
+    if (thumbRafRef.current) return;
+    thumbRafRef.current = requestAnimationFrame(() => {
+      thumbRafRef.current = 0;
+      const el = scrollContainerRef.current;
+      if (!el) return;
+      const sw = Math.max(1, el.scrollWidth);
+      const cw = el.clientWidth;
+      const leftPct = Math.max(0, Math.min(100, (el.scrollLeft / sw) * 100));
+      const widthPct = Math.max(10, Math.min(100, (cw / sw) * 100));
+      setViewportThumb((prev) =>
+        Math.abs(prev.leftPct - leftPct) < 0.05 &&
+        Math.abs(prev.widthPct - widthPct) < 0.05
+          ? prev
+          : { leftPct, widthPct },
+      );
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (thumbRafRef.current) cancelAnimationFrame(thumbRafRef.current);
+    };
   }, []);
 
   useEffect(() => {

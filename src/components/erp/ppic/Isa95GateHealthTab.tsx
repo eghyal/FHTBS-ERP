@@ -11,7 +11,7 @@ import { useToast } from "@/contexts/ToastContext";
 import { apiFetch } from "@/utils/api";
 import { Button } from "@/components/ui/Button";
 import { SectionCard } from "@/components/ui/SectionCard";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 
 interface Isa95GateStage {
   gate_id: string;

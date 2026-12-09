@@ -1,6 +1,6 @@
 import React, { memo } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { Button } from "./Button";
 
 export interface DataPaginationProps {

@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/Button";
 import type {
   ActiveProjectItem,
   GanttPipelineItem,
-} from "@/pages/erp/ppic/PpicPlanningHub";
+} from "@/pages/erp/ppic/PpicPlanningHubPage";
 
 interface ProductionSummaryBarProps {
   project: ActiveProjectItem;

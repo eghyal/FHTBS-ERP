@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from "react";
-import { localDb } from "../lib/localDb";
+import { localDb } from "../services/localOfflineDbService";
 import { useNotifications } from "../contexts/NotificationContext";
 
 export function useSyncEngine() {

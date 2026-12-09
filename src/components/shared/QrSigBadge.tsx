@@ -1,6 +1,6 @@
 import React from "react";
 import { QRCodeSVG } from "qrcode.react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { useQrSigStamp } from "@/utils/signatureIdentity";
 
 export interface QrSigBadgeProps {

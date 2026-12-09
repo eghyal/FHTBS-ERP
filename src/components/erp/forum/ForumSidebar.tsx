@@ -1,6 +1,6 @@
 import React from "react";
 import { MessageSquare, Plus, Search, Users, X } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { Button } from "@/components/ui/Button";
 import { UserAvatar } from "@/components/shared/UserAvatar";
 import {
@@ -211,7 +211,7 @@ export const ForumSidebar = React.memo(function ForumSidebar({
                 key={thread.id}
                 onClick={() => setSelectedThread(thread)}
                 className={cn(
-                  "px-4 py-3.5 flex items-center gap-3.5 cursor-pointer relative transition-all group/item",
+                  "cv-row px-4 py-3.5 flex items-center gap-3.5 cursor-pointer relative transition-all group/item",
                   isSelected
                     ? "bg-stone-100/90"
                     : isUnread

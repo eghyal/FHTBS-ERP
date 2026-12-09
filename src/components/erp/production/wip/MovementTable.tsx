@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
   Search,
   RefreshCw,
@@ -17,6 +17,7 @@ import { apiFetch } from "@/utils/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useToast } from "@/contexts/ToastContext";
+import { useInterval } from "@/hooks/useInterval";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
@@ -31,7 +32,7 @@ import {
   TableCell,
   TableEmpty,
 } from "@/components/ui/Table";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 
 interface WipMovementEvent {
   id: string;
@@ -65,6 +66,136 @@ interface WipMovementTableProps {
   className?: string;
 }
 
+function getEventBadgeVariant(type: WipMovementEvent["event_type"]) {
+  switch (type) {
+    case "WOT_COMPLETE":
+      return "success";
+    case "START":
+    case "QR_SCAN":
+      return "info";
+    case "RESUME":
+    case "TRANSFER":
+      return "warning";
+    case "NDP_BLOCK":
+    case "LINE_STOP":
+    case "HOLD":
+      return "danger";
+    default:
+      return "default";
+  }
+}
+
+const WipMovementRow = React.memo(function WipMovementRow({
+  evt,
+  density,
+  onViewTag,
+}: {
+  evt: WipMovementEvent;
+  density: "compact" | "comfortable";
+  onViewTag?: (tagNumber: string) => void;
+}) {
+  return (
+    <TableRow className={density === "compact" ? "text-xs" : ""}>
+      <TableCell
+        className={cn(
+          "font-mono tabular-nums text-stone-600 whitespace-nowrap",
+          density === "compact" && "py-2"
+        )}
+      >
+        {new Date(evt.timestamp).toLocaleString("id-ID", {
+          day: "2-digit",
+          month: "short",
+          hour: "2-digit",
+          minute: "2-digit",
+        })}
+      </TableCell>
+
+      <TableCell className={density === "compact" ? "py-2" : ""}>
+        <Badge variant={getEventBadgeVariant(evt.event_type)}>
+          {evt.event_type}
+        </Badge>
+      </TableCell>
+
+      <TableCell className={density === "compact" ? "py-2" : ""}>
+        <button
+          type="button"
+          onClick={() => onViewTag && onViewTag(evt.tag_number)}
+          className="font-mono tabular-nums font-bold text-stone-900 hover:text-amber-700 hover:underline transition-colors cursor-pointer"
+        >
+          {evt.tag_number}
+        </button>
+      </TableCell>
+
+      <TableCell className={density === "compact" ? "py-2" : ""}>
+        <div className="font-bold text-stone-900 truncate max-w-[220px]">
+          {evt.project_name || "Production Project"}
+        </div>
+        <div className="text-[11px] text-stone-500 font-mono tabular-nums">
+          {evt.spk_number || "-"}
+        </div>
+      </TableCell>
+
+      <TableCell
+        className={cn(
+          "text-stone-700 font-medium",
+          density === "compact" && "py-2"
+        )}
+      >
+        {evt.from_station_id && evt.to_station_id ? (
+          <span className="inline-flex items-center gap-1.5">
+            <span>{evt.from_station_id}</span>
+            <ArrowRight className="w-3 h-3 text-stone-400" />
+            <span className="font-semibold text-stone-900">
+              {evt.to_station_id}
+            </span>
+          </span>
+        ) : (
+          <span>
+            {evt.to_station_id || evt.from_station_id || "Floor Station"}
+          </span>
+        )}
+      </TableCell>
+
+      <TableCell
+        className={cn(
+          "text-right font-mono tabular-nums",
+          density === "compact" && "py-2"
+        )}
+      >
+        <span className="font-bold text-emerald-700">{evt.good_units}</span>
+        <span className="text-stone-300 mx-1">/</span>
+        <span
+          className={cn(
+            evt.reject_units > 0
+              ? "text-rose-600 font-bold"
+              : "text-stone-400"
+          )}
+        >
+          {evt.reject_units}
+        </span>
+      </TableCell>
+
+      <TableCell
+        className={cn(
+          "font-mono tabular-nums text-stone-600",
+          density === "compact" && "py-2"
+        )}
+      >
+        {evt.machine_code || "-"}
+      </TableCell>
+
+      <TableCell
+        className={cn(
+          "text-stone-800 font-medium",
+          density === "compact" && "py-2"
+        )}
+      >
+        {evt.user_name}
+      </TableCell>
+    </TableRow>
+  );
+});
+
 export function WipMovementTable({ onViewTag, className }: WipMovementTableProps) {
   const { user } = useAuth();
   const { showToast } = useToast();
@@ -87,7 +218,7 @@ export function WipMovementTable({ onViewTag, className }: WipMovementTableProps
     );
   }, [user]);
 
-  const fetchMovements = async () => {
+  const fetchMovements = useCallback(async () => {
     setIsLoading(true);
     try {
       const res = await apiFetch("/api/wip/movements?limit=100", {}, user?.username);
@@ -107,13 +238,13 @@ export function WipMovementTable({ onViewTag, className }: WipMovementTableProps
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [user?.username, showToast]);
 
   useEffect(() => {
     fetchMovements();
-    const interval = setInterval(fetchMovements, 30000);
-    return () => clearInterval(interval);
-  }, []);
+  }, [fetchMovements]);
+
+  useInterval(fetchMovements, 30000);
 
   const stationsList = useMemo(() => {
     const st = new Set<string>();
@@ -220,25 +351,6 @@ export function WipMovementTable({ onViewTag, className }: WipMovementTableProps
     link.click();
     document.body.removeChild(link);
     showToast("CSV exported successfully.", "success");
-  };
-
-  const getEventBadgeVariant = (type: WipMovementEvent["event_type"]) => {
-    switch (type) {
-      case "WOT_COMPLETE":
-        return "success";
-      case "START":
-      case "QR_SCAN":
-        return "info";
-      case "RESUME":
-      case "TRANSFER":
-        return "warning";
-      case "NDP_BLOCK":
-      case "LINE_STOP":
-      case "HOLD":
-        return "danger";
-      default:
-        return "default";
-    }
   };
 
   return (
@@ -408,96 +520,12 @@ export function WipMovementTable({ onViewTag, className }: WipMovementTableProps
             />
           ) : (
             filteredEvents.map((evt) => (
-              <TableRow
+              <WipMovementRow
                 key={evt.id}
-                className={density === "compact" ? "text-xs" : ""}
-              >
-                <TableCell
-                  className={cn(
-                    "font-mono tabular-nums text-stone-600 whitespace-nowrap",
-                    density === "compact" && "py-2"
-                  )}
-                >
-                  {new Date(evt.timestamp).toLocaleString("id-ID", {
-                    day: "2-digit",
-                    month: "short",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}
-                </TableCell>
-
-                <TableCell className={density === "compact" ? "py-2" : ""}>
-                  <Badge variant={getEventBadgeVariant(evt.event_type)}>
-                    {evt.event_type}
-                  </Badge>
-                </TableCell>
-
-                <TableCell className={density === "compact" ? "py-2" : ""}>
-                  <button
-                    type="button"
-                    onClick={() => onViewTag && onViewTag(evt.tag_number)}
-                    className="font-mono tabular-nums font-bold text-stone-900 hover:text-amber-700 hover:underline transition-colors cursor-pointer"
-                  >
-                    {evt.tag_number}
-                  </button>
-                </TableCell>
-
-                <TableCell className={density === "compact" ? "py-2" : ""}>
-                  <div className="font-bold text-stone-900 truncate max-w-[220px]">
-                    {evt.project_name || "Production Project"}
-                  </div>
-                  <div className="text-[11px] text-stone-500 font-mono tabular-nums">
-                    {evt.spk_number || "-"}
-                  </div>
-                </TableCell>
-
-                <TableCell className={cn("text-stone-700 font-medium", density === "compact" && "py-2")}>
-                  {evt.from_station_id && evt.to_station_id ? (
-                    <span className="inline-flex items-center gap-1.5">
-                      <span>{evt.from_station_id}</span>
-                      <ArrowRight className="w-3 h-3 text-stone-400" />
-                      <span className="font-semibold text-stone-900">{evt.to_station_id}</span>
-                    </span>
-                  ) : (
-                    <span>{evt.to_station_id || evt.from_station_id || "Floor Station"}</span>
-                  )}
-                </TableCell>
-
-                <TableCell
-                  className={cn(
-                    "text-right font-mono tabular-nums",
-                    density === "compact" && "py-2"
-                  )}
-                >
-                  <span className="font-bold text-emerald-700">{evt.good_units}</span>
-                  <span className="text-stone-300 mx-1">/</span>
-                  <span
-                    className={cn(
-                      evt.reject_units > 0 ? "text-rose-600 font-bold" : "text-stone-400"
-                    )}
-                  >
-                    {evt.reject_units}
-                  </span>
-                </TableCell>
-
-                <TableCell
-                  className={cn(
-                    "font-mono tabular-nums text-stone-600",
-                    density === "compact" && "py-2"
-                  )}
-                >
-                  {evt.machine_code || "-"}
-                </TableCell>
-
-                <TableCell
-                  className={cn(
-                    "text-stone-800 font-medium",
-                    density === "compact" && "py-2"
-                  )}
-                >
-                  {evt.user_name}
-                </TableCell>
-              </TableRow>
+                evt={evt}
+                density={density}
+                onViewTag={onViewTag}
+              />
             ))
           )}
         </TableBody>

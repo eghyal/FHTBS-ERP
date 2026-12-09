@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { ERP_DEPARTMENT_OPTIONS } from "@/constants/rbac";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { UserAvatar } from "@/components/shared/UserAvatar";
 import {
   type TeamMeeting,

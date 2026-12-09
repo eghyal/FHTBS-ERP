@@ -23,37 +23,37 @@ import {
   attachSocketServer,
   runServerStartupTasks,
 } from "./src/middleware/serverBootstrap.ts";
-import { router as adminRouter } from "./src/routes/admin.ts";
-import { router as authRouter } from "./src/routes/auth.ts";
-import { chatRouter } from "./src/routes/chat.ts";
-import { router as dashboardRouter } from "./src/routes/dashboard.ts";
-import { router as datacenterRouter } from "./src/routes/datacenter.ts";
-import { router as financeRouter } from "./src/routes/finance.ts";
-import { closingRouter } from "./src/routes/closing.ts";
-import { forumRouter } from "./src/routes/forum.ts";
-import { hrAttendanceRouter } from "./src/routes/attendance.ts";
-import { hrRouter } from "./src/routes/hr.ts";
-import { router as hrPayrollRouter } from "./src/routes/payroll.ts";
-import { inventoryRouter } from "./src/routes/inventory.ts";
-import { warehouseLocationsRouter } from "./src/routes/warehouse/locations.ts";
-import migrationRouter from "./src/routes/migration.ts";
-import { router as productionRouter } from "./src/routes/production.ts";
-import { router as projectsRouter } from "./src/routes/projects.ts";
-import { purchasingRouter } from "./src/routes/purchasing.ts";
-import { salesRouter } from "./src/routes/sales.ts";
-import { shopRouter } from "./src/routes/shop.ts";
-import systemRouter from "./src/routes/system.ts";
-import { usersRouter } from "./src/routes/users.ts";
-import { router as workflowRouter } from "./src/routes/workflow.ts";
-import { uploadRouter } from "./src/routes/upload.ts";
-import { generalRequestsRouter } from "./src/routes/requests.ts";
-import { workspaceDocumentsRouter } from "./src/routes/documents.ts";
-import { integrityRouter } from "./src/routes/integrity.ts";
-import { mobileRouter } from "./src/routes/mobile.ts";
-import { teamRouter } from "./src/routes/team.ts";
-import { musicRouter } from "./src/routes/music.ts";
-import { calendarRouter } from "./src/routes/calendar.ts";
-import { qrsigRouter } from "./src/routes/qrsig.ts";
+import { router as adminRouter } from "./src/routes/adminRoutes.ts";
+import { router as authRouter } from "./src/routes/authRoutes.ts";
+import { chatRouter } from "./src/routes/chatRoutes.ts";
+import { router as dashboardRouter } from "./src/routes/dashboardRoutes.ts";
+import { router as datacenterRouter } from "./src/routes/dataCenterRoutes.ts";
+import { router as financeRouter } from "./src/routes/financeRoutes.ts";
+import { closingRouter } from "./src/routes/closingRoutes.ts";
+import { forumRouter } from "./src/routes/forumRoutes.ts";
+import { hrAttendanceRouter } from "./src/routes/attendanceRoutes.ts";
+import { hrRouter } from "./src/routes/hrRoutes.ts";
+import { router as hrPayrollRouter } from "./src/routes/payrollRoutes.ts";
+import { inventoryRouter } from "./src/routes/inventoryRoutes.ts";
+import { warehouseLocationsRouter } from "./src/routes/warehouse/warehouseLocationsRoutes.ts";
+import migrationRouter from "./src/routes/migrationRoutes.ts";
+import { router as productionRouter } from "./src/routes/productionRoutes.ts";
+import { router as projectsRouter } from "./src/routes/projectsRoutes.ts";
+import { purchasingRouter } from "./src/routes/purchasingRoutes.ts";
+import { salesRouter } from "./src/routes/salesRoutes.ts";
+import { shopRouter } from "./src/routes/shopRoutes.ts";
+import systemRouter from "./src/routes/systemRoutes.ts";
+import { usersRouter } from "./src/routes/usersRoutes.ts";
+import { router as workflowRouter } from "./src/routes/workflowRoutes.ts";
+import { uploadRouter } from "./src/routes/uploadRoutes.ts";
+import { generalRequestsRouter } from "./src/routes/requestsRoutes.ts";
+import { workspaceDocumentsRouter } from "./src/routes/documentsRoutes.ts";
+import { integrityRouter } from "./src/routes/integrityRoutes.ts";
+import { mobileRouter } from "./src/routes/mobileRoutes.ts";
+import { teamRouter } from "./src/routes/teamRoutes.ts";
+import { musicRouter } from "./src/routes/musicRoutes.ts";
+import { calendarRouter } from "./src/routes/calendarRoutes.ts";
+import { qrsigRouter } from "./src/routes/qrSignatureRoutes.ts";
 
 process.on("unhandledRejection", (reason: any) => {
   console.warn(
@@ -85,7 +85,7 @@ app.use(compression({ threshold: 1024, level: 6 }));
 app.use(createStrictCorsMiddleware());
 
 // Fast-path health & clock endpoints before rate-limiters and session DB checks
-app.get("/api/health", (_req, res) => {
+app.get(["/api/health", "/health", "/healthz"], (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.json({ status: "ok", timestamp: new Date().toISOString() });
 });
@@ -130,42 +130,24 @@ app.use(
   }),
 );
 
-// Same-origin ONNX Runtime Web WASM & MediaPipe Tasks Vision WASM assets for unified MMPose + MediaPipe engine
-app.use(
-  "/onnx/wasm",
-  express.static(
-    path.join(process.cwd(), "node_modules", "onnxruntime-web", "dist"),
-    {
-      maxAge: "30d",
-      setHeaders: (res, filePath) => {
-        if (filePath.endsWith(".wasm")) {
-          res.setHeader("Content-Type", "application/wasm");
-        } else if (filePath.endsWith(".mjs") || filePath.endsWith(".js")) {
-          res.setHeader("Content-Type", "application/javascript; charset=utf-8");
-        }
-        res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
-      },
-    },
-  ),
-);
+// External CDN redirects for ONNX Runtime Web & MediaPipe Tasks Vision WASM assets (keeps deployment lightweight)
+app.get("/onnx/wasm/:file", (req, res) => {
+  const safeFile = path.basename(String(req.params.file || ""));
+  if (!safeFile) return res.status(404).end();
+  return res.redirect(
+    302,
+    `https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/${encodeURIComponent(safeFile)}`,
+  );
+});
 
-app.use(
-  "/mediapipe/wasm",
-  express.static(
-    path.join(process.cwd(), "node_modules", "@mediapipe", "tasks-vision", "wasm"),
-    {
-      maxAge: "30d",
-      setHeaders: (res, filePath) => {
-        if (filePath.endsWith(".wasm")) {
-          res.setHeader("Content-Type", "application/wasm");
-        } else if (filePath.endsWith(".mjs") || filePath.endsWith(".js")) {
-          res.setHeader("Content-Type", "application/javascript; charset=utf-8");
-        }
-        res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
-      },
-    },
-  ),
-);
+app.get("/mediapipe/wasm/:file", (req, res) => {
+  const safeFile = path.basename(String(req.params.file || ""));
+  if (!safeFile) return res.status(404).end();
+  return res.redirect(
+    302,
+    `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm/${encodeURIComponent(safeFile)}`,
+  );
+});
 
 // Same-origin strictly allowlisted vision models (Primary: MediaPipe .tflite, Secondary: MMPose RTMPose-S ONNX)
 const VISION_MODEL_CACHE_DIR = path.join(process.cwd(), "data", "models");
@@ -406,7 +388,7 @@ async function startServer() {
       }),
     );
 
-    app.get("*", (req, res) => {
+    app.use((req, res) => {
       if (
         req.path.startsWith("/api") ||
         req.path.startsWith("/assets") ||

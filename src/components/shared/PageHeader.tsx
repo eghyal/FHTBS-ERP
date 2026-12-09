@@ -1,6 +1,6 @@
 import React, { memo } from "react";
 import { Eye, Monitor } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import { useMobileMonitoring } from "@/contexts/MonitoringContext";
 
 export interface PageHeaderProps {
@@ -25,7 +25,7 @@ export const PageHeader = memo(function PageHeader({
   return (
     <header
       className={cn(
-        "flex flex-col sm:flex-row sm:items-center justify-between pb-3 sm:pb-3.5 gap-2.5 sm:gap-4 relative border-b border-stone-200/80 w-full animate-in fade-in slide-in-from-top-1 duration-300",
+        "flex flex-col sm:flex-row sm:items-center justify-between pb-3 sm:pb-3.5 gap-2.5 sm:gap-4 relative border-b border-stone-200/80 dark:border-stone-800 w-full animate-in fade-in slide-in-from-top-1 duration-300",
         className,
       )}
     >
@@ -34,7 +34,7 @@ export const PageHeader = memo(function PageHeader({
           {icon ? (
             <div
               className={cn(
-                "page-header-icon-box w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-amber-50/80 border border-amber-200/80 flex items-center justify-center text-amber-700 shadow-2xs transition-transform duration-200",
+                "page-header-icon-box w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-amber-50/80 border border-amber-200/80 dark:bg-amber-950/40 dark:border-amber-800/80 flex items-center justify-center text-amber-700 dark:text-amber-400 shadow-2xs transition-transform duration-200",
                 iconBgClassName,
               )}
             >
@@ -43,24 +43,24 @@ export const PageHeader = memo(function PageHeader({
               </div>
             </div>
           ) : (
-            <div className="page-header-icon-box w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-amber-50/80 border border-amber-200/80" />
+            <div className="page-header-icon-box w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-amber-50/80 border border-amber-200/80 dark:bg-amber-950/40 dark:border-amber-800/80" />
           )}
         </div>
 
         <div className="flex flex-col justify-center min-w-0">
           <div className="flex items-center gap-2 min-w-0">
-            <h2 className="text-sm sm:text-base md:text-lg font-extrabold tracking-tight text-stone-900 leading-tight mb-0.5 uppercase truncate">
-              {title}
+            <h2 className="text-sm sm:text-base md:text-lg font-extrabold tracking-tight text-stone-900 dark:text-stone-100 leading-tight mb-0.5 uppercase tracking-wide truncate">
+              {typeof title === "string" ? title.toUpperCase() : title}
             </h2>
             {isMobileReadOnly && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-stone-100 border border-stone-200/90 text-[9px] font-bold uppercase tracking-wider text-stone-700 shrink-0">
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800 border border-stone-200/90 dark:border-stone-700 text-[9px] font-bold uppercase tracking-wider text-stone-700 dark:text-stone-300 shrink-0">
                 <Eye className="w-2.5 h-2.5" />
                 Read-Only
               </span>
             )}
           </div>
           {subtitle && (
-            <p className="text-[11px] sm:text-xs font-medium text-stone-500 leading-snug truncate">
+            <p className="text-[11px] sm:text-xs font-medium text-stone-500 dark:text-stone-400 leading-snug truncate">
               {subtitle}
             </p>
           )}

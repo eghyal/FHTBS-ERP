@@ -10,9 +10,9 @@ import {
   ShieldCheck,
   XCircle,
 } from "lucide-react";
-import { cn, formatIDR } from "@/lib/utils";
+import { cn, formatIDR } from "@/utils/format";
 import { getSourceLabel } from "@/utils/periodHelpers";
-import { generatePDF } from "@/lib/pdfGenerator";
+import { generatePDF } from "@/services/pdfExportService";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";

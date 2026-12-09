@@ -12,7 +12,7 @@ import {
   Building2,
   Calendar,
 } from "lucide-react";
-import { formatIDR } from "@/lib/utils";
+import { formatIDR } from "@/utils/format";
 import { useAuth } from "@/contexts/AuthContext";
 import { canViewDocFinancials } from "@/utils/rbacFinancials";
 import { ConfidentialBadge } from "@/components/shared/ConfidentialBadge";

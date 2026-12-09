@@ -11,7 +11,7 @@ import {
   TableHead,
   TableCell,
 } from "@/components/ui";
-import { cn } from "@/lib/utils";
+import { cn } from "@/utils/format";
 import {
   FileText,
   Plus,

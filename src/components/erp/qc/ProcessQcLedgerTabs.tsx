@@ -19,7 +19,7 @@ import {
   TableCell,
   TableEmpty,
 } from "@/components/ui/Table";
-import { cn, formatIDR } from "@/lib/utils";
+import { cn, formatIDR } from "@/utils/format";
 import { LedgerMode, QcProjectItem } from "./qcTypes";
 
 interface ProcessQcLedgerTabsProps {

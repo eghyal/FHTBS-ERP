@@ -2,7 +2,7 @@ import React, { useRef, useState, useMemo, useEffect } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/contexts/ToastContext";
-import { generatePDF } from "@/lib/pdfGenerator";
+import { generatePDF } from "@/services/pdfExportService";
 import {
   Download,
   History,
@@ -19,7 +19,7 @@ import {
   useUserDirectory,
 } from "@/utils/signatureIdentity";
 import { useAuth } from "@/contexts/AuthContext";
-import { formatIDR, cn } from "@/lib/utils";
+import { formatIDR, cn } from "@/utils/format";
 import { apiFetch } from "@/utils/api";
 
 export interface EcoItemDiff {

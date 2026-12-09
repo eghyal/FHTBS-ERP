@@ -15,11 +15,11 @@ import {
 import {
   authenticateWithGoogleStore,
   syncCustomerToFirestore,
-} from "@/lib/googleStoreAuth";
+} from "@/services/googleAuthService";
 import { ShopProduct } from "@/types/shop";
-import { formatIDR } from "@/lib/utils";
-import { getVisitorSessionId } from "@/lib/tracker";
-import { isCorporateBusinessEmail } from "@/lib/emailDomainUtils";
+import { formatIDR } from "@/utils/format";
+import { getVisitorSessionId } from "@/services/visitorAnalyticsService";
+import { isCorporateBusinessEmail } from "@/utils/emailDomainUtils";
 import { Modal } from "@/components/ui/Modal";
 
 export interface PendingAuthAction {

@@ -3,14 +3,14 @@ import db from "../../db/database.ts";
 import { requireRole } from "../../middleware/auth.ts";
 import { isValidDailyAuthKey, verifyFcBodOverride } from "../../utils/auth.ts";
 import { logAudit } from "../../utils/audit.ts";
-import { calculateFinancialBreakdown } from "../../lib/financialEngine.ts";
+import { calculateFinancialBreakdown } from "../../services/financialCalculationService.ts";
 import {
   postDeliveryDispatchJournal,
   postDownPaymentInvoiceJournal,
   postJournalEntry,
 } from "../../utils/accountingBridge.ts";
 import { outboxService } from "../../services/outboxService.ts";
-import { recordWorkflowStepApproval } from "../../services/workflowEngine.ts";
+import { recordWorkflowStepApproval } from "../../services/workflowService.ts";
 import crypto from "crypto";
 
 export function registerQuotationsRoutes(salesRouter: Router) {
