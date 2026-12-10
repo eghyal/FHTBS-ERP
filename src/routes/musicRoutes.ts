@@ -14,6 +14,10 @@ import db from "../db/database.ts";
 import {
   buildHydratedRoomState,
   broadcastMusicRoomsChanged,
+  ensureRestHostForSystemRoom,
+  executeMusicAutoplayToggle,
+  executeMusicPlaybackUpdate,
+  executeMusicQueueMutation,
   listVisibleRoomsForUser,
 } from "../services/musicSocketHub.ts";
 import {
@@ -105,6 +109,7 @@ musicRouter.get("/api/music/rooms/:id", (req, res) => {
       }
     }
 
+    ensureRestHostForSystemRoom(room, actor.username);
     const state = buildHydratedRoomState(room.id);
     res.json({ success: true, roomState: state });
   } catch (err: any) {
@@ -207,11 +212,94 @@ musicRouter.post("/api/music/rooms/:id/join", async (req, res) => {
       actor.username,
     );
 
+    ensureRestHostForSystemRoom(room, actor.username);
     const roomState = buildHydratedRoomState(room.id);
     broadcastMusicRoomsChanged();
     res.json({ success: true, roomState });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || "Failed to join music room" });
+  }
+});
+
+// 4b. REST Playback control fallback (works seamlessly even when Socket.IO is connecting/disconnected)
+musicRouter.post("/api/music/rooms/:id/playback", async (req, res) => {
+  try {
+    const actor = getAuthActor(req);
+    if (!actor) return res.status(401).json({ error: "Unauthorized" });
+
+    const result = await executeMusicPlaybackUpdate({
+      roomId: req.params.id,
+      username: actor.username,
+      action: req.body?.action,
+      positionSec: req.body?.positionSec,
+      trackId: req.body?.trackId,
+      finishedTrackId: req.body?.finishedTrackId,
+    });
+
+    if (!result.ok) {
+      return res.status(result.status || 400).json({
+        success: false,
+        error: result.error || "Playback update failed",
+        roomState: result.roomState || null,
+      });
+    }
+    res.json({ success: true, roomState: result.roomState });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Failed to update playback" });
+  }
+});
+
+// 4c. REST Queue mutation fallback
+musicRouter.post("/api/music/rooms/:id/queue", async (req, res) => {
+  try {
+    const actor = getAuthActor(req);
+    if (!actor) return res.status(401).json({ error: "Unauthorized" });
+
+    const result = await executeMusicQueueMutation({
+      roomId: req.params.id,
+      username: actor.username,
+      op: req.body?.op,
+      track: req.body?.track,
+      tracks: req.body?.tracks,
+      trackId: req.body?.trackId,
+      playImmediately: req.body?.playImmediately,
+    });
+
+    if (!result.ok) {
+      return res.status(result.status || 400).json({
+        success: false,
+        error: result.error || "Queue mutation failed",
+        roomState: result.roomState || null,
+      });
+    }
+    res.json({ success: true, roomState: result.roomState });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Failed to update queue" });
+  }
+});
+
+// 4d. REST Autoplay toggle fallback
+musicRouter.post("/api/music/rooms/:id/autoplay", (req, res) => {
+  try {
+    const actor = getAuthActor(req);
+    if (!actor) return res.status(401).json({ error: "Unauthorized" });
+
+    const result = executeMusicAutoplayToggle({
+      roomId: req.params.id,
+      username: actor.username,
+      enabled: req.body?.enabled,
+    });
+
+    if (!result.ok) {
+      return res.status(result.status || 400).json({
+        success: false,
+        error: result.error || "Failed to toggle autoplay",
+        roomState: result.roomState || null,
+      });
+    }
+    res.json({ success: true, roomState: result.roomState });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Failed to update autoplay" });
   }
 });
 

@@ -1163,7 +1163,7 @@ export const ProductionShopFloor: React.FC<ProductionShopFloorProps> = ({
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
             <span>
               <strong>WOT Sub-Lots Not Initialized:</strong> Commit the plan on{" "}
-              <strong>01. Setup &amp; Master</strong> to initialize WOT sub-lots for Orchestra execution.
+              <strong>Setup &amp; Master</strong> to initialize WOT sub-lots for Orchestra execution.
             </span>
           </div>
           {onNavigateToSetup && (

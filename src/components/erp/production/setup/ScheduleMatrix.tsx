@@ -57,7 +57,7 @@ export const ConcurrentScheduleMatrix: React.FC<ConcurrentScheduleMatrixProps> =
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-200 pb-4">
           <div>
             <h2 className="text-base font-bold text-stone-900 flex items-center gap-2">
-              <span>02. Cross-Project Schedule &amp; Resource Contention Matrix</span>
+              <span>Cross-Project Schedule &amp; Resource Contention Matrix</span>
               {conflictingProjects.length > 0 ? (
                 <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-mono font-bold">
                   {conflictingProjects.length} Contention(s)

@@ -511,6 +511,34 @@ export function runPostTableMigrations(targetDb: any) {
        WHERE ${column} IS NOT NULL AND TRIM(${column}) != '';`
     );
   }
+
+  // Relax NOT NULL on notice_to_down_processes.project_id and bop_id so terminal-level NDPs & Daily Issue escalations without a BOP step persist cleanly
+  try {
+    const ndpCols = targetDb.prepare("PRAGMA table_info(notice_to_down_processes)").all() as any[];
+    const needsRelax = ndpCols.some(
+      (c) => (c.name === "project_id" || c.name === "bop_id") && Number(c.notnull) === 1,
+    );
+    if (needsRelax) {
+      const tbl = targetDb
+        .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='notice_to_down_processes'")
+        .get() as { sql?: string } | undefined;
+      if (tbl?.sql) {
+        const relaxedSql = tbl.sql
+          .replace(/CREATE TABLE\s+["'`]?notice_to_down_processes["'`]?/i, "CREATE TABLE notice_to_down_processes_new")
+          .replace(/\bproject_id\s+TEXT\s+NOT\s+NULL\b/gi, "project_id TEXT")
+          .replace(/\bbop_id\s+TEXT\s+NOT\s+NULL\b/gi, "bop_id TEXT");
+        if (relaxedSql !== tbl.sql) {
+          targetDb.exec(relaxedSql);
+          targetDb.exec("INSERT INTO notice_to_down_processes_new SELECT * FROM notice_to_down_processes;");
+          targetDb.exec("DROP TABLE notice_to_down_processes;");
+          targetDb.exec("ALTER TABLE notice_to_down_processes_new RENAME TO notice_to_down_processes;");
+          targetDb.exec("CREATE INDEX IF NOT EXISTS idx_ndp_project_status ON notice_to_down_processes(project_id, status);");
+        }
+      }
+    }
+  } catch (ndpRelaxErr) {
+    console.warn("[Migration] Unable to relax notice_to_down_processes nullable columns:", ndpRelaxErr);
+  }
 }
 
 export function runAllMigrations(db: any) {

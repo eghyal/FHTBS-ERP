@@ -224,6 +224,7 @@ export function runCoreAndSystemMigrations(db: any) {
       CREATE INDEX IF NOT EXISTS idx_outbox_status_created ON outbox_events(status, created_at);
       CREATE INDEX IF NOT EXISTS idx_outbox_aggregate ON outbox_events(aggregate_type, aggregate_id);
     `);
+  safeExec(db, "ALTER TABLE users ADD COLUMN status TEXT DEFAULT 'PENDING';");
   safeExec(db, "ALTER TABLE users ADD COLUMN is_approved INTEGER DEFAULT 0;");
   safeExec(db, "ALTER TABLE users ADD COLUMN level TEXT DEFAULT 'STAFF';");
   safeExec(db, "ALTER TABLE users ADD COLUMN last_seen_at TEXT;");

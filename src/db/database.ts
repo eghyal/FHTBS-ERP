@@ -360,6 +360,7 @@ export function resetFactoryData() {
       safeResetRun("DELETE FROM production_wot_genealogy");
       safeResetRun("DELETE FROM wot_history");
       safeResetRun("DELETE FROM wot_travel_logs");
+      safeResetRun("DELETE FROM wot_daily_records");
       safeResetRun("DELETE FROM floor_requests");
       safeResetRun("DELETE FROM machine_schedules");
       safeResetRun("DELETE FROM material_requests");

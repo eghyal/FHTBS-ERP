@@ -121,26 +121,50 @@ export function attachSocketServer(httpServer: HttpServer): SocketIOServer {
   (global as any).io = io;
 
   io.use((socket, next) => {
-    const rawToken =
-      socket.handshake.auth?.token ||
-      (typeof socket.handshake.headers?.authorization === "string"
-        ? socket.handshake.headers.authorization.replace(/^Bearer\s+/i, "")
-        : null) ||
-      (typeof socket.handshake.headers?.cookie === "string"
-        ? socket.handshake.headers.cookie.match(/auth_token=([^;]+)/)?.[1]
-        : null);
+    const cookieTokenMatch =
+      typeof socket.handshake.headers?.cookie === "string"
+        ? socket.handshake.headers.cookie.match(/(?:^|;\s*)auth_token=([^;]+)/)?.[1]
+        : null;
+    const headerToken =
+      typeof socket.handshake.headers?.authorization === "string"
+        ? socket.handshake.headers.authorization.replace(/^Bearer\s+/i, "").trim()
+        : null;
+    const authToken = socket.handshake.auth?.token
+      ? String(socket.handshake.auth.token).trim()
+      : null;
 
-    if (!rawToken) {
+    let decodedCookieToken: string | null = null;
+    if (cookieTokenMatch) {
+      try {
+        decodedCookieToken = decodeURIComponent(cookieTokenMatch.trim());
+      } catch {
+        decodedCookieToken = cookieTokenMatch.trim();
+      }
+    }
+
+    const candidates = Array.from(
+      new Set(
+        [authToken, headerToken, decodedCookieToken].filter(
+          (t): t is string => Boolean(t && t !== "null" && t !== "undefined"),
+        ),
+      ),
+    );
+
+    if (candidates.length === 0) {
       return next(new Error("Authentication required for real-time ERP channel"));
     }
 
-    try {
-      const decoded = jwt.verify(rawToken, JWT_SECRET);
-      (socket as any).user = decoded;
-      return next();
-    } catch {
-      return next(new Error("Invalid or expired real-time session token"));
+    for (const token of candidates) {
+      try {
+        const decoded = jwt.verify(token, JWT_SECRET);
+        (socket as any).user = decoded;
+        return next();
+      } catch {
+        // Fallback to next valid session token candidate
+      }
     }
+
+    return next(new Error("Invalid or expired real-time session token"));
   });
 
   attachTeamSocketHandlers(io);

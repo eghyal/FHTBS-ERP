@@ -223,11 +223,13 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
   const ytHostRef = useRef<HTMLDivElement | null>(null);
   const ytPlayerRef = useRef<any>(null);
   const ytReadyRef = useRef(false);
+  const ytInitPromiseRef = useRef<Promise<any> | null>(null);
   const ytLoadedVideoIdRef = useRef<string | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const lastEndedTrackKeyRef = useRef<string>("");
   const lastLyricsKeyRef = useRef<string>("");
   const autoJoinedOnceRef = useRef(false);
+  const prewarmYouTubeRef = useRef<(() => void) | null>(null);
 
   const clearPasswordError = useCallback(() => setPasswordError(null), []);
 
@@ -240,6 +242,21 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
     const maxDur = room.currentTrack.durationSec > 0 ? room.currentTrack.durationSec : 0;
     return maxDur > 0 ? Math.min(live, maxDur) : live;
   }, []);
+
+  const applyRoomState = useCallback(
+    (nextState: HydratedMusicRoomState | null | undefined) => {
+      if (!nextState?.id) return;
+      activeRoomRef.current = nextState;
+      setActiveRoom(nextState);
+      setCurrentPositionSec(getExpectedPosition(nextState));
+      if (nextState.currentTrack?.durationSec) {
+        setDetectedDurationSec(nextState.currentTrack.durationSec);
+      } else if (!nextState.currentTrack) {
+        setDetectedDurationSec(0);
+      }
+    },
+    [getExpectedPosition],
+  );
 
   const refreshRooms = useCallback(async () => {
     if (!user?.username) return;
@@ -449,8 +466,19 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
           resolve({ ok: false, error: "Real-time channel connecting" });
           return;
         }
+        let settled = false;
+        const timer = window.setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            resolve({ ok: false, error: "Real-time join timed out" });
+          }
+        }, 2500);
         socket.emit("music:join", { roomId }, (ack: any) => {
-          resolve(ack || { ok: false });
+          if (!settled) {
+            settled = true;
+            window.clearTimeout(timer);
+            resolve(ack || { ok: false });
+          }
         });
       });
     },
@@ -487,11 +515,9 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
 
         const roomState = res.data?.roomState as HydratedMusicRoomState | undefined;
         if (roomState) {
-          setActiveRoom(roomState);
           setAutoplayBlocked(false);
           setMiniBarDismissed(false);
-          setCurrentPositionSec(getExpectedPosition(roomState));
-          setDetectedDurationSec(roomState.currentTrack?.durationSec || 0);
+          applyRoomState(roomState);
           try {
             localStorage.setItem(LAST_ROOM_STORAGE_KEY, roomState.id);
           } catch {}
@@ -499,7 +525,10 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
 
         setPasswordPromptRoom(null);
         setPasswordError(null);
-        await joinSocketChannel(roomId);
+        const socketAck = await joinSocketChannel(roomId);
+        if (socketAck?.ok && socketAck.roomState) {
+          applyRoomState(socketAck.roomState);
+        }
         await refreshRooms();
         return true;
       } catch (err: any) {
@@ -509,7 +538,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
         setJoiningRoomId(null);
       }
     },
-    [user?.username, rooms, showToast, joinSocketChannel, refreshRooms, getExpectedPosition],
+    [user?.username, rooms, showToast, joinSocketChannel, refreshRooms, applyRoomState],
   );
 
   const createRoom = useCallback(
@@ -530,14 +559,15 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
         const created: HydratedMusicRoomState | undefined = res.data?.roomState;
         await refreshRooms();
         if (created?.id) {
-          setActiveRoom(created);
           setMiniBarDismissed(false);
-          setCurrentPositionSec(0);
-          setDetectedDurationSec(0);
+          applyRoomState(created);
           try {
             localStorage.setItem(LAST_ROOM_STORAGE_KEY, created.id);
           } catch {}
-          await joinSocketChannel(created.id);
+          const socketAck = await joinSocketChannel(created.id);
+          if (socketAck?.ok && socketAck.roomState) {
+            applyRoomState(socketAck.roomState);
+          }
         }
         showToast(`Created room "${payload.name}"`, "success");
         return true;
@@ -546,7 +576,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
         return false;
       }
     },
-    [refreshRooms, joinSocketChannel, showToast],
+    [refreshRooms, joinSocketChannel, showToast, applyRoomState],
   );
 
   const deleteRoom = useCallback(
@@ -588,43 +618,126 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
     [socket, isConnected, refreshRooms, joinRoom, showToast, passwordPromptRoom?.id],
   );
 
-  // Collaborative playback & queue dispatchers
+  const emitSocketWithAck = useCallback(
+    (event: string, data: any, timeoutMs = 2500): Promise<any | null> => {
+      return new Promise((resolve) => {
+        if (!socket || !isConnected) {
+          resolve(null);
+          return;
+        }
+        let settled = false;
+        const timer = window.setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            resolve(null);
+          }
+        }, timeoutMs);
+        socket.emit(event, data, (ack: any) => {
+          if (!settled) {
+            settled = true;
+            window.clearTimeout(timer);
+            resolve(ack || null);
+          }
+        });
+      });
+    },
+    [socket, isConnected],
+  );
+
+  const ensureJoinedActiveRoom = useCallback(async (): Promise<HydratedMusicRoomState | null> => {
+    if (activeRoomRef.current) return activeRoomRef.current;
+    if (!user?.username) return null;
+
+    let preferredId = "MROOM-LOUNGE";
+    try {
+      const saved = localStorage.getItem(LAST_ROOM_STORAGE_KEY);
+      if (saved) preferredId = saved;
+    } catch {}
+
+    if (rooms.length > 0) {
+      const matched =
+        rooms.find((r) => r.id === preferredId && r.hasJoined) ||
+        rooms.find((r) => r.id === "MROOM-LOUNGE") ||
+        rooms.find((r) => r.hasJoined);
+      if (matched) preferredId = matched.id;
+    }
+
+    const ok = await joinRoom(preferredId);
+    if (!ok && preferredId !== "MROOM-LOUNGE") {
+      await joinRoom("MROOM-LOUNGE");
+    }
+    return activeRoomRef.current;
+  }, [user?.username, rooms, joinRoom]);
+
+  // Collaborative playback & queue dispatchers (socket-first with automatic HTTP REST fallback)
   const emitPlaybackUpdate = useCallback(
-    (payload: {
+    async (payload: {
       action: "PLAY" | "PAUSE" | "SEEK" | "SELECT_TRACK" | "NEXT" | "PREV" | "ENDED";
       positionSec?: number;
       trackId?: string;
       finishedTrackId?: string;
     }) => {
-      const room = activeRoomRef.current;
-      if (!room || !socket || !isConnected) {
+      const room = activeRoomRef.current || (await ensureJoinedActiveRoom());
+      if (!room) {
         if (payload.action !== "ENDED") {
-          showToast("Connect to a room to control playback", "info");
+          showToast("Join a room first", "info");
         }
         return;
       }
-      socket.emit(
-        "music:playback_update",
-        { roomId: room.id, ...payload },
-        (ack: any) => {
-          if (ack && ack.ok === false && ack.error && payload.action !== "ENDED") {
-            showToast(ack.error, "error");
-          }
-        },
-      );
+
+      const socketAck = await emitSocketWithAck("music:playback_update", {
+        roomId: room.id,
+        ...payload,
+      });
+
+      if (socketAck !== null) {
+        if (socketAck.roomState) {
+          applyRoomState(socketAck.roomState);
+        }
+        if (socketAck.ok === false && socketAck.error && payload.action !== "ENDED") {
+          showToast(socketAck.error, "error");
+        }
+        return;
+      }
+
+      // HTTP REST fallback when Socket.IO is connecting or unavailable
+      try {
+        const res = await apiFetch(
+          `/api/music/rooms/${encodeURIComponent(room.id)}/playback`,
+          {
+            method: "POST",
+            body: JSON.stringify(payload),
+          },
+        );
+        if (res.data?.roomState) {
+          applyRoomState(res.data.roomState);
+        }
+        if (!res.ok && payload.action !== "ENDED") {
+          showToast(res.error || res.data?.error || "Playback update failed", "error");
+        }
+      } catch (err: any) {
+        if (payload.action !== "ENDED") {
+          showToast(err?.message || "Playback update failed", "error");
+        }
+      }
     },
-    [socket, isConnected, showToast],
+    [ensureJoinedActiveRoom, emitSocketWithAck, applyRoomState, showToast],
   );
 
   const toggleAutoplay = useCallback(
-    (enabled?: boolean) => {
-      const room = activeRoomRef.current;
-      if (!room || !socket || !isConnected) {
-        showToast("Connect to a room to change autoplay", "info");
+    async (enabled?: boolean) => {
+      const room = activeRoomRef.current || (await ensureJoinedActiveRoom());
+      if (!room) {
+        showToast("Join a room first", "info");
         return;
       }
-      if (!isHostRef.current) {
-        showToast(`Only room host (${room.hostUsername || room.ownerUsername}) can change autoplay`, "info");
+      const cleanUser = String(user?.username || "").trim().toLowerCase();
+      const roomHost = String(room.hostUsername || room.ownerUsername || "").trim().toLowerCase();
+      if (!isHostRef.current && roomHost !== cleanUser) {
+        showToast(
+          `Only room host (${room.hostUsername || room.ownerUsername}) can change autoplay`,
+          "info",
+        );
         return;
       }
       const nextEnabled =
@@ -632,52 +745,102 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
       setActiveRoom((prev) =>
         prev && prev.id === room.id ? { ...prev, autoplayEnabled: nextEnabled } : prev,
       );
-      socket.emit(
-        "music:autoplay_toggle",
-        { roomId: room.id, enabled: nextEnabled },
-        (ack: any) => {
-          if (ack && ack.ok === false && ack.error) {
-            showToast(ack.error, "error");
-          } else {
-            showToast(
-              nextEnabled
-                ? "Autoplay on: trending & same-genre queue continuation"
-                : "Autoplay off",
-              "info",
-            );
-          }
-        },
-      );
+
+      const socketAck = await emitSocketWithAck("music:autoplay_toggle", {
+        roomId: room.id,
+        enabled: nextEnabled,
+      });
+
+      if (socketAck !== null) {
+        if (socketAck.roomState) applyRoomState(socketAck.roomState);
+        if (socketAck.ok === false && socketAck.error) {
+          showToast(socketAck.error, "error");
+        } else {
+          showToast(
+            nextEnabled
+              ? "Autoplay on: trending & same-genre queue continuation"
+              : "Autoplay off",
+            "info",
+          );
+        }
+        return;
+      }
+
+      try {
+        const res = await apiFetch(
+          `/api/music/rooms/${encodeURIComponent(room.id)}/autoplay`,
+          {
+            method: "POST",
+            body: JSON.stringify({ enabled: nextEnabled }),
+          },
+        );
+        if (res.data?.roomState) applyRoomState(res.data.roomState);
+        if (!res.ok) {
+          showToast(res.error || res.data?.error || "Failed to update autoplay", "error");
+        } else {
+          showToast(
+            nextEnabled
+              ? "Autoplay on: trending & same-genre queue continuation"
+              : "Autoplay off",
+            "info",
+          );
+        }
+      } catch (err: any) {
+        showToast(err?.message || "Failed to update autoplay", "error");
+      }
     },
-    [socket, isConnected, showToast],
+    [ensureJoinedActiveRoom, emitSocketWithAck, applyRoomState, showToast, user?.username],
   );
 
   const emitQueueMutation = useCallback(
-    (payload: {
+    async (payload: {
       op: "ADD" | "PLAY_NOW" | "PLAY_NEXT" | "REMOVE" | "CLEAR" | "RESHUFFLE_NEXT" | "LOAD_PLAYLIST";
       track?: MusicTrack;
       tracks?: MusicTrack[];
       trackId?: string;
       playImmediately?: boolean;
     }): Promise<boolean> => {
-      return new Promise((resolve) => {
-        const room = activeRoomRef.current;
-        if (!room || !socket || !isConnected) {
-          showToast("Join a room first", "info");
-          resolve(false);
-          return;
-        }
-        socket.emit("music:queue_mutate", { roomId: room.id, ...payload }, (ack: any) => {
-          if (ack && ack.ok === false) {
-            if (ack.error) showToast(ack.error, "error");
-            resolve(false);
-          } else {
-            resolve(true);
-          }
-        });
+      const room = activeRoomRef.current || (await ensureJoinedActiveRoom());
+      if (!room) {
+        showToast("Join a room first", "info");
+        return false;
+      }
+
+      const socketAck = await emitSocketWithAck("music:queue_mutate", {
+        roomId: room.id,
+        ...payload,
       });
+
+      if (socketAck !== null) {
+        if (socketAck.roomState) applyRoomState(socketAck.roomState);
+        if (socketAck.ok === false) {
+          if (socketAck.error) showToast(socketAck.error, "error");
+          return false;
+        }
+        return true;
+      }
+
+      // HTTP REST fallback when Socket.IO is connecting or unavailable
+      try {
+        const res = await apiFetch(
+          `/api/music/rooms/${encodeURIComponent(room.id)}/queue`,
+          {
+            method: "POST",
+            body: JSON.stringify(payload),
+          },
+        );
+        if (res.data?.roomState) applyRoomState(res.data.roomState);
+        if (!res.ok) {
+          showToast(res.error || res.data?.error || "Queue update failed", "error");
+          return false;
+        }
+        return true;
+      } catch (err: any) {
+        showToast(err?.message || "Queue update failed", "error");
+        return false;
+      }
     },
-    [socket, isConnected, showToast],
+    [ensureJoinedActiveRoom, emitSocketWithAck, applyRoomState, showToast],
   );
 
   const notifyHostOnly = useCallback(
@@ -690,16 +853,23 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const togglePlayPause = useCallback(() => {
     const room = activeRoomRef.current;
-    if (!room) return;
+    if (!room) {
+      setAutoplayBlocked(false);
+      setMiniBarDismissed(false);
+      prewarmYouTubeRef.current?.();
+      void emitPlaybackUpdate({ action: "PLAY" });
+      return;
+    }
     if (!isHostRef.current) {
       notifyHostOnly(room);
       return;
     }
+    prewarmYouTubeRef.current?.();
     if (!room.currentTrack && room.queue.length === 0) {
       if (room.autoplayEnabled) {
         setAutoplayBlocked(false);
         setMiniBarDismissed(false);
-        emitPlaybackUpdate({ action: "NEXT" });
+        void emitPlaybackUpdate({ action: "NEXT" });
         return;
       }
       showToast("Search or add an online track first", "info");
@@ -708,9 +878,9 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
     setAutoplayBlocked(false);
     setMiniBarDismissed(false);
     if (room.isPlaying) {
-      emitPlaybackUpdate({ action: "PAUSE", positionSec: currentPositionSec });
+      void emitPlaybackUpdate({ action: "PAUSE", positionSec: currentPositionSec });
     } else {
-      emitPlaybackUpdate({ action: "PLAY", positionSec: currentPositionSec });
+      void emitPlaybackUpdate({ action: "PLAY", positionSec: currentPositionSec });
     }
   }, [emitPlaybackUpdate, currentPositionSec, showToast, notifyHostOnly]);
 
@@ -723,45 +893,45 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
         return;
       }
       setCurrentPositionSec(Math.max(0, positionSec));
-      emitPlaybackUpdate({ action: "SEEK", positionSec: Math.max(0, positionSec) });
+      void emitPlaybackUpdate({ action: "SEEK", positionSec: Math.max(0, positionSec) });
     },
     [emitPlaybackUpdate, notifyHostOnly],
   );
 
   const nextTrack = useCallback(() => {
     const room = activeRoomRef.current;
-    if (!room) return;
-    if (!isHostRef.current) {
+    if (room && !isHostRef.current) {
       notifyHostOnly(room);
       return;
     }
     setAutoplayBlocked(false);
     setMiniBarDismissed(false);
-    emitPlaybackUpdate({ action: "NEXT" });
+    prewarmYouTubeRef.current?.();
+    void emitPlaybackUpdate({ action: "NEXT" });
   }, [emitPlaybackUpdate, notifyHostOnly]);
 
   const prevTrack = useCallback(() => {
     const room = activeRoomRef.current;
-    if (!room) return;
-    if (!isHostRef.current) {
+    if (room && !isHostRef.current) {
       notifyHostOnly(room);
       return;
     }
     setMiniBarDismissed(false);
-    emitPlaybackUpdate({ action: "PREV" });
+    prewarmYouTubeRef.current?.();
+    void emitPlaybackUpdate({ action: "PREV" });
   }, [emitPlaybackUpdate, notifyHostOnly]);
 
   const selectQueuedTrack = useCallback(
     (trackId: string) => {
       const room = activeRoomRef.current;
-      if (!room) return;
-      if (!isHostRef.current) {
+      if (room && !isHostRef.current) {
         notifyHostOnly(room);
         return;
       }
       setAutoplayBlocked(false);
       setMiniBarDismissed(false);
-      emitPlaybackUpdate({ action: "SELECT_TRACK", trackId });
+      prewarmYouTubeRef.current?.();
+      void emitPlaybackUpdate({ action: "SELECT_TRACK", trackId });
     },
     [emitPlaybackUpdate, notifyHostOnly],
   );
@@ -769,8 +939,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
   const addToQueue = useCallback(
     (track: MusicTrack) => {
       const room = activeRoomRef.current;
-      if (!room) return;
-      if (!isHostRef.current) {
+      if (room && !isHostRef.current) {
         notifyHostOnly(room);
         return;
       }
@@ -784,14 +953,16 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
   const playTrackNow = useCallback(
     (track: MusicTrack) => {
       const room = activeRoomRef.current;
-      if (!room) return;
-      if (!isHostRef.current) {
+      if (room && !isHostRef.current) {
         notifyHostOnly(room);
         return;
       }
       setAutoplayBlocked(false);
       setMiniBarDismissed(false);
-      emitQueueMutation({ op: "PLAY_NOW", track });
+      if (track.trackSource !== "DIRECT_AUDIO") {
+        prewarmYouTubeRef.current?.();
+      }
+      void emitQueueMutation({ op: "PLAY_NOW", track });
     },
     [emitQueueMutation, notifyHostOnly],
   );
@@ -799,8 +970,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
   const playNextTrack = useCallback(
     (track: MusicTrack) => {
       const room = activeRoomRef.current;
-      if (!room) return;
-      if (!isHostRef.current) {
+      if (room && !isHostRef.current) {
         notifyHostOnly(room);
         return;
       }
@@ -816,14 +986,14 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
   const playPlaylistNow = useCallback(
     (tracks: MusicTrack[]) => {
       const room = activeRoomRef.current;
-      if (!room) return;
-      if (!isHostRef.current) {
+      if (room && !isHostRef.current) {
         notifyHostOnly(room);
         return;
       }
       if (!tracks || tracks.length === 0) return;
       setAutoplayBlocked(false);
       setMiniBarDismissed(false);
+      prewarmYouTubeRef.current?.();
       emitQueueMutation({ op: "LOAD_PLAYLIST", tracks, playImmediately: true }).then((ok) => {
         if (ok) showToast(`Playing playlist (${tracks.length} tracks)`, "success");
       });
@@ -834,8 +1004,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
   const addPlaylistToQueue = useCallback(
     (tracks: MusicTrack[]) => {
       const room = activeRoomRef.current;
-      if (!room) return;
-      if (!isHostRef.current) {
+      if (room && !isHostRef.current) {
         notifyHostOnly(room);
         return;
       }
@@ -967,7 +1136,6 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
   useEffect(() => {
     const audio = new Audio();
     audio.preload = "auto";
-    audio.crossOrigin = "anonymous";
     audio.addEventListener("ended", () => {
       handleLocalTrackEndedRef.current();
     });
@@ -1011,19 +1179,11 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
     refreshLikes();
   }, [user?.username, refreshRooms, refreshPlaylists, refreshLikes]);
 
-  // Auto-join default or previously used accessible room on connect
+  // Auto-join default or previously used accessible room immediately via HTTP REST
   useEffect(() => {
-    if (!user?.username || !isConnected || !socket) return;
-    if (activeRoomRef.current) {
-      // Re-subscribe socket on reconnect
-      joinSocketChannel(activeRoomRef.current.id).then((ack) => {
-        if (ack?.ok && ack.roomState) {
-          setActiveRoom(ack.roomState);
-        }
-      });
+    if (!user?.username || activeRoomRef.current || autoJoinedOnceRef.current || rooms.length === 0) {
       return;
     }
-    if (autoJoinedOnceRef.current || rooms.length === 0) return;
 
     let preferredId = "MROOM-LOUNGE";
     try {
@@ -1033,7 +1193,8 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
       }
     } catch {}
 
-    const target = rooms.find((r) => r.id === preferredId && r.hasJoined) ||
+    const target =
+      rooms.find((r) => r.id === preferredId && r.hasJoined) ||
       rooms.find((r) => r.id === "MROOM-LOUNGE") ||
       rooms.find((r) => r.hasJoined);
 
@@ -1041,7 +1202,17 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
       autoJoinedOnceRef.current = true;
       joinRoom(target.id);
     }
-  }, [user?.username, isConnected, socket, rooms, joinRoom, joinSocketChannel]);
+  }, [user?.username, rooms, joinRoom]);
+
+  // Subscribe/re-subscribe active room on Socket.IO whenever socket connects or reconnects
+  useEffect(() => {
+    if (!user?.username || !isConnected || !socket || !activeRoom?.id) return;
+    joinSocketChannel(activeRoom.id).then((ack) => {
+      if (ack?.ok && ack.roomState) {
+        applyRoomState(ack.roomState);
+      }
+    });
+  }, [user?.username, isConnected, socket, activeRoom?.id, joinSocketChannel, applyRoomState]);
 
   // Listen for real-time music room events over shared team Socket.IO channel
   useEffect(() => {
@@ -1103,75 +1274,107 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [socket, refreshRooms, joinRoom, showToast, getExpectedPosition]);
 
-  // Ensure YouTube Player exists lazily when a YouTube track is active
+  // Ensure YouTube Player exists lazily when a YouTube track is active (concurrency-safe)
   const ensureYouTubePlayer = useCallback(async () => {
     if (ytPlayerRef.current && ytReadyRef.current) return ytPlayerRef.current;
+    if (ytInitPromiseRef.current) return ytInitPromiseRef.current;
     if (!ytHostRef.current) return null;
 
-    const YT = await loadYouTubeIframeApi();
-    if (!YT || !YT.Player || !ytHostRef.current) return null;
+    const promise = (async () => {
+      const YT = await loadYouTubeIframeApi();
+      if (!YT || !YT.Player || !ytHostRef.current) return null;
+      if (ytPlayerRef.current && ytReadyRef.current) return ytPlayerRef.current;
 
-    if (ytPlayerRef.current) return ytPlayerRef.current;
+      return await new Promise((resolve) => {
+        let settled = false;
+        const finish = (val: any) => {
+          if (settled) return;
+          settled = true;
+          resolve(val);
+        };
+        const readyTimeout = window.setTimeout(() => {
+          finish(ytReadyRef.current ? ytPlayerRef.current : null);
+        }, 8000);
 
-    return new Promise((resolve) => {
-      try {
-        ytHostRef.current!.innerHTML = "";
-        const mountNode = document.createElement("div");
-        ytHostRef.current!.appendChild(mountNode);
+        try {
+          ytHostRef.current!.innerHTML = "";
+          const mountNode = document.createElement("div");
+          ytHostRef.current!.appendChild(mountNode);
 
-        const player = new YT.Player(mountNode, {
-          height: "120",
-          width: "120",
-          playerVars: {
-            autoplay: 0,
-            controls: 0,
-            disablekb: 1,
-            enablejsapi: 1,
-            fs: 0,
-            modestbranding: 1,
-            playsinline: 1,
-            rel: 0,
-            origin: window.location.origin,
-          },
-          events: {
-            onReady: () => {
-              ytReadyRef.current = true;
-              try {
-                player.setVolume(mutedRef.current ? 0 : volumeRef.current);
-              } catch {}
-              resolve(player);
+          const player = new YT.Player(mountNode, {
+            height: "120",
+            width: "120",
+            playerVars: {
+              autoplay: 0,
+              controls: 0,
+              disablekb: 1,
+              enablejsapi: 1,
+              fs: 0,
+              modestbranding: 1,
+              playsinline: 1,
+              rel: 0,
+              origin: window.location.origin,
             },
-            onStateChange: (evt: any) => {
-              const state = evt?.data;
-              if (state === YT.PlayerState.PLAYING) {
-                setAutoplayBlocked(false);
+            events: {
+              onReady: () => {
+                window.clearTimeout(readyTimeout);
+                ytReadyRef.current = true;
                 try {
-                  const dur = Number(player.getDuration?.() || 0);
-                  if (dur > 0) setDetectedDurationSec(dur);
+                  player.setVolume(mutedRef.current ? 0 : volumeRef.current);
                 } catch {}
-              } else if (state === YT.PlayerState.ENDED) {
-                handleLocalTrackEndedRef.current();
-              }
+                finish(player);
+              },
+              onStateChange: (evt: any) => {
+                const state = evt?.data;
+                if (state === YT.PlayerState.PLAYING) {
+                  setAutoplayBlocked(false);
+                  try {
+                    const dur = Number(player.getDuration?.() || 0);
+                    if (dur > 0) setDetectedDurationSec(dur);
+                  } catch {}
+                } else if (state === YT.PlayerState.ENDED) {
+                  handleLocalTrackEndedRef.current();
+                }
+              },
+              onError: () => {
+                // Only the room host advances past a broken/unembeddable YouTube track
+                if (isHostRef.current && activeRoomRef.current?.isPlaying) {
+                  setAutoplayBlocked(false);
+                  window.setTimeout(() => {
+                    if (isHostRef.current && activeRoomRef.current?.isPlaying) {
+                      handleLocalTrackEndedRef.current();
+                    }
+                  }, 900);
+                }
+              },
             },
-            onError: () => {
-              // Only the room host advances past a broken/unembeddable YouTube track
-              if (isHostRef.current && activeRoomRef.current?.isPlaying) {
-                setAutoplayBlocked(false);
-                window.setTimeout(() => {
-                  if (isHostRef.current && activeRoomRef.current?.isPlaying) {
-                    handleLocalTrackEndedRef.current();
-                  }
-                }, 900);
-              }
-            },
-          },
-        });
-        ytPlayerRef.current = player;
-      } catch {
-        resolve(null);
+          });
+          ytPlayerRef.current = player;
+        } catch {
+          window.clearTimeout(readyTimeout);
+          finish(null);
+        }
+      });
+    })();
+
+    ytInitPromiseRef.current = promise;
+    try {
+      const resolvedPlayer = await promise;
+      if (!ytReadyRef.current) {
+        ytInitPromiseRef.current = null;
+        ytPlayerRef.current = null;
       }
-    });
+      return resolvedPlayer;
+    } catch {
+      ytInitPromiseRef.current = null;
+      ytPlayerRef.current = null;
+      return null;
+    }
   }, []);
+
+  prewarmYouTubeRef.current = () => {
+    void ensureYouTubePlayer();
+  };
 
   // Apply volume & mute changes smoothly to both engines
   useEffect(() => {

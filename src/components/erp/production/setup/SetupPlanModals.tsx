@@ -148,12 +148,12 @@ export const SetupPlanModals: React.FC<SetupPlanModalsProps> = React.memo(({
         }
       >
         <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-6 space-y-5 text-xs text-stone-800">
-          {/* 01. PLANNED PRODUCTION GANTT & PIPELINE SCHEDULE */}
+          {/* PLANNED PRODUCTION GANTT & PIPELINE SCHEDULE */}
           <div className="bg-white rounded-xl border border-stone-200 p-4 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-stone-100 pb-2.5">
               <div className="flex items-center gap-2">
                 <span className="font-bold uppercase tracking-wider text-stone-800">
-                  01. Planned Production Gantt &amp; Pipeline Schedule
+                  Planned Production Gantt &amp; Pipeline Schedule
                 </span>
                 <span className="text-[10px] font-mono text-stone-500">
                   ({startDate} → {scheduleInsight.estimatedFinishDate})
@@ -290,11 +290,11 @@ export const SetupPlanModals: React.FC<SetupPlanModalsProps> = React.memo(({
             })()}
           </div>
 
-          {/* 02. SCHEDULE SUMMARY */}
+          {/* SCHEDULE SUMMARY */}
           <div className="bg-white rounded-xl border border-stone-200 p-4 space-y-3">
             <div className="flex items-center justify-between border-b border-stone-100 pb-2.5">
               <span className="font-bold uppercase tracking-wider text-stone-800">
-                02. Schedule &amp; Capacity Summary
+                Schedule &amp; Capacity Summary
               </span>
               <span
                 className={cn(
@@ -349,11 +349,11 @@ export const SetupPlanModals: React.FC<SetupPlanModalsProps> = React.memo(({
             </div>
           </div>
 
-          {/* 03. ORCHESTRATION PARAMETERS */}
+          {/* ORCHESTRATION PARAMETERS */}
           <div className="bg-white rounded-xl border border-stone-200 p-4 space-y-3">
             <div className="flex items-center justify-between border-b border-stone-100 pb-2.5">
               <span className="font-bold uppercase tracking-wider text-stone-800">
-                03. Process Handover &amp; Orchestration Rules
+                Process Handover &amp; Orchestration Rules
               </span>
               <span className="text-[11px] font-mono text-stone-600">
                 Engine: 3-Phase Auto-Orchestration
@@ -399,11 +399,11 @@ export const SetupPlanModals: React.FC<SetupPlanModalsProps> = React.memo(({
             </div>
           </div>
 
-          {/* 04. PROCESS ROUTE & CPM TABLE */}
+          {/* PROCESS ROUTE & CPM TABLE */}
           <div className="bg-white rounded-xl border border-stone-200 p-4 space-y-3">
             <div className="flex items-center justify-between border-b border-stone-100 pb-2.5">
               <span className="font-bold uppercase tracking-wider text-stone-800">
-                04. Process Route, Machine Allocation &amp; CPM Schedule
+                Process Route, Machine Allocation &amp; CPM Schedule
               </span>
               <span className="font-mono text-xs text-stone-600">
                 Bottleneck:{" "}
@@ -502,10 +502,10 @@ export const SetupPlanModals: React.FC<SetupPlanModalsProps> = React.memo(({
             </div>
           </div>
 
-          {/* 05. OPERATIONAL CHECKPOINTS */}
+          {/* OPERATIONAL CHECKPOINTS */}
           <div className="bg-white rounded-xl border border-stone-200 p-4 space-y-2.5">
             <div className="font-bold uppercase tracking-wider text-stone-800 border-b border-stone-100 pb-2">
-              05. Key Operational Checkpoints
+              Key Operational Checkpoints
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
               <div className="p-2.5 rounded-lg bg-stone-50 border border-stone-200 flex items-center justify-between">

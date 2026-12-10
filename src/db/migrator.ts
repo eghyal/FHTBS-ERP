@@ -54,6 +54,7 @@ export const MIGRATABLE_TABLES: { table: string; pk: string }[] = [
   { table: "work_orders", pk: "id" },
   { table: "work_order_items", pk: "id" },
   { table: "work_order_tickets", pk: "id" },
+  { table: "wot_daily_records", pk: "id" },
   { table: "quotations", pk: "id" },
   { table: "quotation_items", pk: "id" },
   { table: "crm_leads", pk: "id" },

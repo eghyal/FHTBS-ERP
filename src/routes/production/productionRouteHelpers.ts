@@ -123,7 +123,7 @@ export const handleCreateNdp = (req: any, res: any) => {
           reason_category, type, reason_detail, description,
           estimated_down_hours, authorized_by, reported_by, 
           machine_id, affected_machine_id, severity, machine_lockdown_scope,
-          requires_procurement, bom_items, photo_urls
+          requires_procurement, bom_items, photo_urls, daily_record_id
         } = req.body;
 
         const effectiveMachineId = machine_id || affected_machine_id || null;
@@ -278,6 +278,13 @@ export const handleCreateNdp = (req: any, res: any) => {
                 }
               }
             }
+          }
+
+          // 6. Link originating Daily Record Issue to this NDP if escalated from Floor Terminal
+          if (daily_record_id) {
+            db.prepare(
+              "UPDATE wot_daily_records SET escalated_ndp_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+            ).run(ndpId, daily_record_id);
           }
         })();
 

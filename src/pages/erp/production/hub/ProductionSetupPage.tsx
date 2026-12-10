@@ -1755,7 +1755,7 @@ export const ProductionSetupAndMaster: React.FC<ProductionSetupAndMasterProps> =
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-200 dark:border-stone-800 pb-4">
           <div>
             <h2 className="text-base font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
-              <span>01. Setup &amp; Master Parameters</span>
+              <span>Setup &amp; Master Parameters</span>
               {isInputsDisabled && (
                 <Lock className="w-3.5 h-3.5 text-stone-400" />
               )}

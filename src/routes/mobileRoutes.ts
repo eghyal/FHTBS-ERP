@@ -81,9 +81,11 @@ mobileRouter.post("/api/mobile/auth/login", async (req, res) => {
 
     const assignedMachine = db
       .prepare(
-        `SELECT id, item_code, name, status, work_center_id, location, specification, brand
+        `SELECT id, item_code, name,
+                COALESCE(operational_status, machine_status) as status,
+                operational_status, machine_status, assigned_operator, manufacturer
          FROM items
-         WHERE type = 'MACHINE'
+         WHERE (UPPER(COALESCE(type, '')) = 'MACHINE' OR UPPER(COALESCE(item_type, '')) = 'MACHINE')
            AND (LOWER(TRIM(COALESCE(assigned_operator, ''))) = LOWER(TRIM(?))
              OR LOWER(TRIM(COALESCE(assigned_operator, ''))) = LOWER(TRIM(?)))
          LIMIT 1`,
@@ -275,9 +277,11 @@ mobileRouter.get("/api/mobile/shopfloor/workstation", (req: AuthenticatedRequest
 
     const assignedMachine = db
       .prepare(
-        `SELECT id, item_code, name, status, work_center_id, location, specification, brand, assigned_operator
+        `SELECT id, item_code, name,
+                COALESCE(operational_status, machine_status) as status,
+                operational_status, machine_status, assigned_operator, manufacturer
          FROM items
-         WHERE type = 'MACHINE'
+         WHERE (UPPER(COALESCE(type, '')) = 'MACHINE' OR UPPER(COALESCE(item_type, '')) = 'MACHINE')
            AND (LOWER(TRIM(COALESCE(assigned_operator, ''))) = LOWER(TRIM(?))
              OR LOWER(TRIM(COALESCE(assigned_operator, ''))) = LOWER(TRIM(?)))
          LIMIT 1`,
@@ -802,7 +806,7 @@ mobileRouter.get("/api/mobile/backoffice/hub", async (_req: AuthenticatedRequest
       `SELECT * FROM purchase_orders WHERE archived_at IS NULL ORDER BY created_at DESC LIMIT 30`,
     );
     const inventory = safeAll(
-      `SELECT * FROM items WHERE archived_at IS NULL ORDER BY name ASC LIMIT 60`,
+      `SELECT * FROM items WHERE deleted_at IS NULL ORDER BY name ASC LIMIT 60`,
     );
     const deliveries = safeAll(
       `SELECT * FROM deliveries WHERE archived_at IS NULL ORDER BY created_at DESC LIMIT 30`,

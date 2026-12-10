@@ -32,7 +32,6 @@ import { apiFetch } from "@/utils/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { useMusicPlayer } from "@/contexts/MusicPlayerContext";
-import { SegmentedTabs } from "@/components/ui/Tabs";
 import { cn } from "@/utils/format";
 import {
   type MusicPrivacyMode,
@@ -561,21 +560,21 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
       transition={morphTransition}
       className="w-full bg-white dark:bg-stone-900 border border-stone-200/85 dark:border-stone-800 rounded-2xl overflow-hidden shadow-xs flex flex-col"
     >
-      {/* ==================== PERSISTENT MORPHING HERO HEADER (72px -> 108px) ==================== */}
+      {/* ==================== PERSISTENT MORPHING HERO HEADER (72px -> 112px) ==================== */}
       <motion.div
         initial={false}
-        animate={{ height: expanded ? 108 : 72 }}
+        animate={{ height: expanded ? 112 : 72 }}
         transition={morphTransition}
-        className="relative px-3.5 pt-[14px] shrink-0 overflow-hidden"
+        className="relative px-4 pt-[14px] shrink-0 overflow-hidden"
       >
         <div className="flex items-start gap-3">
-          {/* Morphing Album Cover: 44x44 in Compact -> 84x84 in Expanded */}
+          {/* Morphing Album Cover: 44x44 in Compact -> 84x84 in Expanded (symmetrical 14px top/bottom) */}
           <motion.div
             initial={false}
             animate={{
               width: expanded ? 84 : 44,
               height: expanded ? 84 : 44,
-              borderRadius: expanded ? 14 : 12,
+              borderRadius: expanded ? 12 : 12,
             }}
             transition={morphTransition}
             className="relative shrink-0 overflow-hidden bg-stone-100 dark:bg-stone-800 border border-stone-200/80 dark:border-stone-700 shadow-xs flex items-center justify-center text-stone-400 select-none"
@@ -598,12 +597,17 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
             )}
           </motion.div>
 
-          {/* Right Column beside Cover: Fixed 44px Top Bar + Expanded Scrubber & Controls */}
-          <div className="min-w-0 flex-1 flex flex-col">
-            <div className="h-[44px] flex items-center justify-between gap-2 shrink-0">
+          {/* Right Column beside Cover: 44px Compact / 84px Expanded aligned cleanly with Cover */}
+          <div
+            className={cn(
+              "min-w-0 flex-1 flex flex-col",
+              expanded ? "h-[84px] justify-between" : "h-[44px] justify-center",
+            )}
+          >
+            <div className="h-[40px] flex items-center justify-between gap-2.5 shrink-0">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <p className="text-[13px] font-semibold text-stone-900 dark:text-stone-100 truncate">
+                  <p className="text-[13.5px] font-semibold leading-tight text-stone-900 dark:text-stone-100 truncate">
                     {track
                       ? track.title
                       : expanded
@@ -638,14 +642,14 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5 text-[11px] text-stone-500 dark:text-stone-400 truncate mt-0.5">
+                <div className="flex items-center gap-1.5 text-[11px] leading-tight text-stone-500 dark:text-stone-400 truncate mt-0.5">
                   <span className="truncate">
                     {track
                       ? track.artist
                       : expanded
-                        ? isHost
-                          ? "Search song or paste a link below"
-                          : `Hosted by ${activeRoom?.hostUsername || activeRoom?.ownerUsername || "Host"}`
+                        ? isHost || !activeRoom
+                          ? "Search online song or paste a link below"
+                          : `Hosted by ${activeRoom.hostUsername || activeRoom.ownerUsername || "Host"}`
                         : "Scroll up again to browse online music"}
                   </span>
                   {track && totalDuration > 0 && !expanded && (
@@ -654,41 +658,23 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                       {formatTrackTime(totalDuration)}
                     </span>
                   )}
-                  {activeRoom && (
+                  {activeRoom && !expanded && (
                     <>
-                      <span className="text-stone-300 dark:text-stone-600">
+                      <span className="text-stone-300 dark:text-stone-600 shrink-0">
                         ·
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (expanded) setActiveTab("ROOMS");
-                        }}
-                        title={
-                          expanded
-                            ? "Switch or manage music room"
-                            : `${activeRoom.name} (${getPrivacyShortLabel(activeRoom.privacyMode)})`
-                        }
-                        className={cn(
-                          "inline-flex items-center gap-1 text-stone-600 dark:text-stone-300 whitespace-nowrap shrink-0 min-w-0",
-                          expanded
-                            ? "hover:text-stone-900 dark:hover:text-stone-100 cursor-pointer"
-                            : "cursor-default",
-                        )}
+                      <span
+                        title={`${activeRoom.name} (${getPrivacyShortLabel(activeRoom.privacyMode)})`}
+                        className="inline-flex items-center gap-1 text-stone-600 dark:text-stone-300 whitespace-nowrap shrink-0 min-w-0"
                       >
                         <PrivacyIcon
                           mode={activeRoom.privacyMode}
                           className="w-3 h-3 text-stone-400 shrink-0"
                         />
-                        <span className="font-medium truncate max-w-[92px]">
+                        <span className="font-medium truncate max-w-[96px]">
                           {activeRoom.name}
                         </span>
-                        {activeRoom.privacyMode !== "PRIVATE" && (
-                          <span className="font-mono tabular-nums text-stone-400">
-                            · {activeRoom.listenerCount}
-                          </span>
-                        )}
-                      </button>
+                      </span>
                     </>
                   )}
                 </div>
@@ -727,13 +713,13 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                         type="button"
                         onClick={prevTrack}
                         disabled={
-                          !isHost ||
+                          (Boolean(activeRoom) && !isHost) ||
                           !activeRoom ||
                           (activeRoom.queue.length === 0 && !track)
                         }
                         title={
-                          !isHost
-                            ? `Only room host (${activeRoom?.hostUsername || activeRoom?.ownerUsername}) can control playback`
+                          activeRoom && !isHost
+                            ? `Only room host (${activeRoom.hostUsername || activeRoom.ownerUsername}) can control playback`
                             : "Previous track"
                         }
                         className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-100 dark:text-stone-400 dark:hover:text-stone-100 dark:hover:bg-stone-800 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
@@ -747,10 +733,10 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
 
                 <button
                   type="button"
-                  disabled={!isHost}
+                  disabled={Boolean(activeRoom) && !isHost}
                   title={
-                    !isHost
-                      ? `Only room host (${activeRoom?.hostUsername || activeRoom?.ownerUsername}) can control playback`
+                    activeRoom && !isHost
+                      ? `Only room host (${activeRoom.hostUsername || activeRoom.ownerUsername}) can control playback`
                       : activeRoom?.isPlaying
                         ? "Pause"
                         : "Play"
@@ -774,7 +760,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                     }
                     togglePlayPause();
                   }}
-                  className="w-8 h-8 rounded-full bg-stone-900 text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 inline-flex items-center justify-center disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
+                  className="w-8 h-8 rounded-full bg-stone-900 text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900 inline-flex items-center justify-center disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0 shadow-2xs"
                   aria-label={activeRoom?.isPlaying ? "Pause" : "Play"}
                 >
                   {activeRoom?.isPlaying && !duckedForCall ? (
@@ -788,18 +774,18 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                   type="button"
                   onClick={nextTrack}
                   disabled={
-                    !isHost ||
+                    (Boolean(activeRoom) && !isHost) ||
                     !activeRoom ||
                     (!activeRoom.autoplayEnabled &&
                       activeRoom.queue.length === 0 &&
                       !track)
                   }
                   title={
-                    !isHost
-                      ? `Only room host (${activeRoom?.hostUsername || activeRoom?.ownerUsername}) can skip tracks`
+                    activeRoom && !isHost
+                      ? `Only room host (${activeRoom.hostUsername || activeRoom.ownerUsername}) can skip tracks`
                       : "Next track"
                   }
-                  className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-100 dark:hover:text-stone-100 dark:hover:bg-stone-800 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
+                  className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-100 dark:text-stone-400 dark:hover:text-stone-100 dark:hover:bg-stone-800 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
                   aria-label="Next track"
                 >
                   <SkipForward className="w-3.5 h-3.5" />
@@ -807,7 +793,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
               </div>
             </div>
 
-            {/* Scrubber & Secondary Controls tucked beside bottom half of the 84x84 Hero Cover */}
+            {/* Scrubber & Room/Volume/Autoplay Row aligned inside bottom half of 84px Hero Cover */}
             <AnimatePresence initial={false}>
               {expanded && (
                 <motion.div
@@ -816,16 +802,16 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
                   transition={{ duration: 0.16, ease: "easeOut" }}
-                  className="mt-1 h-[38px] flex flex-col justify-between shrink-0"
+                  className="h-[40px] flex flex-col justify-between shrink-0"
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-[10px] tabular-nums font-medium text-stone-600 dark:text-stone-300 shrink-0">
+                  <div className="h-[14px] flex items-center gap-2">
+                    <span className="font-mono text-[10px] tabular-nums font-medium text-stone-500 dark:text-stone-300 shrink-0 w-7">
                       {formatTrackTime(currentPositionSec)}
                     </span>
                     <div className="group/scrubber relative flex-1 h-3 flex items-center">
                       <div className="tophub-slider-track relative w-full h-[3px] rounded-full bg-stone-200/90 dark:bg-stone-800 overflow-hidden">
                         <div
-                          className="tophub-slider-fill h-full bg-stone-400 dark:bg-stone-500 transition-[width] duration-150 rounded-full"
+                          className="tophub-slider-fill h-full bg-stone-500 dark:bg-stone-400 transition-[width] duration-150 rounded-full"
                           style={{ width: `${progressPct}%` }}
                         />
                       </div>
@@ -852,57 +838,78 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                         </>
                       )}
                     </div>
-                    <span className="font-mono text-[10px] tabular-nums text-stone-400 shrink-0">
+                    <span className="font-mono text-[10px] tabular-nums text-stone-400 shrink-0 w-7 text-right">
                       {totalDuration > 0
                         ? formatTrackTime(totalDuration)
                         : "0:00"}
                     </span>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1 min-w-0">
-                      <button
-                        type="button"
-                        onClick={toggleMute}
-                        className="w-5 h-5 rounded inline-flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-100 dark:hover:text-stone-100 dark:hover:bg-stone-800 transition-colors cursor-pointer shrink-0"
-                        aria-label={muted ? "Unmute" : "Mute"}
-                      >
-                        {muted || volume === 0 ? (
-                          <VolumeX className="w-3 h-3" />
-                        ) : (
-                          <Volume2 className="w-3 h-3" />
-                        )}
-                      </button>
-                      <div className="group/volume relative w-14 h-3 flex items-center">
-                        <div className="tophub-slider-track relative w-full h-[3px] rounded-full bg-stone-200/90 dark:bg-stone-800 overflow-hidden">
-                          <div
-                            className="tophub-slider-fill h-full bg-stone-400 dark:bg-stone-500 transition-[width] duration-150 rounded-full"
-                            style={{ width: `${volumePct}%` }}
+                  <div className="h-[22px] flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {activeRoom && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("ROOMS")}
+                          title={`Room: ${activeRoom.name} (${getPrivacyShortLabel(activeRoom.privacyMode)}) — Click to switch room`}
+                          className="h-[22px] px-2 rounded-md border border-stone-200/90 dark:border-stone-700/80 bg-stone-50 dark:bg-stone-800/70 hover:bg-stone-100 dark:hover:bg-stone-800 text-[10px] font-medium text-stone-700 dark:text-stone-200 inline-flex items-center gap-1 cursor-pointer min-w-0 max-w-[165px] transition-colors"
+                        >
+                          <PrivacyIcon
+                            mode={activeRoom.privacyMode}
+                            className="w-2.5 h-2.5 text-stone-400 shrink-0"
                           />
-                        </div>
-                        <div
-                          className="tophub-slider-point pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#1c1917] dark:bg-[#f5f5f4] ring-1.5 ring-white dark:ring-stone-900 shadow-xs transition-[left,transform] duration-150 group-hover/volume:scale-125"
-                          style={{ left: `${volumePct}%` }}
-                        />
-                        <input
-                          type="range"
-                          min={0}
-                          max={100}
-                          value={muted ? 0 : volume}
-                          onChange={(e) => setVolume(Number(e.target.value))}
-                          aria-label="Volume"
-                          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                        />
-                      </div>
+                          <span className="truncate">{activeRoom.name}</span>
+                          {activeRoom.privacyMode !== "PRIVATE" && (
+                            <span className="font-mono tabular-nums text-stone-400 shrink-0">
+                              · {activeRoom.listenerCount}
+                            </span>
+                          )}
+                        </button>
+                      )}
                       {!isHost && activeRoom && (
-                        <span className="ml-1 text-[10px] text-stone-400 dark:text-stone-500 truncate">
-                          · Host:{" "}
-                          {activeRoom.hostUsername || activeRoom.ownerUsername}
+                        <span className="text-[10px] text-stone-400 dark:text-stone-500 truncate max-w-[90px]">
+                          Host: {activeRoom.hostUsername || activeRoom.ownerUsername}
                         </span>
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={toggleMute}
+                          className="w-5 h-5 rounded inline-flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-100 dark:hover:text-stone-100 dark:hover:bg-stone-800 transition-colors cursor-pointer shrink-0"
+                          aria-label={muted ? "Unmute" : "Mute"}
+                        >
+                          {muted || volume === 0 ? (
+                            <VolumeX className="w-3 h-3" />
+                          ) : (
+                            <Volume2 className="w-3 h-3" />
+                          )}
+                        </button>
+                        <div className="group/volume relative w-12 sm:w-14 h-3 flex items-center">
+                          <div className="tophub-slider-track relative w-full h-[3px] rounded-full bg-stone-200/90 dark:bg-stone-800 overflow-hidden">
+                            <div
+                              className="tophub-slider-fill h-full bg-stone-400 dark:bg-stone-500 transition-[width] duration-150 rounded-full"
+                              style={{ width: `${volumePct}%` }}
+                            />
+                          </div>
+                          <div
+                            className="tophub-slider-point pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#1c1917] dark:bg-[#f5f5f4] ring-1.5 ring-white dark:ring-stone-900 shadow-xs transition-[left,transform] duration-150 group-hover/volume:scale-125"
+                            style={{ left: `${volumePct}%` }}
+                          />
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            value={muted ? 0 : volume}
+                            onChange={(e) => setVolume(Number(e.target.value))}
+                            aria-label="Volume"
+                            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                          />
+                        </div>
+                      </div>
+
                       {activeRoom && (
                         <button
                           type="button"
@@ -917,7 +924,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
                                 : "Autoplay OFF: stops when queue finishes"
                           }
                           className={cn(
-                            "h-5 px-1.5 rounded border text-[9.5px] font-semibold inline-flex items-center gap-1 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap shrink-0",
+                            "h-[22px] px-2 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap shrink-0",
                             activeRoom.autoplayEnabled
                               ? "bg-stone-900 text-white border-stone-900 dark:bg-stone-100 dark:text-stone-900 dark:border-stone-100"
                               : "bg-white dark:bg-stone-900 text-stone-500 dark:text-stone-400 border-stone-200 dark:border-stone-700 hover:text-stone-900 dark:hover:text-stone-100",
@@ -935,7 +942,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
           </div>
         </div>
 
-        {/* Hairline bottom progress bar in compact mode (dissolves cleanly at y=68px when expanded) */}
+        {/* Hairline bottom progress bar in compact mode (dissolves cleanly when expanded) */}
         <div
           className={cn(
             "absolute inset-x-0 bottom-0 h-1 bg-stone-200/80 dark:bg-stone-800 transition-opacity duration-150 pointer-events-none",
@@ -949,7 +956,7 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
         </div>
       </motion.div>
 
-      {/* ==================== FIXED 252px STUDIO DRAWER (ZERO PER-FRAME FLEX REFLOW) ==================== */}
+      {/* ==================== FIXED 248px STUDIO DRAWER (TOTAL CARD = 360px) ==================== */}
       <AnimatePresence initial={false}>
         {expanded && (
           <motion.div
@@ -958,46 +965,78 @@ export const OverviewMusicPlayer: React.FC<OverviewMusicPlayerProps> = ({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18, ease: "easeOut" }}
-            className="h-[252px] shrink-0 border-t border-stone-200/80 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-950/40 p-2.5 space-y-2 flex flex-col"
+            className="h-[248px] shrink-0 border-t border-stone-200/80 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-950/40 p-2.5 space-y-2 flex flex-col"
           >
-                      <div className="flex justify-center shrink-0">
-                        <SegmentedTabs
-                          size="sm"
-                          mobileColumns={4}
-                          activeId={activeTab}
-                          onChange={(tab) => setActiveTab(tab as DrawerTab)}
-                          className="w-full"
-                          items={[
-                            {
-                              id: "SEARCH",
-                              label: "Search",
-                              icon: <Search />,
-                            },
-                            {
-                              id: "PLAYLISTS",
-                              label: "Playlists",
-                              icon: <FolderHeart />,
-                              count: playlists.length + (likedTracks.length > 0 ? 1 : 0),
-                            },
-                            {
-                              id: "QUEUE",
-                              label: "Queue",
-                              icon: <ListMusic />,
-                            },
-                            {
-                              id: "ROOMS",
-                              label: "Rooms",
-                              icon: <Radio />,
-                              count: rooms.length,
-                            },
-                            {
-                              id: "LYRICS",
-                              label: "Lyrics",
-                              icon: <AlignLeft />,
-                            },
-                          ]}
-                        />
-                      </div>
+            <div
+              role="tablist"
+              aria-label="Music Hub sections"
+              className="grid grid-cols-5 gap-1 p-1 bg-stone-100/90 dark:bg-stone-800/90 border border-stone-200/80 dark:border-stone-700/80 rounded-xl shrink-0"
+            >
+              {(
+                [
+                  { id: "SEARCH" as DrawerTab, label: "Search", icon: Search, count: null },
+                  {
+                    id: "PLAYLISTS" as DrawerTab,
+                    label: "Playlists",
+                    icon: FolderHeart,
+                    count: playlists.length + (likedTracks.length > 0 ? 1 : 0),
+                  },
+                  {
+                    id: "QUEUE" as DrawerTab,
+                    label: "Queue",
+                    icon: ListMusic,
+                    count: activeRoom?.queue.length ? activeRoom.queue.length : null,
+                  },
+                  {
+                    id: "ROOMS" as DrawerTab,
+                    label: "Rooms",
+                    icon: Radio,
+                    count: rooms.length > 0 ? rooms.length : null,
+                  },
+                  { id: "LYRICS" as DrawerTab, label: "Lyrics", icon: AlignLeft, count: null },
+                ] as const
+              ).map((tabItem) => {
+                const IconComp = tabItem.icon;
+                const isSelected = activeTab === tabItem.id;
+                return (
+                  <button
+                    key={tabItem.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    onClick={() => setActiveTab(tabItem.id)}
+                    className={cn(
+                      "h-7 px-1 rounded-lg inline-flex items-center justify-center gap-1 text-[10.5px] font-semibold tracking-tight transition-all cursor-pointer select-none min-w-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-400",
+                      isSelected
+                        ? "bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 border border-stone-200/90 dark:border-stone-700 shadow-2xs"
+                        : "text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100 hover:bg-stone-200/50 dark:hover:bg-stone-700/50 border border-transparent",
+                    )}
+                  >
+                    <IconComp
+                      className={cn(
+                        "w-3 h-3 shrink-0",
+                        isSelected
+                          ? "text-stone-900 dark:text-stone-100"
+                          : "text-stone-400 dark:text-stone-500",
+                      )}
+                    />
+                    <span className="truncate">{tabItem.label}</span>
+                    {tabItem.count !== null && tabItem.count > 0 && (
+                      <span
+                        className={cn(
+                          "hidden sm:inline-flex px-1 rounded text-[9px] font-mono tabular-nums font-bold shrink-0",
+                          isSelected
+                            ? "bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400"
+                            : "bg-stone-200/70 dark:bg-stone-700 text-stone-600 dark:text-stone-300",
+                        )}
+                      >
+                        {tabItem.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
 
                       <AnimatePresence mode="wait" initial={false}>
                         {activeTab === "SEARCH" && (

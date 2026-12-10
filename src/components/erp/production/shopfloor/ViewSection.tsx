@@ -472,12 +472,12 @@ export const ShopFloorViewSection: React.FC<ShopFloorViewSectionProps> = React.m
         </div>
       </div>
 
-      {/* SECTION 02: INTERACTIVE PRODUCTION GANTT & PROCESS TELEMETRY */}
+      {/* INTERACTIVE PRODUCTION GANTT & PROCESS TELEMETRY */}
       <div className="bg-white border border-stone-200 rounded-2xl p-5 space-y-4">
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 border-b border-stone-200 pb-3.5">
           <div>
             <h2 className="text-sm font-bold text-stone-900">
-              02. Production Route Gantt &amp; Step Schedule
+              Production Route Gantt &amp; Step Schedule
             </h2>
             <p className="text-xs text-stone-500 mt-0.5">
               Synchronized BOP process timeline, 1-Lot WOT estimates, and supervisor step overrides.
@@ -868,12 +868,12 @@ export const ShopFloorViewSection: React.FC<ShopFloorViewSectionProps> = React.m
         )}
       </div>
 
-      {/* SECTION 03: WOT SUB-LOT EXECUTION & DIGITAL PASSPORT TABLE */}
+      {/* WOT SUB-LOT EXECUTION & DIGITAL PASSPORT TABLE */}
       <div className="bg-white border border-stone-200 rounded-2xl p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-stone-200 pb-3">
           <div>
             <h3 className="text-sm font-bold text-stone-900">
-              03. WOT Sub-Lot Tracking &amp; Digital Passport ({wots.length})
+              WOT Sub-Lot Tracking &amp; Digital Passport ({wots.length})
             </h3>
             <p className="text-xs text-stone-500 mt-0.5">
               Autonomous WOT lot tracking, step completion ratio (n/N), 1-Lot finish ETA, and Digital Product Passport.

@@ -300,8 +300,8 @@ export function runProductionAndMesMigrations(db: any) {
       CREATE TABLE IF NOT EXISTS notice_to_down_processes (
         id TEXT PRIMARY KEY,
         ndp_number TEXT UNIQUE NOT NULL,
-        project_id TEXT NOT NULL,
-        bop_id TEXT NOT NULL,
+        project_id TEXT,
+        bop_id TEXT,
         reason_category TEXT NOT NULL, -- 'MATERIAL_DELAY', 'MACHINE_BREAKDOWN', 'QUALITY_REWORK', 'DESIGN_REVISION', 'FORCE_MAJEURE'
         reason_detail TEXT NOT NULL,
         estimated_down_hours REAL DEFAULT 0,
@@ -1379,4 +1379,28 @@ export function runProductionAndMesMigrations(db: any) {
     safeExec(db, "ALTER TABLE lean_heijunka_schedules ADD COLUMN linked_wot_lot TEXT;");
     safeExec(db, "ALTER TABLE lean_smed_sessions ADD COLUMN synced_bop_count INTEGER DEFAULT 0;");
     safeExec(db, "ALTER TABLE lean_tpm_logs ADD COLUMN linked_ndp_id TEXT;");
+
+    safeExec(db, `
+      CREATE TABLE IF NOT EXISTS wot_daily_records (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        wot_id TEXT NOT NULL,
+        wo_number TEXT,
+        wot_number TEXT,
+        record_date TEXT NOT NULL,
+        activity TEXT NOT NULL,
+        issue TEXT,
+        has_issue INTEGER DEFAULT 0,
+        station_id TEXT,
+        reported_by TEXT,
+        escalated_ndp_id TEXT,
+        idempotency_key TEXT UNIQUE,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (project_id) REFERENCES projects(id),
+        FOREIGN KEY (wot_id) REFERENCES work_order_tickets(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_wot_daily_proj_wot ON wot_daily_records(project_id, wot_id, record_date DESC, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_wot_daily_issue ON wot_daily_records(has_issue, record_date DESC);
+    `);
 }
