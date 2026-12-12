@@ -9,6 +9,7 @@ import {
   evaluateAllWorkflowSlas,
   recordWorkflowStepApproval,
 } from "../services/workflowService.ts";
+import { finalizeStampedDocumentWithQrSig } from "./stampRoutes.ts";
 import crypto from "crypto";
 
 export const router = Router();
@@ -272,7 +273,7 @@ router.post("/api/workflow/evaluate-slas", requireMinimumLevel("SUPERVISOR"), (r
 });
 
 // Direct Multi-Step Approval Execution from Workflow Queue
-router.post("/api/workflow/approve-step", requireMinimumLevel("SUPERVISOR"), (req, res) => {
+router.post("/api/workflow/approve-step", requireMinimumLevel("SUPERVISOR"), async (req, res) => {
   try {
     const { document_type, document_id, note, pin, fast_track_all } = req.body;
     if (!document_type || !document_id) {
@@ -283,6 +284,41 @@ router.post("/api/workflow/approve-step", requireMinimumLevel("SUPERVISOR"), (re
     const userRole = (req as any).userRole || (req as any).user?.role || "STAFF";
     const userLevel = (req as any).userLevel || (req as any).user?.level || "STAFF";
     const userName = (req as any).user?.name || username;
+
+    if (document_type === "Stamped Document") {
+      const cleanPin = typeof pin === "string" ? pin.trim() : "";
+      if (!/^\d{6}$/.test(cleanPin)) {
+        return res.status(400).json({
+          error: "A 6-digit Daily Authorization PIN is required to authorize Stamped Documents and issue Ed25519 QRSig.",
+        });
+      }
+      const stampRes = await finalizeStampedDocumentWithQrSig({
+        docId: String(document_id),
+        approverUsername: username,
+        approverName: userName,
+        approverRole: userRole,
+        approverLevel: userLevel,
+        pin: cleanPin,
+      });
+      if (!stampRes.ok) {
+        return res.status(stampRes.statusCode || 400).json({ error: stampRes.error });
+      }
+      logAudit(
+        username,
+        "WORKFLOW_FINAL_APPROVE",
+        "STAMPED_DOCUMENT",
+        String(document_id),
+        `Authorized Stamped Document ${stampRes.doc?.document_code || document_id} via Workflow with Daily PIN & Ed25519 QRSig (${stampRes.doc?.qrsig_kid || "QRSIG1"}).`,
+      );
+      return res.json({
+        success: true,
+        is_final_step: true,
+        completed_step: stampRes.doc?.target_auth_role || "AUTHORIZER",
+        next_step: null,
+        data: stampRes.doc,
+        message: `Stamped Document ${stampRes.doc?.document_code || document_id} authorized with official color seal & Ed25519 QRSig!`,
+      });
+    }
 
     if (pin && typeof pin === "string" && pin.trim() !== "") {
       if (!isValidDailyAuthKey(username, pin.trim())) {

@@ -325,12 +325,6 @@ export function getUpstreamProductNodes(
   return productsFound;
 }
 
-export interface BopTopologicalSortResult {
-  sortedSteps: BopStepGraphNode[];
-  hasCycle: boolean;
-  cycleNodeIds: string[];
-}
-
 /**
  * Deterministic Kahn's Topological Sort for BOP DAG.
  * Also identifies any nodes trapped in a directed cycle.

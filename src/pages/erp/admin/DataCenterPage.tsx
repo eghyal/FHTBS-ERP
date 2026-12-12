@@ -32,7 +32,6 @@ import { motion, AnimatePresence } from "motion/react";
 import { useToast } from "@/contexts/ToastContext";
 import type { QrSigVerificationResult } from "@/utils/signatureIdentity";
 import { SignatureIdentityBlock } from "@/components/shared/SignatureIdentityBlock";
-import { UserAvatar } from "@/components/shared/UserAvatar";
 import { PageHeader } from "@/components/shared/PageHeader";
 import {
   Button,
@@ -112,7 +111,7 @@ export default function DataCenter() {
           setQrVerification(result);
           if (result.status === "verified") {
             showToast(
-              `Valid Document e-Signature: ${result.signer?.name || "Authorized"} (${result.signer?.title || "Department Staff"})`,
+              `Valid Document e-Signature (${result.signer?.title || "Authorized Authority"})`,
               "success",
             );
           } else if (result.status === "invalid") {
@@ -193,7 +192,7 @@ export default function DataCenter() {
         setQrVerification(result);
         if (result.status === "verified") {
           showToast(
-            `Valid Document e-Signature: ${result.signer?.name || "Authorized"} (${result.signer?.title || "Department Staff"})`,
+            `Valid Document e-Signature (${result.signer?.title || "Authorized Authority"})`,
             "success",
           );
         } else if (result.status === "invalid") {
@@ -416,16 +415,9 @@ export default function DataCenter() {
 
                   {qrVerification.signer && (
                     <div className="pt-2 mt-2 border-t border-emerald-200/80 flex items-center gap-3">
-                      <UserAvatar
-                        src={qrVerification.signer.avatar_url}
-                        name={qrVerification.signer.name}
-                        username={qrVerification.signer.username}
-                        size="md"
-                        className="border-emerald-300 shadow-xs"
-                      />
                       <div className="min-w-0">
                         <SignatureIdentityBlock
-                          name={qrVerification.signer.name}
+                          name={qrVerification.signer.name || "Authorized Signatory"}
                           departmentLevel={qrVerification.signer.title}
                           align="left"
                           withTopBorder={false}
@@ -435,10 +427,13 @@ export default function DataCenter() {
                           {qrVerification.doc?.docRef && (
                             <span>Doc: <strong>{qrVerification.doc.docRef}</strong></span>
                           )}
+                          {qrVerification.doc?.dbStatus && (
+                            <span className="uppercase">Status: {qrVerification.doc.dbStatus}</span>
+                          )}
                           {qrVerification.doc?.slot && (
                             <span className="uppercase">Role: {qrVerification.doc.slot}</span>
                           )}
-                          <span>KID: {qrVerification.signer.kid.slice(0, 16)}...</span>
+                          <span>KID: {qrVerification.signer.kid}</span>
                         </div>
                       </div>
                     </div>

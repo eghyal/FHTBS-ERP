@@ -93,6 +93,8 @@ qrsigRouter.post("/api/qrsig/stamp", requireAuth, (req, res) => {
     res.json({
       success: true,
       token: stamped.token,
+      shortCode: stamped.shortCode,
+      shortUrl: stamped.shortUrl,
       payload: stamped.payload,
       signer: stamped.signer,
     });
@@ -129,6 +131,8 @@ qrsigRouter.post("/api/qrsig/stamp-batch", requireAuth, (req, res) => {
       if (stamped) {
         results[key] = {
           token: stamped.token,
+          shortCode: stamped.shortCode,
+          shortUrl: stamped.shortUrl,
           payload: stamped.payload,
           signer: stamped.signer,
         };
@@ -139,6 +143,22 @@ qrsigRouter.post("/api/qrsig/stamp-batch", requireAuth, (req, res) => {
   } catch (err: any) {
     console.error("[QRSig] Batch stamp error:", err);
     res.status(500).json({ error: "Failed to generate QRSig batch stamps." });
+  }
+});
+
+// Public short verification code route
+qrsigRouter.get("/v/:shortCode", (req, res) => {
+  try {
+    const rawCode = String(req.params.shortCode || "").trim();
+    const result = verifyQrSigInput(rawCode);
+    if (req.accepts("html") && !req.xhr) {
+      const queryParam = encodeURIComponent(result.token || rawCode);
+      return res.redirect(302, `/data-center?tab=verify&token=${queryParam}`);
+    }
+    return res.json({ success: true, ...result });
+  } catch (err: any) {
+    console.error("[QRSig] /v/:shortCode error:", err);
+    res.status(500).json({ success: false, error: "Failed to resolve short code." });
   }
 });
 

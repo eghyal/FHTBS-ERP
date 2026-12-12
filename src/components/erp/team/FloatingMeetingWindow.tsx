@@ -5,55 +5,24 @@ import {
   MicOff,
   Video,
   VideoOff,
-  MonitorUp,
-  MonitorOff,
-  Circle,
-  Square,
-  Subtitles,
-  Hand,
-  Users,
-  MessageSquare,
-  FileText,
-  Link2,
-  ListChecks,
   PhoneOff,
   Copy,
   Check,
   Shield,
-  ShieldCheck,
-  ShieldOff,
   Lock,
-  Unlock,
   UserCheck,
   UserX,
-  UserMinus,
   LayoutGrid,
   Maximize2,
   Minimize2,
   Expand,
   Shrink,
-  Plus,
-  Send,
-  VolumeX,
-  Volume2,
-  LogOut,
-  X,
-  Clock,
-  AudioWaveform,
-  Wifi,
   WifiOff,
   RefreshCw,
-  GripHorizontal,
   PictureInPicture2,
-  Sparkles,
-  Image as ImageIcon,
-  Upload,
-  Ban,
-  Loader2,
   Share2,
-  ExternalLink,
-  Activity,
-  Phone,
+  Users,
+  X,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { apiFetch } from "@/utils/api";
@@ -66,18 +35,14 @@ import { cn } from "@/utils/format";
 import { UserAvatar } from "@/components/shared/UserAvatar";
 import { resolveMeetingBannerUrl } from "./meetingBanners";
 import {
-  COCO_UPPER_BODY_CONNECTIONS,
   DEFAULT_POSTURE_METRICS,
   VirtualBackgroundProcessor,
-  type PoseKeypoint2D,
-  type PostureStatusCode,
   type VideoQualityPreset,
   type VirtualBackgroundMode,
   type VirtualBackgroundStatus,
 } from "./virtualBackgroundEngine";
 import {
   type TeamMeeting,
-  type RoomCheckPreview,
   type LiveRoomState,
   type LivePeerState,
   type TranscriptSegment,
@@ -85,21 +50,26 @@ import {
   type ConnectionQualityLevel,
   type PeerQualityStats,
   type CallMode,
-  type DirectCallPeerProfile,
-  formatClockDuration,
-  formatShortDateTime,
 } from "./teamTypes";
-
 import {
   EXEC_ROLES,
-  PostureSkeletonOverlay,
-  RemoteAudioPlayer,
   SignalBars,
   VideoTile,
   type ActiveMeetingSession,
   type InCallChatMsg,
   type StudioDrawerTab,
 } from "./MeetingVideoTiles";
+import {
+  CallDurationClock,
+  MicLevelEmitter,
+  RecordingTimerBadge,
+} from "./meeting/MeetingCallTimers";
+import { MediaPermissionModal } from "./meeting/MediaPermissionModal";
+import { DirectVoiceCallView } from "./meeting/DirectVoiceCallView";
+import { MeetingLobbyStage } from "./meeting/MeetingLobbyStage";
+import { MeetingSideDrawer } from "./meeting/MeetingSideDrawer";
+import { MeetingControlRibbon } from "./meeting/MeetingControlRibbon";
+
 export type { ActiveMeetingSession };
 
 interface FloatingMeetingWindowProps {
@@ -115,7 +85,10 @@ interface FloatingMeetingWindowProps {
   onOpenMinutesForMeeting: (meetingId: string) => void;
 }
 
-
+const LAYOUT_MODE_TABS = [
+  { id: "GRID", label: "Grid", icon: <LayoutGrid /> },
+  { id: "SPOTLIGHT", label: "Spotlight", icon: <Maximize2 /> },
+] as const;
 
 export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
   session,
@@ -150,6 +123,9 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
 
   const [activeMeeting, setActiveMeeting] = useState<TeamMeeting>(session.meeting);
   const [roomState, setRoomState] = useState<LiveRoomState | null>(null);
+  const roomStateRef = useRef<LiveRoomState | null>(null);
+  roomStateRef.current = roomState;
+  const callStartedFallbackRef = useRef<number>(Date.now());
 
   // Floating window geometry & dragging
   const [isWideFloat, setIsWideFloat] = useState(false);
@@ -198,9 +174,10 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedAudioId, setSelectedAudioId] = useState("");
   const [selectedVideoId, setSelectedVideoId] = useState("");
-  const [micLevel, setMicLevel] = useState(0);
+  const micEmitter = useMemo(() => new MicLevelEmitter(), []);
   const [mediaNotice, setMediaNotice] = useState<string | null>(null);
   const [testingSpeaker, setTestingSpeaker] = useState(false);
+  const [showMediaPromptModal, setShowMediaPromptModal] = useState(false);
 
   // WebRTC mesh, auto-reconnect & live quality telemetry
   const pcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
@@ -216,13 +193,12 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
   const [layoutMode, setLayoutMode] = useState<"GRID" | "SPOTLIGHT">("GRID");
   const [localSpotlight, setLocalSpotlight] = useState<string | null>(null);
 
-  const [elapsedSec, setElapsedSec] = useState(0);
   const [copiedCode, setCopiedCode] = useState(false);
   const [endingSession, setEndingSession] = useState(false);
 
   // Recording
   const [isRecording, setIsRecording] = useState(false);
-  const [recordingSec, setRecordingSec] = useState(0);
+  const [recordingStartedAtMs, setRecordingStartedAtMs] = useState(0);
   const [uploadingRecording, setUploadingRecording] = useState(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recChunksRef = useRef<Blob[]>([]);
@@ -291,6 +267,17 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
     setActiveMeeting(session.meeting);
   }, [session.meeting]);
 
+  useEffect(() => {
+    if (stage === "IN_CALL") {
+      callStartedFallbackRef.current = Date.now();
+    }
+  }, [stage]);
+
+  const getElapsedSec = useCallback(() => {
+    const baseMs = roomStateRef.current?.startedAtMs || callStartedFallbackRef.current;
+    return Math.max(0, Math.floor((Date.now() - baseMs) / 1000));
+  }, []);
+
   // =========================================================================
   // 1-MONITOR FULLSCREEN API SYNC (WITH VIEWPORT FALLBACK)
   // =========================================================================
@@ -315,7 +302,6 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
         await el.requestFullscreen();
         setIsNativeFullscreen(true);
       } catch {
-        // Fallback: CSS fixed inset-0 full-viewport fullscreen remains active cleanly
         setIsNativeFullscreen(false);
       }
     }
@@ -337,29 +323,35 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
   // =========================================================================
   // FLOATING WINDOW POINTER DRAG
   // =========================================================================
-  const handleTitlebarPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (windowMode !== "FLOATING") return;
-    if ((e.target as HTMLElement).closest("button")) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    dragOffsetRef.current = {
-      dx: e.clientX - position.x,
-      dy: e.clientY - position.y,
-    };
-  };
+  const handleTitlebarPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (windowMode !== "FLOATING") return;
+      if ((e.target as HTMLElement).closest("button")) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragOffsetRef.current = {
+        dx: e.clientX - position.x,
+        dy: e.clientY - position.y,
+      };
+    },
+    [windowMode, position.x, position.y],
+  );
 
-  const handleTitlebarPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragOffsetRef.current || windowMode !== "FLOATING") return;
-    const winW = isWideFloat ? 1160 : 980;
-    const maxX = Math.max(12, window.innerWidth - Math.min(winW, window.innerWidth - 24) - 12);
-    const maxY = Math.max(12, window.innerHeight - 160);
-    const nextX = Math.min(maxX, Math.max(12, e.clientX - dragOffsetRef.current.dx));
-    const nextY = Math.min(maxY, Math.max(12, e.clientY - dragOffsetRef.current.dy));
-    setPosition({ x: nextX, y: nextY });
-  };
+  const handleTitlebarPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!dragOffsetRef.current || windowMode !== "FLOATING") return;
+      const winW = isWideFloat ? 1160 : 980;
+      const maxX = Math.max(12, window.innerWidth - Math.min(winW, window.innerWidth - 24) - 12);
+      const maxY = Math.max(12, window.innerHeight - 160);
+      const nextX = Math.min(maxX, Math.max(12, e.clientX - dragOffsetRef.current.dx));
+      const nextY = Math.min(maxY, Math.max(12, e.clientY - dragOffsetRef.current.dy));
+      setPosition({ x: nextX, y: nextY });
+    },
+    [windowMode, isWideFloat],
+  );
 
-  const handleTitlebarPointerUp = () => {
+  const handleTitlebarPointerUp = useCallback(() => {
     dragOffsetRef.current = null;
-  };
+  }, []);
 
   // =========================================================================
   // AUDIO NOISE SUPPRESSION PIPELINE (DSP + WEB AUDIO VOICE FILTER)
@@ -389,13 +381,11 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
         nsAudioCtxRef.current = ctx;
 
         const source = ctx.createMediaStreamSource(new MediaStream([rawTrack]));
-        // 85Hz high-pass eliminates HVAC rumble, fan hum & desk thumps
         const highPass = ctx.createBiquadFilter();
         highPass.type = "highpass";
         highPass.frequency.value = 85;
         highPass.Q.value = 0.7;
 
-        // Gentle speech presence smoothing & peak limiting
         const compressor = ctx.createDynamicsCompressor();
         compressor.threshold.value = -32;
         compressor.knee.value = 24;
@@ -519,7 +509,7 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
     });
   }, [getActiveOutboundVideoTrack, tunePeerVideoSender]);
 
-  // Unified MediaPipe (Primary Masking/Detection) + MMPose (Secondary Pose/Posture) pipeline
+  // Unified MediaPipe + MMPose pipeline
   useEffect(() => {
     let cancelled = false;
 
@@ -538,7 +528,6 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
         return;
       }
 
-      // Camera OFF: pause inference to save CPU/GPU; tile shows user avatar
       if (!videoEnabled) {
         vbProcessorRef.current?.setPaused(true);
         if (processedVideoTrackRef.current) {
@@ -547,7 +536,6 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
         return;
       }
 
-      // Standby when both virtual background and posture detection are disabled
       if (effectiveBgMode === "NONE" && !enablePostureDetection) {
         if (vbProcessorRef.current) {
           await vbProcessorRef.current.updateConfig({
@@ -606,6 +594,7 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
       cancelled = true;
     };
   }, [
+    isDirectVoiceCall,
     localStream,
     videoEnabled,
     effectiveBgMode,
@@ -616,30 +605,33 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
     syncOutboundVideoTrackOnly,
   ]);
 
-  const handleCustomBgFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file || isHostBannerEnforced) return;
-    if (!file.type.startsWith("image/")) {
-      showToast("Please select a valid image file (PNG, JPG, WebP).", "error");
-      return;
-    }
-    if (file.size > 10 * 1024 * 1024) {
-      showToast("Background image must be smaller than 10 MB.", "error");
-      return;
-    }
-    if (customBgUrlRef.current) {
-      URL.revokeObjectURL(customBgUrlRef.current);
-    }
-    const nextUrl = URL.createObjectURL(file);
-    customBgUrlRef.current = nextUrl;
-    setCustomBgUrl(nextUrl);
-    setUserBgMode("IMAGE");
-    setShowBgMenu(false);
-    showToast("Custom virtual background applied.", "success");
-  };
+  const handleCustomBgFileChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file || isHostBannerEnforced) return;
+      if (!file.type.startsWith("image/")) {
+        showToast("Please select a valid image file (PNG, JPG, WebP).", "error");
+        return;
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        showToast("Background image must be smaller than 10 MB.", "error");
+        return;
+      }
+      if (customBgUrlRef.current) {
+        URL.revokeObjectURL(customBgUrlRef.current);
+      }
+      const nextUrl = URL.createObjectURL(file);
+      customBgUrlRef.current = nextUrl;
+      setCustomBgUrl(nextUrl);
+      setUserBgMode("IMAGE");
+      setShowBgMenu(false);
+      showToast("Custom virtual background applied.", "success");
+    },
+    [isHostBannerEnforced, showToast],
+  );
 
-  const handleClearCustomBg = () => {
+  const handleClearCustomBg = useCallback(() => {
     if (isHostBannerEnforced) return;
     if (customBgUrlRef.current) {
       URL.revokeObjectURL(customBgUrlRef.current);
@@ -647,7 +639,7 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
     }
     setCustomBgUrl(null);
     setUserBgMode("NONE");
-  };
+  }, [isHostBannerEnforced]);
 
   const acquireLocalMedia = useCallback(
     async (audioDeviceId?: string, videoDeviceId?: string, nsOverride?: boolean) => {
@@ -759,12 +751,31 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
     [buildOutboundAudioTrack, syncOutboundTracksToPeers, isDirectVoiceCall],
   );
 
-  // Acquire media immediately upon opening
+  // Check authorization before requesting media
   useEffect(() => {
+    const isAuthorized = localStorage.getItem("meeting_media_authorized");
+    if (isAuthorized === "true") {
+      acquireLocalMedia();
+    } else {
+      setShowMediaPromptModal(true);
+    }
+  }, [acquireLocalMedia]);
+
+  const handleGrantMediaPermission = useCallback(() => {
+    localStorage.setItem("meeting_media_authorized", "true");
+    setShowMediaPromptModal(false);
     acquireLocalMedia();
   }, [acquireLocalMedia]);
 
-  // Auto-join WebRTC room directly for Direct Calls / Direct Video Meetings (no Gate 1 or Lobby pause)
+  const handleListenOnlyMode = useCallback(() => {
+    setShowMediaPromptModal(false);
+    setAudioEnabled(false);
+    setVideoEnabled(false);
+    setMediaInitialized(true);
+    setMediaNotice("Mode mendengar saja (Izin mikrofon & kamera dilewati).");
+  }, []);
+
+  // Auto-join WebRTC room directly for Direct Calls / Direct Video Meetings
   useEffect(() => {
     if (!session.autoJoin || autoJoinedRef.current) return;
     if (!mediaInitialized || !socket || !isSocketConnected) return;
@@ -785,8 +796,11 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
     isDirectVoiceCall,
   ]);
 
-  // Attach active preview stream (virtual background or raw camera) to Lobby <video>
-  const lobbyDisplayStream = processedPreviewStream || localStream;
+  const lobbyDisplayStream = useMemo(
+    () => processedPreviewStream || localStream,
+    [processedPreviewStream, localStream],
+  );
+
   useEffect(() => {
     if (stage === "LOBBY" && lobbyVideoRef.current && lobbyDisplayStream) {
       lobbyVideoRef.current.srcObject = lobbyDisplayStream;
@@ -794,10 +808,10 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
     }
   }, [stage, lobbyDisplayStream, windowMode]);
 
-  // Live microphone input level meter + active speaker detector
+  // Live microphone input level meter (isolated via MicLevelEmitter) + throttled active speaker detector
   useEffect(() => {
     if (!localStream || !audioEnabled) {
-      setMicLevel(0);
+      micEmitter.emit(0);
       return;
     }
     const audioTracks = localStream.getAudioTracks();
@@ -806,6 +820,7 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
     let ctx: AudioContext | null = null;
     let raf = 0;
     let lastSpeakerEmit = 0;
+    let lastLocalSpeakingUpdate = 0;
     try {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       ctx = new AudioCtx();
@@ -821,12 +836,15 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
         for (let i = 0; i < data.length; i++) sum += data[i];
         const avg = sum / data.length;
         const pct = Math.min(100, Math.round((avg / 90) * 100));
-        setMicLevel(pct);
+        micEmitter.emit(pct);
 
         if (stageRef.current === "IN_CALL" && pct > 18 && user?.username) {
           const now = Date.now();
-          setSpeakingUsers((prev) => ({ ...prev, [user.username]: now }));
-          if (now - lastSpeakerEmit > 2500 && socket && activeMeeting) {
+          if (now - lastLocalSpeakingUpdate > 750) {
+            lastLocalSpeakingUpdate = now;
+            setSpeakingUsers((prev) => ({ ...prev, [user.username]: now }));
+          }
+          if (now - lastSpeakerEmit > 2500 && socket && activeMeeting.room_code) {
             lastSpeakerEmit = now;
             socket.emit("team:speaker:activity", { roomCode: activeMeeting.room_code });
           }
@@ -838,12 +856,13 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
 
     return () => {
       cancelAnimationFrame(raf);
+      micEmitter.emit(0);
       ctx?.close().catch(() => {});
     };
-  }, [localStream, audioEnabled, socket, activeMeeting, user?.username]);
+  }, [localStream, audioEnabled, socket, activeMeeting.room_code, user?.username, micEmitter]);
 
   // Test Speaker pleasant soft chime inside Lobby Device Check
-  const handleTestSpeaker = () => {
+  const handleTestSpeaker = useCallback(() => {
     if (testingSpeaker) return;
     setTestingSpeaker(true);
     try {
@@ -871,7 +890,7 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
     } catch {
       setTestingSpeaker(false);
     }
-  };
+  }, [testingSpeaker]);
 
   // Clear stale speaking indicators
   useEffect(() => {
@@ -890,22 +909,6 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
     }, 1000);
     return () => clearInterval(t);
   }, [stage]);
-
-  // Call duration & recording timers
-  useEffect(() => {
-    if (stage !== "IN_CALL") {
-      setElapsedSec(0);
-      return;
-    }
-    const startMs = roomState?.startedAtMs || Date.now();
-    const timer = setInterval(() => {
-      setElapsedSec(Math.max(0, Math.floor((Date.now() - startMs) / 1000)));
-      if (isRecording && recStartedAtRef.current) {
-        setRecordingSec(Math.max(0, Math.floor((Date.now() - recStartedAtRef.current) / 1000)));
-      }
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [stage, roomState?.startedAtMs, isRecording]);
 
   // =========================================================================
   // REAL-TIME WEBRTC CONNECTION QUALITY & FPS STATS POLLER (1.5s)
@@ -1071,6 +1074,7 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
       } catch {}
     }
     setIsRecording(false);
+    setRecordingStartedAtMs(0);
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
@@ -1266,7 +1270,6 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
 
     const handleJoinError = (payload: { message?: string; error?: string }) => {
       const msg = payload?.message || payload?.error || "Unable to join meeting.";
-      // Avoid abruptly booting an active IN_CALL session on transient reconnect hiccups unless explicitly ended
       if (stageRef.current === "IN_CALL" && !/ended|cancelled/i.test(msg)) {
         setReconnecting(true);
         showToast(msg, "info");
@@ -1445,7 +1448,9 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
       if (!payload?.id || !payload?.text) return;
       setLiveTranscript((prev) =>
         prev.map((s) =>
-          s.id === payload.id ? { ...s, text: payload.text, language: payload.language || s.language } : s,
+          s.id === payload.id
+            ? { ...s, text: payload.text, language: payload.language || s.language }
+            : s,
         ),
       );
     };
@@ -1537,6 +1542,8 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
     socket,
     activeMeeting.id,
     activeMeeting.room_code,
+    isDirectSession,
+    isDirectVoiceCall,
     getOrCreatePeerConnection,
     closeAllPeers,
     releaseAllHardware,
@@ -1548,7 +1555,7 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
   // =========================================================================
   // MEDIA, NOISE SUPPRESSION, RECORDING, CAPTIONS & MODERATION ACTIONS
   // =========================================================================
-  const handleEnterMeetingFromLobby = () => {
+  const handleEnterMeetingFromLobby = useCallback(() => {
     if (!socket) {
       showToast("Connecting to signaling server...", "info");
       return;
@@ -1569,10 +1576,17 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
       audioEnabled,
       videoEnabled,
     });
-  };
+  }, [socket, showToast, audioEnabled, videoEnabled, activeMeeting.room_code]);
 
-  const toggleMic = () => {
-    const next = !audioEnabled;
+  const toggleMic = useCallback(() => {
+    if (!localStreamRef.current || localStreamRef.current.getAudioTracks().length === 0) {
+      localStorage.setItem("meeting_media_authorized", "true");
+      acquireLocalMedia().then(() => {
+        setAudioEnabled(true);
+      });
+      return;
+    }
+    const next = !audioEnabledRef.current;
     localStreamRef.current?.getAudioTracks().forEach((t) => {
       t.enabled = next;
     });
@@ -1580,13 +1594,20 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
       processedAudioTrackRef.current.enabled = next;
     }
     setAudioEnabled(next);
-    if (socket && stage === "IN_CALL") {
+    if (socket && stageRef.current === "IN_CALL") {
       socket.emit("team:media:state", { roomCode: activeMeeting.room_code, audioEnabled: next });
     }
-  };
+  }, [acquireLocalMedia, socket, activeMeeting.room_code]);
 
-  const toggleCam = () => {
-    const next = !videoEnabled;
+  const toggleCam = useCallback(() => {
+    if (!localStreamRef.current || localStreamRef.current.getVideoTracks().length === 0) {
+      localStorage.setItem("meeting_media_authorized", "true");
+      acquireLocalMedia().then(() => {
+        setVideoEnabled(true);
+      });
+      return;
+    }
+    const next = !videoEnabledRef.current;
     localStreamRef.current?.getVideoTracks().forEach((t) => {
       t.enabled = next;
     });
@@ -1594,13 +1615,13 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
       processedVideoTrackRef.current.enabled = next;
     }
     setVideoEnabled(next);
-    if (socket && stage === "IN_CALL") {
+    if (socket && stageRef.current === "IN_CALL") {
       socket.emit("team:media:state", { roomCode: activeMeeting.room_code, videoEnabled: next });
     }
-  };
+  }, [acquireLocalMedia, socket, activeMeeting.room_code]);
 
-  const toggleNoiseSuppression = async () => {
-    const next = !noiseSuppression;
+  const toggleNoiseSuppression = useCallback(async () => {
+    const next = !noiseSuppressionRef.current;
     setNoiseSuppression(next);
     noiseSuppressionRef.current = next;
     const rawAudio = localStreamRef.current?.getAudioTracks()[0];
@@ -1616,17 +1637,19 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
     const outbound = buildOutboundAudioTrack(localStreamRef.current, next);
     syncOutboundTracksToPeers(localStreamRef.current, outbound);
     showToast(next ? "Noise suppression enabled." : "Noise suppression off.", "info");
-  };
+  }, [buildOutboundAudioTrack, syncOutboundTracksToPeers, showToast]);
 
-  const toggleHand = () => {
-    const next = !handRaised;
-    setHandRaised(next);
-    if (socket && stage === "IN_CALL") {
-      socket.emit("team:media:state", { roomCode: activeMeeting.room_code, handRaised: next });
-    }
-  };
+  const toggleHand = useCallback(() => {
+    setHandRaised((prev) => {
+      const next = !prev;
+      if (socket && stageRef.current === "IN_CALL") {
+        socket.emit("team:media:state", { roomCode: activeMeeting.room_code, handRaised: next });
+      }
+      return next;
+    });
+  }, [socket, activeMeeting.room_code]);
 
-  const toggleScreenShare = async () => {
+  const toggleScreenShare = useCallback(async () => {
     if (screenSharing) {
       screenStreamRef.current?.getTracks().forEach((t) => t.stop());
       screenStreamRef.current = null;
@@ -1691,9 +1714,16 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
     } catch {
       showToast("Screen sharing cancelled.", "info");
     }
-  };
+  }, [
+    screenSharing,
+    getActiveOutboundVideoTrack,
+    tunePeerVideoSender,
+    socket,
+    activeMeeting.room_code,
+    showToast,
+  ]);
 
-  const startRecording = async () => {
+  const startRecording = useCallback(async () => {
     if (isRecording) return;
     try {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
@@ -1790,75 +1820,80 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
         }
       };
 
+      const startedMs = Date.now();
       recorder.start(2000);
       mediaRecorderRef.current = recorder;
-      recStartedAtRef.current = Date.now();
-      setRecordingSec(0);
+      recStartedAtRef.current = startedMs;
+      setRecordingStartedAtMs(startedMs);
       setIsRecording(true);
       socket?.emit("team:rec:state", { roomCode: activeMeeting.room_code, active: true });
       showToast("Recording started.", "success");
     } catch {
       showToast("Recording unavailable in this browser.", "error");
     }
-  };
+  }, [isRecording, getActiveOutboundVideoTrack, activeMeeting, socket, showToast, onMeetingsUpdated]);
 
-  const stopRecording = () => {
+  const stopRecording = useCallback(() => {
     if (!isRecording) return;
     try {
       mediaRecorderRef.current?.stop();
     } catch {}
     setIsRecording(false);
+    setRecordingStartedAtMs(0);
     socket?.emit("team:rec:state", { roomCode: activeMeeting.room_code, active: false });
-  };
+  }, [isRecording, socket, activeMeeting.room_code]);
 
-  const startSpeechRecognition = (langCode: "id" | "en") => {
-    const SpeechRec =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRec) {
-      showToast("Live captions unavailable in this browser.", "info");
-      setDrawerTab("TRANSCRIPT");
-      return;
-    }
-    try {
-      const rec = new SpeechRec();
-      rec.continuous = true;
-      rec.interimResults = true;
-      rec.lang = langCode === "id" ? "id-ID" : "en-US";
-      rec.onresult = (event: any) => {
-        let interim = "";
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const r = event.results[i];
-          const text = String(r[0]?.transcript || "").trim();
-          if (r.isFinal && text) {
-            socket?.emit("team:caption:final", {
-              roomCode: activeMeeting.room_code,
-              text,
-              startSec: elapsedSec,
-              language: captionLanguageRef.current,
-            });
-          } else if (text) {
-            interim += `${text} `;
+  const startSpeechRecognition = useCallback(
+    (langCode: "id" | "en") => {
+      const SpeechRec =
+        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      if (!SpeechRec) {
+        showToast("Live captions unavailable in this browser.", "info");
+        setDrawerTab("TRANSCRIPT");
+        return;
+      }
+      try {
+        const rec = new SpeechRec();
+        rec.continuous = true;
+        rec.interimResults = true;
+        rec.lang = langCode === "id" ? "id-ID" : "en-US";
+        rec.onresult = (event: any) => {
+          let interim = "";
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            const r = event.results[i];
+            const text = String(r[0]?.transcript || "").trim();
+            if (r.isFinal && text) {
+              socket?.emit("team:caption:final", {
+                roomCode: activeMeeting.room_code,
+                text,
+                startSec: getElapsedSec(),
+                language: captionLanguageRef.current,
+              });
+            } else if (text) {
+              interim += `${text} `;
+            }
           }
-        }
-        setInterimCaption(interim.trim());
-      };
-      rec.onerror = () => {};
-      rec.onend = () => {
-        if (recognitionRef.current === rec) {
-          try {
-            rec.start();
-          } catch {}
-        }
-      };
-      rec.start();
-      recognitionRef.current = rec;
-      setCaptionsEnabled(true);
-    } catch {
-      showToast("Could not start captions.", "error");
-    }
-  };
+          setInterimCaption(interim.trim());
+        };
+        rec.onerror = () => {};
+        rec.onend = () => {
+          if (recognitionRef.current === rec) {
+            try {
+              rec.start();
+            } catch {}
+          }
+        };
+        rec.start();
+        recognitionRef.current = rec;
+        setCaptionsEnabled(true);
+      } catch {
+        showToast("Could not start captions.", "error");
+      }
+    },
+    [socket, activeMeeting.room_code, getElapsedSec, showToast],
+  );
 
-  const toggleLiveCaptions = () => {
+  const toggleLiveCaptions = useCallback(() => {
     if (captionsEnabled) {
       try {
         recognitionRef.current?.stop();
@@ -1869,24 +1904,27 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
       return;
     }
     startSpeechRecognition(captionLanguage);
-  };
+  }, [captionsEnabled, captionLanguage, startSpeechRecognition]);
 
-  const handleSwitchCaptionLanguage = (nextLang: "id" | "en") => {
-    if (nextLang === captionLanguage) return;
-    setCaptionLanguage(nextLang);
-    captionLanguageRef.current = nextLang;
-    if (captionsEnabled) {
-      const prevRec = recognitionRef.current;
-      recognitionRef.current = null;
-      try {
-        prevRec?.stop();
-      } catch {}
-      setInterimCaption("");
-      startSpeechRecognition(nextLang);
-    }
-  };
+  const handleSwitchCaptionLanguage = useCallback(
+    (nextLang: "id" | "en") => {
+      if (nextLang === captionLanguage) return;
+      setCaptionLanguage(nextLang);
+      captionLanguageRef.current = nextLang;
+      if (captionsEnabled) {
+        const prevRec = recognitionRef.current;
+        recognitionRef.current = null;
+        try {
+          prevRec?.stop();
+        } catch {}
+        setInterimCaption("");
+        startSpeechRecognition(nextLang);
+      }
+    },
+    [captionLanguage, captionsEnabled, startSpeechRecognition],
+  );
 
-  const handleLeaveOrClose = () => {
+  const handleLeaveOrClose = useCallback(() => {
     if (isDirectSession) {
       stopLocalSessionCaptures();
       socket?.emit("team:call:end", { callId: activeMeeting.id });
@@ -1899,118 +1937,160 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
       onCloseSession();
       return;
     }
-    if (socket && (stage === "IN_CALL" || stage === "WAITING" || stage === "CONNECTING")) {
+    if (
+      socket &&
+      (stageRef.current === "IN_CALL" ||
+        stageRef.current === "WAITING" ||
+        stageRef.current === "CONNECTING")
+    ) {
       socket.emit("team:room:leave", { roomCode: activeMeeting.room_code });
     }
     releaseAllHardware();
     onMeetingsUpdated();
     onCloseSession();
-  };
+  }, [
+    isDirectSession,
+    stopLocalSessionCaptures,
+    socket,
+    activeMeeting.id,
+    activeMeeting.room_code,
+    releaseAllHardware,
+    onMeetingsUpdated,
+    onCloseSession,
+  ]);
 
-  const handleEndMeetingForAll = async (openMinutesAfter = false) => {
-    if (endingSession) return;
-    const targetMeeting = activeMeeting;
-    setEndingSession(true);
-    setShowModMenu(false);
-    try {
-      stopLocalSessionCaptures();
-      socket?.emit("team:mod:action", {
-        roomCode: targetMeeting.room_code,
-        action: "END_ALL",
+  const handleEndMeetingForAll = useCallback(
+    async (openMinutesAfter = false) => {
+      if (endingSession) return;
+      const targetMeeting = activeMeeting;
+      setEndingSession(true);
+      setShowModMenu(false);
+      try {
+        stopLocalSessionCaptures();
+        socket?.emit("team:mod:action", {
+          roomCode: targetMeeting.room_code,
+          action: "END_ALL",
+        });
+        const res = await apiFetch(
+          `/api/team/meetings/${encodeURIComponent(targetMeeting.id)}/end`,
+          { method: "POST" },
+        );
+        if (!res.ok || !res.data?.success) {
+          throw new Error(res.error || res.data?.error || "Failed to end meeting.");
+        }
+        releaseAllHardware();
+        onMeetingsUpdated();
+        showToast("Meeting ended.", "success");
+        onCloseSession();
+        if (openMinutesAfter) {
+          onOpenMinutesForMeeting(targetMeeting.id);
+        }
+      } catch (err: any) {
+        showToast(err?.message || "Could not end meeting.", "error");
+      } finally {
+        setEndingSession(false);
+      }
+    },
+    [
+      endingSession,
+      activeMeeting,
+      stopLocalSessionCaptures,
+      socket,
+      releaseAllHardware,
+      onMeetingsUpdated,
+      showToast,
+      onCloseSession,
+      onOpenMinutesForMeeting,
+    ],
+  );
+
+  const handleModerate = useCallback(
+    (
+      action:
+        | "MUTE_USER"
+        | "MUTE_ALL"
+        | "TOGGLE_LOCK"
+        | "TOGGLE_LOBBY"
+        | "SPOTLIGHT"
+        | "LOWER_HANDS"
+        | "PROMOTE_COHOST"
+        | "DEMOTE_COHOST"
+        | "KICK_PEER",
+      targetSocketId?: string,
+      targetUsername?: string,
+    ) => {
+      if (!socket) return;
+      socket.emit("team:mod:action", {
+        roomCode: activeMeeting.room_code,
+        action,
+        targetSocketId,
+        targetUsername,
       });
-      const res = await apiFetch(
-        `/api/team/meetings/${encodeURIComponent(targetMeeting.id)}/end`,
-        { method: "POST" },
-      );
-      if (!res.ok || !res.data?.success) {
-        throw new Error(res.error || res.data?.error || "Failed to end meeting.");
-      }
-      releaseAllHardware();
-      onMeetingsUpdated();
-      showToast("Meeting ended.", "success");
-      onCloseSession();
-      if (openMinutesAfter) {
-        onOpenMinutesForMeeting(targetMeeting.id);
-      }
-    } catch (err: any) {
-      showToast(err?.message || "Could not end meeting.", "error");
-    } finally {
-      setEndingSession(false);
-    }
-  };
+    },
+    [socket, activeMeeting.room_code],
+  );
 
-  const handleModerate = (
-    action:
-      | "MUTE_USER"
-      | "MUTE_ALL"
-      | "TOGGLE_LOCK"
-      | "TOGGLE_LOBBY"
-      | "SPOTLIGHT"
-      | "LOWER_HANDS"
-      | "PROMOTE_COHOST"
-      | "DEMOTE_COHOST"
-      | "KICK_PEER",
-    targetSocketId?: string,
-    targetUsername?: string,
-  ) => {
-    if (!socket) return;
-    socket.emit("team:mod:action", {
-      roomCode: activeMeeting.room_code,
-      action,
-      targetSocketId,
-      targetUsername,
-    });
-  };
+  const handleLobbyDecision = useCallback(
+    (targetSocketId: string, admit: boolean) => {
+      if (!socket) return;
+      socket.emit(admit ? "team:room:admit" : "team:room:reject", {
+        roomCode: activeMeeting.room_code,
+        targetSocketId,
+      });
+    },
+    [socket, activeMeeting.room_code],
+  );
 
-  const handleLobbyDecision = (targetSocketId: string, admit: boolean) => {
-    if (!socket) return;
-    socket.emit(admit ? "team:room:admit" : "team:room:reject", {
-      roomCode: activeMeeting.room_code,
-      targetSocketId,
-    });
-  };
-
-  const handleAdmitAllWaiting = () => {
+  const handleAdmitAllWaiting = useCallback(() => {
     if (!socket) return;
     socket.emit("team:room:admit", {
       roomCode: activeMeeting.room_code,
       admitAll: true,
     });
-  };
+  }, [socket, activeMeeting.room_code]);
 
-  const handleSendInCallChat = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!chatInput.trim() || !socket) return;
-    socket.emit("team:call:chat", {
-      roomCode: activeMeeting.room_code,
-      content: chatInput.trim(),
-    });
-    setChatInput("");
-  };
-
-  const handleAddManualTranscriptNote = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!manualNoteInput.trim() || !socket) return;
-    socket.emit("team:caption:final", {
-      roomCode: activeMeeting.room_code,
-      text: manualNoteInput.trim(),
-      startSec: elapsedSec,
-    });
-    setManualNoteInput("");
-  };
-
-  const handleToggleAgendaItem = async (idx: number) => {
-    const nextAgenda = (activeMeeting.agenda || []).map((a, i) =>
-      i === idx ? { ...a, completed: !a.completed } : a,
-    );
-    setActiveMeeting({ ...activeMeeting, agenda: nextAgenda });
-    try {
-      await apiFetch(`/api/team/meetings/${encodeURIComponent(activeMeeting.id)}`, {
-        method: "PATCH",
-        body: { agenda: nextAgenda },
+  const handleSendInCallChat = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!chatInput.trim() || !socket) return;
+      socket.emit("team:call:chat", {
+        roomCode: activeMeeting.room_code,
+        content: chatInput.trim(),
       });
-    } catch {}
-  };
+      setChatInput("");
+    },
+    [chatInput, socket, activeMeeting.room_code],
+  );
+
+  const handleAddManualTranscriptNote = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!manualNoteInput.trim() || !socket) return;
+      socket.emit("team:caption:final", {
+        roomCode: activeMeeting.room_code,
+        text: manualNoteInput.trim(),
+        startSec: getElapsedSec(),
+      });
+      setManualNoteInput("");
+    },
+    [manualNoteInput, socket, activeMeeting.room_code, getElapsedSec],
+  );
+
+  const handleToggleAgendaItem = useCallback(
+    async (idx: number) => {
+      const nextAgenda = (activeMeeting.agenda || []).map((a, i) =>
+        i === idx ? { ...a, completed: !a.completed } : a,
+      );
+      setActiveMeeting((prev) => ({ ...prev, agenda: nextAgenda }));
+      try {
+        await apiFetch(`/api/team/meetings/${encodeURIComponent(activeMeeting.id)}`, {
+          method: "PATCH",
+          body: { agenda: nextAgenda },
+        });
+      } catch {}
+    },
+    [activeMeeting.agenda, activeMeeting.id],
+  );
 
   const myLiveRole = useMemo<"HOST" | "CO_HOST" | "PARTICIPANT">(() => {
     if (!user) return "PARTICIPANT";
@@ -2027,10 +2107,7 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
 
   const isPrimaryHost = useMemo(() => {
     if (!user) return false;
-    return (
-      myLiveRole === "HOST" ||
-      EXEC_ROLES.has(String(user.role || "").toUpperCase())
-    );
+    return myLiveRole === "HOST" || EXEC_ROLES.has(String(user.role || "").toUpperCase());
   }, [myLiveRole, user]);
 
   const isHostOrCoHost = useMemo(
@@ -2038,414 +2115,156 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
     [isPrimaryHost, myLiveRole],
   );
 
-  // Strict Gate 2 authority: ONLY room Host or assigned Co-Host can bypass / admit Waiting Lobby
   const canAdmitWaiting = myLiveRole === "HOST" || myLiveRole === "CO_HOST";
 
-  const handleCopyCode = () => {
+  const handleCopyCode = useCallback(() => {
     navigator.clipboard?.writeText(activeMeeting.room_code).catch(() => {});
     setCopiedCode(true);
     setTimeout(() => setCopiedCode(false), 1800);
-  };
+  }, [activeMeeting.room_code]);
+
+  const handleToggleSpeakerMuted = useCallback(() => {
+    setSpeakerMuted((m) => !m);
+  }, []);
+
+  const handleSelectAudioDevice = useCallback(
+    (deviceId: string) => {
+      setSelectedAudioId(deviceId);
+      acquireLocalMedia(deviceId, selectedVideoId || undefined);
+    },
+    [acquireLocalMedia, selectedVideoId],
+  );
+
+  const handleSelectAudioDeviceForVoice = useCallback(
+    (deviceId: string) => {
+      setSelectedAudioId(deviceId);
+      acquireLocalMedia(deviceId, undefined, noiseSuppressionRef.current);
+    },
+    [acquireLocalMedia],
+  );
+
+  const handleSelectVideoDevice = useCallback(
+    (deviceId: string) => {
+      setSelectedVideoId(deviceId);
+      acquireLocalMedia(selectedAudioId || undefined, deviceId);
+    },
+    [acquireLocalMedia, selectedAudioId],
+  );
+
+  const handleTriggerBgUpload = useCallback(() => {
+    bgFileInputRef.current?.click();
+  }, []);
+
+  const handleToggleBgMenu = useCallback(() => setShowBgMenu((v) => !v), []);
+  const handleCloseBgMenu = useCallback(() => setShowBgMenu(false), []);
+  const handleToggleModMenu = useCallback(() => setShowModMenu((v) => !v), []);
+  const handleCloseModMenu = useCallback(() => setShowModMenu(false), []);
+  const handleToggleDrawerTab = useCallback((tab: Exclude<StudioDrawerTab, null>) => {
+    setDrawerTab((d) => (d === tab ? null : tab));
+  }, []);
+
+  const handleOpenErpRoute = useCallback(
+    (route: string) => {
+      if (windowMode === "FULLSCREEN") {
+        exitFullscreenToMode("FLOATING");
+      }
+      navigate(route);
+    },
+    [windowMode, exitFullscreenToMode, navigate],
+  );
+
+  const audioInputs = useMemo(
+    () => devices.filter((d) => d.kind === "audioinput"),
+    [devices],
+  );
+  const videoInputs = useMemo(
+    () => devices.filter((d) => d.kind === "videoinput"),
+    [devices],
+  );
+  const remotePeers = useMemo(
+    () => (roomState?.peers || []).filter((p) => p.socketId !== socket?.id),
+    [roomState?.peers, socket?.id],
+  );
+
+  const effectiveRecordingStartedAtMs = useMemo(() => {
+    if (recordingStartedAtMs > 0) return recordingStartedAtMs;
+    const parsed = roomState?.recording?.startedAt
+      ? Date.parse(roomState.recording.startedAt)
+      : NaN;
+    return Number.isFinite(parsed) ? parsed : Date.now();
+  }, [recordingStartedAtMs, roomState?.recording?.startedAt]);
+
+  const totalParticipants = 1 + remotePeers.length;
+  const handleOpenShare = useCallback(() => {
+    openShareModal({
+      type: "MEETING",
+      id: activeMeeting.room_code,
+      title: activeMeeting.title,
+      roomCode: activeMeeting.room_code,
+      meetingId: activeMeeting.id,
+      hostName: activeMeeting.host_username,
+      department: activeMeeting.department,
+      meetingStatus: stage === "IN_CALL" ? "LIVE" : activeMeeting.status,
+      participantCount: totalParticipants || activeMeeting.participants?.length || 1,
+      linkedDocCount: activeMeeting.entity_links?.length || 0,
+    });
+  }, [openShareModal, activeMeeting, stage, totalParticipants]);
 
   // =========================================================================
-  // VOICE-ONLY 1-ON-1 CALLING FLOATING CARD (STRICTLY AUDIO ONLY, NO CAMERA)
+  // VOICE-ONLY 1-ON-1 CALLING FLOATING CARD (STRICTLY AUDIO ONLY)
   // =========================================================================
   if (isDirectVoiceCall) {
-    const remotePeers = (roomState?.peers || []).filter((p) => p.socketId !== socket?.id);
-    const remotePeer = remotePeers[0];
-    const peerName =
-      remotePeer?.displayName ||
-      session.peerProfile?.name ||
-      activeMeeting.title.replace(/^Voice Call · /i, "");
-    const peerDept = remotePeer?.department || session.peerProfile?.department || "";
-    const peerUsername = remotePeer?.username || session.peerProfile?.username || "";
-    const isPeerSpeaking = Boolean(peerUsername && speakingUsers[peerUsername]);
-    const isLocalSpeaking = micLevel > 18 && audioEnabled;
-    const isConnectedVoice = stage === "IN_CALL" && remotePeers.length > 0;
-    const audioInputs = devices.filter((d) => d.kind === "audioinput");
-
-    if (windowMode === "MINIMIZED") {
-      return (
-        <div
-          ref={windowRootRef}
-          className="fixed bottom-4 right-4 z-[95] w-[336px] bg-white border border-stone-200/90 rounded-2xl shadow-2xl overflow-hidden"
-        >
-          {Object.entries(remoteStreams).map(([sid, st]) => (
-            <RemoteAudioPlayer key={sid} stream={st} muted={speakerMuted} />
-          ))}
-          <div className="px-3.5 py-2.5 flex items-center justify-between gap-2.5 bg-white">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <Phone className="w-3 h-3 text-emerald-600 shrink-0" />
-                <span className="text-[10px] font-semibold uppercase tracking-wide text-emerald-700 shrink-0">
-                  {stage === "CONNECTING" ? "Connecting" : isConnectedVoice ? "Voice Call" : "Waiting"}
-                </span>
-                <span className="text-stone-300" aria-hidden="true">·</span>
-                <span className="text-xs font-bold text-stone-900 truncate">{peerName}</span>
-              </div>
-              <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-stone-500 mt-0.5">
-                <span>{formatClockDuration(elapsedSec)}</span>
-                <SignalBars
-                  level={overallQuality.level}
-                  rttMs={overallQuality.rttMs}
-                  packetLossPct={overallQuality.packetLossPct}
-                  compact
-                />
-                {overallQuality.rttMs !== null && overallQuality.rttMs !== undefined && (
-                  <span>{Math.round(overallQuality.rttMs)}ms</span>
-                )}
-              </div>
-            </div>
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={toggleMic}
-                className={cn(
-                  "h-7 w-7 rounded-lg inline-flex items-center justify-center cursor-pointer transition-colors",
-                  audioEnabled
-                    ? "bg-stone-100 hover:bg-stone-200 text-stone-700"
-                    : "bg-rose-600 hover:bg-rose-700 text-white",
-                )}
-                title={audioEnabled ? "Mute" : "Unmute"}
-              >
-                {audioEnabled ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => setSpeakerMuted((m) => !m)}
-                className={cn(
-                  "h-7 w-7 rounded-lg inline-flex items-center justify-center cursor-pointer transition-colors",
-                  speakerMuted
-                    ? "bg-rose-600 hover:bg-rose-700 text-white"
-                    : "bg-stone-100 hover:bg-stone-200 text-stone-700",
-                )}
-                title={speakerMuted ? "Unmute speaker" : "Mute speaker"}
-              >
-                {speakerMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeWindowMode("FLOATING")}
-                className="h-7 w-7 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 inline-flex items-center justify-center cursor-pointer"
-                title="Expand call card"
-              >
-                <PictureInPicture2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={handleLeaveOrClose}
-                className="h-7 w-7 rounded-lg bg-rose-600 hover:bg-rose-700 text-white inline-flex items-center justify-center cursor-pointer transition-colors"
-                title="End call"
-              >
-                <PhoneOff className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        </div>
-      );
-    }
-
-    const showDrawer = Boolean(drawerTab === "TRANSCRIPT" || drawerTab === "CHAT");
-
     return (
-      <div
-        ref={windowRootRef}
-        style={{
-          left: `${position.x}px`,
-          top: `${position.y}px`,
-          width: showDrawer ? "min(680px, calc(100vw - 24px))" : "min(368px, calc(100vw - 24px))",
-        }}
-        className="fixed z-[95] bg-white border border-stone-200/95 rounded-2xl shadow-2xl overflow-hidden select-none flex flex-col"
-      >
-        {Object.entries(remoteStreams).map(([sid, st]) => (
-          <RemoteAudioPlayer key={sid} stream={st} muted={speakerMuted} />
-        ))}
-
-        {/* Draggable Voice Card Titlebar */}
-        <div
-          onPointerDown={handleTitlebarPointerDown}
-          onPointerMove={handleTitlebarPointerMove}
-          onPointerUp={handleTitlebarPointerUp}
-          className="px-3.5 py-2 bg-stone-50 border-b border-stone-200/90 flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing shrink-0"
-        >
-          <div className="flex items-center gap-1.5 min-w-0 text-[11px]">
-            <GripHorizontal className="w-3.5 h-3.5 text-stone-400 shrink-0" />
-            <Phone className="w-3 h-3 text-emerald-600 shrink-0" />
-            <span className="font-semibold uppercase tracking-wide text-stone-700 shrink-0">
-              Voice Call
-            </span>
-            <span className="text-stone-300" aria-hidden="true">·</span>
-            <span className="font-mono tabular-nums text-stone-600 shrink-0">
-              {stage === "CONNECTING" ? "Connecting" : formatClockDuration(elapsedSec)}
-            </span>
-            {(isRecording || roomState?.recording?.active) && (
-              <>
-                <span className="text-stone-300" aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1 text-rose-600 font-semibold font-mono tabular-nums shrink-0">
-                  <Circle className="w-2 h-2 fill-rose-600 text-rose-600" />
-                  REC {formatClockDuration(recordingSec)}
-                </span>
-              </>
-            )}
-          </div>
-          <div className="flex items-center gap-1 shrink-0">
-            <SignalBars
-              level={overallQuality.level}
-              rttMs={overallQuality.rttMs}
-              packetLossPct={overallQuality.packetLossPct}
-              compact
-            />
-            <button
-              type="button"
-              onClick={() => onChangeWindowMode("MINIMIZED")}
-              className="h-6 w-6 rounded-md inline-flex items-center justify-center text-stone-600 hover:bg-stone-200/70 hover:text-stone-900 cursor-pointer transition-colors"
-              title="Minimize"
-            >
-              <Minimize2 className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-
-        {(reconnecting || !isSocketConnected) && (
-          <div className="px-3.5 py-1.5 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-2 text-[11px] text-amber-900">
-            <span className="inline-flex items-center gap-1.5 font-medium">
-              <RefreshCw className="w-3 h-3 animate-spin text-amber-700" />
-              Reconnecting audio...
-            </span>
-          </div>
-        )}
-
-        <div className="flex flex-1 min-h-0">
-          {/* Voice Call Main Card */}
-          <div className="w-full sm:w-[366px] shrink-0 p-5 flex flex-col justify-between gap-4 bg-white">
-            <div className="flex flex-col items-center text-center pt-1">
-              <UserAvatar
-                src={remotePeer?.avatarUrl || session.peerProfile?.avatarUrl}
-                name={peerName}
-                username={peerUsername}
-                size="2xl"
-                rounded="2xl"
-                className={cn(
-                  "w-16 h-16 shadow-sm transition-all",
-                  isPeerSpeaking && "ring-2 ring-emerald-500 ring-offset-2",
-                )}
-                fallbackClassName="bg-stone-900 text-white border-stone-800"
-              />
-              <h3 className="mt-3 text-sm font-bold text-stone-900 truncate max-w-full">
-                {peerName}
-              </h3>
-              <p className="text-[11.5px] text-stone-500 mt-0.5 truncate max-w-full">
-                {peerUsername ? `@${peerUsername}` : ""}
-                {peerUsername && peerDept ? " · " : ""}
-                {peerDept}
-              </p>
-              <div className="mt-2 inline-flex items-center gap-2 text-[11px] font-medium text-stone-600">
-                <span
-                  className={cn(
-                    "font-semibold",
-                    isConnectedVoice ? "text-emerald-700" : "text-stone-600",
-                  )}
-                >
-                  {stage === "CONNECTING"
-                    ? "Joining audio channel..."
-                    : isConnectedVoice
-                      ? "Audio Connected"
-                      : "Waiting for peer audio..."}
-                </span>
-                {remotePeer && !remotePeer.audioEnabled && (
-                  <>
-                    <span className="text-stone-300" aria-hidden="true">·</span>
-                    <span className="inline-flex items-center gap-1 text-rose-600">
-                      <MicOff className="w-3 h-3" /> Peer muted
-                    </span>
-                  </>
-                )}
-              </div>
-              {mediaNotice && (
-                <p className="mt-1.5 text-[10.5px] text-amber-700">{mediaNotice}</p>
-              )}
-            </div>
-
-            {/* Subtle mic selector & live local voice activity bar */}
-            <div className="space-y-2 pt-2 border-t border-stone-100">
-              <div className="flex items-center justify-between gap-2 text-[10.5px] text-stone-500">
-                <span className="inline-flex items-center gap-1.5">
-                  <Mic className={cn("w-3 h-3", isLocalSpeaking ? "text-emerald-600" : "text-stone-400")} />
-                  {audioEnabled ? "Your Mic Active" : "Your Mic Muted"}
-                </span>
-                <span className="font-mono tabular-nums">{micLevel}%</span>
-              </div>
-              <div className="h-1.5 w-full rounded-full bg-stone-100 overflow-hidden">
-                <div
-                  className={cn(
-                    "h-full transition-all duration-75 rounded-full",
-                    audioEnabled ? "bg-emerald-600" : "bg-stone-300",
-                  )}
-                  style={{ width: `${audioEnabled ? micLevel : 0}%` }}
-                />
-              </div>
-              {audioInputs.length > 1 && (
-                <select
-                  value={selectedAudioId}
-                  onChange={(e) => {
-                    setSelectedAudioId(e.target.value);
-                    acquireLocalMedia(e.target.value, undefined, noiseSuppression);
-                  }}
-                  className="w-full h-7 px-2 rounded-lg border border-stone-200 bg-stone-50 text-[11px] text-stone-700 focus:outline-none"
-                >
-                  {audioInputs.map((d, i) => (
-                    <option key={d.deviceId || i} value={d.deviceId}>
-                      {d.label || `Microphone ${i + 1}`}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-
-            {/* Voice Call Control Ribbon */}
-            <div className="pt-2 border-t border-stone-100 flex items-center justify-between gap-1.5">
-              <button
-                type="button"
-                onClick={toggleMic}
-                className={cn(
-                  "h-9 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0",
-                  audioEnabled
-                    ? "bg-stone-100 hover:bg-stone-200 text-stone-800"
-                    : "bg-rose-600 hover:bg-rose-700 text-white",
-                )}
-                title={audioEnabled ? "Mute mic" : "Unmute mic"}
-              >
-                {audioEnabled ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
-                <span>{audioEnabled ? "Mute" : "Muted"}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSpeakerMuted((m) => !m)}
-                className={cn(
-                  "h-9 w-9 rounded-xl inline-flex items-center justify-center cursor-pointer transition-colors shrink-0",
-                  speakerMuted
-                    ? "bg-rose-600 hover:bg-rose-700 text-white"
-                    : "bg-stone-100 hover:bg-stone-200 text-stone-700",
-                )}
-                title={speakerMuted ? "Unmute speaker" : "Mute speaker"}
-              >
-                {speakerMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-              </button>
-
-              <button
-                type="button"
-                onClick={isRecording ? stopRecording : startRecording}
-                disabled={uploadingRecording}
-                className={cn(
-                  "h-9 w-9 rounded-xl inline-flex items-center justify-center cursor-pointer transition-colors shrink-0",
-                  isRecording
-                    ? "bg-rose-600 hover:bg-rose-700 text-white"
-                    : "bg-stone-100 hover:bg-stone-200 text-stone-700",
-                )}
-                title={isRecording ? "Stop recording (Minutes)" : "Record audio for optional Minutes"}
-              >
-                {isRecording ? (
-                  <Square className="w-3 h-3 fill-white" />
-                ) : (
-                  <Circle className="w-3 h-3 text-rose-600 fill-rose-600" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  setDrawerTab((d) => (d === "TRANSCRIPT" ? null : "TRANSCRIPT"))
-                }
-                className={cn(
-                  "h-9 w-9 rounded-xl inline-flex items-center justify-center cursor-pointer transition-colors shrink-0",
-                  drawerTab === "TRANSCRIPT"
-                    ? "bg-stone-900 text-white"
-                    : "bg-stone-100 hover:bg-stone-200 text-stone-700",
-                )}
-                title="Optional Notes & Minutes"
-              >
-                <FileText className="w-3.5 h-3.5" />
-              </button>
-
-              <button
-                type="button"
-                onClick={handleLeaveOrClose}
-                className="h-9 px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 shadow-xs"
-                title="End call"
-              >
-                <PhoneOff className="w-3.5 h-3.5" />
-                <span>End</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Optional Minutes / Notes Drawer beside Voice Call Card */}
-          {drawerTab === "TRANSCRIPT" && (
-            <div className="hidden sm:flex flex-1 flex-col border-l border-stone-200 bg-stone-50/40 max-h-[340px]">
-              <div className="px-3 py-2 bg-stone-50 border-b border-stone-200 flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-stone-800">
-                  Optional Call Notes (Minutes)
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={toggleLiveCaptions}
-                    className={cn(
-                      "px-2 py-0.5 rounded text-[10.5px] font-semibold cursor-pointer",
-                      captionsEnabled ? "bg-stone-900 text-white" : "bg-white border border-stone-200 text-stone-600",
-                    )}
-                  >
-                    {captionsEnabled ? "Captions On" : "Captions"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDrawerTab(null)}
-                    className="p-0.5 rounded text-stone-400 hover:text-stone-700 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-              <div className="flex-1 overflow-y-auto p-3 space-y-2">
-                {liveTranscript.length === 0 ? (
-                  <div className="py-8 text-center text-xs text-stone-400">
-                    Add call notes or enable recording to save optional Minutes.
-                  </div>
-                ) : (
-                  liveTranscript.map((seg) => (
-                    <div key={seg.id} className="p-2 rounded-xl bg-white border border-stone-200/80">
-                      <div className="flex items-center justify-between text-[10px] text-stone-400">
-                        <span className="font-semibold text-stone-800">{seg.speakerName}</span>
-                        <span className="font-mono tabular-nums">{formatClockDuration(seg.startSec)}</span>
-                      </div>
-                      <p className="text-xs text-stone-700 mt-0.5">{seg.text}</p>
-                    </div>
-                  ))
-                )}
-              </div>
-              <form
-                onSubmit={handleAddManualTranscriptNote}
-                className="p-2.5 bg-white border-t border-stone-200 flex items-center gap-1.5"
-              >
-                <input
-                  type="text"
-                  value={manualNoteInput}
-                  onChange={(e) => setManualNoteInput(e.target.value)}
-                  placeholder="Add optional call note..."
-                  className="flex-1 h-8 px-2.5 rounded-xl bg-stone-50 border border-stone-200 text-xs text-stone-900 focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  className="h-8 w-8 inline-flex items-center justify-center rounded-xl bg-stone-900 hover:bg-stone-800 text-white cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              </form>
-            </div>
-          )}
-        </div>
-      </div>
+      <>
+        <DirectVoiceCallView
+          windowRootRef={windowRootRef}
+          windowMode={windowMode}
+          stage={stage}
+          position={position}
+          meetingTitle={activeMeeting.title}
+          peerProfile={session.peerProfile}
+          remotePeers={remotePeers}
+          remoteStreams={remoteStreams}
+          speakerMuted={speakerMuted}
+          onToggleSpeakerMuted={handleToggleSpeakerMuted}
+          audioEnabled={audioEnabled}
+          onToggleMic={toggleMic}
+          speakingUsers={speakingUsers}
+          overallQuality={overallQuality}
+          reconnecting={reconnecting}
+          isSocketConnected={isSocketConnected}
+          mediaNotice={mediaNotice}
+          micEmitter={micEmitter}
+          audioInputs={audioInputs}
+          selectedAudioId={selectedAudioId}
+          onSelectAudioDevice={handleSelectAudioDeviceForVoice}
+          isRecording={isRecording}
+          remoteRecordingActive={Boolean(roomState?.recording?.active)}
+          recordingStartedAtMs={effectiveRecordingStartedAtMs}
+          uploadingRecording={uploadingRecording}
+          onStartRecording={startRecording}
+          onStopRecording={stopRecording}
+          drawerTab={drawerTab}
+          onChangeDrawerTab={setDrawerTab}
+          captionsEnabled={captionsEnabled}
+          onToggleLiveCaptions={toggleLiveCaptions}
+          liveTranscript={liveTranscript}
+          manualNoteInput={manualNoteInput}
+          onManualNoteInputChange={setManualNoteInput}
+          onAddManualTranscriptNote={handleAddManualTranscriptNote}
+          roomStartedAtMs={roomState?.startedAtMs || callStartedFallbackRef.current}
+          onChangeWindowMode={onChangeWindowMode}
+          onHangup={handleLeaveOrClose}
+          onTitlebarPointerDown={handleTitlebarPointerDown}
+          onTitlebarPointerMove={handleTitlebarPointerMove}
+          onTitlebarPointerUp={handleTitlebarPointerUp}
+        />
+        <MediaPermissionModal
+          isOpen={showMediaPromptModal}
+          onGrant={handleGrantMediaPermission}
+          onListenOnly={handleListenOnlyMode}
+        />
+      </>
     );
   }
 
@@ -2453,8 +2272,6 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
   // MINIMIZED FLOATING DOCK (PERSISTS ACROSS ALL ERP PAGES)
   // =========================================================================
   if (windowMode === "MINIMIZED") {
-    const remotePeers = (roomState?.peers || []).filter((p) => p.socketId !== socket?.id);
-    const totalCount = 1 + remotePeers.length;
     return (
       <div
         ref={windowRootRef}
@@ -2495,9 +2312,12 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
               {stage === "IN_CALL" && (
                 <>
                   {!isDirectSession && <span>·</span>}
-                  <span>{formatClockDuration(elapsedSec)}</span>
+                  <CallDurationClock
+                    active={stage === "IN_CALL"}
+                    startedAtMs={roomState?.startedAtMs || callStartedFallbackRef.current}
+                  />
                   <span>·</span>
-                  <span>{totalCount} online</span>
+                  <span>{totalParticipants} online</span>
                   <SignalBars
                     level={overallQuality.level}
                     rttMs={overallQuality.rttMs}
@@ -2583,11 +2403,7 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
   // FLOATING / FULLSCREEN WINDOW CONTAINER GEOMETRY
   // =========================================================================
   const isFullscreen = windowMode === "FULLSCREEN";
-  const audioInputs = devices.filter((d) => d.kind === "audioinput");
-  const videoInputs = devices.filter((d) => d.kind === "videoinput");
-  const remotePeers = (roomState?.peers || []).filter((p) => p.socketId !== socket?.id);
   const effectiveSpotlight = roomState?.spotlightUsername || localSpotlight;
-  const totalParticipants = 1 + remotePeers.length;
 
   const gridColsClass =
     totalParticipants <= 1
@@ -2620,7 +2436,7 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
           : "z-[95] rounded-2xl border border-stone-300/90 shadow-2xl",
       )}
     >
-      {/* GLOBAL WINDOW TITLEBAR (DRAGGABLE IN FLOATING MODE + FULLSCREEN / MINIMIZE CONTROLS) */}
+      {/* GLOBAL WINDOW TITLEBAR */}
       <div
         onPointerDown={handleTitlebarPointerDown}
         onPointerMove={handleTitlebarPointerMove}
@@ -2631,7 +2447,7 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
         )}
       >
         <div className="flex items-center gap-2 min-w-0">
-          {!isFullscreen && <GripHorizontal className="w-4 h-4 text-stone-400 shrink-0" />}
+          {!isFullscreen && <LayoutGrid className="w-4 h-4 text-stone-400 shrink-0" />}
           <span className="text-[11px] font-semibold uppercase tracking-wide text-stone-500 shrink-0">
             {isDirectVideoCall
               ? "Direct Meeting"
@@ -2664,20 +2480,7 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  openShareModal({
-                    type: "MEETING",
-                    id: activeMeeting.room_code,
-                    title: activeMeeting.title,
-                    roomCode: activeMeeting.room_code,
-                    meetingId: activeMeeting.id,
-                    hostName: activeMeeting.host_username,
-                    department: activeMeeting.department,
-                    meetingStatus: stage === "IN_CALL" ? "LIVE" : activeMeeting.status,
-                    participantCount: totalParticipants || activeMeeting.participants?.length || 1,
-                    linkedDocCount: activeMeeting.entity_links?.length || 0,
-                  })
-                }
+                onClick={handleOpenShare}
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-stone-200 text-[10.5px] font-semibold text-stone-700 hover:bg-stone-100 cursor-pointer shrink-0"
                 title="Share meeting invite to Chat or Department"
               >
@@ -2694,12 +2497,10 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
         <div className="flex items-center gap-1.5 shrink-0">
           {stage === "IN_CALL" && (
             <div className="hidden sm:inline-flex items-center gap-2.5 h-7 px-2.5 rounded-lg bg-white border border-stone-200 text-[11px] font-mono tabular-nums text-stone-700">
-              {(isRecording || roomState?.recording?.active) && (
-                <span className="inline-flex items-center gap-1 text-rose-600 font-semibold">
-                  <Circle className="w-2 h-2 fill-rose-600 text-rose-600" />
-                  REC {formatClockDuration(recordingSec)}
-                </span>
-              )}
+              <RecordingTimerBadge
+                active={isRecording || Boolean(roomState?.recording?.active)}
+                startedAtMs={effectiveRecordingStartedAtMs}
+              />
               {uploadingRecording && <span className="text-stone-500">Saving...</span>}
               <SignalBars
                 level={overallQuality.level}
@@ -2708,7 +2509,10 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
                 fps={overallQuality.fps}
               />
               <span className="text-stone-300">|</span>
-              <span>{formatClockDuration(elapsedSec)}</span>
+              <CallDurationClock
+                active={stage === "IN_CALL"}
+                startedAtMs={roomState?.startedAtMs || callStartedFallbackRef.current}
+              />
               <span className="text-stone-300">|</span>
               <span className="inline-flex items-center gap-1">
                 <Users className="w-3 h-3 text-stone-400" />
@@ -2779,9 +2583,7 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
         </div>
       )}
 
-      {/* =================================================================== */}
-      {/* DIRECT CALL / DIRECT VIDEO AUTO-CONNECTING VIEW                     */}
-      {/* =================================================================== */}
+      {/* DIRECT VIDEO AUTO-CONNECTING VIEW */}
       {stage === "CONNECTING" && (
         <div className="flex-1 bg-white flex flex-col items-center justify-center p-8 text-center space-y-4">
           <UserAvatar
@@ -2813,547 +2615,57 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
         </div>
       )}
 
-      {/* =================================================================== */}
-      {/* STAGE 1: FLOATING PRE-JOIN LOBBY WITH DEVICE CHECK & NOISE SUPPRESS */}
-      {/* =================================================================== */}
+      {/* STAGE 1: PRE-JOIN LOBBY */}
       {stage === "LOBBY" && (
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5 bg-stone-50/40 select-text">
-          <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            {/* Left: Camera Stage & Quick Hardware Controls */}
-            <div className="lg:col-span-7 space-y-3">
-              <div className="meeting-video-stage relative aspect-video rounded-2xl overflow-hidden border border-stone-800 flex items-center justify-center">
-                <video
-                  ref={lobbyVideoRef}
-                  autoPlay
-                  playsInline
-                  muted
-                  className={cn(
-                    "w-full h-full object-cover scale-x-[-1]",
-                    (!lobbyDisplayStream ||
-                      !videoEnabled ||
-                      lobbyDisplayStream.getVideoTracks().length === 0) &&
-                      "hidden",
-                  )}
-                />
-                {(!lobbyDisplayStream ||
-                  !videoEnabled ||
-                  lobbyDisplayStream.getVideoTracks().length === 0) && (
-                  <div className="flex flex-col items-center justify-center text-center p-6 pb-14">
-                    <UserAvatar
-                      src={user?.avatar_url}
-                      name={user?.name}
-                      username={user?.username}
-                      size="2xl"
-                      rounded="2xl"
-                      className="w-16 h-16 shadow-sm"
-                      fallbackClassName="meeting-video-avatar-box border-0 text-xl tracking-wide"
-                    />
-                    <p className="meeting-video-avatar-name mt-2.5 text-[13px] font-semibold">
-                      {user?.name || user?.username}
-                    </p>
-                    {mediaNotice && (
-                      <p className="meeting-video-avatar-dept text-[11px] mt-0.5">{mediaNotice}</p>
-                    )}
-                  </div>
-                )}
-
-                {lobbyDisplayStream &&
-                  videoEnabled &&
-                  lobbyDisplayStream.getVideoTracks().length > 0 &&
-                  showSkeletonGuide &&
-                  enablePostureDetection && (
-                    <PostureSkeletonOverlay
-                      keypoints={vbStatus.posture.keypoints}
-                      status={vbStatus.posture.status}
-                    />
-                  )}
-
-                {lobbyDisplayStream &&
-                  videoEnabled &&
-                  lobbyDisplayStream.getVideoTracks().length > 0 && (
-                    <div className="absolute top-3 right-3 pointer-events-none">
-                      <span className="meeting-name-tag px-2.5 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5">
-                        <span className="meeting-name-tag-name truncate max-w-[180px]">
-                          {user?.name || user?.username}
-                        </span>
-                        <span className="meeting-name-tag-role text-[11px] font-medium">(You)</span>
-                      </span>
-                    </div>
-                  )}
-
-                {/* Unified Background & Posture Readout inside Lobby Preview */}
-                {videoEnabled && (effectiveBgMode !== "NONE" || enablePostureDetection) && (
-                  <div className="absolute top-3 left-3 pointer-events-none">
-                    <span className="meeting-name-tag inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium">
-                      {vbStatus.loading ? (
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                      ) : isHostBannerEnforced ? (
-                        <Lock className="w-3 h-3 text-amber-400" />
-                      ) : effectiveBgMode !== "NONE" ? (
-                        <Sparkles className="w-3 h-3 text-emerald-400" />
-                      ) : (
-                        <Activity
-                          className={cn(
-                            "w-3 h-3",
-                            vbStatus.posture.status === "BALANCED"
-                              ? "text-emerald-400"
-                              : "text-amber-400",
-                          )}
-                        />
-                      )}
-                      {vbStatus.loading ? (
-                        "Preparing MediaPipe + MMPose..."
-                      ) : (
-                        <>
-                          {effectiveBgMode !== "NONE" && (
-                            <span>
-                              {isHostBannerEnforced
-                                ? "Host Banner"
-                                : effectiveBgMode === "BLUR"
-                                  ? "Background Blur"
-                                  : "Custom Background"}
-                            </span>
-                          )}
-                          {effectiveBgMode !== "NONE" && enablePostureDetection && (
-                            <span className="meeting-name-tag-sep" aria-hidden="true">·</span>
-                          )}
-                          {enablePostureDetection && (
-                            <span
-                              className={cn(
-                                "tabular-nums",
-                                vbStatus.posture.status === "BALANCED"
-                                  ? "text-emerald-300"
-                                  : vbStatus.posture.status === "TILTED" ||
-                                      vbStatus.posture.status === "SLOUCHING" ||
-                                      vbStatus.posture.status === "OFF_CENTER"
-                                    ? "text-amber-300"
-                                    : "text-slate-200",
-                              )}
-                            >
-                              {vbStatus.posture.label}
-                              {vbStatus.posture.shoulderTiltDeg >= 1 &&
-                              vbStatus.posture.status !== "IDLE" &&
-                              vbStatus.posture.status !== "UNAVAILABLE"
-                                ? ` (${vbStatus.posture.shoulderTiltDeg}°)`
-                                : ""}
-                            </span>
-                          )}
-                        </>
-                      )}
-                    </span>
-                  </div>
-                )}
-
-                <div className="meeting-stage-toolbar absolute bottom-3 left-1/2 -translate-x-1/2 inline-flex items-center gap-1.5 p-1 rounded-xl">
-                  <button
-                    type="button"
-                    onClick={toggleMic}
-                    className={cn(
-                      "h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap",
-                      audioEnabled
-                        ? "bg-stone-800 hover:bg-stone-700 text-white"
-                        : "bg-rose-600 hover:bg-rose-700 text-white",
-                    )}
-                  >
-                    {audioEnabled ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
-                    {audioEnabled ? "Mic On" : "Muted"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={toggleCam}
-                    className={cn(
-                      "h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap",
-                      videoEnabled
-                        ? "bg-stone-800 hover:bg-stone-700 text-white"
-                        : "bg-rose-600 hover:bg-rose-700 text-white",
-                    )}
-                  >
-                    {videoEnabled ? <Video className="w-3.5 h-3.5" /> : <VideoOff className="w-3.5 h-3.5" />}
-                    {videoEnabled ? "Cam On" : "Cam Off"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={toggleNoiseSuppression}
-                    className={cn(
-                      "h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap",
-                      noiseSuppression
-                        ? "bg-emerald-600 hover:bg-emerald-700 text-white"
-                        : "bg-stone-800 hover:bg-stone-700 text-stone-200",
-                    )}
-                    title="Filter background fan, keyboard, and ambient noise"
-                  >
-                    <AudioWaveform className="w-3.5 h-3.5" />
-                    {noiseSuppression ? "Noise Filter On" : "Noise Filter Off"}
-                  </button>
-                </div>
-              </div>
-
-              {/* Device Selectors, Virtual Background Controls, Mic Input Level & Speaker Test */}
-              <div className="bg-white border border-stone-200/80 rounded-xl p-3.5 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-stone-900">Device &amp; Background Check</span>
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] text-stone-500">
-                      <Wifi className={cn("w-3.5 h-3.5", isSocketConnected ? "text-emerald-600" : "text-amber-600")} />
-                      {isSocketConnected ? "Signaling Ready" : "Connecting..."}
-                    </span>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="xs"
-                      leftIcon={<Volume2 className="w-3 h-3" />}
-                      onClick={handleTestSpeaker}
-                      disabled={testingSpeaker}
-                    >
-                      {testingSpeaker ? "Playing..." : "Test Audio"}
-                    </Button>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2.5">
-                  <span className="text-[11px] font-medium text-stone-500 w-14 shrink-0">Mic Level</span>
-                  <div className="flex-1 h-1.5 bg-stone-100 rounded-full overflow-hidden">
-                    <div
-                      className={cn(
-                        "h-full transition-all duration-75",
-                        micLevel > 75 ? "bg-emerald-600" : "bg-stone-800",
-                      )}
-                      style={{ width: `${micLevel}%` }}
-                    />
-                  </div>
-                  <span className="text-[11px] font-mono tabular-nums text-stone-500 w-8 text-right">
-                    {micLevel}%
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div className="space-y-1">
-                    <label className="text-[10.5px] font-semibold text-stone-500">Microphone</label>
-                    <select
-                      value={selectedAudioId}
-                      onChange={(e) => {
-                        setSelectedAudioId(e.target.value);
-                        acquireLocalMedia(e.target.value, selectedVideoId || undefined);
-                      }}
-                      className="w-full h-8 px-2.5 rounded-xl bg-white border border-stone-200 text-xs text-stone-700"
-                    >
-                      <option value="">Default Microphone</option>
-                      {audioInputs.map((d) => (
-                        <option key={d.deviceId} value={d.deviceId}>
-                          {d.label || `Mic ${d.deviceId.slice(0, 6)}`}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[10.5px] font-semibold text-stone-500">Camera</label>
-                    <select
-                      value={selectedVideoId}
-                      onChange={(e) => {
-                        setSelectedVideoId(e.target.value);
-                        acquireLocalMedia(selectedAudioId || undefined, e.target.value);
-                      }}
-                      className="w-full h-8 px-2.5 rounded-xl bg-white border border-stone-200 text-xs text-stone-700"
-                    >
-                      <option value="">Default Camera</option>
-                      {videoInputs.map((d) => (
-                        <option key={d.deviceId} value={d.deviceId}>
-                          {d.label || `Cam ${d.deviceId.slice(0, 6)}`}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                {/* Unified Background & Posture Control Strip (MediaPipe Primary + MMPose Secondary) */}
-                <div className="pt-2.5 border-t border-stone-100 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10.5px] font-semibold text-stone-600 inline-flex items-center gap-1.5">
-                      <Sparkles className="w-3 h-3 text-stone-400" />
-                      Background &amp; Posture Vision
-                    </span>
-                    {vbStatus.loading && (
-                      <span className="text-[10.5px] text-stone-400 inline-flex items-center gap-1">
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                        Initializing MediaPipe + MMPose...
-                      </span>
-                    )}
-                    {!vbStatus.loading && vbStatus.engine !== "IDLE" && (
-                      <span className="text-[10.5px] font-mono tabular-nums text-emerald-700">
-                        {vbStatus.compositor === "WebGL2" ? "WebGL2" : "Canvas2D"}
-                        {vbStatus.resolutionLabel ? ` · ${vbStatus.resolutionLabel}` : ""}
-                        {vbStatus.fps && vbStatus.fps > 0 ? ` · ${vbStatus.fps}fps` : ""}
-                      </span>
-                    )}
-                  </div>
-
-                  {isHostBannerEnforced ? (
-                    <div className="flex items-center gap-2.5 p-2 rounded-xl bg-stone-50 border border-stone-200/80">
-                      {bannerSrc && (
-                        <img
-                          src={bannerSrc}
-                          alt="Host room banner"
-                          className="w-14 h-9 rounded-lg object-cover border border-stone-200 shrink-0"
-                        />
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[11px] font-semibold text-stone-900 flex items-center gap-1">
-                          <Lock className="w-3 h-3 text-amber-600 shrink-0" />
-                          Host Room Banner enforced as background
-                        </div>
-                        <p className="text-[10.5px] text-stone-500 mt-0.5">
-                          Automatically applied when camera is on. Turn camera off anytime to show your avatar.
-                        </p>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setUserBgMode("NONE")}
-                        className={cn(
-                          "h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 border cursor-pointer transition-colors",
-                          userBgMode === "NONE"
-                            ? "bg-stone-900 text-white border-stone-900"
-                            : "bg-white text-stone-700 border-stone-200 hover:bg-stone-50",
-                        )}
-                      >
-                        <Ban className="w-3 h-3" />
-                        None
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setUserBgMode("BLUR")}
-                        className={cn(
-                          "h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 border cursor-pointer transition-colors",
-                          userBgMode === "BLUR"
-                            ? "bg-stone-900 text-white border-stone-900"
-                            : "bg-white text-stone-700 border-stone-200 hover:bg-stone-50",
-                        )}
-                      >
-                        <Sparkles className="w-3 h-3" />
-                        Blur
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => bgFileInputRef.current?.click()}
-                        className={cn(
-                          "h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 border cursor-pointer transition-colors",
-                          userBgMode === "IMAGE"
-                            ? "bg-stone-900 text-white border-stone-900"
-                            : "bg-white text-stone-700 border-stone-200 hover:bg-stone-50",
-                        )}
-                      >
-                        <Upload className="w-3 h-3" />
-                        {customBgUrl ? "Change Image" : "Upload Image"}
-                      </button>
-                      {customBgUrl && (
-                        <div className="inline-flex items-center gap-1.5 pl-1">
-                          <img
-                            src={customBgUrl}
-                            alt="Custom background"
-                            className="w-8 h-6 rounded object-cover border border-stone-200"
-                          />
-                          <button
-                            type="button"
-                            onClick={handleClearCustomBg}
-                            className="text-[10.5px] font-medium text-stone-500 hover:text-rose-600 cursor-pointer"
-                            title="Remove custom image"
-                          >
-                            Clear
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="pt-1 space-y-1.5">
-                    {effectiveBgMode !== "NONE" && (
-                      <label className="flex items-center gap-2 text-[11px] text-stone-600 cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={preserveHeldItems}
-                          onChange={(e) => setPreserveHeldItems(e.target.checked)}
-                          className="h-3.5 w-3.5 rounded border-stone-300 accent-stone-900 cursor-pointer"
-                        />
-                        <span>Keep held items visible (anchored by hand pose)</span>
-                      </label>
-                    )}
-
-                    <label className="flex items-center gap-2 text-[11px] text-stone-600 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={enablePostureDetection}
-                        onChange={(e) => setEnablePostureDetection(e.target.checked)}
-                        className="h-3.5 w-3.5 rounded border-stone-300 accent-stone-900 cursor-pointer"
-                      />
-                      <span>Detect sitting posture (MMPose)</span>
-                    </label>
-
-                    {enablePostureDetection && (
-                      <div className="pl-5 flex flex-wrap items-center justify-between gap-2">
-                        <label className="flex items-center gap-1.5 text-[10.5px] text-stone-500 cursor-pointer select-none">
-                          <input
-                            type="checkbox"
-                            checked={showSkeletonGuide}
-                            onChange={(e) => setShowSkeletonGuide(e.target.checked)}
-                            className="h-3 w-3 rounded border-stone-300 accent-stone-900 cursor-pointer"
-                          />
-                          <span>Show local alignment guide</span>
-                        </label>
-                        {vbStatus.posture.status !== "IDLE" && (
-                          <span
-                            className={cn(
-                              "text-[10.5px] font-medium tabular-nums",
-                              vbStatus.posture.status === "BALANCED"
-                                ? "text-emerald-700"
-                                : "text-amber-700",
-                            )}
-                            title={vbStatus.posture.hint}
-                          >
-                            {vbStatus.posture.label} · {vbStatus.posture.shoulderTiltDeg}°
-                          </span>
-                        )}
-                      </div>
-                    )}
-
-                    <div className="pt-1 flex items-center justify-between gap-2">
-                      <span className="text-[10.5px] font-medium text-stone-500">
-                        Render Quality (Target 30 FPS)
-                      </span>
-                      <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-stone-100 border border-stone-200/80">
-                        {(
-                          [
-                            { id: "AUTO", label: "Auto" },
-                            { id: "PERFORMANCE_540P", label: "540p" },
-                            { id: "HD_720P", label: "720p" },
-                          ] as const
-                        ).map((q) => (
-                          <button
-                            key={q.id}
-                            type="button"
-                            onClick={() => setQualityPreset(q.id)}
-                            className={cn(
-                              "h-5 px-2 rounded-md text-[10px] font-semibold cursor-pointer transition-colors",
-                              qualityPreset === q.id
-                                ? "bg-stone-900 text-white"
-                                : "text-stone-600 hover:text-stone-900",
-                            )}
-                          >
-                            {q.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Right: Verified Room Summary & Enter Call CTA */}
-            <div className="lg:col-span-5 bg-white border border-stone-200/80 rounded-2xl overflow-hidden shadow-2xs">
-              {bannerSrc ? (
-                <div className="meeting-video-stage relative h-36">
-                  <img
-                    src={bannerSrc}
-                    alt={activeMeeting.title}
-                    className="w-full h-full object-cover"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-transparent" />
-                  <div className="absolute inset-x-0 bottom-0 p-3.5">
-                    <h3 className="text-sm font-bold text-white leading-snug">
-                      {activeMeeting.title}
-                    </h3>
-                    {activeMeeting.subtitle && (
-                      <p className="text-xs text-stone-200 mt-0.5 line-clamp-2">
-                        {activeMeeting.subtitle}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <div className="p-4 bg-stone-50 border-b border-stone-200/80">
-                  <h3 className="text-sm font-bold text-stone-900">{activeMeeting.title}</h3>
-                  {activeMeeting.subtitle && (
-                    <p className="text-xs text-stone-500 mt-0.5">{activeMeeting.subtitle}</p>
-                  )}
-                </div>
-              )}
-
-              <div className="p-4 space-y-3.5">
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <div className="p-2.5 rounded-xl bg-stone-50 border border-stone-100">
-                    <div className="text-[10.5px] text-stone-400">Verified Role</div>
-                    <div className="font-bold text-stone-900 mt-0.5">
-                      {myLiveRole === "CO_HOST"
-                        ? "Co-Host"
-                        : myLiveRole === "HOST"
-                          ? "Host"
-                          : "Participant"}
-                    </div>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-stone-50 border border-stone-100">
-                    <div className="text-[10.5px] text-stone-400">Entry Gate</div>
-                    <div className="font-medium text-stone-800 mt-0.5">
-                      {session.preview.lobby_enabled ? "Gate 2: Approval" : "Direct Entry"}
-                    </div>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-stone-50 border border-stone-100">
-                    <div className="text-[10.5px] text-stone-400">Host</div>
-                    <div className="font-medium text-stone-800 truncate mt-0.5">
-                      {session.preview.host_name}
-                    </div>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-stone-50 border border-stone-100">
-                    <div className="text-[10.5px] text-stone-400">Audio Processing</div>
-                    <div className="font-medium text-stone-800 mt-0.5">
-                      {noiseSuppression ? "Noise Filter Active" : "Standard Mic"}
-                    </div>
-                  </div>
-                </div>
-
-                {session.preview.lobby_enabled && myLiveRole === "PARTICIPANT" && (
-                  <p className="text-[11px] text-stone-500 bg-stone-50 border border-stone-200/70 rounded-xl px-3 py-2">
-                    Host waiting lobby is enabled. You will be admitted once the Host or Co-Host approves.
-                  </p>
-                )}
-
-                <div className="space-y-2 pt-1">
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="md"
-                    fullWidth
-                    disabled={!isSocketConnected}
-                    onClick={handleEnterMeetingFromLobby}
-                  >
-                    {myLiveRole === "HOST"
-                      ? "Enter Meeting as Host"
-                      : myLiveRole === "CO_HOST"
-                        ? "Enter Meeting as Co-Host"
-                        : session.preview.lobby_enabled
-                          ? "Request to Enter Room"
-                          : "Join Meeting Room"}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    fullWidth
-                    onClick={handleLeaveOrClose}
-                  >
-                    Cancel &amp; Close Lobby
-                  </Button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+        <MeetingLobbyStage
+          lobbyVideoRef={lobbyVideoRef}
+          lobbyDisplayStream={lobbyDisplayStream}
+          userAvatarUrl={user?.avatar_url}
+          userName={user?.name}
+          userUsername={user?.username}
+          audioEnabled={audioEnabled}
+          videoEnabled={videoEnabled}
+          noiseSuppression={noiseSuppression}
+          mediaNotice={mediaNotice}
+          onToggleMic={toggleMic}
+          onToggleCam={toggleCam}
+          onToggleNoiseSuppression={toggleNoiseSuppression}
+          isSocketConnected={isSocketConnected}
+          testingSpeaker={testingSpeaker}
+          onTestSpeaker={handleTestSpeaker}
+          micEmitter={micEmitter}
+          audioInputs={audioInputs}
+          videoInputs={videoInputs}
+          selectedAudioId={selectedAudioId}
+          selectedVideoId={selectedVideoId}
+          onSelectAudioDevice={handleSelectAudioDevice}
+          onSelectVideoDevice={handleSelectVideoDevice}
+          vbStatus={vbStatus}
+          isHostBannerEnforced={isHostBannerEnforced}
+          bannerSrc={bannerSrc}
+          effectiveBgMode={effectiveBgMode}
+          userBgMode={userBgMode}
+          onChangeUserBgMode={setUserBgMode}
+          customBgUrl={customBgUrl}
+          onTriggerBgUpload={handleTriggerBgUpload}
+          onClearCustomBg={handleClearCustomBg}
+          preserveHeldItems={preserveHeldItems}
+          onChangePreserveHeldItems={setPreserveHeldItems}
+          enablePostureDetection={enablePostureDetection}
+          onChangeEnablePostureDetection={setEnablePostureDetection}
+          showSkeletonGuide={showSkeletonGuide}
+          onChangeShowSkeletonGuide={setShowSkeletonGuide}
+          qualityPreset={qualityPreset}
+          onChangeQualityPreset={setQualityPreset}
+          activeMeeting={activeMeeting}
+          preview={session.preview}
+          myLiveRole={myLiveRole}
+          onEnterMeeting={handleEnterMeetingFromLobby}
+          onCancelLobby={handleLeaveOrClose}
+        />
       )}
 
-      {/* =================================================================== */}
-      {/* STAGE 2: WAITING ROOM LOBBY                                         */}
-      {/* =================================================================== */}
+      {/* STAGE 2: WAITING ROOM LOBBY */}
       {stage === "WAITING" && (
         <div className="flex-1 bg-white flex flex-col items-center justify-center p-8 text-center space-y-4">
           <div className="w-12 h-12 rounded-xl bg-stone-100 border border-stone-200 flex items-center justify-center text-stone-700">
@@ -3392,12 +2704,9 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
         </div>
       )}
 
-      {/* =================================================================== */}
-      {/* STAGE 3: ACTIVE LIVE MEETING STUDIO (PPIC-STYLE RIBBON)             */}
-      {/* =================================================================== */}
+      {/* STAGE 3: ACTIVE LIVE MEETING STUDIO */}
       {stage === "IN_CALL" && (
         <>
-          {/* Secondary Layout / Lobby Admission Strip */}
           <div className="px-4 py-2 bg-white border-b border-stone-200/80 flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2 min-w-0 text-xs">
               {activeMeeting.subtitle && (
@@ -3421,17 +2730,12 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
               size="sm"
               activeId={layoutMode}
               onChange={(val: "GRID" | "SPOTLIGHT") => setLayoutMode(val)}
-              items={[
-                { id: "GRID", label: "Grid", icon: <LayoutGrid /> },
-                { id: "SPOTLIGHT", label: "Spotlight", icon: <Maximize2 /> },
-              ]}
+              items={LAYOUT_MODE_TABS as any}
             />
           </div>
 
-          {/* Isolated Dark Video Stage + ERP Side Drawer */}
           <div className="flex-1 flex min-h-0 overflow-hidden select-text">
             <div className="meeting-video-stage flex-1 p-3 flex flex-col min-w-0 relative">
-              {/* LIVE FLOATING WAITING-GUEST ADMISSION BANNER (HOST & CO-HOST ONLY) */}
               {canAdmitWaiting && roomState && roomState.waitingRoom.length > 0 && (
                 <div className="meeting-waiting-card absolute top-3 left-1/2 -translate-x-1/2 z-30 w-[min(540px,calc(100%-24px))] bg-white/95 backdrop-blur-md text-stone-900 border border-stone-200 rounded-2xl shadow-2xl overflow-hidden">
                   <div className="meeting-waiting-card-header px-3.5 py-2 bg-stone-50 border-b border-stone-200/80 flex items-center justify-between gap-2">
@@ -3497,6 +2801,7 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
                   </div>
                 </div>
               )}
+
               <div
                 className={cn(
                   "flex-1 grid gap-2.5 min-h-[240px]",
@@ -3593,987 +2898,91 @@ export const FloatingMeetingWindow: React.FC<FloatingMeetingWindowProps> = ({
               )}
             </div>
 
-            {/* Side Drawer */}
-            {drawerTab && (
-              <div className="w-72 sm:w-80 lg:w-96 bg-white text-stone-900 border-l border-stone-200 flex flex-col shrink-0">
-                <div className="p-2 bg-stone-50/80 border-b border-stone-200 flex items-center justify-between gap-1">
-                  <div className="flex items-center gap-1 overflow-x-auto">
-                    {(
-                      [
-                        { id: "CHAT", label: "Chat" },
-                        { id: "TRANSCRIPT", label: "Notes" },
-                        { id: "PEOPLE", label: "People" },
-                        { id: "DOCS", label: "Docs" },
-                        { id: "AGENDA", label: "Agenda" },
-                      ] as const
-                    ).map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => setDrawerTab(t.id)}
-                        className={cn(
-                          "px-2 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors",
-                          drawerTab === t.id
-                            ? "bg-white text-stone-900 shadow-2xs border border-stone-200/80"
-                            : "text-stone-500 hover:text-stone-900",
-                        )}
-                      >
-                        {t.label}
-                      </button>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setDrawerTab(null)}
-                    className="p-1 rounded-lg text-stone-400 hover:text-stone-700 cursor-pointer shrink-0"
-                    title="Close panel"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                {drawerTab === "CHAT" && (
-                  <>
-                    <div className="flex-1 overflow-y-auto p-3 space-y-2 bg-stone-50/30">
-                      {inCallMessages.length === 0 ? (
-                        <div className="py-10 text-center text-xs text-stone-400">
-                          No messages yet.
-                        </div>
-                      ) : (
-                        inCallMessages.map((m) => {
-                          const sharedMatch = (m.content || "").match(
-                            /🔗 \*Shared Resource: (.*?)\* \((NTP|PROJECT|PR|PO|QUOTATION|INVOICE|GRN|WO|REQ)\) #([^\n\r|]+)(?:\s*\|META:(\{.*\}))?/s,
-                          );
-                          let cleanText = m.content || "";
-                          let card: {
-                            title: string;
-                            type: string;
-                            id: string;
-                            status?: string;
-                            partnerName?: string;
-                            url?: string;
-                          } | null = null;
-                          if (sharedMatch) {
-                            const [fullMatch, rawTitle, rawType, rawId, rawMeta] = sharedMatch;
-                            cleanText = cleanText.replace(fullMatch, "").trim();
-                            let meta: any = {};
-                            if (rawMeta) {
-                              try {
-                                meta = JSON.parse(rawMeta);
-                              } catch {}
-                            }
-                            const docId = rawId.trim();
-                            const fallbackUrl =
-                              rawType === "NTP" || rawType === "PROJECT"
-                                ? `/quotations?tab=ntp&ntp_id=${encodeURIComponent(docId)}`
-                                : rawType === "PR"
-                                  ? `/engineering?tab=pr&highlight=${encodeURIComponent(docId)}`
-                                  : rawType === "PO"
-                                    ? `/procurement?tab=po&highlight=${encodeURIComponent(docId)}`
-                                    : rawType === "QUOTATION"
-                                      ? `/quotations?highlight=${encodeURIComponent(docId)}`
-                                      : rawType === "INVOICE"
-                                        ? `/invoices?highlight=${encodeURIComponent(docId)}`
-                                        : "/erp";
-                            card = {
-                              title: rawTitle,
-                              type: rawType,
-                              id: docId,
-                              status: meta.status,
-                              partnerName: meta.partnerName,
-                              url: meta.url || fallbackUrl,
-                            };
-                          }
-
-                          return (
-                            <div
-                              key={m.id}
-                              className="p-2.5 rounded-xl bg-white border border-stone-200/80 space-y-1.5"
-                            >
-                              <div className="flex items-center justify-between gap-2 text-[10.5px] text-stone-400">
-                                <span className="inline-flex items-center gap-1.5 min-w-0">
-                                  <UserAvatar
-                                    src={
-                                      m.senderAvatarUrl ||
-                                      (roomState?.peers || []).find((p) => p.username === m.senderUsername)?.avatarUrl ||
-                                      (m.senderUsername === user?.username ? user?.avatar_url : null)
-                                    }
-                                    name={m.senderName}
-                                    username={m.senderUsername}
-                                    size="xs"
-                                    rounded="full"
-                                  />
-                                  <span className="font-semibold text-stone-800 truncate">{m.senderName}</span>
-                                </span>
-                                <span className="shrink-0">{m.department}</span>
-                              </div>
-                              {cleanText && (
-                                <p className="text-xs text-stone-700 whitespace-pre-wrap">
-                                  {cleanText}
-                                </p>
-                              )}
-                              {card && (
-                                <div className="p-2.5 rounded-lg bg-stone-50 border border-stone-200/90 space-y-1.5">
-                                  <div className="flex items-center justify-between gap-1.5 text-[10px] text-stone-500">
-                                    <span className="font-mono font-semibold text-stone-700 truncate">
-                                      {card.type} · #{card.id}
-                                    </span>
-                                    {card.status && (
-                                      <span className="font-semibold uppercase text-stone-600 shrink-0">
-                                        {card.status}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="text-xs font-semibold text-stone-900 leading-snug">
-                                    {card.title}
-                                  </div>
-                                  {card.partnerName && (
-                                    <div className="text-[10.5px] text-stone-500 truncate">
-                                      {card.partnerName}
-                                    </div>
-                                  )}
-                                  <div className="flex items-center gap-1.5 pt-1">
-                                    <button
-                                      type="button"
-                                      onClick={() => setDrawerTab("DOCS")}
-                                      className="h-6 px-2 rounded-md bg-white border border-stone-200 hover:bg-stone-100 text-[10.5px] font-semibold text-stone-700 inline-flex items-center gap-1 cursor-pointer"
-                                    >
-                                      <Link2 className="w-3 h-3" />
-                                      View in Docs
-                                    </button>
-                                    {card.url && (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          if (isFullscreen) exitFullscreenToMode("FLOATING");
-                                          navigate(card.url!);
-                                        }}
-                                        className="h-6 px-2 rounded-md bg-stone-900 hover:bg-stone-800 text-[10.5px] font-semibold text-white inline-flex items-center gap-1 cursor-pointer"
-                                      >
-                                        <ExternalLink className="w-3 h-3" />
-                                        Open Module
-                                      </button>
-                                    )}
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-                    <form
-                      onSubmit={handleSendInCallChat}
-                      className="p-2.5 bg-white border-t border-stone-200 flex items-center gap-1.5"
-                    >
-                      <input
-                        type="text"
-                        value={chatInput}
-                        onChange={(e) => setChatInput(e.target.value)}
-                        placeholder="Message..."
-                        className="flex-1 h-8 px-2.5 rounded-xl bg-stone-50 border border-stone-200 text-xs text-stone-900 focus:outline-none focus:bg-white focus:border-stone-400"
-                      />
-                      <button
-                        type="submit"
-                        className="h-8 w-8 inline-flex items-center justify-center rounded-xl bg-stone-900 hover:bg-stone-800 text-white cursor-pointer"
-                      >
-                        <Send className="w-3.5 h-3.5" />
-                      </button>
-                    </form>
-                  </>
-                )}
-
-                {drawerTab === "TRANSCRIPT" && (
-                  <>
-                    <div className="flex-1 overflow-y-auto p-3 space-y-2 bg-stone-50/30">
-                      {liveTranscript.length === 0 ? (
-                        <div className="py-10 text-center text-xs text-stone-400">
-                          No notes yet.
-                        </div>
-                      ) : (
-                        liveTranscript.map((seg) => (
-                          <div
-                            key={seg.id}
-                            className="p-2.5 rounded-xl bg-white border border-stone-200/80"
-                          >
-                            <div className="flex items-center justify-between text-[10.5px]">
-                              <span className="font-semibold text-stone-800">
-                                {seg.speakerName}
-                              </span>
-                              <span className="font-mono tabular-nums text-stone-400">
-                                {formatClockDuration(seg.startSec)}
-                              </span>
-                            </div>
-                            <p className="text-xs text-stone-700 mt-0.5">{seg.text}</p>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                    <form
-                      onSubmit={handleAddManualTranscriptNote}
-                      className="p-2.5 bg-white border-t border-stone-200 flex items-center gap-1.5"
-                    >
-                      <input
-                        type="text"
-                        value={manualNoteInput}
-                        onChange={(e) => setManualNoteInput(e.target.value)}
-                        placeholder="Add note..."
-                        className="flex-1 h-8 px-2.5 rounded-xl bg-stone-50 border border-stone-200 text-xs text-stone-900 focus:outline-none focus:bg-white focus:border-stone-400"
-                      />
-                      <button
-                        type="submit"
-                        className="h-8 w-8 inline-flex items-center justify-center rounded-xl bg-stone-900 hover:bg-stone-800 text-white cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
-                    </form>
-                  </>
-                )}
-
-                {drawerTab === "PEOPLE" && (
-                  <div className="flex-1 overflow-y-auto p-3 space-y-2 bg-stone-50/30">
-                    {(roomState?.peers || []).map((peer) => {
-                      const isSelf = peer.socketId === socket?.id;
-                      const isTargetHost = peer.username === roomState?.hostUsername;
-                      const canKickTarget =
-                        isHostOrCoHost &&
-                        !isSelf &&
-                        !isTargetHost &&
-                        (isPrimaryHost || peer.role !== "CO_HOST");
-                      const canToggleCoHost = isPrimaryHost && !isSelf && !isTargetHost;
-                      const q = peerQualityMap[peer.socketId];
-
-                      return (
-                        <div
-                          key={peer.socketId}
-                          className="p-2.5 rounded-xl bg-white border border-stone-200/80 space-y-2"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <UserAvatar
-                                src={peer.avatarUrl || (isSelf ? user?.avatar_url : null)}
-                                name={peer.displayName}
-                                username={peer.username}
-                                size="sm"
-                                rounded="full"
-                              />
-                              <div className="min-w-0">
-                                <div className="text-xs font-semibold text-stone-900 truncate">
-                                  {peer.displayName} {isSelf ? "(You)" : ""}
-                                </div>
-                                <div className="text-[10.5px] text-stone-500">
-                                  {peer.department} ·{" "}
-                                  {peer.role === "CO_HOST"
-                                    ? "Co-Host"
-                                    : peer.role === "HOST"
-                                      ? "Host"
-                                      : "Participant"}
-                                </div>
-                              </div>
-                            </div>
-                            {!isSelf && q && (
-                              <SignalBars
-                                level={q.level}
-                                rttMs={q.rttMs}
-                                packetLossPct={q.packetLossPct}
-                                compact
-                              />
-                            )}
-                          </div>
-
-                          {isHostOrCoHost && !isSelf && (
-                            <div className="flex flex-wrap items-center gap-1 pt-1.5 border-t border-stone-100">
-                              <button
-                                type="button"
-                                onClick={() => handleModerate("MUTE_USER", peer.socketId)}
-                                className="h-6 px-2 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
-                                title="Mute participant"
-                              >
-                                <VolumeX className="w-3 h-3" />
-                                Mute
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleModerate("SPOTLIGHT", undefined, peer.username)
-                                }
-                                className="h-6 px-2 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
-                                title="Spotlight participant"
-                              >
-                                <Maximize2 className="w-3 h-3" />
-                                Pin
-                              </button>
-                              {canToggleCoHost && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleModerate(
-                                      peer.role === "CO_HOST" ? "DEMOTE_COHOST" : "PROMOTE_COHOST",
-                                      peer.socketId,
-                                    )
-                                  }
-                                  className={cn(
-                                    "h-6 px-2 rounded-lg text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer",
-                                    peer.role === "CO_HOST"
-                                      ? "bg-amber-100 hover:bg-amber-200 text-amber-900"
-                                      : "bg-stone-900 hover:bg-stone-800 text-white",
-                                  )}
-                                  title={
-                                    peer.role === "CO_HOST"
-                                      ? "Demote Co-Host"
-                                      : "Promote to Co-Host"
-                                  }
-                                >
-                                  {peer.role === "CO_HOST" ? (
-                                    <>
-                                      <ShieldOff className="w-3 h-3" />
-                                      Demote
-                                    </>
-                                  ) : (
-                                    <>
-                                      <ShieldCheck className="w-3 h-3" />
-                                      Co-Host
-                                    </>
-                                  )}
-                                </button>
-                              )}
-                              {canKickTarget && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleModerate("KICK_PEER", peer.socketId)}
-                                  className="h-6 px-2 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
-                                  title="Remove from room"
-                                >
-                                  <UserMinus className="w-3 h-3" />
-                                  Remove
-                                </button>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {drawerTab === "DOCS" && (
-                  <div className="flex-1 overflow-y-auto p-3 space-y-2 bg-stone-50/30">
-                    {!activeMeeting.entity_links?.length ? (
-                      <div className="py-10 text-center text-xs text-stone-400">
-                        No linked documents.
-                      </div>
-                    ) : (
-                      activeMeeting.entity_links.map((link, idx) => {
-                        const t = String(link.entity_type || "").toUpperCase();
-                        const docId = String(link.entity_id || "");
-                        const docRoute =
-                          t === "NTP" || t === "PROJECT"
-                            ? `/quotations?tab=ntp&ntp_id=${encodeURIComponent(docId)}`
-                            : t === "PR"
-                              ? `/engineering?tab=pr&highlight=${encodeURIComponent(docId)}`
-                              : t === "PO"
-                                ? `/procurement?tab=po&highlight=${encodeURIComponent(docId)}`
-                                : t === "QUOTATION"
-                                  ? `/quotations?highlight=${encodeURIComponent(docId)}`
-                                  : t === "INVOICE"
-                                    ? `/invoices?highlight=${encodeURIComponent(docId)}`
-                                    : "/erp";
-                        return (
-                          <div
-                            key={link.id || idx}
-                            className="p-3 rounded-xl bg-white border border-stone-200/80 space-y-1.5"
-                          >
-                            <div className="flex items-center justify-between gap-2 text-[10.5px] font-mono text-stone-500">
-                              <span>
-                                {link.entity_type} · #{link.entity_id}
-                              </span>
-                              {link.entity_status && (
-                                <span className="font-sans font-semibold text-stone-600">
-                                  {link.entity_status}
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-xs font-semibold text-stone-900">
-                              {link.entity_label}
-                            </div>
-                            <div className="pt-1">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (isFullscreen) exitFullscreenToMode("FLOATING");
-                                  navigate(docRoute);
-                                }}
-                                className="h-6 px-2 rounded-md bg-stone-100 hover:bg-stone-200 text-stone-800 text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
-                              >
-                                <ExternalLink className="w-3 h-3" />
-                                Open in ERP
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                )}
-
-                {drawerTab === "AGENDA" && (
-                  <div className="flex-1 overflow-y-auto p-3 space-y-2 bg-stone-50/30">
-                    {!activeMeeting.agenda?.length ? (
-                      <div className="py-10 text-center text-xs text-stone-400">
-                        No agenda items.
-                      </div>
-                    ) : (
-                      activeMeeting.agenda.map((item, idx) => (
-                        <label
-                          key={idx}
-                          className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white border border-stone-200/80 cursor-pointer"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={Boolean(item.completed)}
-                            onChange={() => handleToggleAgendaItem(idx)}
-                            className="mt-0.5 rounded border-stone-300"
-                          />
-                          <span
-                            className={cn(
-                              "text-xs",
-                              item.completed ? "line-through text-stone-400" : "text-stone-800",
-                            )}
-                          >
-                            {item.title}
-                          </span>
-                        </label>
-                      ))
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
+            <MeetingSideDrawer
+              drawerTab={drawerTab}
+              onChangeDrawerTab={setDrawerTab}
+              inCallMessages={inCallMessages}
+              chatInput={chatInput}
+              onChatInputChange={setChatInput}
+              onSendInCallChat={handleSendInCallChat}
+              liveTranscript={liveTranscript}
+              manualNoteInput={manualNoteInput}
+              onManualNoteInputChange={setManualNoteInput}
+              onAddManualTranscriptNote={handleAddManualTranscriptNote}
+              roomState={roomState}
+              mySocketId={socket?.id}
+              myUsername={user?.username}
+              myAvatarUrl={user?.avatar_url}
+              isPrimaryHost={isPrimaryHost}
+              isHostOrCoHost={isHostOrCoHost}
+              peerQualityMap={peerQualityMap}
+              onModerate={handleModerate}
+              activeMeeting={activeMeeting}
+              onToggleAgendaItem={handleToggleAgendaItem}
+              onOpenErpRoute={handleOpenErpRoute}
+            />
           </div>
 
-          {/* Bottom PPIC-Style Grouped ERP Control Ribbon */}
-          <div className="px-3.5 py-2.5 bg-white border-t border-stone-200/90 flex flex-wrap items-center justify-between gap-2 shrink-0">
-            {/* Left Clusters: Media + Capture/Captions */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-stone-100/90 border border-stone-200/80">
-                <button
-                  type="button"
-                  onClick={toggleMic}
-                  className={cn(
-                    "h-7 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors",
-                    audioEnabled
-                      ? "bg-white text-stone-800 shadow-2xs hover:bg-stone-50"
-                      : "bg-rose-600 text-white hover:bg-rose-700",
-                  )}
-                >
-                  {audioEnabled ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
-                  {audioEnabled ? "Mic" : "Muted"}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={toggleCam}
-                  className={cn(
-                    "h-7 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors",
-                    videoEnabled
-                      ? "bg-white text-stone-800 shadow-2xs hover:bg-stone-50"
-                      : "bg-rose-600 text-white hover:bg-rose-700",
-                  )}
-                >
-                  {videoEnabled ? <Video className="w-3.5 h-3.5" /> : <VideoOff className="w-3.5 h-3.5" />}
-                  {videoEnabled ? "Cam" : "Off"}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={toggleNoiseSuppression}
-                  className={cn(
-                    "h-7 px-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors",
-                    noiseSuppression
-                      ? "bg-emerald-600 text-white"
-                      : "text-stone-600 hover:bg-white/80",
-                  )}
-                  title={noiseSuppression ? "Noise suppression active" : "Enable noise suppression"}
-                >
-                  <AudioWaveform className="w-3.5 h-3.5" />
-                  <span className="hidden xl:inline">NS</span>
-                </button>
-
-                {/* Virtual Background / Host Banner Popover */}
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setShowBgMenu((v) => !v)}
-                    className={cn(
-                      "h-7 px-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors",
-                      effectiveBgMode !== "NONE"
-                        ? isHostBannerEnforced
-                          ? "bg-stone-900 text-white"
-                          : "bg-emerald-600 text-white"
-                        : "text-stone-700 hover:bg-white/80",
-                    )}
-                    title={
-                      isHostBannerEnforced
-                        ? "Host Room Banner enforced as background"
-                        : "Virtual background settings"
-                    }
-                  >
-                    {vbStatus.loading ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : isHostBannerEnforced ? (
-                      <Lock className="w-3.5 h-3.5" />
-                    ) : (
-                      <Sparkles className="w-3.5 h-3.5" />
-                    )}
-                    <span className="hidden xl:inline">BG</span>
-                  </button>
-
-                  {showBgMenu && (
-                    <div className="absolute bottom-full left-0 mb-2 w-68 bg-white border border-stone-200 rounded-xl shadow-xl p-2.5 z-50 text-xs space-y-2">
-                      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-stone-100">
-                        <div className="min-w-0">
-                          <span className="font-bold text-stone-900 inline-flex items-center gap-1.5">
-                            <ImageIcon className="w-3.5 h-3.5 text-stone-500" />
-                            Vision &amp; Background
-                          </span>
-                          <div className="text-[10px] font-mono tabular-nums text-stone-500 mt-0.5">
-                            {vbStatus.loading
-                              ? "Initializing MediaPipe + MMPose..."
-                              : vbStatus.engine !== "IDLE"
-                                ? `${vbStatus.compositor === "WebGL2" ? "WebGL2" : "Canvas2D"}${vbStatus.resolutionLabel ? ` · ${vbStatus.resolutionLabel}` : ""}${vbStatus.fps && vbStatus.fps > 0 ? ` · ${vbStatus.fps}fps` : ""}`
-                                : "MediaPipe + MMPose · Standby"}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setShowBgMenu(false)}
-                          className="p-0.5 rounded text-stone-400 hover:text-stone-700 cursor-pointer shrink-0"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-
-                      {isHostBannerEnforced ? (
-                        <div className="space-y-2">
-                          {bannerSrc && (
-                            <img
-                              src={bannerSrc}
-                              alt="Enforced host banner"
-                              className="w-full h-20 rounded-lg object-cover border border-stone-200"
-                            />
-                          )}
-                          <div className="p-2 rounded-lg bg-stone-50 border border-stone-200/80 text-[11px] text-stone-600 space-y-0.5">
-                            <div className="font-semibold text-stone-900 flex items-center gap-1">
-                              <Lock className="w-3 h-3 text-amber-600" />
-                              Host Room Banner Enforced
-                            </div>
-                            <p className="text-[10.5px] text-stone-500">
-                              Applied automatically whenever your camera is on. Turn camera off to show your avatar.
-                            </p>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="space-y-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setUserBgMode("NONE");
-                              setShowBgMenu(false);
-                            }}
-                            className={cn(
-                              "w-full px-2.5 py-1.5 rounded-lg text-left font-medium flex items-center justify-between cursor-pointer transition-colors",
-                              userBgMode === "NONE"
-                                ? "bg-stone-900 text-white"
-                                : "text-stone-700 hover:bg-stone-100",
-                            )}
-                          >
-                            <span className="inline-flex items-center gap-2">
-                              <Ban className="w-3.5 h-3.5" />
-                              None (Original)
-                            </span>
-                            {userBgMode === "NONE" && <Check className="w-3.5 h-3.5" />}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setUserBgMode("BLUR");
-                              setShowBgMenu(false);
-                            }}
-                            className={cn(
-                              "w-full px-2.5 py-1.5 rounded-lg text-left font-medium flex items-center justify-between cursor-pointer transition-colors",
-                              userBgMode === "BLUR"
-                                ? "bg-stone-900 text-white"
-                                : "text-stone-700 hover:bg-stone-100",
-                            )}
-                          >
-                            <span className="inline-flex items-center gap-2">
-                              <Sparkles className="w-3.5 h-3.5" />
-                              Background Blur
-                            </span>
-                            {userBgMode === "BLUR" && <Check className="w-3.5 h-3.5" />}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => bgFileInputRef.current?.click()}
-                            className={cn(
-                              "w-full px-2.5 py-1.5 rounded-lg text-left font-medium flex items-center justify-between cursor-pointer transition-colors",
-                              userBgMode === "IMAGE"
-                                ? "bg-stone-900 text-white"
-                                : "text-stone-700 hover:bg-stone-100",
-                            )}
-                          >
-                            <span className="inline-flex items-center gap-2">
-                              <Upload className="w-3.5 h-3.5" />
-                              {customBgUrl ? "Change Custom Image" : "Upload Custom Image"}
-                            </span>
-                            {userBgMode === "IMAGE" && <Check className="w-3.5 h-3.5" />}
-                          </button>
-
-                          {customBgUrl && (
-                            <div className="pt-1.5 border-t border-stone-100 flex items-center justify-between gap-2">
-                              <img
-                                src={customBgUrl}
-                                alt="Selected custom background"
-                                className="w-12 h-8 rounded object-cover border border-stone-200"
-                              />
-                              <button
-                                type="button"
-                                onClick={handleClearCustomBg}
-                                className="px-2 py-1 rounded-md text-[10.5px] font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
-                              >
-                                Remove Image
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      <div className="pt-2 border-t border-stone-100 space-y-1.5">
-                        {effectiveBgMode !== "NONE" && (
-                          <label className="flex items-start gap-2 text-[11px] text-stone-600 cursor-pointer select-none">
-                            <input
-                              type="checkbox"
-                              checked={preserveHeldItems}
-                              onChange={(e) => setPreserveHeldItems(e.target.checked)}
-                              className="mt-0.5 h-3.5 w-3.5 rounded border-stone-300 accent-stone-900 cursor-pointer shrink-0"
-                            />
-                            <span className="leading-snug">
-                              Keep held items visible (hand-anchored)
-                            </span>
-                          </label>
-                        )}
-
-                        <label className="flex items-start gap-2 text-[11px] text-stone-600 cursor-pointer select-none">
-                          <input
-                            type="checkbox"
-                            checked={enablePostureDetection}
-                            onChange={(e) => setEnablePostureDetection(e.target.checked)}
-                            className="mt-0.5 h-3.5 w-3.5 rounded border-stone-300 accent-stone-900 cursor-pointer shrink-0"
-                          />
-                          <span className="leading-snug">
-                            Detect sitting posture (MMPose)
-                          </span>
-                        </label>
-
-                        {enablePostureDetection && (
-                          <div className="pl-5 space-y-1">
-                            <label className="flex items-center gap-2 text-[10.5px] text-stone-500 cursor-pointer select-none">
-                              <input
-                                type="checkbox"
-                                checked={showSkeletonGuide}
-                                onChange={(e) => setShowSkeletonGuide(e.target.checked)}
-                                className="h-3 w-3 rounded border-stone-300 accent-stone-900 cursor-pointer shrink-0"
-                              />
-                              <span>Show local alignment guide</span>
-                            </label>
-                            {vbStatus.posture.status !== "IDLE" && (
-                              <div
-                                className={cn(
-                                  "text-[10.5px] font-medium tabular-nums",
-                                  vbStatus.posture.status === "BALANCED"
-                                    ? "text-emerald-700"
-                                    : "text-amber-700",
-                                )}
-                              >
-                                {vbStatus.posture.label} · {vbStatus.posture.shoulderTiltDeg}°
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                        <div className="pt-1 flex items-center justify-between gap-2">
-                          <span className="text-[10.5px] font-medium text-stone-500">Quality</span>
-                          <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-stone-100 border border-stone-200/80">
-                            {(
-                              [
-                                { id: "AUTO", label: "Auto" },
-                                { id: "PERFORMANCE_540P", label: "540p" },
-                                { id: "HD_720P", label: "720p" },
-                              ] as const
-                            ).map((q) => (
-                              <button
-                                key={q.id}
-                                type="button"
-                                onClick={() => setQualityPreset(q.id)}
-                                className={cn(
-                                  "h-5 px-2 rounded-md text-[10px] font-semibold cursor-pointer transition-colors",
-                                  qualityPreset === q.id
-                                    ? "bg-stone-900 text-white"
-                                    : "text-stone-600 hover:text-stone-900",
-                                )}
-                              >
-                                {q.label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={toggleScreenShare}
-                  className={cn(
-                    "h-7 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors",
-                    screenSharing
-                      ? "bg-stone-900 text-white"
-                      : "text-stone-700 hover:bg-white/80",
-                  )}
-                >
-                  {screenSharing ? (
-                    <MonitorOff className="w-3.5 h-3.5" />
-                  ) : (
-                    <MonitorUp className="w-3.5 h-3.5" />
-                  )}
-                  <span className="hidden sm:inline">{screenSharing ? "Stop" : "Share"}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={toggleHand}
-                  className={cn(
-                    "h-7 px-2 rounded-lg text-xs font-semibold inline-flex items-center cursor-pointer transition-colors",
-                    handRaised ? "bg-amber-500 text-white" : "text-stone-600 hover:bg-white/80",
-                  )}
-                  title="Raise hand"
-                >
-                  <Hand className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-stone-100/90 border border-stone-200/80">
-                <button
-                  type="button"
-                  onClick={isRecording ? stopRecording : startRecording}
-                  className={cn(
-                    "h-7 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors",
-                    isRecording
-                      ? "bg-rose-600 text-white hover:bg-rose-700"
-                      : "text-stone-700 hover:bg-white/80",
-                  )}
-                >
-                  {isRecording ? (
-                    <Square className="w-3 h-3 fill-white" />
-                  ) : (
-                    <Circle className="w-3 h-3 text-rose-600 fill-rose-600" />
-                  )}
-                  {isRecording ? "Stop" : "Record"}
-                </button>
-
-                <span className="h-4 w-px bg-stone-200" aria-hidden="true" />
-
-                <button
-                  type="button"
-                  onClick={toggleLiveCaptions}
-                  className={cn(
-                    "h-7 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors",
-                    captionsEnabled
-                      ? "bg-stone-900 text-white"
-                      : "text-stone-700 hover:bg-white/80",
-                  )}
-                >
-                  <Subtitles className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Captions</span>
-                </button>
-
-                <div className="inline-flex items-center gap-0.5 pl-0.5">
-                  {(["id", "en"] as const).map((lang) => (
-                    <button
-                      key={lang}
-                      type="button"
-                      onClick={() => handleSwitchCaptionLanguage(lang)}
-                      className={cn(
-                        "h-6 px-1.5 rounded-md text-[10.5px] font-mono font-semibold uppercase cursor-pointer transition-colors",
-                        captionLanguage === lang
-                          ? "bg-white text-stone-900 shadow-2xs"
-                          : "text-stone-500 hover:text-stone-800",
-                      )}
-                      title={lang === "id" ? "Indonesian (KBBI-V)" : "English"}
-                    >
-                      {lang}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* Right Clusters: Workspace Drawers + Host/Exit */}
-            <div className="flex flex-wrap items-center gap-1.5 relative">
-              <div className="inline-flex items-center gap-0.5 p-1 rounded-xl bg-stone-100/90 border border-stone-200/80">
-                {(
-                  [
-                    { id: "CHAT", icon: MessageSquare, label: "Chat" },
-                    { id: "TRANSCRIPT", icon: FileText, label: "Notes" },
-                    { id: "PEOPLE", icon: Users, label: "People" },
-                    { id: "DOCS", icon: Link2, label: "Docs" },
-                    { id: "AGENDA", icon: ListChecks, label: "Agenda" },
-                  ] as const
-                ).map((item) => {
-                  const Icon = item.icon;
-                  const active = drawerTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setDrawerTab((d) => (d === item.id ? null : item.id))}
-                      className={cn(
-                        "h-7 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors",
-                        active
-                          ? "bg-white text-stone-900 shadow-2xs"
-                          : "text-stone-600 hover:text-stone-900 hover:bg-white/60",
-                      )}
-                      title={item.label}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                      <span className="hidden 2xl:inline">{item.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="inline-flex items-center gap-1.5">
-                {!isDirectSession && isHostOrCoHost && (
-                  <div className="relative">
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      leftIcon={<Shield className="w-3.5 h-3.5" />}
-                      onClick={() => setShowModMenu((v) => !v)}
-                    >
-                      Host
-                    </Button>
-                    {showModMenu && (
-                      <div className="absolute bottom-full right-0 mb-2 w-48 bg-white border border-stone-200 rounded-xl shadow-lg py-1 z-50 text-xs">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowModMenu(false);
-                            handleModerate("MUTE_ALL");
-                          }}
-                          className="w-full px-3 py-2 text-left text-stone-700 hover:bg-stone-50 flex items-center gap-2 cursor-pointer"
-                        >
-                          <VolumeX className="w-3.5 h-3.5 text-stone-400" />
-                          Mute All
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowModMenu(false);
-                            handleModerate("LOWER_HANDS");
-                          }}
-                          className="w-full px-3 py-2 text-left text-stone-700 hover:bg-stone-50 flex items-center gap-2 cursor-pointer"
-                        >
-                          <Hand className="w-3.5 h-3.5 text-stone-400" />
-                          Lower Hands
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowModMenu(false);
-                            handleModerate("TOGGLE_LOCK");
-                          }}
-                          className="w-full px-3 py-2 text-left text-stone-700 hover:bg-stone-50 flex items-center gap-2 cursor-pointer"
-                        >
-                          {roomState?.isLocked ? (
-                            <Unlock className="w-3.5 h-3.5 text-stone-400" />
-                          ) : (
-                            <Lock className="w-3.5 h-3.5 text-stone-400" />
-                          )}
-                          {roomState?.isLocked ? "Unlock Room" : "Lock Room"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowModMenu(false);
-                            handleModerate("TOGGLE_LOBBY");
-                          }}
-                          className="w-full px-3 py-2 text-left text-stone-700 hover:bg-stone-50 flex items-center gap-2 cursor-pointer"
-                        >
-                          <Shield className="w-3.5 h-3.5 text-stone-400" />
-                          {roomState?.lobbyEnabled ? "Disable Lobby" : "Enable Lobby"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleEndMeetingForAll(true)}
-                          disabled={endingSession}
-                          className="w-full px-3 py-2 text-left text-stone-700 hover:bg-stone-50 flex items-center gap-2 cursor-pointer border-t border-stone-100 mt-1 pt-2"
-                        >
-                          <FileText className="w-3.5 h-3.5 text-stone-400" />
-                          End &amp; Open Minutes
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {isDirectSession ? (
-                  <Button
-                    type="button"
-                    variant="danger"
-                    size="sm"
-                    leftIcon={<PhoneOff className="w-3.5 h-3.5" />}
-                    onClick={handleLeaveOrClose}
-                  >
-                    End Call
-                  </Button>
-                ) : (
-                  <>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      leftIcon={<LogOut className="w-3.5 h-3.5" />}
-                      onClick={handleLeaveOrClose}
-                    >
-                      Leave
-                    </Button>
-
-                    {isHostOrCoHost && (
-                      <Button
-                        type="button"
-                        variant="danger"
-                        size="sm"
-                        isLoading={endingSession}
-                        leftIcon={<PhoneOff className="w-3.5 h-3.5" />}
-                        onClick={() => handleEndMeetingForAll(false)}
-                      >
-                        End
-                      </Button>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
+          <MeetingControlRibbon
+            audioEnabled={audioEnabled}
+            onToggleMic={toggleMic}
+            videoEnabled={videoEnabled}
+            onToggleCam={toggleCam}
+            noiseSuppression={noiseSuppression}
+            onToggleNoiseSuppression={toggleNoiseSuppression}
+            showBgMenu={showBgMenu}
+            onToggleBgMenu={handleToggleBgMenu}
+            onCloseBgMenu={handleCloseBgMenu}
+            effectiveBgMode={effectiveBgMode}
+            isHostBannerEnforced={isHostBannerEnforced}
+            bannerSrc={bannerSrc}
+            vbStatus={vbStatus}
+            userBgMode={userBgMode}
+            onChangeUserBgMode={setUserBgMode}
+            customBgUrl={customBgUrl}
+            onTriggerBgUpload={handleTriggerBgUpload}
+            onClearCustomBg={handleClearCustomBg}
+            preserveHeldItems={preserveHeldItems}
+            onChangePreserveHeldItems={setPreserveHeldItems}
+            enablePostureDetection={enablePostureDetection}
+            onChangeEnablePostureDetection={setEnablePostureDetection}
+            showSkeletonGuide={showSkeletonGuide}
+            onChangeShowSkeletonGuide={setShowSkeletonGuide}
+            qualityPreset={qualityPreset}
+            onChangeQualityPreset={setQualityPreset}
+            screenSharing={screenSharing}
+            onToggleScreenShare={toggleScreenShare}
+            handRaised={handRaised}
+            onToggleHand={toggleHand}
+            isRecording={isRecording}
+            onStartRecording={startRecording}
+            onStopRecording={stopRecording}
+            captionsEnabled={captionsEnabled}
+            onToggleLiveCaptions={toggleLiveCaptions}
+            captionLanguage={captionLanguage}
+            onSwitchCaptionLanguage={handleSwitchCaptionLanguage}
+            drawerTab={drawerTab}
+            onToggleDrawerTab={handleToggleDrawerTab}
+            isDirectSession={isDirectSession}
+            isHostOrCoHost={isHostOrCoHost}
+            showModMenu={showModMenu}
+            onToggleModMenu={handleToggleModMenu}
+            onCloseModMenu={handleCloseModMenu}
+            roomState={roomState}
+            onModerate={handleModerate}
+            endingSession={endingSession}
+            onEndMeetingForAll={handleEndMeetingForAll}
+            onLeaveOrClose={handleLeaveOrClose}
+          />
         </>
       )}
 
-      {/* Hidden Custom Virtual Background Image Input */}
+      <MediaPermissionModal
+        isOpen={showMediaPromptModal}
+        onGrant={handleGrantMediaPermission}
+        onListenOnly={handleListenOnlyMode}
+      />
+
       <input
         ref={bgFileInputRef}
         type="file"

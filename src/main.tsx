@@ -59,10 +59,9 @@ async function syncGlobalTime() {
     const res = await fetch("/api/time");
     if (res.ok) {
       const data = await res.json();
-      if (data && (data.timestamp || data.time)) {
-        const officialDate = data.timestamp
-          ? new Date(data.timestamp)
-          : new Date(data.time);
+      const rawTime = data?.epochMs || data?.iso || data?.timestamp || data?.time;
+      if (rawTime) {
+        const officialDate = new Date(rawTime);
         if (!isNaN(officialDate.getTime())) {
           serverTimeOffset = officialDate.getTime() - Date.now();
           return;
@@ -78,8 +77,9 @@ async function syncGlobalTime() {
     const res = await fetch("/api/health");
     if (res.ok) {
       const data = await res.json();
-      if (data && data.time) {
-        const officialDate = new Date(data.time);
+      const rawTime = data?.timestamp || data?.time;
+      if (rawTime) {
+        const officialDate = new Date(rawTime);
         if (!isNaN(officialDate.getTime())) {
           serverTimeOffset = officialDate.getTime() - Date.now();
           return;
@@ -164,6 +164,23 @@ try {
         console.warn("[Fetch Interceptor] Non-fatal header injection warning:", err);
       }
 
+      const methodUpper = String(config?.method || "GET").toUpperCase();
+      const isIdempotentRead = methodUpper === "GET" || methodUpper === "HEAD";
+      const maxRateRetries = isIdempotentRead ? 2 : 0;
+
+      for (let attempt = 0; attempt <= maxRateRetries; attempt++) {
+        const res = await originalFetch.call(window, resource, config);
+        if (res.status === 429 && attempt < maxRateRetries) {
+          const retryAfter = Number(res.headers.get("retry-after") || "0");
+          const baseDelay =
+            Number.isFinite(retryAfter) && retryAfter > 0
+              ? Math.min(retryAfter * 1000, 8000)
+              : 1400 * (attempt + 1);
+          await new Promise((r) => setTimeout(r, baseDelay + Math.round(Math.random() * 500)));
+          continue;
+        }
+        return res;
+      }
       return originalFetch.call(window, resource, config);
     },
   });

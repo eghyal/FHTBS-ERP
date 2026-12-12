@@ -599,6 +599,35 @@ export function syncAndGetActiveWorkflowApprovals(currentUser?: {
       activeKeys.add(`Workspace Document:${doc.id}`);
     }
 
+    // 6. Sync Pending Stamped Documents (status = 'PENDING_APPROVAL')
+    try {
+      const pendingStamps = db
+        .prepare(
+          `SELECT id, document_code, title, target_auth_role, target_auth_dept, created_at, updated_at, step_started_at
+           FROM stamped_documents
+           WHERE stamp_type = 'AUTHORIZED' AND status = 'PENDING_APPROVAL'`,
+        )
+        .all() as any[];
+
+      for (const st of pendingStamps) {
+        const targetDept = st.target_auth_dept || "GENERAL";
+        const targetRole = st.target_auth_role || "FINANCE_MANAGER";
+        ensureWorkflowApprovalRecord({
+          documentType: "Stamped Document",
+          documentId: st.id,
+          documentNumber: st.document_code || st.id,
+          documentTitle: st.title || st.document_code,
+          department: targetDept,
+          amount: 0,
+          createdAt: st.step_started_at || st.updated_at || st.created_at,
+          forcedRoles: [normalizeWorkflowRoleToken(targetRole, targetDept)],
+        });
+        activeKeys.add(`Stamped Document:${st.id}`);
+      }
+    } catch {
+      // stamped_documents table may not exist yet prior to first stamp call
+    }
+
     // Mark any stale PENDING records in workflow_approvals whose underlying documents are no longer pending
     const existingPendingRows = db
       .prepare("SELECT * FROM workflow_approvals WHERE status = 'PENDING' ORDER BY created_at DESC")
@@ -659,6 +688,8 @@ export function evaluateAllWorkflowSlas(actorUsername = "SYSTEM_SLA_ENGINE"): {
         db.prepare("UPDATE general_requests SET escalated_to = ? WHERE id = ?").run(targetRole, item.document_id);
       } else if (item.document_type === "Workspace Document") {
         db.prepare("UPDATE workspace_documents SET escalated_to = ? WHERE id = ?").run(targetRole, item.document_id);
+      } else if (item.document_type === "Stamped Document") {
+        db.prepare("UPDATE stamped_documents SET escalated_to = ? WHERE id = ?").run(targetRole, item.document_id);
       }
 
       db.prepare(

@@ -606,15 +606,20 @@ function applyInboundPostgresRecordsToSqliteWal(
       const validColumns = new Set(tableInfo.map((c) => c.name));
       if (validColumns.size === 0) continue;
 
-      const pkCol =
-        tableInfo.find((c) => c.pk === 1)?.name ||
-        (validColumns.has("id")
-          ? "id"
-          : validColumns.has("key")
-            ? "key"
-            : validColumns.has("section_key")
-              ? "section_key"
-              : null);
+      const pkCols = tableInfo
+        .filter((c) => c.pk > 0)
+        .sort((a, b) => a.pk - b.pk)
+        .map((c) => c.name);
+      const effectivePkCols =
+        pkCols.length > 0
+          ? pkCols
+          : validColumns.has("id")
+            ? ["id"]
+            : validColumns.has("key")
+              ? ["key"]
+              : validColumns.has("section_key")
+                ? ["section_key"]
+                : [];
 
       let tableRestoredCount = 0;
 
@@ -624,10 +629,19 @@ function applyInboundPostgresRecordsToSqliteWal(
           try {
             let item = rawItem;
             // Merge with existing local row if payload is a partial update
-            if (pkCol && rawItem[pkCol] !== undefined && rawItem[pkCol] !== null) {
+            if (
+              effectivePkCols.length > 0 &&
+              effectivePkCols.every(
+                (col) => rawItem[col] !== undefined && rawItem[col] !== null,
+              )
+            ) {
+              const whereClause = effectivePkCols
+                .map((col) => `"${col}" = ?`)
+                .join(" AND ");
+              const whereVals = effectivePkCols.map((col) => rawItem[col]);
               const existing = sqliteDb
-                .prepare(`SELECT * FROM "${tableName}" WHERE "${pkCol}" = ?`)
-                .get(rawItem[pkCol]) as Record<string, any> | undefined;
+                .prepare(`SELECT * FROM "${tableName}" WHERE ${whereClause}`)
+                .get(...whereVals) as Record<string, any> | undefined;
               if (existing && typeof existing === "object") {
                 item = { ...existing, ...rawItem };
               }

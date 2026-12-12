@@ -54,6 +54,7 @@ import { teamRouter } from "./src/routes/teamRoutes.ts";
 import { musicRouter } from "./src/routes/musicRoutes.ts";
 import { calendarRouter } from "./src/routes/calendarRoutes.ts";
 import { qrsigRouter } from "./src/routes/qrSignatureRoutes.ts";
+import { stampRouter } from "./src/routes/stampRoutes.ts";
 
 process.on("unhandledRejection", (reason: any) => {
   console.warn(
@@ -327,6 +328,7 @@ app.use(teamRouter);
 app.use(musicRouter);
 app.use(calendarRouter);
 app.use(qrsigRouter);
+app.use(stampRouter);
 
 app.use("/api", (_req, res) => {
   res.status(404).json({ error: "API endpoint not found" });

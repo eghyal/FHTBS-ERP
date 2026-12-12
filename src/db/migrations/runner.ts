@@ -582,6 +582,7 @@ export function runAllMigrations(db: any) {
     seedMatrixStmt.run("MATRIX-GRQ-1", "General Request", 0, 10000000, JSON.stringify(["SUPERVISOR", "MANAGER"]), 0);
     seedMatrixStmt.run("MATRIX-GRQ-2", "General Request", 10000000, null, JSON.stringify(["MANAGER", "FC"]), 0);
     seedMatrixStmt.run("MATRIX-WSD-1", "Workspace Document", 0, null, JSON.stringify(["SUPERVISOR", "MANAGER"]), 0);
+    seedMatrixStmt.run("MATRIX-STP-1", "Stamped Document", 0, null, JSON.stringify(["MANAGER"]), 0);
 
     const seedSlaStmt = db.prepare(`
       INSERT OR IGNORE INTO workflow_slas (id, document_type, step, sla_hours, escalate_to)
@@ -595,6 +596,7 @@ export function runAllMigrations(db: any) {
     seedSlaStmt.run("SLA-QUO-1", "Quotation", "SALES_MANAGER", 12, "FC");
     seedSlaStmt.run("SLA-GRQ-1", "General Request", "SUPERVISOR", 12, "MANAGER");
     seedSlaStmt.run("SLA-WSD-1", "Workspace Document", "MANAGER", 24, "FC");
+    seedSlaStmt.run("SLA-STP-1", "Stamped Document", "MANAGER", 24, "FC");
 
     const stmt = db.prepare(`
         INSERT OR IGNORE INTO users (id, username, password, role, level, name, status)

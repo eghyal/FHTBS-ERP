@@ -87,8 +87,6 @@ interface MusicPlayerContextValue {
   passwordError: string | null;
   clearPasswordError: () => void;
 
-  currentPositionSec: number;
-  detectedDurationSec: number;
   volume: number;
   muted: boolean;
   autoplayBlocked: boolean;
@@ -145,7 +143,13 @@ interface MusicPlayerContextValue {
   stopAndCloseMiniBar: () => void;
 }
 
+interface MusicPlaybackProgressContextValue {
+  currentPositionSec: number;
+  detectedDurationSec: number;
+}
+
 const MusicPlayerContext = createContext<MusicPlayerContextValue | null>(null);
+const MusicPlaybackProgressContext = createContext<MusicPlaybackProgressContextValue | null>(null);
 
 export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
@@ -218,6 +222,8 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
   duckedRef.current = duckedForCall;
   const miniBarDismissedRef = useRef(miniBarDismissed);
   miniBarDismissedRef.current = miniBarDismissed;
+  const currentPositionRef = useRef(currentPositionSec);
+  currentPositionRef.current = currentPositionSec;
 
   // Audio / YouTube engine refs
   const ytHostRef = useRef<HTMLDivElement | null>(null);
@@ -878,11 +884,11 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
     setAutoplayBlocked(false);
     setMiniBarDismissed(false);
     if (room.isPlaying) {
-      void emitPlaybackUpdate({ action: "PAUSE", positionSec: currentPositionSec });
+      void emitPlaybackUpdate({ action: "PAUSE", positionSec: currentPositionRef.current });
     } else {
-      void emitPlaybackUpdate({ action: "PLAY", positionSec: currentPositionSec });
+      void emitPlaybackUpdate({ action: "PLAY", positionSec: currentPositionRef.current });
     }
-  }, [emitPlaybackUpdate, currentPositionSec, showToast, notifyHostOnly]);
+  }, [emitPlaybackUpdate, showToast, notifyHostOnly]);
 
   const seekTo = useCallback(
     (positionSec: number) => {
@@ -1615,68 +1621,133 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [activeRoom?.currentTrack, user?.username]);
 
+  const playerContextValue = useMemo<MusicPlayerContextValue>(
+    () => ({
+      rooms,
+      activeRoom,
+      isHost,
+      loadingRooms,
+      joiningRoomId,
+      deletingRoomId,
+      passwordPromptRoom,
+      setPasswordPromptRoom,
+      passwordError,
+      clearPasswordError,
+      volume,
+      muted,
+      autoplayBlocked,
+      duckedForCall,
+      miniBarDismissed,
+      lyrics,
+      loadingLyrics,
+      reshufflingNext,
+      playlists,
+      likedTracks,
+      likedKeySet,
+      loadingPlaylists,
+      loadingLikes,
+      refreshRooms,
+      refreshPlaylists,
+      refreshLikes,
+      createPlaylist,
+      deletePlaylist,
+      renamePlaylist,
+      getPlaylistDetails,
+      addTrackToPlaylist,
+      removeTrackFromPlaylist,
+      toggleLikeTrack,
+      joinRoom,
+      createRoom,
+      deleteRoom,
+      togglePlayPause,
+      seekTo,
+      nextTrack,
+      prevTrack,
+      selectQueuedTrack,
+      addToQueue,
+      playTrackNow,
+      playNextTrack,
+      playPlaylistNow,
+      addPlaylistToQueue,
+      removeFromQueue,
+      clearQueue,
+      reshuffleNextTrack,
+      toggleAutoplay,
+      setVolume,
+      toggleMute,
+      resumeBlockedAudio,
+      stopAndCloseMiniBar,
+    }),
+    [
+      rooms,
+      activeRoom,
+      isHost,
+      loadingRooms,
+      joiningRoomId,
+      deletingRoomId,
+      passwordPromptRoom,
+      passwordError,
+      clearPasswordError,
+      volume,
+      muted,
+      autoplayBlocked,
+      duckedForCall,
+      miniBarDismissed,
+      lyrics,
+      loadingLyrics,
+      reshufflingNext,
+      playlists,
+      likedTracks,
+      likedKeySet,
+      loadingPlaylists,
+      loadingLikes,
+      refreshRooms,
+      refreshPlaylists,
+      refreshLikes,
+      createPlaylist,
+      deletePlaylist,
+      renamePlaylist,
+      getPlaylistDetails,
+      addTrackToPlaylist,
+      removeTrackFromPlaylist,
+      toggleLikeTrack,
+      joinRoom,
+      createRoom,
+      deleteRoom,
+      togglePlayPause,
+      seekTo,
+      nextTrack,
+      prevTrack,
+      selectQueuedTrack,
+      addToQueue,
+      playTrackNow,
+      playNextTrack,
+      playPlaylistNow,
+      addPlaylistToQueue,
+      removeFromQueue,
+      clearQueue,
+      reshuffleNextTrack,
+      toggleAutoplay,
+      setVolume,
+      toggleMute,
+      resumeBlockedAudio,
+      stopAndCloseMiniBar,
+    ],
+  );
+
+  const progressContextValue = useMemo<MusicPlaybackProgressContextValue>(
+    () => ({
+      currentPositionSec,
+      detectedDurationSec,
+    }),
+    [currentPositionSec, detectedDurationSec],
+  );
+
   return (
-    <MusicPlayerContext.Provider
-      value={{
-        rooms,
-        activeRoom,
-        isHost,
-        loadingRooms,
-        joiningRoomId,
-        deletingRoomId,
-        passwordPromptRoom,
-        setPasswordPromptRoom,
-        passwordError,
-        clearPasswordError,
-        currentPositionSec,
-        detectedDurationSec,
-        volume,
-        muted,
-        autoplayBlocked,
-        duckedForCall,
-        miniBarDismissed,
-        lyrics,
-        loadingLyrics,
-        reshufflingNext,
-        playlists,
-        likedTracks,
-        likedKeySet,
-        loadingPlaylists,
-        loadingLikes,
-        refreshRooms,
-        refreshPlaylists,
-        refreshLikes,
-        createPlaylist,
-        deletePlaylist,
-        renamePlaylist,
-        getPlaylistDetails,
-        addTrackToPlaylist,
-        removeTrackFromPlaylist,
-        toggleLikeTrack,
-        joinRoom,
-        createRoom,
-        deleteRoom,
-        togglePlayPause,
-        seekTo,
-        nextTrack,
-        prevTrack,
-        selectQueuedTrack,
-        addToQueue,
-        playTrackNow,
-        playNextTrack,
-        playPlaylistNow,
-        addPlaylistToQueue,
-        removeFromQueue,
-        clearQueue,
-        reshuffleNextTrack,
-        toggleAutoplay,
-        setVolume,
-        toggleMute,
-        resumeBlockedAudio,
-        stopAndCloseMiniBar,
-      }}
-    >
-      {children}
+    <MusicPlayerContext.Provider value={playerContextValue}>
+      <MusicPlaybackProgressContext.Provider value={progressContextValue}>
+        {children}
+      </MusicPlaybackProgressContext.Provider>
       {/* Offscreen 1x1 host container for built-in YouTube Audio/Video IFrame engine */}
       <div
         ref={ytHostRef}
@@ -1691,6 +1762,14 @@ export function useMusicPlayer(): MusicPlayerContextValue {
   const ctx = useContext(MusicPlayerContext);
   if (!ctx) {
     throw new Error("useMusicPlayer must be used inside MusicPlayerProvider");
+  }
+  return ctx;
+}
+
+export function useMusicProgress(): MusicPlaybackProgressContextValue {
+  const ctx = useContext(MusicPlaybackProgressContext);
+  if (!ctx) {
+    throw new Error("useMusicProgress must be used inside MusicPlayerProvider");
   }
   return ctx;
 }

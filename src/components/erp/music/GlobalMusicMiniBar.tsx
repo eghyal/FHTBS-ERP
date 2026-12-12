@@ -16,7 +16,7 @@ import {
 import { cn } from "@/utils/format";
 import { useAuth } from "@/contexts/AuthContext";
 import { useMeetingSession } from "@/contexts/MeetingSessionContext";
-import { useMusicPlayer } from "@/contexts/MusicPlayerContext";
+import { useMusicPlayer, useMusicProgress } from "@/contexts/MusicPlayerContext";
 import {
   formatTrackTime,
   getPrivacyShortLabel,
@@ -40,11 +40,11 @@ export const GlobalMusicMiniBar: React.FC = () => {
   const { activeSession } = useMeetingSession();
   const { pathname } = useLocation();
 
+  const { currentPositionSec, detectedDurationSec } = useMusicProgress();
+
   const {
     activeRoom,
     isHost,
-    currentPositionSec,
-    detectedDurationSec,
     muted,
     volume,
     autoplayBlocked,

@@ -40,6 +40,8 @@ import {
   getColorHash,
   isImageAttachment,
   formatMsgTime,
+  sameUsername,
+  findByUsername,
 } from "@/pages/erp/core/forumTypes";
 
 interface ForumMessageStreamProps {
@@ -146,11 +148,9 @@ export const ForumMessageStream = React.memo(function ForumMessageStream({
       )}
 
       {displayedMessages.map((msg) => {
-        const isMine = msg.sender_username === user?.username;
-        const isSystemMsg = msg.sender_username === "SYSTEM";
-        const senderProfile = directory.find(
-          (d) => d.username === msg.sender_username,
-        );
+        const isMine = sameUsername(msg.sender_username, user?.username);
+        const isSystemMsg = sameUsername(msg.sender_username, "SYSTEM");
+        const senderProfile = findByUsername(directory, msg.sender_username);
         const isImage =
           !msg.is_deleted &&
           msg.file_url &&
@@ -431,8 +431,9 @@ export const ForumMessageStream = React.memo(function ForumMessageStream({
 
                     const callerUsername = String(callData.callerUsername || "");
                     const calleeUsername = String(callData.calleeUsername || "");
-                    const peerUsername =
-                      callerUsername === user?.username ? calleeUsername : callerUsername;
+                    const peerUsername = sameUsername(callerUsername, user?.username)
+                      ? calleeUsername
+                      : callerUsername;
                     const callMeetingId = String(callData.meetingId || "");
                     const callIdKey = String(callData.callId || msg.id);
                     const hasBusyCall = Boolean(activeSession || incomingCall || outgoingCall);
@@ -501,7 +502,7 @@ export const ForumMessageStream = React.memo(function ForumMessageStream({
                         )}
 
                         <div className="pt-2 border-t border-stone-200/70 flex flex-wrap items-center gap-2">
-                          {peerUsername && peerUsername !== user?.username && (
+                          {peerUsername && !sameUsername(peerUsername, user?.username) && (
                             <button
                               type="button"
                               disabled={hasBusyCall || restartingCallId === callIdKey}

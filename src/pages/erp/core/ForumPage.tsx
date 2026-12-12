@@ -29,6 +29,8 @@ import {
   isImageAttachment,
   stripMarkdown,
   formatMsgTime,
+  sameUsername,
+  findByUsername,
 } from "./forumTypes";
 
 import { ForumSidebar } from "@/components/erp/forum/ForumSidebar";
@@ -158,6 +160,8 @@ export default function Forum({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messageRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const selectedThreadIdRef = useRef<string | null>(selectedThread?.id || null);
+  selectedThreadIdRef.current = selectedThread?.id || null;
 
   const isCurrentUserManager = useMemo(() => {
     const roleUpper = String(user?.role || "").toUpperCase();
@@ -225,6 +229,50 @@ export default function Forum({
     }
   }, [user?.username]);
 
+  const getPeerUser = useCallback(
+    (thread: Thread): UserDirectory | undefined => {
+      if (thread.is_group) return undefined;
+      const otherUsername = (thread.participants || []).find(
+        (p) => p && !sameUsername(p, user?.username),
+      );
+      if (!otherUsername) {
+        const profilePeer = (thread.participant_profiles || []).find(
+          (p) => p.username && !sameUsername(p.username, user?.username),
+        );
+        if (profilePeer) {
+          return findByUsername(directory, profilePeer.username) || profilePeer;
+        }
+        return undefined;
+      }
+      const resolved =
+        findByUsername(directory, otherUsername) ||
+        findByUsername(thread.participant_profiles, otherUsername);
+      return (
+        resolved || {
+          username: otherUsername,
+          name: otherUsername,
+          role: "",
+        }
+      );
+    },
+    [directory, user?.username],
+  );
+
+  const getThreadTitle = useCallback(
+    (thread: Thread) => {
+      if (thread.id === "THREAD-GENERAL") return "General Discussion";
+      if (thread.is_group) return thread.name || "Group Discussion";
+      const peer = getPeerUser(thread);
+      if (peer) return peer.name || peer.username;
+      const otherUser = (thread.participants || []).find(
+        (p) => p && !sameUsername(p, user?.username),
+      );
+      if (otherUser) return otherUser;
+      return thread.name || "Direct Message";
+    },
+    [getPeerUser, user?.username],
+  );
+
   const fetchThreads = useCallback(async () => {
     try {
       const res = await apiFetch("/api/chat/threads", {}, user?.username);
@@ -241,10 +289,10 @@ export default function Forum({
               ) {
                 if (
                   newThread.last_message_sender &&
-                  newThread.last_message_sender !== user?.username
+                  !sameUsername(newThread.last_message_sender, user?.username)
                 ) {
                   showToast(
-                    `New message in ${newThread.is_group ? newThread.name || "Group" : newThread.name || "Chat"}`,
+                    `New message in ${getThreadTitle(newThread)}`,
                     "info",
                   );
                 }
@@ -262,18 +310,19 @@ export default function Forum({
     } catch (e) {
       console.error(e);
     }
-  }, [user?.username, showToast]);
+  }, [user?.username, showToast, getThreadTitle]);
 
   const fetchMessages = useCallback(
     async (threadId: string, shouldScroll = false) => {
+      if (!threadId) return;
       try {
         const res = await apiFetch(
           `/api/chat/threads/${threadId}/messages`,
           {},
           user?.username,
         );
-        if (res.ok) {
-          if (threadId === selectedThread?.id) {
+        if (res.ok && Array.isArray(res.data)) {
+          if (threadId === selectedThreadIdRef.current) {
             setMessages((prev) => {
               if (
                 prev.length === res.data.length &&
@@ -313,7 +362,7 @@ export default function Forum({
         console.error(e);
       }
     },
-    [user?.username, selectedThread?.id, fetchUnreadStats],
+    [user?.username, fetchUnreadStats],
   );
 
   useEffect(() => {
@@ -370,28 +419,6 @@ export default function Forum({
     }
   }, [selectedThread?.id, fetchMessages, fetchErpReferences]);
 
-  const getPeerUser = useCallback(
-    (thread: Thread): UserDirectory | undefined => {
-      if (thread.is_group || !thread.participants) return undefined;
-      const otherUsername =
-        thread.participants.find((p) => p !== user?.username) || user?.username;
-      return directory.find((u) => u.username === otherUsername);
-    },
-    [directory, user?.username],
-  );
-
-  const getThreadTitle = useCallback(
-    (thread: Thread) => {
-      if (thread.id === "THREAD-GENERAL") return "General Discussion";
-      if (thread.is_group) return thread.name || "Group Discussion";
-      if (!thread.participants) return "Unknown";
-      const otherUser =
-        thread.participants.find((p) => p !== user?.username) || user?.username;
-      return directory.find((u) => u.username === otherUser)?.name || otherUser || "Chat";
-    },
-    [directory, user?.username],
-  );
-
   // Available departments from RBAC standard
   const availableDepts = useMemo(() => {
     return ["ALL", ...ERP_DEPARTMENT_OPTIONS.map((d) => d.value)];
@@ -421,7 +448,7 @@ export default function Forum({
       if (sidebarFilter === "DEPT" && selectedDeptFilter !== "ALL") {
         if (t.is_group) {
           const hasDeptMember = (t.participants || []).some((p) => {
-            const u = directory.find((d) => d.username === p);
+            const u = findByUsername(directory, p) || findByUsername(t.participant_profiles, p);
             return normalizeDepartmentToRole(u?.role) === selectedDeptFilter;
           });
           if (!hasDeptMember) return false;
@@ -873,7 +900,7 @@ export default function Forum({
           );
           if (res.ok) {
             showToast("Member removed", "success");
-            if (usernameToRemove === user?.username) {
+            if (sameUsername(usernameToRemove, user?.username)) {
               setSelectedThread(null);
             }
             fetchThreads();
@@ -918,7 +945,7 @@ export default function Forum({
 
   const filteredDirectory = useMemo(() => {
     return directory.filter((u) => {
-      if (u.username === user?.username) return false;
+      if (sameUsername(u.username, user?.username)) return false;
       if (
         newChatDeptFilter !== "ALL" &&
         normalizeDepartmentToRole(u.role) !== newChatDeptFilter

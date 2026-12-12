@@ -4,6 +4,8 @@ import React, {
   useState,
   useEffect,
   useCallback,
+  useMemo,
+  useRef,
 } from "react";
 import { apiFetch, setApiAuthSession } from "../utils/api";
 import { invalidateSmartCache } from "../utils/clientCache";
@@ -103,6 +105,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     contextLabel?: string;
   }>({ isOpen: false });
 
+  const tokenRef = useRef<string | null>(token);
+  tokenRef.current = token;
+
   useEffect(() => {
     setApiAuthSession(user, token);
   }, [user, token]);
@@ -185,26 +190,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [isAuthChecking]);
 
-  const login = (
-    userData: User,
-    authToken?: string,
-    _serverDailyAuthKey?: string,
-  ) => {
-    setIsAuthChecking(false);
-    setUser(userData);
-    try {
-      localStorage.setItem("erp_user", JSON.stringify(userData));
-      if (authToken) {
-        setToken(authToken);
-        localStorage.setItem("erp_token", authToken);
+  const login = useCallback(
+    (userData: User, authToken?: string, _serverDailyAuthKey?: string) => {
+      setIsAuthChecking(false);
+      setUser(userData);
+      try {
+        localStorage.setItem("erp_user", JSON.stringify(userData));
+        if (authToken) {
+          setToken(authToken);
+          localStorage.setItem("erp_token", authToken);
+        }
+      } catch (e) {
+        console.error("Failed to save session to localStorage:", e);
       }
-    } catch (e) {
-      console.error("Failed to save session to localStorage:", e);
-    }
-    setApiAuthSession(userData, authToken ?? token);
-  };
+      setApiAuthSession(userData, authToken ?? tokenRef.current);
+    },
+    [],
+  );
 
-  const logout = () => {
+  const logout = useCallback(() => {
     setIsAuthChecking(false);
     setIsProfileModalOpen(false);
     setMissingPinWarning({ isOpen: false });
@@ -222,7 +226,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     } catch {}
     setApiAuthSession(null, null);
     invalidateSmartCache();
-  };
+  }, []);
 
   const openProfileModal = useCallback(
     (initialTab: "profile" | "pin" = "profile") => {
@@ -323,51 +327,71 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => clearInterval(interval);
   }, [user?.username, token, isAuthChecking]);
 
-  const hasPermission = (
-    menuKey: string,
-    requiredLevel: "READ" | "WRITE" = "READ",
-  ): boolean => {
-    if (!user) return false;
-    if (
-      user.role === "FC" ||
-      user.role === "ADMIN" ||
-      user.role === "SUPERADMIN" ||
-      user.role === "BOD" ||
-      user.role === "DIRECTOR"
-    ) {
+  const hasPermission = useCallback(
+    (menuKey: string, requiredLevel: "READ" | "WRITE" = "READ"): boolean => {
+      if (!user) return false;
+      if (
+        user.role === "FC" ||
+        user.role === "ADMIN" ||
+        user.role === "SUPERADMIN" ||
+        user.role === "BOD" ||
+        user.role === "DIRECTOR"
+      ) {
+        return true;
+      }
+
+      const perms = user.menu_permissions || {};
+      const userLevel = perms[menuKey] || "READ";
+
+      if (userLevel === "NONE") return false;
+      if (requiredLevel === "WRITE" && userLevel !== "WRITE") return false;
       return true;
-    }
+    },
+    [user],
+  );
 
-    const perms = user.menu_permissions || {};
-    const userLevel = perms[menuKey] || "READ";
-
-    if (userLevel === "NONE") return false;
-    if (requiredLevel === "WRITE" && userLevel !== "WRITE") return false;
-    return true;
-  };
+  const contextValue = useMemo<AuthContextType>(
+    () => ({
+      user,
+      token,
+      isAuthChecking,
+      dailyAuthKey: "",
+      login,
+      logout,
+      hasPermission,
+      updateUserProfileLocal,
+      refreshUser,
+      isProfileModalOpen,
+      profileModalInitialTab,
+      openProfileModal,
+      closeProfileModal,
+      missingPinWarning,
+      openMissingPinWarning,
+      closeMissingPinWarning,
+      requireDailyPin,
+    }),
+    [
+      user,
+      token,
+      isAuthChecking,
+      login,
+      logout,
+      hasPermission,
+      updateUserProfileLocal,
+      refreshUser,
+      isProfileModalOpen,
+      profileModalInitialTab,
+      openProfileModal,
+      closeProfileModal,
+      missingPinWarning,
+      openMissingPinWarning,
+      closeMissingPinWarning,
+      requireDailyPin,
+    ],
+  );
 
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        token,
-        isAuthChecking,
-        dailyAuthKey: "",
-        login,
-        logout,
-        hasPermission,
-        updateUserProfileLocal,
-        refreshUser,
-        isProfileModalOpen,
-        profileModalInitialTab,
-        openProfileModal,
-        closeProfileModal,
-        missingPinWarning,
-        openMissingPinWarning,
-        closeMissingPinWarning,
-        requireDailyPin,
-      }}
-    >
+    <AuthContext.Provider value={contextValue}>
       {children}
     </AuthContext.Provider>
   );

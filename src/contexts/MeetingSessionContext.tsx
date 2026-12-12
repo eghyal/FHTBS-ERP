@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from "react";
+import React, { createContext, useContext, useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import type { Socket } from "socket.io-client";
 import { apiFetch } from "@/utils/api";
@@ -137,8 +137,10 @@ export const MeetingSessionProvider: React.FC<{ children: React.ReactNode }> = (
       caller: DirectCallPeerProfile;
       callee: DirectCallPeerProfile;
     }) => {
-      const peerProfile =
-        user?.username === payload.caller.username ? payload.callee : payload.caller;
+      const isCaller =
+        String(user?.username || "").trim().toLowerCase() ===
+        String(payload.caller.username || "").trim().toLowerCase();
+      const peerProfile = isCaller ? payload.callee : payload.caller;
 
       try {
         const res = await apiFetch(`/api/team/meetings/check/${encodeURIComponent(payload.roomCode)}`);
@@ -196,7 +198,11 @@ export const MeetingSessionProvider: React.FC<{ children: React.ReactNode }> = (
         is_locked: false,
         participant_count: 2,
         co_hosts: [],
-        verified_role: user?.username === payload.caller.username ? "HOST" : "PARTICIPANT",
+        verified_role:
+          String(user?.username || "").trim().toLowerCase() ===
+          String(payload.caller.username || "").trim().toLowerCase()
+            ? "HOST"
+            : "PARTICIPANT",
         is_invited: true,
         can_join: true,
       };
@@ -409,33 +415,58 @@ export const MeetingSessionProvider: React.FC<{ children: React.ReactNode }> = (
     [navigate],
   );
 
+  const contextValue = useMemo<MeetingSessionContextValue>(
+    () => ({
+      socket,
+      isConnected,
+      signalingPingMs,
+      presenceMap,
+      setMyPresence,
+      iceServers,
+      meetingsVersion,
+      notifyMeetingsChanged,
+      activeSession,
+      incomingCall,
+      outgoingCall,
+      respondingCall,
+      windowMode,
+      setWindowMode,
+      openLobby,
+      joinMeetingByCode,
+      startDirectCall,
+      acceptIncomingCall,
+      declineIncomingCall,
+      cancelOutgoingCall,
+      closeSession,
+      handleOpenMinutes,
+    }),
+    [
+      socket,
+      isConnected,
+      signalingPingMs,
+      presenceMap,
+      setMyPresence,
+      iceServers,
+      meetingsVersion,
+      notifyMeetingsChanged,
+      activeSession,
+      incomingCall,
+      outgoingCall,
+      respondingCall,
+      windowMode,
+      openLobby,
+      joinMeetingByCode,
+      startDirectCall,
+      acceptIncomingCall,
+      declineIncomingCall,
+      cancelOutgoingCall,
+      closeSession,
+      handleOpenMinutes,
+    ],
+  );
+
   return (
-    <MeetingSessionContext.Provider
-      value={{
-        socket,
-        isConnected,
-        signalingPingMs,
-        presenceMap,
-        setMyPresence,
-        iceServers,
-        meetingsVersion,
-        notifyMeetingsChanged,
-        activeSession,
-        incomingCall,
-        outgoingCall,
-        respondingCall,
-        windowMode,
-        setWindowMode,
-        openLobby,
-        joinMeetingByCode,
-        startDirectCall,
-        acceptIncomingCall,
-        declineIncomingCall,
-        cancelOutgoingCall,
-        closeSession,
-        handleOpenMinutes,
-      }}
-    >
+    <MeetingSessionContext.Provider value={contextValue}>
       {children}
     </MeetingSessionContext.Provider>
   );

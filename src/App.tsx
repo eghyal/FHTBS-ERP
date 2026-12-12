@@ -30,39 +30,42 @@ function lazyRetry<T extends React.ComponentType<any>>(
 ) {
   return lazy(async () => {
     let lastError: any = null;
-    const retryDelays = [250, 750, 1500];
+    const retryDelays = [1400, 3200, 6500];
 
     for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
       try {
         return await factory();
       } catch (error: any) {
         lastError = error;
-        const msg = String(error?.message || error || "");
+        const msg = String(error?.message || error || "").toLowerCase();
         const isChunkError =
-          msg.includes("Failed to fetch dynamically imported module") ||
-          msg.includes("Importing a module script failed") ||
-          msg.includes("Outdated Optimize Dep") ||
+          msg.includes("dynamically imported module") ||
+          msg.includes("importing a module script failed") ||
+          msg.includes("failed to load module script") ||
+          msg.includes("outdated optimize dep") ||
+          msg.includes("loading chunk") ||
+          msg.includes("rate exceeded") ||
           error?.name === "ChunkLoadError";
 
         if (isChunkError) {
           if (attempt < retryDelays.length) {
-            await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+            const jitter = Math.round(Math.random() * 600);
+            await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt] + jitter));
             continue;
           }
 
-          // Hard reload once on final chunk load error if not recently reloaded
+          // Hard reload at most once per 60s so repeated 429 proxy responses never trigger a reload storm
           try {
             const reloadKey = "chunk_lazy_retry_" + window.location.pathname;
             const lastRetry = sessionStorage.getItem(reloadKey);
             const now = Date.now();
-            if (!lastRetry || now - Number(lastRetry) > 5000) {
+            if (!lastRetry || now - Number(lastRetry) > 60000) {
               sessionStorage.setItem(reloadKey, String(now));
               window.location.reload();
               return new Promise<{ default: T }>(() => {});
             }
           } catch {
-            window.location.reload();
-            return new Promise<{ default: T }>(() => {});
+            // Avoid blind infinite reload if sessionStorage is unavailable
           }
         }
         throw error;
@@ -125,6 +128,7 @@ const NotFound = lazyRetry(() => import("./pages/NotFoundPage"));
 const GeneralRequest = lazyRetry(() => import("./pages/erp/production/GeneralRequestPage"));
 const Operational = lazyRetry(() => import("./pages/erp/hr/HrOperationalPage"));
 const DocumentWorkspace = lazyRetry(() => import("./pages/erp/workspace/DocumentWorkspacePage").then(m => ({ default: m.DocumentWorkspace })));
+const StampIt = lazyRetry(() => import("./pages/erp/general/StampItPage"));
 const PublicCmsAdmin = lazyRetry(() => import("./pages/erp/admin/PublicCmsAdminPage"));
 
 import HrLayout from "@/components/layouts/HrLayout";
@@ -201,14 +205,22 @@ function ProtectedRoute({
   return <>{children}</>;
 }
 
-function PageWrapper({ children }: { children: React.ReactNode }) {
+function PageWrapper({
+  children,
+  fullHeight = false,
+}: {
+  children: React.ReactNode;
+  fullHeight?: boolean;
+}) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, scale: 0.98 }}
       transition={{ duration: 0.2, ease: "easeOut" }}
-      className="w-full"
+      className={
+        fullHeight ? "w-full flex-1 min-h-0 flex flex-col h-full" : "w-full"
+      }
     >
       {children}
     </motion.div>
@@ -734,6 +746,14 @@ function AnimatedRoutes() {
                         element={
                           <PageWrapper>
                             <DocumentWorkspace />
+                          </PageWrapper>
+                        }
+                      />
+                      <Route
+                        path="/stamp-it"
+                        element={
+                          <PageWrapper fullHeight>
+                            <StampIt />
                           </PageWrapper>
                         }
                       />

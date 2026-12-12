@@ -11,7 +11,38 @@ export interface Thread {
   last_message_sender?: string | null;
   unread_count?: number;
   participants: string[];
+  participant_profiles?: UserDirectory[];
 }
+
+export const normalizeUsername = (username?: string | null): string =>
+  String(username || "").trim().toLowerCase();
+
+export const sameUsername = (a?: string | null, b?: string | null): boolean => {
+  const na = normalizeUsername(a);
+  const nb = normalizeUsername(b);
+  return Boolean(na) && na === nb;
+};
+
+export const findByUsername = <T extends { username?: string | null }>(
+  list: T[] | undefined,
+  target?: string | null,
+): T | undefined => {
+  if (!list || !target) return undefined;
+  return list.find((item) => sameUsername(item.username, target));
+};
+
+export const getUnreadForUsername = (
+  unreadMap: Record<string, number> | undefined,
+  target?: string | null,
+): number => {
+  if (!unreadMap || !target) return 0;
+  if (typeof unreadMap[target] === "number") return unreadMap[target];
+  const norm = normalizeUsername(target);
+  for (const [k, v] of Object.entries(unreadMap)) {
+    if (normalizeUsername(k) === norm) return Number(v) || 0;
+  }
+  return 0;
+};
 
 export interface Message {
   id: string;

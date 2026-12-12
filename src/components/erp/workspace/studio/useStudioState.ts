@@ -1,11 +1,4 @@
-import React, {
-  useState,
-  useMemo,
-  useEffect,
-  useRef,
-  useCallback,
-} from "react";
-import { Save, X, Keyboard, Check } from "lucide-react";
+import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import {
   DocBlock,
   BlockCategory,
@@ -59,12 +52,8 @@ import {
   OFFICIAL_KOP_SURAT_BLOCK,
   LibraryItem,
   LIBRARY_ITEMS,
-  BLOCK_TYPE_LABELS,
   newBlockId,
   buildBlock,
-  DragGuideState,
-  ResizeState,
-  DragState,
   HISTORY_LIMIT,
   getPaperDimensions,
   resolveCanonicalRoleForDeptAndTier,
@@ -72,6 +61,8 @@ import {
   getSignatoryTitleForDeptAndTier,
   SignatureApprovalTier,
 } from "./studioConfig";
+import { useStudioDragResize } from "./hooks/useStudioDragResize";
+import { useStudioPersistence } from "./hooks/useStudioPersistence";
 
 export function useCanvaStudioState({
   documentId,
@@ -108,7 +99,7 @@ export function useCanvaStudioState({
   const [customWidthMm, setCustomWidthMm] = useState<number>(initialCustomWidthMm || 210);
   const [customHeightMm, setCustomHeightMm] = useState<number>(initialCustomHeightMm || 297);
 
-  /* ---------- WordCraft Meta Envelope (PageSetup, Comments, TrackChanges, Footnotes, Endnotes, Bookmarks) ---------- */
+  /* ---------- WordCraft Meta Envelope ---------- */
   const initialMeta = useMemo(() => extractDocumentMeta(initialBlocks || []), []);
   const [pageSetup, setPageSetup] = useState<DocPageSetup>(initialMeta.pageSetup);
   const [comments, setComments] = useState<DocCommentThread[]>(initialMeta.comments);
@@ -116,16 +107,6 @@ export function useCanvaStudioState({
   const [footnotes, setFootnotes] = useState<DocFootnote[]>(initialMeta.footnotes || []);
   const [endnotes, setEndnotes] = useState<DocFootnote[]>(initialMeta.endnotes || []);
   const [bookmarks, setBookmarks] = useState<DocBookmark[]>(initialMeta.bookmarks || []);
-
-  /* ---------- Hardened Persistence, Autosave & Edit-Lock State ---------- */
-  const [serverVersion, setServerVersion] = useState<number>(initialVersion || 1);
-  const [autosaveState, setAutosaveState] = useState<"idle" | "saving" | "saved" | "error" | "conflict">("idle");
-  const [autosaveError, setAutosaveError] = useState<string | null>(null);
-  const [lockInfo, setLockInfo] = useState<{
-    lockedBy: string | null;
-    expiresAt: string | null;
-    isLockedByOther: boolean;
-  }>({ lockedBy: null, expiresAt: null, isLockedByOther: false });
 
   /* ---------- Routing (auto-triggered by signature blocks, fallback to HR when none) ---------- */
   const visibleInitialBlocks = useMemo(() => stripMetaBlocks(initialBlocks || []), []);
@@ -184,86 +165,13 @@ export function useCanvaStudioState({
 
   const [dirty, setDirty] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
-
-  /* ---------- Selection & interaction ---------- */
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
-  const [dragging, setDragging] = useState<DragState | null>(null);
-  const [resizing, setResizing] = useState<ResizeState | null>(null);
-  const [liveDimensions, setLiveDimensions] = useState<{ width: number; height: number } | null>(null);
-  const [alignGuides, setAlignGuides] = useState<DragGuideState | null>(null);
-
-  // Floating text selection formatting toolbar
-  const [selectionToolbar, setSelectionToolbar] = useState<{
-    visible: boolean;
-    x: number;
-    y: number;
-    selectedText: string;
-    targetInput: HTMLInputElement | HTMLTextAreaElement | null;
-    blockId?: string | null;
-  }>({
-    visible: false,
-    x: 0,
-    y: 0,
-    selectedText: "",
-    targetInput: null,
-    blockId: null,
-  });
-
-  // HTML5 drag & drop reorder / library insert
-  const [dragBlockId, setDragBlockId] = useState<string | null>(null);
-  const [dropIndicator, setDropIndicator] = useState<{ id: string; pos: "before" | "after" } | null>(null);
-
-  // Hover Popover Tooltip for canvas blocks
-  const [hoveredBlockId, setHoveredBlockId] = useState<string | null>(null);
-  const [hoveredBlockRect, setHoveredBlockRect] = useState<{ width: number; height: number } | null>(null);
-
-  // Table Column & Row Resizing state
-  const [tableResizing, setTableResizing] = useState<{
-    blockId: string;
-    type: "col" | "row";
-    index: number;
-    startX: number;
-    startY: number;
-    initialSize: number;
-  } | null>(null);
-
-  const handleTableColResizeStart = useCallback(
-    (e: React.MouseEvent, blockId: string, colIndex: number, currentWidth: number) => {
-      e.stopPropagation();
-      e.preventDefault();
-      setTableResizing({
-        blockId,
-        type: "col",
-        index: colIndex,
-        startX: e.clientX,
-        startY: e.clientY,
-        initialSize: currentWidth || 120,
-      });
-    },
-    []
-  );
-
-  const handleTableRowResizeStart = useCallback(
-    (e: React.MouseEvent, blockId: string, rowIndex: number, currentHeight: number) => {
-      e.stopPropagation();
-      e.preventDefault();
-      setTableResizing({
-        blockId,
-        type: "row",
-        index: rowIndex,
-        startX: e.clientX,
-        startY: e.clientY,
-        initialSize: currentHeight || 36,
-      });
-    },
-    []
-  );
 
   /* ---------- Studio chrome ---------- */
   const [sidebarTab, setSidebarTab] = useState<BlockCategory>("BODY_TEXT");
   const [libraryQuery, setLibraryQuery] = useState("");
-  const [showLeftPanel, setShowLeftPanel] = useState(false); // mobile library drawer
-  const [showRightPanel, setShowRightPanel] = useState(false); // mobile inspector drawer
+  const [showLeftPanel, setShowLeftPanel] = useState(false);
+  const [showRightPanel, setShowRightPanel] = useState(false);
   const [rightInspectorOpen, setRightInspectorOpen] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth >= 1280 : true
   );
@@ -314,7 +222,11 @@ export function useCanvaStudioState({
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showCloseConfirm, setShowCloseConfirm] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
-  const [notice, setNotice] = useState<{ id: number; text: string; tone: "info" | "success" | "error" } | null>(null);
+  const [notice, setNotice] = useState<{
+    id: number;
+    text: string;
+    tone: "info" | "success" | "error";
+  } | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const sheetRef = useRef<HTMLDivElement | null>(null);
@@ -329,15 +241,19 @@ export function useCanvaStudioState({
     noticeTimer.current = setTimeout(() => setNotice(null), 4000);
   }, []);
 
-  /* ---------- Routing sync (auto-routes from signature blocks; falls back to HR when 0 signature blocks exist) ---------- */
-  const routingDeptRef = useRef<string>(`${targetAuthDept}:${targetAuthRole}:${isHrFallbackRoute ? "FALLBACK" : "SIG"}`);
+  /* ---------- Routing sync ---------- */
+  const routingDeptRef = useRef<string>(
+    `${targetAuthDept}:${targetAuthRole}:${isHrFallbackRoute ? "FALLBACK" : "SIG"}`
+  );
   const syncRoutingFromBlocks = useCallback(
     (list: DocBlock[]) => {
       const sigBlocks = list.filter(
-        (b) => b.type === "SIGNATURE_COLUMN" || b.type === "SIGNATURE_STAMP" || b.type === "DUAL_SIGNATURE"
+        (b) =>
+          b.type === "SIGNATURE_COLUMN" ||
+          b.type === "SIGNATURE_STAMP" ||
+          b.type === "DUAL_SIGNATURE"
       );
 
-      // Rule: If there are NO signature blocks in the document, automatically route to Human Resource (HR)
       if (sigBlocks.length === 0) {
         const nextKey = "HR:HR_MANAGER:FALLBACK";
         setTargetAuthDept("HR");
@@ -366,10 +282,7 @@ export function useCanvaStudioState({
       if (routingDeptRef.current !== nextKey) {
         routingDeptRef.current = nextKey;
         const tierLabel = extractTierFromRole(resolvedRole, dept);
-        notify(
-          `Authorization auto-routed to ${config.deptNameEn} (${tierLabel}).`,
-          "info"
-        );
+        notify(`Authorization auto-routed to ${config.deptNameEn} (${tierLabel}).`, "info");
       }
     },
     [notify]
@@ -381,7 +294,6 @@ export function useCanvaStudioState({
       const normalized = normalizeBlocksStructure(next);
       const withHistory = opts?.history !== false;
       if (withHistory) {
-        // Batch rapid changes (typing) into a single history entry
         if (!batchPending.current) {
           setPast((p) => [...p.slice(-(HISTORY_LIMIT - 1)), blocksRef.current]);
           batchPending.current = true;
@@ -405,7 +317,8 @@ export function useCanvaStudioState({
     (newDept: TargetDepartment, customTier?: SignatureApprovalTier) => {
       const config = DEPARTMENT_ROUTING_CONFIG[newDept] || DEPARTMENT_ROUTING_CONFIG.HR;
       const currentTier = customTier || extractTierFromRole(targetAuthRole, newDept);
-      const effectiveTier: SignatureApprovalTier = newDept === "FC" ? "FC" : currentTier === "FC" ? "MANAGER" : currentTier;
+      const effectiveTier: SignatureApprovalTier =
+        newDept === "FC" ? "FC" : currentTier === "FC" ? "MANAGER" : currentTier;
       const canonicalRole = resolveCanonicalRoleForDeptAndTier(newDept, effectiveTier);
       const sigTitle = getSignatoryTitleForDeptAndTier(newDept, effectiveTier);
 
@@ -416,7 +329,11 @@ export function useCanvaStudioState({
       setDirty(true);
 
       const updatedBlocks = blocksRef.current.map((b) => {
-        if (b.type === "SIGNATURE_COLUMN" || b.type === "SIGNATURE_STAMP" || b.type === "DUAL_SIGNATURE") {
+        if (
+          b.type === "SIGNATURE_COLUMN" ||
+          b.type === "SIGNATURE_STAMP" ||
+          b.type === "DUAL_SIGNATURE"
+        ) {
           return {
             ...b,
             targetDepartment: newDept,
@@ -437,7 +354,8 @@ export function useCanvaStudioState({
 
   const handleChangeTargetRole = useCallback(
     (newTier: SignatureApprovalTier) => {
-      const effectiveDept: TargetDepartment = newTier === "FC" ? "FC" : targetAuthDept === "FC" ? "HR" : targetAuthDept;
+      const effectiveDept: TargetDepartment =
+        newTier === "FC" ? "FC" : targetAuthDept === "FC" ? "HR" : targetAuthDept;
       const config = DEPARTMENT_ROUTING_CONFIG[effectiveDept] || DEPARTMENT_ROUTING_CONFIG.HR;
       const canonicalRole = resolveCanonicalRoleForDeptAndTier(effectiveDept, newTier);
       const sigTitle = getSignatoryTitleForDeptAndTier(effectiveDept, newTier);
@@ -449,7 +367,11 @@ export function useCanvaStudioState({
       setDirty(true);
 
       const updatedBlocks = blocksRef.current.map((b) => {
-        if (b.type === "SIGNATURE_COLUMN" || b.type === "SIGNATURE_STAMP" || b.type === "DUAL_SIGNATURE") {
+        if (
+          b.type === "SIGNATURE_COLUMN" ||
+          b.type === "SIGNATURE_STAMP" ||
+          b.type === "DUAL_SIGNATURE"
+        ) {
           return {
             ...b,
             targetDepartment: effectiveDept,
@@ -528,7 +450,12 @@ export function useCanvaStudioState({
         ) {
           const existingIdx = [...prev]
             .reverse()
-            .findIndex((c) => c.blockId === blockId && c.status === "PENDING" && (c.type === "FORMAT" || c.type === "TABLE_EDIT"));
+            .findIndex(
+              (c) =>
+                c.blockId === blockId &&
+                c.status === "PENDING" &&
+                (c.type === "FORMAT" || c.type === "TABLE_EDIT")
+            );
           if (existingIdx !== -1) {
             const realIdx = prev.length - 1 - existingIdx;
             const updated = [...prev];
@@ -601,7 +528,9 @@ export function useCanvaStudioState({
           modified.verticalAlign = normV.toLowerCase() as DocBlock["verticalAlign"];
         }
         if (
-          (b.type === "SIGNATURE_COLUMN" || b.type === "SIGNATURE_STAMP" || b.type === "DUAL_SIGNATURE") &&
+          (b.type === "SIGNATURE_COLUMN" ||
+            b.type === "SIGNATURE_STAMP" ||
+            b.type === "DUAL_SIGNATURE") &&
           (updates.targetDepartment !== undefined || updates.targetRole !== undefined)
         ) {
           const nextDept = (updates.targetDepartment || b.targetDepartment || "HR") as TargetDepartment;
@@ -649,25 +578,34 @@ export function useCanvaStudioState({
         return;
       }
       const isSigItem =
-        item.type === "SIGNATURE_COLUMN" || item.type === "SIGNATURE_STAMP" || item.type === "DUAL_SIGNATURE";
+        item.type === "SIGNATURE_COLUMN" ||
+        item.type === "SIGNATURE_STAMP" ||
+        item.type === "DUAL_SIGNATURE";
       const effectiveDept = isSigItem ? item.dept || targetAuthDept : item.dept;
       const block = buildBlock(item.type, isId, department, effectiveDept, item.key);
       const current = blocksRef.current;
 
-      // If inserting a signature block and one already exists on canvas, replace existing signature block(s) in-place so old routing blocks never conflict
       if (isSigItem) {
         const existingSigIdx = current.findIndex(
-          (b) => b.type === "SIGNATURE_COLUMN" || b.type === "SIGNATURE_STAMP" || b.type === "DUAL_SIGNATURE"
+          (b) =>
+            b.type === "SIGNATURE_COLUMN" ||
+            b.type === "SIGNATURE_STAMP" ||
+            b.type === "DUAL_SIGNATURE"
         );
         if (existingSigIdx >= 0) {
           const prevSig = current[existingSigIdx];
           const filtered = current.filter(
             (b, i) =>
               i === existingSigIdx ||
-              (b.type !== "SIGNATURE_COLUMN" && b.type !== "SIGNATURE_STAMP" && b.type !== "DUAL_SIGNATURE")
+              (b.type !== "SIGNATURE_COLUMN" &&
+                b.type !== "SIGNATURE_STAMP" &&
+                b.type !== "DUAL_SIGNATURE")
           );
           const replaceIdx = filtered.findIndex(
-            (b) => b.type === "SIGNATURE_COLUMN" || b.type === "SIGNATURE_STAMP" || b.type === "DUAL_SIGNATURE"
+            (b) =>
+              b.type === "SIGNATURE_COLUMN" ||
+              b.type === "SIGNATURE_STAMP" ||
+              b.type === "DUAL_SIGNATURE"
           );
           const next = [...filtered];
           next[replaceIdx] = block;
@@ -686,15 +624,16 @@ export function useCanvaStudioState({
       }
 
       const isFooterItem = item.type === "FOOTER" || item.type === "FOOTER_BLOCK";
-      const firstFooterIdx = current.findIndex((b) => b.type === "FOOTER" || b.type === "FOOTER_BLOCK");
+      const firstFooterIdx = current.findIndex(
+        (b) => b.type === "FOOTER" || b.type === "FOOTER_BLOCK"
+      );
       let idx: number;
       if (isFooterItem) {
-        // Footer blocks always stay at the bottom of the document
         idx = current.length;
       } else {
         const maxInsertIdx = firstFooterIdx >= 0 ? firstFooterIdx : current.length;
         if (atIndex !== undefined && atIndex !== null) {
-          idx = Math.max(1, Math.min(atIndex, maxInsertIdx)); // never above locked kop or below footer
+          idx = Math.max(1, Math.min(atIndex, maxInsertIdx));
         } else if (selectedBlockId) {
           const selIdx = current.findIndex((b) => b.id === selectedBlockId);
           idx = selIdx >= 0 ? Math.max(1, Math.min(selIdx + 1, maxInsertIdx)) : maxInsertIdx;
@@ -742,14 +681,18 @@ export function useCanvaStudioState({
       if (!target) return;
       if (target.type === "OFFICIAL_LETTERHEAD" || target.isLocked) {
         notify(
-          isId ? "Kop Surat Resmi tidak dapat diduplikasi." : "Official Letterhead cannot be duplicated.",
+          isId
+            ? "Kop Surat Resmi tidak dapat diduplikasi."
+            : "Official Letterhead cannot be duplicated.",
           "error"
         );
         return;
       }
       if (target.type === "FOOTER" || target.type === "FOOTER_BLOCK") {
         notify(
-          isId ? "Footer dokumen terkunci di bagian bawah dan tidak dapat diduplikasi." : "Pinned document footer cannot be duplicated.",
+          isId
+            ? "Footer dokumen terkunci di bagian bawah dan tidak dapat diduplikasi."
+            : "Pinned document footer cannot be duplicated.",
           "info"
         );
         return;
@@ -772,9 +715,11 @@ export function useCanvaStudioState({
       if (idx === -1) return;
       if (current[idx].type === "OFFICIAL_LETTERHEAD" || current[idx].isLocked) return;
       const isFooter = current[idx].type === "FOOTER" || current[idx].type === "FOOTER_BLOCK";
-      if (isFooter) return; // footer stays anchored at the bottom of the page
-      if (direction === "UP" && idx <= 1) return; // kop stays at index 0
-      const firstFooterIdx = current.findIndex((b) => b.type === "FOOTER" || b.type === "FOOTER_BLOCK");
+      if (isFooter) return;
+      if (direction === "UP" && idx <= 1) return;
+      const firstFooterIdx = current.findIndex(
+        (b) => b.type === "FOOTER" || b.type === "FOOTER_BLOCK"
+      );
       const lastMovableIdx = firstFooterIdx >= 0 ? firstFooterIdx - 1 : current.length - 1;
       if (direction === "DOWN" && idx >= lastMovableIdx) return;
       const targetIdx = direction === "UP" ? idx - 1 : idx + 1;
@@ -803,7 +748,7 @@ export function useCanvaStudioState({
       const firstFooterIdx = next.findIndex((b) => b.type === "FOOTER" || b.type === "FOOTER_BLOCK");
       const maxInsert = firstFooterIdx >= 0 ? firstFooterIdx : next.length;
       const insertAt = pos === "before" ? toIdx : toIdx + 1;
-      next.splice(Math.max(1, Math.min(insertAt, maxInsert)), 0, moved); // never above locked kop or below footer
+      next.splice(Math.max(1, Math.min(insertAt, maxInsert)), 0, moved);
       applyBlocks(next);
     },
     [applyBlocks]
@@ -811,9 +756,7 @@ export function useCanvaStudioState({
 
   const resetBlockPosition = useCallback(
     (id: string) => {
-      applyBlocks(
-        blocksRef.current.map((b) => (b.id === id ? { ...b, x: 0, y: 0 } : b))
-      );
+      applyBlocks(blocksRef.current.map((b) => (b.id === id ? { ...b, x: 0, y: 0 } : b)));
     },
     [applyBlocks]
   );
@@ -826,7 +769,8 @@ export function useCanvaStudioState({
       }
       const el = document.getElementById(`doc-container-${id}`);
       const containerEl = blocksContainerRef.current;
-      const contentWidth = containerEl?.clientWidth || (sheetRef.current ? sheetRef.current.clientWidth - 96 : 704);
+      const contentWidth =
+        containerEl?.clientWidth || (sheetRef.current ? sheetRef.current.clientWidth - 96 : 704);
       const currentBlock = blocksRef.current.find((b) => b.id === id);
       if (
         !currentBlock ||
@@ -852,484 +796,42 @@ export function useCanvaStudioState({
         nextX = Math.round(contentWidth - blockW - naturalLeft);
       }
 
-      applyBlocks(
-        blocksRef.current.map((b) => (b.id === id ? { ...b, x: nextX } : b))
-      );
+      applyBlocks(blocksRef.current.map((b) => (b.id === id ? { ...b, x: nextX } : b)));
     },
     [applyBlocks, resetBlockPosition]
   );
 
-  /* ---------- Free-position drag (hold & move) with Smart Magnetic Alignment ---------- */
-  useEffect(() => {
-    if (!dragging) return;
-
-    const handleMouseMove = (e: MouseEvent) => {
-      const zoomFactor = zoomLevel / 100;
-      const deltaX = (e.clientX - dragging.startX) / zoomFactor;
-      const deltaY = (e.clientY - dragging.startY) / zoomFactor;
-
-      let newX = Math.round(dragging.initialX + deltaX);
-      let newY = Math.round(dragging.initialY + deltaY);
-      if (showGrid) {
-        newX = Math.round(newX / 10) * 10;
-        newY = Math.round(newY / 10) * 10;
-      }
-
-      // Smart Magnetic Alignment (Canvas Margins, Center Line, and Peer Block Edges/Centers)
-      // IMPORTANT: HTMLElement.offsetLeft / offsetTop are measured relative to `blocksContainerRef`
-      // and do NOT include CSS `transform: translate(x, y)`.
-      let snappedVertical: { x: number; label: string } | undefined;
-      let snappedHorizontal: { y: number; label: string } | undefined;
-
-      const movingEl = document.getElementById("doc-container-" + dragging.blockId);
-      const containerEl = blocksContainerRef.current;
-      const sheetEl = sheetRef.current;
-      if (movingEl && (containerEl || sheetEl)) {
-        const SNAP_THRESHOLD = 7;
-        const blockW = movingEl.offsetWidth;
-        const blockH = movingEl.offsetHeight;
-
-        const naturalLeft = movingEl.offsetLeft;
-        const naturalTop = movingEl.offsetTop;
-
-        const candidateLeft = naturalLeft + newX;
-        const candidateRight = candidateLeft + blockW;
-        const candidateCenterX = candidateLeft + blockW / 2;
-
-        const candidateTop = naturalTop + newY;
-        const candidateBottom = candidateTop + blockH;
-        const candidateCenterY = candidateTop + blockH / 2;
-
-        const contentWidth = containerEl ? containerEl.clientWidth : (sheetEl!.clientWidth - 96);
-        const contentHeight = containerEl ? containerEl.clientHeight : (sheetEl!.clientHeight - 96);
-        const contentCenterX = contentWidth / 2;
-        const contentCenterY = contentHeight / 2;
-
-        // 1. Snap to Canvas Horizontal Center (Garis Tengah Kanvas -> X = 0 for 100% width block)
-        if (Math.abs(candidateCenterX - contentCenterX) <= SNAP_THRESHOLD) {
-          newX = Math.round(contentCenterX - naturalLeft - blockW / 2);
-          snappedVertical = {
-            x: Math.round(contentCenterX),
-            label: isId ? "Garis Tengah Kanvas (Center X)" : "Canvas Center X",
-          };
-        }
-        // 2. Snap to Canvas Left Margin (x = 0)
-        else if (Math.abs(candidateLeft - 0) <= SNAP_THRESHOLD) {
-          newX = Math.round(0 - naturalLeft);
-          snappedVertical = {
-            x: 0,
-            label: isId ? "Batas Margin Kiri (0px)" : "Left Margin (0px)",
-          };
-        }
-        // 3. Snap to Canvas Right Margin (x = contentWidth)
-        else if (Math.abs(candidateRight - contentWidth) <= SNAP_THRESHOLD) {
-          newX = Math.round(contentWidth - naturalLeft - blockW);
-          snappedVertical = {
-            x: Math.round(contentWidth),
-            label: isId ? "Batas Margin Kanan" : "Right Margin",
-          };
-        }
-
-        // 4. Snap to Natural Flow Y (y = 0) or Canvas Vertical Center
-        if (Math.abs(newY) <= SNAP_THRESHOLD) {
-          newY = 0;
-          snappedHorizontal = {
-            y: Math.round(naturalTop),
-            label: isId ? "Posisi Alur Normal (Y: 0px)" : "Natural Flow (Y: 0px)",
-          };
-        } else if (Math.abs(candidateCenterY - contentCenterY) <= SNAP_THRESHOLD) {
-          newY = Math.round(contentCenterY - naturalTop - blockH / 2);
-          snappedHorizontal = {
-            y: Math.round(contentCenterY),
-            label: isId ? "Garis Tengah Kanvas (Vertikal)" : "Canvas Vertical Center",
-          };
-        }
-
-        // 5. Align with other blocks on sheet (including their translate(x, y) offsets!)
-        for (const other of blocksRef.current) {
-          if (other.id === dragging.blockId) continue;
-          const otherEl = document.getElementById("doc-container-" + other.id);
-          if (!otherEl) continue;
-
-          const otherW = otherEl.offsetWidth;
-          const otherH = otherEl.offsetHeight;
-          const otherLeft = otherEl.offsetLeft + (other.x || 0);
-          const otherRight = otherLeft + otherW;
-          const otherCenterX = otherLeft + otherW / 2;
-
-          const otherTop = otherEl.offsetTop + (other.y || 0);
-          const otherBottom = otherTop + otherH;
-          const otherCenterY = otherTop + otherH / 2;
-          const otherLabel = other.title || BLOCK_TYPE_LABELS[other.type] || other.type;
-
-          // Horizontal Center with other block
-          if (!snappedVertical && Math.abs(candidateCenterX - otherCenterX) <= SNAP_THRESHOLD) {
-            newX = Math.round(otherCenterX - naturalLeft - blockW / 2);
-            snappedVertical = {
-              x: Math.round(otherCenterX),
-              label: isId ? `Sejajar Tengah (${otherLabel})` : `Align Center (${otherLabel})`,
-            };
-          }
-          // Left Edge with other block
-          if (!snappedVertical && Math.abs(candidateLeft - otherLeft) <= SNAP_THRESHOLD) {
-            newX = Math.round(otherLeft - naturalLeft);
-            snappedVertical = {
-              x: Math.round(otherLeft),
-              label: isId ? `Rata Kiri (${otherLabel})` : `Align Left (${otherLabel})`,
-            };
-          }
-          // Right Edge with other block
-          if (!snappedVertical && Math.abs(candidateRight - otherRight) <= SNAP_THRESHOLD) {
-            newX = Math.round(otherRight - naturalLeft - blockW);
-            snappedVertical = {
-              x: Math.round(otherRight),
-              label: isId ? `Rata Kanan (${otherLabel})` : `Align Right (${otherLabel})`,
-            };
-          }
-
-          // Vertical Center with other block
-          if (!snappedHorizontal && Math.abs(candidateCenterY - otherCenterY) <= SNAP_THRESHOLD) {
-            newY = Math.round(otherCenterY - naturalTop - blockH / 2);
-            snappedHorizontal = {
-              y: Math.round(otherCenterY),
-              label: isId ? `Sejajar Tengah Y (${otherLabel})` : `Align Middle Y (${otherLabel})`,
-            };
-          }
-          // Top Edge with other block
-          if (!snappedHorizontal && Math.abs(candidateTop - otherTop) <= SNAP_THRESHOLD) {
-            newY = Math.round(otherTop - naturalTop);
-            snappedHorizontal = {
-              y: Math.round(otherTop),
-              label: isId ? `Rata Atas (${otherLabel})` : `Align Top (${otherLabel})`,
-            };
-          }
-          // Bottom Edge with other block
-          if (!snappedHorizontal && Math.abs(candidateBottom - otherBottom) <= SNAP_THRESHOLD) {
-            newY = Math.round(otherBottom - naturalTop - blockH);
-            snappedHorizontal = {
-              y: Math.round(otherBottom),
-              label: isId ? `Rata Bawah (${otherLabel})` : `Align Bottom (${otherLabel})`,
-            };
-          }
-        }
-      }
-
-      setAlignGuides(
-        snappedVertical || snappedHorizontal ? { vertical: snappedVertical, horizontal: snappedHorizontal } : null
-      );
-
-      // Clamp inside a sane canvas range so a block can never get lost off-sheet
-      newX = Math.max(-160, Math.min(820, newX));
-      newY = Math.max(-120, Math.min(4000, newY));
-
-      const next = blocksRef.current.map((b) => (b.id === dragging.blockId ? { ...b, x: newX, y: newY } : b));
-      blocksRef.current = next;
-      setBlocksState(next);
-    };
-
-    const handleMouseUp = () => {
-      setAlignGuides(null);
-      applyBlocks(blocksRef.current); // commit single history entry
-      setDragging(null);
-    };
-
-    window.addEventListener("mousemove", handleMouseMove);
-    window.addEventListener("mouseup", handleMouseUp);
-    return () => {
-      window.removeEventListener("mousemove", handleMouseMove);
-      window.removeEventListener("mouseup", handleMouseUp);
-    };
-  }, [dragging, zoomLevel, showGrid, applyBlocks, isId]);
-
-  const handleStartDrag = (e: React.MouseEvent, blockId: string) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const currentBlock = blocksRef.current.find((b) => b.id === blockId);
-    if (
-      !currentBlock ||
-      currentBlock.isLocked ||
-      currentBlock.type === "OFFICIAL_LETTERHEAD" ||
-      currentBlock.type === "FOOTER" ||
-      currentBlock.type === "FOOTER_BLOCK"
-    ) {
-      return;
-    }
-    setSelectedBlockId(blockId);
-    setDragging({
-      blockId,
-      startX: e.clientX,
-      startY: e.clientY,
-      initialX: currentBlock.x || 0,
-      initialY: currentBlock.y || 0,
-    });
-  };
-
-  /* ---------- Resize handles ---------- */
-  useEffect(() => {
-    if (!resizing) return;
-
-    const handleMouseMove = (e: MouseEvent) => {
-      const zoomFactor = zoomLevel / 100;
-      const deltaX = (e.clientX - resizing.startX) / zoomFactor;
-      const deltaY = (e.clientY - resizing.startY) / zoomFactor;
-
-      let newWidth = resizing.startWidth;
-      let newHeight = resizing.startHeight;
-      if (resizing.handle === "se" || resizing.handle === "e") {
-        newWidth = Math.max(220, Math.min(780, Math.round(resizing.startWidth + deltaX)));
-        if (showGrid) newWidth = Math.round(newWidth / 10) * 10;
-      }
-      if (resizing.handle === "se" || resizing.handle === "s") {
-        newHeight = Math.max(60, Math.min(1200, Math.round(resizing.startHeight + deltaY)));
-        if (showGrid) newHeight = Math.round(newHeight / 10) * 10;
-      }
-      setLiveDimensions({ width: newWidth, height: newHeight });
-      const next = blocksRef.current.map((b) =>
-        b.id === resizing.blockId
-          ? {
-              ...b,
-              width: newWidth,
-              height: newHeight,
-              ...(b.type === "IMAGE" || b.type === "image"
-                ? {
-                    mediaData: {
-                      ...(b.mediaData || { mediaType: "IMAGE" }),
-                      widthPx: newWidth,
-                      heightPx: newHeight,
-                    },
-                  }
-                : {}),
-            }
-          : b
-      );
-      blocksRef.current = next;
-      setBlocksState(next);
-    };
-
-    const handleMouseUp = () => {
-      applyBlocks(blocksRef.current);
-      setResizing(null);
-      setLiveDimensions(null);
-    };
-
-    window.addEventListener("mousemove", handleMouseMove);
-    window.addEventListener("mouseup", handleMouseUp);
-    return () => {
-      window.removeEventListener("mousemove", handleMouseMove);
-      window.removeEventListener("mouseup", handleMouseUp);
-    };
-  }, [resizing, zoomLevel, showGrid, applyBlocks]);
-
-  const handleStartResize = (e: React.MouseEvent, blockId: string, handle: "se" | "e" | "s") => {
-    e.preventDefault();
-    e.stopPropagation();
-    const containerElem = document.getElementById(`doc-container-${blockId}`);
-    if (!containerElem) return;
-    const rect = containerElem.getBoundingClientRect();
-    const currentBlock = blocksRef.current.find((b) => b.id === blockId);
-    if (
-      !currentBlock ||
-      currentBlock.isLocked ||
-      currentBlock.type === "OFFICIAL_LETTERHEAD" ||
-      currentBlock.type === "FOOTER" ||
-      currentBlock.type === "FOOTER_BLOCK"
-    ) {
-      return;
-    }
-    const startW = typeof currentBlock?.width === "number" ? currentBlock.width : rect.width;
-    const startH = typeof currentBlock?.height === "number" ? currentBlock.height : rect.height;
-    setResizing({
-      blockId,
-      handle,
-      startX: e.clientX,
-      startY: e.clientY,
-      startWidth: startW,
-      startHeight: startH,
-    });
-    setLiveDimensions({ width: Math.round(startW), height: Math.round(startH) });
-  };
-
-  /* ---------- Table Column & Row Resizing Handler ---------- */
-  useEffect(() => {
-    if (!tableResizing) return;
-
-    const handleMouseMove = (e: MouseEvent) => {
-      const zoomFactor = zoomLevel / 100;
-      const targetBlock = blocksRef.current.find((b) => b.id === tableResizing.blockId);
-      if (!targetBlock || !targetBlock.tableData) return;
-
-      if (tableResizing.type === "col") {
-        const deltaX = (e.clientX - tableResizing.startX) / zoomFactor;
-        const newWidth = Math.max(40, Math.round(tableResizing.initialSize + deltaX));
-        const colWidths = [
-          ...(targetBlock.tableData.colWidths || targetBlock.tableData.headers.map(() => 120)),
-        ];
-        colWidths[tableResizing.index] = newWidth;
-        updateBlock(targetBlock.id, {
-          tableData: {
-            ...targetBlock.tableData,
-            colWidths,
-          },
-        });
-      } else {
-        const deltaY = (e.clientY - tableResizing.startY) / zoomFactor;
-        const newHeight = Math.max(24, Math.round(tableResizing.initialSize + deltaY));
-        const rowHeights = [
-          ...(targetBlock.tableData.rowHeights || targetBlock.tableData.rows.map(() => 36)),
-        ];
-        rowHeights[tableResizing.index] = newHeight;
-        updateBlock(targetBlock.id, {
-          tableData: {
-            ...targetBlock.tableData,
-            rowHeights,
-          },
-        });
-      }
-    };
-
-    const handleMouseUp = () => {
-      setTableResizing(null);
-    };
-
-    window.addEventListener("mousemove", handleMouseMove);
-    window.addEventListener("mouseup", handleMouseUp);
-    return () => {
-      window.removeEventListener("mousemove", handleMouseMove);
-      window.removeEventListener("mouseup", handleMouseUp);
-    };
-  }, [tableResizing, zoomLevel, updateBlock]);
-
-  /* ---------- Selection & Floating Text Toolbar ---------- */
-  useEffect(() => {
-    const handleSelection = () => {
-      // 1. Check if activeElement is an input or textarea within sheetRef
-      const activeEl = document.activeElement as HTMLElement | null;
-      if (
-        activeEl &&
-        (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA") &&
-        sheetRef.current?.contains(activeEl)
-      ) {
-        const input = activeEl as HTMLInputElement | HTMLTextAreaElement;
-        const start = input.selectionStart ?? 0;
-        const end = input.selectionEnd ?? 0;
-        if (start !== end) {
-          const text = input.value.slice(start, end).trim();
-          if (text.length > 0) {
-            const rect = input.getBoundingClientRect();
-            const container = input.closest("[data-block-id]");
-            const blockId = container?.getAttribute("data-block-id") || null;
-            if (blockId) {
-              setSelectedBlockId(blockId);
-            }
-            setSelectionToolbar({
-              visible: true,
-              x: rect.left + rect.width / 2,
-              y: Math.max(12, rect.top - 54),
-              selectedText: text,
-              targetInput: input,
-              blockId: blockId,
-            });
-            return;
-          }
-        }
-      }
-
-      // 2. Check window.getSelection() for any text highlighted inside sheetRef
-      const sel = window.getSelection();
-      if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
-        if (sel.rangeCount > 0) {
-          const range = sel.getRangeAt(0);
-          if (sheetRef.current && sheetRef.current.contains(range.commonAncestorContainer)) {
-            const rect = range.getBoundingClientRect();
-            if (rect.width > 0 && rect.height > 0) {
-              const node = range.commonAncestorContainer;
-              const elem = node.nodeType === 1 ? (node as HTMLElement) : node.parentElement;
-              const container = elem?.closest?.("[data-block-id]");
-              const blockId = container?.getAttribute("data-block-id") || null;
-              if (blockId) {
-                setSelectedBlockId(blockId);
-              }
-              setSelectionToolbar({
-                visible: true,
-                x: rect.left + rect.width / 2,
-                y: Math.max(12, rect.top - 54),
-                selectedText: sel.toString(),
-                targetInput: null,
-                blockId: blockId,
-              });
-              return;
-            }
-          }
-        }
-      }
-
-      setSelectionToolbar((prev) => (prev.visible ? { ...prev, visible: false } : prev));
-    };
-
-    document.addEventListener("selectionchange", handleSelection);
-    window.addEventListener("mouseup", handleSelection);
-    window.addEventListener("keyup", handleSelection);
-    return () => {
-      document.removeEventListener("selectionchange", handleSelection);
-      window.removeEventListener("mouseup", handleSelection);
-      window.removeEventListener("keyup", handleSelection);
-    };
-  }, []);
-
-  const handleWrapSelection = useCallback((prefix: string, suffix: string) => {
-    if (selectionToolbar.targetInput) {
-      const input = selectionToolbar.targetInput;
-      const start = input.selectionStart ?? 0;
-      const end = input.selectionEnd ?? 0;
-      const val = input.value;
-      const sel = val.slice(start, end);
-      let newVal: string;
-      if (sel.startsWith(prefix) && sel.endsWith(suffix) && sel.length >= prefix.length + suffix.length) {
-        newVal = val.slice(0, start) + sel.slice(prefix.length, sel.length - suffix.length) + val.slice(end);
-      } else {
-        newVal = val.slice(0, start) + prefix + sel + suffix + val.slice(end);
-      }
-      const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
-        input instanceof HTMLTextAreaElement ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype,
-        "value"
-      )?.set;
-      if (nativeInputValueSetter) {
-        nativeInputValueSetter.call(input, newVal);
-      } else {
-        input.value = newVal;
-      }
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    }
-  }, [selectionToolbar.targetInput]);
-
-  const handleTransformCase = useCallback(() => {
-    if (selectionToolbar.targetInput) {
-      const input = selectionToolbar.targetInput;
-      const start = input.selectionStart ?? 0;
-      const end = input.selectionEnd ?? 0;
-      const val = input.value;
-      const sel = val.slice(start, end);
-      let transformed: string;
-      if (sel === sel.toUpperCase()) {
-        transformed = sel.toLowerCase();
-      } else if (sel === sel.toLowerCase()) {
-        transformed = sel.replace(/\b\w/g, (c) => c.toUpperCase());
-      } else {
-        transformed = sel.toUpperCase();
-      }
-      const newVal = val.slice(0, start) + transformed + val.slice(end);
-      const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
-        input instanceof HTMLTextAreaElement ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype,
-        "value"
-      )?.set;
-      if (nativeInputValueSetter) {
-        nativeInputValueSetter.call(input, newVal);
-      } else {
-        input.value = newVal;
-      }
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    }
-  }, [selectionToolbar.targetInput]);
+  /* ---------- Extracted Drag, Resize, Table Resize & Floating Selection Hook ---------- */
+  const {
+    dragging,
+    resizing,
+    liveDimensions,
+    alignGuides,
+    selectionToolbar,
+    setSelectionToolbar,
+    dragBlockId,
+    setDragBlockId,
+    dropIndicator,
+    setDropIndicator,
+    tableResizing,
+    handleTableColResizeStart,
+    handleTableRowResizeStart,
+    handleStartDrag,
+    handleStartResize,
+    handleWrapSelection,
+    handleTransformCase,
+  } = useStudioDragResize({
+    isId,
+    zoomLevel,
+    showGrid,
+    blocksRef,
+    sheetRef,
+    blocksContainerRef,
+    setBlocksState,
+    setSelectedBlockId,
+    applyBlocks,
+    updateBlock,
+  });
 
   /* ---------- WordCraft Document Meta envelope getter ---------- */
   const getBlocksWithMeta = useCallback(() => {
@@ -1353,6 +855,44 @@ export function useCanvaStudioState({
     setDirty(true);
   }, []);
 
+  /* ---------- Extracted Server Versioning, Edit Lock & Debounced Autosave Hook ---------- */
+  const {
+    serverVersion,
+    setServerVersion,
+    autosaveState,
+    setAutosaveState,
+    autosaveError,
+    setAutosaveError,
+    lockInfo,
+    performAutosave,
+    reloadLatestFromServer,
+    forceTakeEditLock,
+  } = useStudioPersistence({
+    documentId,
+    initialVersion,
+    initialStatus,
+    actorUsername,
+    isSaving,
+    dirty,
+    docTitle,
+    docType,
+    department,
+    layoutPreset,
+    customWidthMm,
+    customHeightMm,
+    targetAuthRole,
+    targetAuthDept,
+    targetAuthName,
+    getBlocksWithMeta,
+    hydrateImportedMeta,
+    applyBlocks,
+    setDocTitle,
+    setLayoutPreset,
+    setDirty,
+    setLastSavedAt,
+    notify,
+  });
+
   /* ---------- Save ---------- */
   const handleSave = useCallback(
     async (submitForApproval: boolean, closeAfter: boolean) => {
@@ -1366,12 +906,17 @@ export function useCanvaStudioState({
         bookmarks,
       });
       const sigBlocks = currentBlocks.filter(
-        (b) => b.type === "SIGNATURE_COLUMN" || b.type === "SIGNATURE_STAMP" || b.type === "DUAL_SIGNATURE"
+        (b) =>
+          b.type === "SIGNATURE_COLUMN" ||
+          b.type === "SIGNATURE_STAMP" ||
+          b.type === "DUAL_SIGNATURE"
       );
       const effectiveDept: TargetDepartment =
         sigBlocks.length === 0
           ? "HR"
-          : ((sigBlocks[sigBlocks.length - 1].targetDepartment as TargetDepartment) || targetAuthDept || "HR");
+          : ((sigBlocks[sigBlocks.length - 1].targetDepartment as TargetDepartment) ||
+              targetAuthDept ||
+              "HR");
       const effectiveRole: string =
         sigBlocks.length === 0
           ? "HR_MANAGER"
@@ -1424,7 +969,7 @@ export function useCanvaStudioState({
           notify("Draft saved. You can keep editing.", "success");
         }
       } catch {
-        // parent already surfaced the error toast; keep dirty flag on
+        // parent already surfaced error toast
       }
     },
     [
@@ -1447,16 +992,18 @@ export function useCanvaStudioState({
       documentId,
       serverVersion,
       notify,
+      setAutosaveError,
+      setAutosaveState,
+      setServerVersion,
     ]
   );
 
-  /* ---------- WordCraft Review Actions (Page Setup, Comments, Track Changes) ---------- */
+  /* ---------- WordCraft Review Actions ---------- */
   const updatePageSetup = useCallback((patch: Partial<DocPageSetup>) => {
     setPageSetup((prev) => ({ ...prev, ...patch }));
     setDirty(true);
   }, []);
 
-  /* ---------- WordCraft Styles, Themes, Footnotes, Endnotes & Bookmarks ---------- */
   const applyStylePreset = useCallback(
     (presetId: NonNullable<DocBlock["stylePreset"]>) => {
       if (!selectedBlockId) {
@@ -1483,7 +1030,8 @@ export function useCanvaStudioState({
 
   const addFootnote = useCallback(
     (blockId?: string, initialText = "") => {
-      const targetId = blockId || selectedBlockId || blocksRef.current[1]?.id || blocksRef.current[0]?.id;
+      const targetId =
+        blockId || selectedBlockId || blocksRef.current[1]?.id || blocksRef.current[0]?.id;
       if (!targetId) return;
       const nextNum = footnotes.length + 1;
       const item: DocFootnote = {
@@ -1514,7 +1062,8 @@ export function useCanvaStudioState({
 
   const addEndnote = useCallback(
     (blockId?: string, initialText = "") => {
-      const targetId = blockId || selectedBlockId || blocksRef.current[1]?.id || blocksRef.current[0]?.id;
+      const targetId =
+        blockId || selectedBlockId || blocksRef.current[1]?.id || blocksRef.current[0]?.id;
       if (!targetId) return;
       const nextNum = endnotes.length + 1;
       const item: DocFootnote = {
@@ -1545,7 +1094,8 @@ export function useCanvaStudioState({
 
   const addBookmark = useCallback(
     (labelInput?: string, blockId?: string) => {
-      const targetId = blockId || selectedBlockId || blocksRef.current[1]?.id || blocksRef.current[0]?.id;
+      const targetId =
+        blockId || selectedBlockId || blocksRef.current[1]?.id || blocksRef.current[0]?.id;
       if (!targetId) {
         notify("Select a block to attach a bookmark.", "info");
         return;
@@ -1555,7 +1105,8 @@ export function useCanvaStudioState({
         (labelInput || "").trim() ||
         targetBlock?.title?.slice(0, 32) ||
         `Section_${bookmarks.length + 1}`;
-      const safeName = rawLabel.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32) || `bm_${bookmarks.length + 1}`;
+      const safeName =
+        rawLabel.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32) || `bm_${bookmarks.length + 1}`;
       const bm: DocBookmark = {
         id: `bm-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         name: safeName,
@@ -1598,200 +1149,6 @@ export function useCanvaStudioState({
     setDirty(true);
     notify("Table of Contents refreshed with current headings & page numbers.", "success");
   }, [notify]);
-
-  /* ---------- Edit-Lock Heartbeat & Debounced Autosave ---------- */
-  const canAutoPersist = Boolean(
-    documentId &&
-      initialStatus !== "APPROVED" &&
-      initialStatus !== "ARCHIVED" &&
-      initialStatus !== "PENDING_APPROVAL"
-  );
-
-  const acquireOrRefreshLock = useCallback(
-    async (force = false) => {
-      if (!canAutoPersist || !documentId) return;
-      try {
-        const res = await apiFetch(
-          `/api/workspace-documents/${encodeURIComponent(documentId)}/lock`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "acquire", force }),
-          },
-          actorUsername
-        );
-        if (res.status === 423) {
-          const d = (res.data as any) || {};
-          setLockInfo({
-            lockedBy: d.locked_by || "another user",
-            expiresAt: d.expires_at || null,
-            isLockedByOther: true,
-          });
-          return;
-        }
-        if (res.ok) {
-          const d = (res.data as any)?.data || {};
-          setLockInfo({
-            lockedBy: d.locked_by || actorUsername,
-            expiresAt: d.expires_at || null,
-            isLockedByOther: false,
-          });
-          if (typeof d.current_version === "number" && d.current_version > serverVersion) {
-            setServerVersion(d.current_version);
-          }
-        }
-      } catch {
-        // non-blocking lock heartbeat
-      }
-    },
-    [canAutoPersist, documentId, actorUsername, serverVersion]
-  );
-
-  useEffect(() => {
-    if (!canAutoPersist || !documentId) return;
-    acquireOrRefreshLock(false);
-    const interval = setInterval(() => {
-      acquireOrRefreshLock(false);
-    }, 90000);
-    return () => {
-      clearInterval(interval);
-      apiFetch(
-        `/api/workspace-documents/${encodeURIComponent(documentId)}/lock`,
-        { method: "DELETE" },
-        actorUsername
-      ).catch(() => {});
-    };
-  }, [canAutoPersist, documentId, actorUsername]);
-
-  const performAutosave = useCallback(async () => {
-    if (!canAutoPersist || !documentId || lockInfo.isLockedByOther || isSaving) return;
-    setAutosaveState("saving");
-    setAutosaveError(null);
-    try {
-      const contentWithMeta = getBlocksWithMeta();
-      const res = await apiFetch(
-        `/api/workspace-documents/${encodeURIComponent(documentId)}`,
-        {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            title: docTitle.trim() || "Untitled Document",
-            document_type: docType,
-            department: department || "General",
-            content: contentWithMeta,
-            layout_preset: layoutPreset,
-            custom_width_mm: layoutPreset === "CUSTOM" ? customWidthMm : null,
-            custom_height_mm: layoutPreset === "CUSTOM" ? customHeightMm : null,
-            authorization_role: targetAuthRole,
-            authorization_department: targetAuthDept,
-            authorization_user_name: targetAuthName.trim(),
-            expected_version: serverVersion,
-            autosave: true,
-          }),
-        },
-        actorUsername
-      );
-      if (res.status === 409) {
-        const d = (res.data as any) || {};
-        setAutosaveState("conflict");
-        setAutosaveError(
-          d.error ||
-            `Version conflict: server is at v${d.current_version ?? serverVersion + 1}. Reload latest version.`
-        );
-        return;
-      }
-      if (res.status === 423) {
-        const d = (res.data as any) || {};
-        setLockInfo({
-          lockedBy: d.locked_by || "another user",
-          expiresAt: d.expires_at || null,
-          isLockedByOther: true,
-        });
-        setAutosaveState("error");
-        setAutosaveError(d.error || "Document locked by another user.");
-        return;
-      }
-      if (!res.ok) {
-        const d = (res.data as any) || {};
-        setAutosaveState("error");
-        setAutosaveError(d.error || "Autosave failed.");
-        return;
-      }
-      const returnedVersion = (res.data as any)?.data?.current_version;
-      if (typeof returnedVersion === "number") setServerVersion(returnedVersion);
-      setAutosaveState("saved");
-      setAutosaveError(null);
-      setDirty(false);
-      setLastSavedAt(new Date());
-    } catch (err: any) {
-      setAutosaveState("error");
-      setAutosaveError(err?.message || "Network error during autosave.");
-    }
-  }, [
-    canAutoPersist,
-    documentId,
-    lockInfo.isLockedByOther,
-    isSaving,
-    getBlocksWithMeta,
-    docTitle,
-    docType,
-    department,
-    layoutPreset,
-    customWidthMm,
-    customHeightMm,
-    targetAuthRole,
-    targetAuthDept,
-    targetAuthName,
-    serverVersion,
-    actorUsername,
-  ]);
-
-  useEffect(() => {
-    if (!dirty || !canAutoPersist || lockInfo.isLockedByOther || autosaveState === "conflict") return;
-    const timer = setTimeout(() => {
-      performAutosave();
-    }, 2500);
-    return () => clearTimeout(timer);
-  }, [dirty, canAutoPersist, lockInfo.isLockedByOther, autosaveState, performAutosave]);
-
-  const reloadLatestFromServer = useCallback(async () => {
-    if (!documentId) return;
-    try {
-      const res = await apiFetch(
-        `/api/workspace-documents/${encodeURIComponent(documentId)}`,
-        {},
-        actorUsername
-      );
-      if (!res.ok) {
-        notify("Failed to reload latest document version.", "error");
-        return;
-      }
-      const d = (res.data as any)?.data || res.data;
-      if (!d) return;
-      const rawContent = Array.isArray(d.content)
-        ? d.content
-        : typeof d.content_json === "string"
-        ? JSON.parse(d.content_json || "[]")
-        : [];
-      const meta = extractDocumentMeta(rawContent);
-      hydrateImportedMeta(meta);
-      applyBlocks(stripMetaBlocks(rawContent), { history: false });
-      if (d.title) setDocTitle(d.title);
-      if (d.layout_preset) setLayoutPreset(d.layout_preset);
-      if (typeof d.current_version === "number") setServerVersion(d.current_version);
-      setDirty(false);
-      setAutosaveState("saved");
-      setAutosaveError(null);
-      notify(`Reloaded latest server revision (v${d.current_version || 1}).`, "success");
-    } catch {
-      notify("Error reloading latest server document.", "error");
-    }
-  }, [documentId, actorUsername, hydrateImportedMeta, applyBlocks, notify]);
-
-  const forceTakeEditLock = useCallback(async () => {
-    await acquireOrRefreshLock(true);
-    notify("Edit lock refreshed.", "info");
-  }, [acquireOrRefreshLock, notify]);
 
   const addCommentThread = useCallback(
     (blockId: string, text: string, selectedText = "") => {
@@ -1951,9 +1308,7 @@ export function useCanvaStudioState({
   );
 
   const tocEntries = useMemo(() => buildAutoTocEntries(paginatedPages, 3), [paginatedPages]);
-
   const outlineNodes = useMemo(() => buildDocumentOutline(blocks), [blocks]);
-
   const docStats = useMemo(
     () => computeDocumentStats(blocks, paginatedPages.length),
     [blocks, paginatedPages.length]
@@ -1993,8 +1348,7 @@ export function useCanvaStudioState({
       setActivePageNumber(target);
       const pageObj = paginatedPages.find((p) => p.pageNumber === target);
       const focusBlock =
-        pageObj?.blocks.find((b) => b.type !== "OFFICIAL_LETTERHEAD") ||
-        pageObj?.blocks[0];
+        pageObj?.blocks.find((b) => b.type !== "OFFICIAL_LETTERHEAD") || pageObj?.blocks[0];
       if (focusBlock) {
         setSelectedBlockId(focusBlock.id);
       }
@@ -2072,7 +1426,9 @@ export function useCanvaStudioState({
       };
       const pageBreak = buildBlock("PAGE_BREAK", isId, department, targetAuthDept, "PAGE_BREAK");
       const current = [...blocksRef.current];
-      const firstFooterIdx = current.findIndex((b) => b.type === "FOOTER" || b.type === "FOOTER_BLOCK");
+      const firstFooterIdx = current.findIndex(
+        (b) => b.type === "FOOTER" || b.type === "FOOTER_BLOCK"
+      );
       const maxInsertIdx = firstFooterIdx >= 0 ? firstFooterIdx : current.length;
 
       let insertIdx = maxInsertIdx;
@@ -2159,9 +1515,7 @@ export function useCanvaStudioState({
           : [
               {
                 ...buildBlock("TEXT", isId, department, targetAuthDept, "TEXT"),
-                content: isId
-                  ? "Salinan halaman baru..."
-                  : "Duplicated page content...",
+                content: isId ? "Salinan halaman baru..." : "Duplicated page content...",
               },
             ];
       const nextSlices = [...slices.slice(0, idx + 1), clonedSlice, ...slices.slice(idx + 1)];
@@ -2173,7 +1527,9 @@ export function useCanvaStudioState({
       setActivePageNumber(nextPageNum);
       lastPageJumpAtRef.current = Date.now();
       setTimeout(() => {
-        const pageEl = scrollRef.current?.querySelector<HTMLElement>(`[data-studio-page="${nextPageNum}"]`);
+        const pageEl = scrollRef.current?.querySelector<HTMLElement>(
+          `[data-studio-page="${nextPageNum}"]`
+        );
         if (pageEl) {
           pageEl.scrollIntoView({ behavior: "smooth", block: "start" });
         }
@@ -2218,7 +1574,9 @@ export function useCanvaStudioState({
       setActivePageNumber(toPageNumber);
       lastPageJumpAtRef.current = Date.now();
       setTimeout(() => {
-        const pageEl = scrollRef.current?.querySelector<HTMLElement>(`[data-studio-page="${toPageNumber}"]`);
+        const pageEl = scrollRef.current?.querySelector<HTMLElement>(
+          `[data-studio-page="${toPageNumber}"]`
+        );
         if (pageEl) {
           pageEl.scrollIntoView({ behavior: "smooth", block: "start" });
         }
@@ -2275,7 +1633,9 @@ export function useCanvaStudioState({
   );
 
   useEffect(() => {
-    setActiveMatchIndex((idx) => (findMatches.length === 0 ? 0 : Math.min(idx, findMatches.length - 1)));
+    setActiveMatchIndex((idx) =>
+      findMatches.length === 0 ? 0 : Math.min(idx, findMatches.length - 1)
+    );
   }, [findMatches.length]);
 
   const nextMatch = useCallback(() => {
@@ -2323,7 +1683,11 @@ export function useCanvaStudioState({
   }, [findQuery, replaceQuery, caseSensitive, applyBlocks, notify]);
 
   const printableWidthPx = useMemo(
-    () => Math.max(220, paperDims.widthPx - mmToPx(pageSetup.marginLeftMm) - mmToPx(pageSetup.marginRightMm)),
+    () =>
+      Math.max(
+        220,
+        paperDims.widthPx - mmToPx(pageSetup.marginLeftMm) - mmToPx(pageSetup.marginRightMm)
+      ),
     [paperDims.widthPx, pageSetup.marginLeftMm, pageSetup.marginRightMm]
   );
 
@@ -2392,7 +1756,11 @@ export function useCanvaStudioState({
         content: `Reference Data: ${chip}`,
       };
       const insertAt = blocksRef.current.length;
-      const next = [...blocksRef.current.slice(0, insertAt), newBlock, ...blocksRef.current.slice(insertAt)];
+      const next = [
+        ...blocksRef.current.slice(0, insertAt),
+        newBlock,
+        ...blocksRef.current.slice(insertAt),
+      ];
       applyBlocks(next);
       setSelectedBlockId(newBlock.id);
       notify(`Added paragraph block with ${chip}.`, "success");
@@ -2480,7 +1848,7 @@ export function useCanvaStudioState({
         return;
       }
       if (mod && !e.shiftKey && e.key.toLowerCase() === "z") {
-        if (isTyping) return; // let native input undo work
+        if (isTyping) return;
         e.preventDefault();
         undo();
         return;
@@ -2517,12 +1885,14 @@ export function useCanvaStudioState({
         deleteBlock(selectedBlockId);
         return;
       }
-      // Arrow-key micro-nudging (1px normal, 10px with Shift) when a block is selected and not typing
       if (
         !isTyping &&
         selectedBlockId &&
         viewMode === "edit" &&
-        (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown")
+        (e.key === "ArrowLeft" ||
+          e.key === "ArrowRight" ||
+          e.key === "ArrowUp" ||
+          e.key === "ArrowDown")
       ) {
         const blk = blocksRef.current.find((b) => b.id === selectedBlockId);
         if (
@@ -2565,7 +1935,24 @@ export function useCanvaStudioState({
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [handleSave, requestSubmitWithPreflight, undo, redo, duplicateBlock, deleteBlock, updateBlock, selectedBlockId, viewMode, quickInsertIndex, showShortcuts, showCloseConfirm, findOpen, pageSetupModalOpen, mailMergeOpen, compareModalOpen]);
+  }, [
+    handleSave,
+    requestSubmitWithPreflight,
+    undo,
+    redo,
+    duplicateBlock,
+    deleteBlock,
+    updateBlock,
+    selectedBlockId,
+    viewMode,
+    quickInsertIndex,
+    showShortcuts,
+    showCloseConfirm,
+    findOpen,
+    pageSetupModalOpen,
+    mailMergeOpen,
+    compareModalOpen,
+  ]);
 
   useEffect(() => {
     const cleanup = () => document.body.classList.remove("printing-workspace");
@@ -2576,7 +1963,6 @@ export function useCanvaStudioState({
     };
   }, []);
 
-  /* ---------- Zoom fit-to-width ---------- */
   const handleFitZoom = useCallback(() => {
     const scroller = scrollRef.current;
     if (!scroller) return;
@@ -2585,7 +1971,6 @@ export function useCanvaStudioState({
     setZoomLevel(Math.max(40, Math.min(150, fit)));
   }, [layoutPreset, customWidthMm, customHeightMm]);
 
-  /* ---------- Responsive Rail Toggles (Desktop + Mobile/Tablet Drawer) ---------- */
   const openLeftReviewPanel = useCallback(
     (tab: "PAGES" | "OUTLINE" | "REFS" | "COMMENTS" | "CHANGES" | "PREFLIGHT") => {
       setLeftReviewTab(tab);
@@ -2630,7 +2015,6 @@ export function useCanvaStudioState({
     }
   }, [layoutMode]);
 
-  /* ---------- Library filtering ---------- */
   const filteredLibrary = useMemo(() => {
     const q = libraryQuery.trim().toLowerCase();
     return LIBRARY_ITEMS.filter((item) => {
@@ -2645,13 +2029,15 @@ export function useCanvaStudioState({
     });
   }, [libraryQuery, sidebarTab]);
 
-  /* ---------- Signer Chain & Pre-Submission Readiness Checks ---------- */
   const isApproved = initialStatus === "APPROVED";
   const isEditable = viewMode === "edit" && !isApproved;
 
   const signerChain = useMemo<WorkspaceSignerStep[]>(() => {
     const sigBlocks = blocks.filter(
-      (b) => b.type === "SIGNATURE_COLUMN" || b.type === "SIGNATURE_STAMP" || b.type === "DUAL_SIGNATURE"
+      (b) =>
+        b.type === "SIGNATURE_COLUMN" ||
+        b.type === "SIGNATURE_STAMP" ||
+        b.type === "DUAL_SIGNATURE"
     );
     if (sigBlocks.length === 0) {
       return [
@@ -2682,7 +2068,8 @@ export function useCanvaStudioState({
   }, [blocks, isApproved, targetAuthName]);
 
   const readinessChecks = useMemo(() => {
-    const hasValidTitle = docTitle.trim().length >= 3 && docTitle.trim().toLowerCase() !== "untitled document";
+    const hasValidTitle =
+      docTitle.trim().length >= 3 && docTitle.trim().toLowerCase() !== "untitled document";
     const hasLetterhead = blocks.some((b) => b.type === "OFFICIAL_LETTERHEAD");
     const bodyBlocks = blocks.filter(
       (b) =>
@@ -2695,7 +2082,10 @@ export function useCanvaStudioState({
     );
     const hasBodyContent = bodyBlocks.length > 0;
     const sigBlocks = blocks.filter(
-      (b) => b.type === "SIGNATURE_COLUMN" || b.type === "SIGNATURE_STAMP" || b.type === "DUAL_SIGNATURE"
+      (b) =>
+        b.type === "SIGNATURE_COLUMN" ||
+        b.type === "SIGNATURE_STAMP" ||
+        b.type === "DUAL_SIGNATURE"
     );
     const hasExplicitSig = sigBlocks.length > 0;
 
@@ -2730,244 +2120,419 @@ export function useCanvaStudioState({
     ];
   }, [blocks, docTitle, targetAuthDept, targetAuthRole]);
 
-  const activeDeptConfig = DEPARTMENT_ROUTING_CONFIG[targetAuthDept] || DEPARTMENT_ROUTING_CONFIG.HR;
+  const activeDeptConfig = useMemo(
+    () => DEPARTMENT_ROUTING_CONFIG[targetAuthDept] || DEPARTMENT_ROUTING_CONFIG.HR,
+    [targetAuthDept]
+  );
 
-  return {
-    isId,
-    actorUsername,
-    actorRole,
-    documentId,
-    documentCode,
-    initialStatus,
-    versions,
-    events,
-    onClone,
-    onClose,
-    isSaving,
-    docTitle,
-    setDocTitle,
-    docType,
-    setDocType,
-    department,
-    setDepartment,
-    layoutPreset,
-    setLayoutPreset,
-    customWidthMm,
-    setCustomWidthMm,
-    customHeightMm,
-    setCustomHeightMm,
-    targetAuthRole,
-    setTargetAuthRole,
-    targetAuthDept,
-    setTargetAuthDept,
-    targetAuthName,
-    setTargetAuthName,
-    isHrFallbackRoute,
-    signerChain,
-    readinessChecks,
-    blocks,
-    displayBlocks,
-    getBlocksWithMeta,
-    setBlocksState,
-    blocksRef,
-    past,
-    future,
-    dirty,
-    setDirty,
-    lastSavedAt,
-    selectedBlockId,
-    setSelectedBlockId,
-    selectedBlock,
-    dragging,
-    resizing,
-    liveDimensions,
-    alignGuides,
-    selectionToolbar,
-    setSelectionToolbar,
-    dragBlockId,
-    setDragBlockId,
-    dropIndicator,
-    setDropIndicator,
-    hoveredBlockId,
-    setHoveredBlockId,
-    hoveredBlockRect,
-    setHoveredBlockRect,
-    tableResizing,
-    handleTableColResizeStart,
-    handleTableRowResizeStart,
-    sidebarTab,
-    setSidebarTab,
-    libraryQuery,
-    setLibraryQuery,
-    showLeftPanel,
-    setShowLeftPanel,
-    showRightPanel,
-    setShowRightPanel,
-    rightInspectorOpen,
-    setRightInspectorOpen,
-    showLeftReviewDrawer,
-    setShowLeftReviewDrawer,
-    activeRibbonTab,
-    setActiveRibbonTab,
-    ribbonCollapsed,
-    setRibbonCollapsed,
-    openLeftReviewPanel,
-    toggleLeftReviewRail,
-    toggleRightInspector,
-    zoomLevel,
-    setZoomLevel,
-    showGrid,
-    setShowGrid,
-    viewMode,
-    setViewMode,
-    layoutMode,
-    setLayoutMode,
-    showRuler,
-    setShowRuler,
-    showFormattingMarks,
-    setShowFormattingMarks,
-    markupDisplayMode,
-    setMarkupDisplayMode,
-    showMarginBalloons,
-    setShowMarginBalloons,
-    showStyleInspector,
-    setShowStyleInspector,
-    editingHeaderFooter,
-    setEditingHeaderFooter,
-    leftReviewTab,
-    setLeftReviewTab,
-    pageSetup,
-    updatePageSetup,
-    comments,
-    commentFilter,
-    setCommentFilter,
-    addCommentThread,
-    replyToComment,
-    toggleResolveComment,
-    deleteCommentThread,
-    trackedChanges,
-    isTrackChangesEnabled,
-    setIsTrackChangesEnabled,
-    acceptTrackedChange,
-    rejectTrackedChange,
-    acceptAllTrackedChanges,
-    rejectAllTrackedChanges,
-    footnotes,
-    addFootnote,
-    updateFootnote,
-    deleteFootnote,
-    endnotes,
-    addEndnote,
-    updateEndnote,
-    deleteEndnote,
-    bookmarks,
-    addBookmark,
-    deleteBookmark,
-    insertCrossReference,
-    applyStylePreset,
-    applyDocumentTheme,
-    refreshTocBlocks,
-    hydrateImportedMeta,
-    tocEntries,
-    serverVersion,
-    autosaveState,
-    autosaveError,
-    lockInfo,
-    performAutosave,
-    reloadLatestFromServer,
-    forceTakeEditLock,
-    paginatedPages,
-    activePageNumber,
-    setActivePageNumber,
-    lastPageJumpAtRef,
-    jumpToPage,
-    addNewPage,
-    duplicatePage,
-    reorderPages,
-    deletePage,
-    registerBlockHeight,
-    outlineNodes,
-    docStats,
-    jumpToBlock,
-    findOpen,
-    setFindOpen,
-    findQuery,
-    setFindQuery,
-    replaceQuery,
-    setReplaceQuery,
-    caseSensitive,
-    setCaseSensitive,
-    findMatches,
-    activeMatchIndex,
-    setActiveMatchIndex,
-    nextMatch,
-    prevMatch,
-    replaceCurrentMatch,
-    replaceAllMatches,
-    preflightReport,
-    preflightGuardOpen,
-    setPreflightGuardOpen,
-    requestSubmitWithPreflight,
-    mailMergeOpen,
-    setMailMergeOpen,
-    mailMergeSourceType,
-    setMailMergeSourceType,
-    mailMergeSearch,
-    setMailMergeSearch,
-    mailMergeRecords,
-    mailMergeLoading,
-    activeMergeRecord,
-    setActiveMergeRecord,
-    isMergePreview,
-    setIsMergePreview,
-    loadMailMergeSources,
-    insertMergeToken,
-    applyMergePermanently,
-    batchGenerateDrafts,
-    pageSetupModalOpen,
-    setPageSetupModalOpen,
-    compareModalOpen,
-    setCompareModalOpen,
-    quickInsertIndex,
-    setQuickInsertIndex,
-    showShortcuts,
-    setShowShortcuts,
-    showCloseConfirm,
-    setShowCloseConfirm,
-    isExportingPdf,
-    setIsExportingPdf,
-    notice,
-    setNotice,
-    sheetRef,
-    blocksContainerRef,
-    scrollRef,
-    docxInputRef,
-    notify,
-    applyBlocks,
-    handleChangeTargetDepartment,
-    handleChangeTargetRole,
-    undo,
-    redo,
-    updateBlock,
-    insertBlock,
-    deleteBlock,
-    duplicateBlock,
-    moveBlock,
-    reorderBlock,
-    resetBlockPosition,
-    snapBlockOnCanvas,
-    handleStartDrag,
-    handleStartResize,
-    handleWrapSelection,
-    handleTransformCase,
-    handleSave,
-    requestClose,
-    handleFitZoom,
-    filteredLibrary,
-    activeDeptConfig,
-    isApproved,
-    isEditable,
-  };
+  return useMemo(
+    () => ({
+      isId,
+      actorUsername,
+      actorRole,
+      documentId,
+      documentCode,
+      initialStatus,
+      versions,
+      events,
+      onClone,
+      onClose,
+      isSaving,
+      docTitle,
+      setDocTitle,
+      docType,
+      setDocType,
+      department,
+      setDepartment,
+      layoutPreset,
+      setLayoutPreset,
+      customWidthMm,
+      setCustomWidthMm,
+      customHeightMm,
+      setCustomHeightMm,
+      targetAuthRole,
+      setTargetAuthRole,
+      targetAuthDept,
+      setTargetAuthDept,
+      targetAuthName,
+      setTargetAuthName,
+      isHrFallbackRoute,
+      signerChain,
+      readinessChecks,
+      blocks,
+      displayBlocks,
+      getBlocksWithMeta,
+      setBlocksState,
+      blocksRef,
+      past,
+      future,
+      dirty,
+      setDirty,
+      lastSavedAt,
+      selectedBlockId,
+      setSelectedBlockId,
+      selectedBlock,
+      dragging,
+      resizing,
+      liveDimensions,
+      alignGuides,
+      selectionToolbar,
+      setSelectionToolbar,
+      dragBlockId,
+      setDragBlockId,
+      dropIndicator,
+      setDropIndicator,
+      tableResizing,
+      handleTableColResizeStart,
+      handleTableRowResizeStart,
+      sidebarTab,
+      setSidebarTab,
+      libraryQuery,
+      setLibraryQuery,
+      showLeftPanel,
+      setShowLeftPanel,
+      showRightPanel,
+      setShowRightPanel,
+      rightInspectorOpen,
+      setRightInspectorOpen,
+      showLeftReviewDrawer,
+      setShowLeftReviewDrawer,
+      activeRibbonTab,
+      setActiveRibbonTab,
+      ribbonCollapsed,
+      setRibbonCollapsed,
+      openLeftReviewPanel,
+      toggleLeftReviewRail,
+      toggleRightInspector,
+      zoomLevel,
+      setZoomLevel,
+      showGrid,
+      setShowGrid,
+      viewMode,
+      setViewMode,
+      layoutMode,
+      setLayoutMode,
+      showRuler,
+      setShowRuler,
+      showFormattingMarks,
+      setShowFormattingMarks,
+      markupDisplayMode,
+      setMarkupDisplayMode,
+      showMarginBalloons,
+      setShowMarginBalloons,
+      showStyleInspector,
+      setShowStyleInspector,
+      editingHeaderFooter,
+      setEditingHeaderFooter,
+      leftReviewTab,
+      setLeftReviewTab,
+      pageSetup,
+      updatePageSetup,
+      comments,
+      commentFilter,
+      setCommentFilter,
+      addCommentThread,
+      replyToComment,
+      toggleResolveComment,
+      deleteCommentThread,
+      trackedChanges,
+      isTrackChangesEnabled,
+      setIsTrackChangesEnabled,
+      acceptTrackedChange,
+      rejectTrackedChange,
+      acceptAllTrackedChanges,
+      rejectAllTrackedChanges,
+      footnotes,
+      addFootnote,
+      updateFootnote,
+      deleteFootnote,
+      endnotes,
+      addEndnote,
+      updateEndnote,
+      deleteEndnote,
+      bookmarks,
+      addBookmark,
+      deleteBookmark,
+      insertCrossReference,
+      applyStylePreset,
+      applyDocumentTheme,
+      refreshTocBlocks,
+      hydrateImportedMeta,
+      tocEntries,
+      serverVersion,
+      autosaveState,
+      autosaveError,
+      lockInfo,
+      performAutosave,
+      reloadLatestFromServer,
+      forceTakeEditLock,
+      paginatedPages,
+      activePageNumber,
+      setActivePageNumber,
+      lastPageJumpAtRef,
+      jumpToPage,
+      addNewPage,
+      duplicatePage,
+      reorderPages,
+      deletePage,
+      registerBlockHeight,
+      outlineNodes,
+      docStats,
+      jumpToBlock,
+      findOpen,
+      setFindOpen,
+      findQuery,
+      setFindQuery,
+      replaceQuery,
+      setReplaceQuery,
+      caseSensitive,
+      setCaseSensitive,
+      findMatches,
+      activeMatchIndex,
+      setActiveMatchIndex,
+      nextMatch,
+      prevMatch,
+      replaceCurrentMatch,
+      replaceAllMatches,
+      preflightReport,
+      preflightGuardOpen,
+      setPreflightGuardOpen,
+      requestSubmitWithPreflight,
+      mailMergeOpen,
+      setMailMergeOpen,
+      mailMergeSourceType,
+      setMailMergeSourceType,
+      mailMergeSearch,
+      setMailMergeSearch,
+      mailMergeRecords,
+      mailMergeLoading,
+      activeMergeRecord,
+      setActiveMergeRecord,
+      isMergePreview,
+      setIsMergePreview,
+      loadMailMergeSources,
+      insertMergeToken,
+      applyMergePermanently,
+      batchGenerateDrafts,
+      pageSetupModalOpen,
+      setPageSetupModalOpen,
+      compareModalOpen,
+      setCompareModalOpen,
+      quickInsertIndex,
+      setQuickInsertIndex,
+      showShortcuts,
+      setShowShortcuts,
+      showCloseConfirm,
+      setShowCloseConfirm,
+      isExportingPdf,
+      setIsExportingPdf,
+      notice,
+      setNotice,
+      sheetRef,
+      blocksContainerRef,
+      scrollRef,
+      docxInputRef,
+      notify,
+      applyBlocks,
+      handleChangeTargetDepartment,
+      handleChangeTargetRole,
+      undo,
+      redo,
+      updateBlock,
+      insertBlock,
+      deleteBlock,
+      duplicateBlock,
+      moveBlock,
+      reorderBlock,
+      resetBlockPosition,
+      snapBlockOnCanvas,
+      handleStartDrag,
+      handleStartResize,
+      handleWrapSelection,
+      handleTransformCase,
+      handleSave,
+      requestClose,
+      handleFitZoom,
+      filteredLibrary,
+      activeDeptConfig,
+      isApproved,
+      isEditable,
+    }),
+    [
+      isId,
+      actorUsername,
+      actorRole,
+      documentId,
+      documentCode,
+      initialStatus,
+      versions,
+      events,
+      onClone,
+      onClose,
+      isSaving,
+      docTitle,
+      docType,
+      department,
+      layoutPreset,
+      customWidthMm,
+      customHeightMm,
+      targetAuthRole,
+      targetAuthDept,
+      targetAuthName,
+      isHrFallbackRoute,
+      signerChain,
+      readinessChecks,
+      blocks,
+      displayBlocks,
+      getBlocksWithMeta,
+      past,
+      future,
+      dirty,
+      lastSavedAt,
+      selectedBlockId,
+      selectedBlock,
+      dragging,
+      resizing,
+      liveDimensions,
+      alignGuides,
+      selectionToolbar,
+      setSelectionToolbar,
+      dragBlockId,
+      setDragBlockId,
+      dropIndicator,
+      setDropIndicator,
+      tableResizing,
+      handleTableColResizeStart,
+      handleTableRowResizeStart,
+      sidebarTab,
+      libraryQuery,
+      showLeftPanel,
+      showRightPanel,
+      rightInspectorOpen,
+      showLeftReviewDrawer,
+      activeRibbonTab,
+      ribbonCollapsed,
+      openLeftReviewPanel,
+      toggleLeftReviewRail,
+      toggleRightInspector,
+      zoomLevel,
+      showGrid,
+      viewMode,
+      layoutMode,
+      showRuler,
+      showFormattingMarks,
+      markupDisplayMode,
+      showMarginBalloons,
+      showStyleInspector,
+      editingHeaderFooter,
+      leftReviewTab,
+      pageSetup,
+      updatePageSetup,
+      comments,
+      commentFilter,
+      addCommentThread,
+      replyToComment,
+      toggleResolveComment,
+      deleteCommentThread,
+      trackedChanges,
+      isTrackChangesEnabled,
+      acceptTrackedChange,
+      rejectTrackedChange,
+      acceptAllTrackedChanges,
+      rejectAllTrackedChanges,
+      footnotes,
+      addFootnote,
+      updateFootnote,
+      deleteFootnote,
+      endnotes,
+      addEndnote,
+      updateEndnote,
+      deleteEndnote,
+      bookmarks,
+      addBookmark,
+      deleteBookmark,
+      insertCrossReference,
+      applyStylePreset,
+      applyDocumentTheme,
+      refreshTocBlocks,
+      hydrateImportedMeta,
+      tocEntries,
+      serverVersion,
+      autosaveState,
+      autosaveError,
+      lockInfo,
+      performAutosave,
+      reloadLatestFromServer,
+      forceTakeEditLock,
+      paginatedPages,
+      activePageNumber,
+      jumpToPage,
+      addNewPage,
+      duplicatePage,
+      reorderPages,
+      deletePage,
+      registerBlockHeight,
+      outlineNodes,
+      docStats,
+      jumpToBlock,
+      findOpen,
+      findQuery,
+      replaceQuery,
+      caseSensitive,
+      findMatches,
+      activeMatchIndex,
+      nextMatch,
+      prevMatch,
+      replaceCurrentMatch,
+      replaceAllMatches,
+      preflightReport,
+      preflightGuardOpen,
+      requestSubmitWithPreflight,
+      mailMergeOpen,
+      mailMergeSourceType,
+      mailMergeSearch,
+      mailMergeRecords,
+      mailMergeLoading,
+      activeMergeRecord,
+      isMergePreview,
+      loadMailMergeSources,
+      insertMergeToken,
+      applyMergePermanently,
+      batchGenerateDrafts,
+      pageSetupModalOpen,
+      compareModalOpen,
+      quickInsertIndex,
+      showShortcuts,
+      showCloseConfirm,
+      isExportingPdf,
+      notice,
+      notify,
+      applyBlocks,
+      handleChangeTargetDepartment,
+      handleChangeTargetRole,
+      undo,
+      redo,
+      updateBlock,
+      insertBlock,
+      deleteBlock,
+      duplicateBlock,
+      moveBlock,
+      reorderBlock,
+      resetBlockPosition,
+      snapBlockOnCanvas,
+      handleStartDrag,
+      handleStartResize,
+      handleWrapSelection,
+      handleTransformCase,
+      handleSave,
+      requestClose,
+      handleFitZoom,
+      filteredLibrary,
+      activeDeptConfig,
+      isApproved,
+      isEditable,
+    ]
+  );
 }
 
 export type CanvaStudioState = ReturnType<typeof useCanvaStudioState>;

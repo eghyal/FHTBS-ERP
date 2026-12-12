@@ -31,80 +31,232 @@ try {
   if (!colNames.has("pinned_by")) {
     db.exec("ALTER TABLE chat_messages ADD COLUMN pinned_by TEXT;");
   }
+  const threadCols = db.prepare("PRAGMA table_info(chat_threads)").all() as any[];
+  if (!threadCols.some((c) => c.name === "updated_at")) {
+    db.exec("ALTER TABLE chat_threads ADD COLUMN updated_at TEXT;");
+  }
 } catch (e) {
   // Ignore if already exists
 }
 
+function normUserKey(u: unknown): string {
+  return String(u || "").trim().toLowerCase();
+}
+
+function sameUserKey(a: unknown, b: unknown): boolean {
+  const ka = normUserKey(a);
+  const kb = normUserKey(b);
+  return ka.length > 0 && ka === kb;
+}
+
+function resolveCanonicalUsername(raw: unknown): string {
+  const clean = String(raw || "").trim();
+  if (!clean) return "";
+  try {
+    const row = db
+      .prepare("SELECT username FROM users WHERE LOWER(TRIM(username)) = LOWER(TRIM(?)) LIMIT 1")
+      .get(clean) as { username: string } | undefined;
+    if (row?.username) return row.username;
+  } catch {}
+  return clean;
+}
+
+function parseReadBy(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  const trimmed = String(raw).trim();
+  if (!trimmed) return [];
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) {
+      return parsed.map((x) => String(x || "").trim()).filter(Boolean);
+    }
+  } catch {}
+  return trimmed
+    .split(",")
+    .map((x) => x.replace(/[\[\]"'\s]/g, ""))
+    .filter(Boolean);
+}
+
+function hasUserReadMessage(readByRaw: string | null | undefined, username: string): boolean {
+  const targetKey = normUserKey(username);
+  if (!targetKey) return false;
+  return parseReadBy(readByRaw).some((entry) => normUserKey(entry) === targetKey);
+}
+
+function healDirectThreadParticipants(threadId: string) {
+  try {
+    const thread = db
+      .prepare("SELECT id, is_group, created_by FROM chat_threads WHERE id = ?")
+      .get(threadId) as { id: string; is_group: number; created_by?: string | null } | undefined;
+    if (!thread || Number(thread.is_group) === 1) return;
+
+    const existingParts = db
+      .prepare("SELECT username FROM chat_participants WHERE thread_id = ?")
+      .all(threadId) as Array<{ username: string }>;
+
+    const msgSenders = db
+      .prepare(
+        "SELECT DISTINCT sender_username FROM chat_messages WHERE thread_id = ? AND LOWER(TRIM(sender_username)) != 'system'",
+      )
+      .all(threadId) as Array<{ sender_username: string }>;
+
+    const candidateRaw: string[] = [];
+    for (const p of existingParts) {
+      if (p.username) candidateRaw.push(p.username);
+    }
+    for (const m of msgSenders) {
+      if (m.sender_username) candidateRaw.push(m.sender_username);
+    }
+    if (thread.created_by && !sameUserKey(thread.created_by, "system")) {
+      candidateRaw.push(thread.created_by);
+    }
+
+    const canonicalByKey = new Map<string, string>();
+    for (const raw of candidateRaw) {
+      const canonical = resolveCanonicalUsername(raw);
+      const key = normUserKey(canonical);
+      if (key && !canonicalByKey.has(key)) {
+        canonicalByKey.set(key, canonical);
+      }
+    }
+
+    // Only repair if missing entries or case-mismatches exist (up to 2 users for 1-on-1 DM)
+    const canonicalList = Array.from(canonicalByKey.values()).slice(0, 2);
+    if (canonicalList.length === 0) return;
+
+    const existingSet = new Set(existingParts.map((p) => p.username));
+    const needsSync =
+      existingParts.length !== canonicalList.length ||
+      canonicalList.some((u) => !existingSet.has(u));
+
+    if (needsSync) {
+      db.transaction(() => {
+        for (const oldPart of existingParts) {
+          if (!canonicalList.includes(oldPart.username)) {
+            db.prepare(
+              "DELETE FROM chat_participants WHERE thread_id = ? AND username = ?",
+            ).run(threadId, oldPart.username);
+          }
+        }
+        for (const u of canonicalList) {
+          db.prepare(
+            "INSERT OR IGNORE INTO chat_participants (thread_id, username) VALUES (?, ?)",
+          ).run(threadId, u);
+        }
+      })();
+    }
+  } catch (err) {
+    console.warn("[Chat] Direct thread self-heal notice:", err);
+  }
+}
+
+function emitChatRefreshToThread(threadId: string) {
+  try {
+    const io = (global as any).io;
+    if (!io || !threadId) return;
+    const members = db
+      .prepare("SELECT username FROM chat_participants WHERE thread_id = ?")
+      .all(threadId) as Array<{ username: string }>;
+    for (const m of members) {
+      const canonical = resolveCanonicalUsername(m.username);
+      if (canonical) {
+        io.to(`user:${canonical}`).emit("team:chat:refresh", { threadId });
+      }
+      if (m.username && m.username !== canonical) {
+        io.to(`user:${m.username}`).emit("team:chat:refresh", { threadId });
+      }
+    }
+  } catch {}
+}
+
 function getAuthUsername(req: any): string | null {
-  return req.username || req.user?.username || (req.headers?.["x-user-email"] as string) || (req.headers?.["remote-user"] as string) || null;
+  const raw =
+    req.username ||
+    req.user?.username ||
+    (req.headers?.["x-user-email"] as string) ||
+    (req.headers?.["remote-user"] as string) ||
+    null;
+  if (!raw) return null;
+  const resolved = resolveCanonicalUsername(raw);
+  return resolved || null;
 }
 
 chatRouter.get("/api/chat/unread", (req, res) => {
   try {
     const username = getAuthUsername(req);
     if (!username) return res.status(401).json({ error: "Unauthorized" });
-    const row = db
-      .prepare(
-        `
-    SELECT COUNT(*) as unread_count
-    FROM chat_messages m
-    JOIN chat_participants p ON m.thread_id = p.thread_id
-    WHERE p.username = ?
-      AND m.sender_username != ?
-      AND COALESCE(m.is_deleted, 0) = 0
-      AND (m.read_by NOT LIKE '%' || ? || '%' OR m.read_by IS NULL)
-  `,
-      )
-      .get(username, username, username) as { unread_count: number } | undefined;
 
-    const unreadCount = row?.unread_count || 0;
+    // Heal any DM thread missing a participant record where this user sent/created messages
+    try {
+      const brokenDmThreads = db
+        .prepare(
+          `SELECT DISTINCT t.id
+           FROM chat_threads t
+           LEFT JOIN chat_participants cp ON cp.thread_id = t.id AND LOWER(TRIM(cp.username)) = LOWER(TRIM(?))
+           WHERE t.is_group = 0
+             AND cp.username IS NULL
+             AND (
+               LOWER(TRIM(COALESCE(t.created_by, ''))) = LOWER(TRIM(?))
+               OR EXISTS (
+                 SELECT 1 FROM chat_messages m
+                 WHERE m.thread_id = t.id AND LOWER(TRIM(m.sender_username)) = LOWER(TRIM(?))
+               )
+             )`,
+        )
+        .all(username, username, username) as Array<{ id: string }>;
+      for (const bt of brokenDmThreads) {
+        healDirectThreadParticipants(bt.id);
+      }
+    } catch {}
 
-    const senderRows = db
+    const candidateMsgs = db
       .prepare(
-        `
-    SELECT m.sender_username, COUNT(*) as count
-    FROM chat_messages m
-    JOIN chat_participants p ON m.thread_id = p.thread_id
-    WHERE p.username = ?
-      AND m.sender_username != ?
-      AND COALESCE(m.is_deleted, 0) = 0
-      AND (m.read_by NOT LIKE '%' || ? || '%' OR m.read_by IS NULL)
-    GROUP BY m.sender_username
-  `,
+        `SELECT m.id, m.thread_id, m.sender_username, m.content, m.file_name, m.file_type, m.read_by, m.created_at,
+                u.username as canonical_sender,
+                u.avatar_url as sender_avatar_url,
+                COALESCE(u.name, m.sender_username) as sender_name
+         FROM chat_messages m
+         JOIN chat_participants p ON m.thread_id = p.thread_id
+         LEFT JOIN users u ON LOWER(TRIM(u.username)) = LOWER(TRIM(m.sender_username))
+         WHERE LOWER(TRIM(p.username)) = LOWER(TRIM(?))
+           AND LOWER(TRIM(m.sender_username)) != LOWER(TRIM(?))
+           AND COALESCE(m.is_deleted, 0) = 0
+         ORDER BY m.created_at DESC, m.rowid DESC`,
       )
-      .all(username, username, username) as { sender_username: string; count: number }[];
+      .all(username, username) as any[];
+
+    const unreadMsgs = candidateMsgs.filter((m) => !hasUserReadMessage(m.read_by, username));
+    const unreadCount = unreadMsgs.length;
 
     const unreadBySender: Record<string, number> = {};
-    for (const r of senderRows) {
-      if (r.sender_username) {
-        unreadBySender[r.sender_username] = r.count;
+    for (const m of unreadMsgs) {
+      const senderKey = m.canonical_sender || resolveCanonicalUsername(m.sender_username) || m.sender_username;
+      if (senderKey) {
+        unreadBySender[senderKey] = (unreadBySender[senderKey] || 0) + 1;
       }
     }
 
-    const latestMsg = db
-      .prepare(
-        `
-    SELECT m.id, m.thread_id, m.sender_username, m.content, m.file_name, m.file_type, m.created_at,
-           u.avatar_url as sender_avatar_url, COALESCE(u.name, m.sender_username) as sender_name
-    FROM chat_messages m
-    JOIN chat_participants p ON m.thread_id = p.thread_id
-    LEFT JOIN users u ON LOWER(TRIM(u.username)) = LOWER(TRIM(m.sender_username))
-    WHERE p.username = ?
-      AND m.sender_username != ?
-      AND COALESCE(m.is_deleted, 0) = 0
-      AND (m.read_by NOT LIKE '%' || ? || '%' OR m.read_by IS NULL)
-    ORDER BY m.created_at DESC
-    LIMIT 1
-  `,
-      )
-      .get(username, username, username) as any;
+    const firstUnread = unreadMsgs[0];
+    const latestMsg = firstUnread
+      ? {
+          id: firstUnread.id,
+          thread_id: firstUnread.thread_id,
+          sender_username: firstUnread.canonical_sender || firstUnread.sender_username,
+          content: firstUnread.content,
+          file_name: firstUnread.file_name,
+          file_type: firstUnread.file_type,
+          created_at: firstUnread.created_at,
+          sender_avatar_url: firstUnread.sender_avatar_url || null,
+          sender_name: firstUnread.sender_name,
+        }
+      : null;
 
     res.json({
       success: true,
       count: unreadCount,
       unread_count: unreadCount,
       unread_by_sender: unreadBySender,
-      latest_message: latestMsg || null,
+      latest_message: latestMsg,
     });
   } catch (e) {
     console.error(e);
@@ -117,30 +269,121 @@ chatRouter.get("/api/chat/threads", (req, res) => {
     const username = getAuthUsername(req);
     if (!username) return res.status(401).json({ error: "Unauthorized" });
 
+    // Heal DM threads involving the current user (by participant, message history, or creator)
+    const relevantDmIds = db
+      .prepare(
+        `SELECT DISTINCT t.id
+         FROM chat_threads t
+         LEFT JOIN chat_participants cp ON cp.thread_id = t.id
+         WHERE t.is_group = 0
+           AND (
+             LOWER(TRIM(COALESCE(cp.username, ''))) = LOWER(TRIM(?))
+             OR LOWER(TRIM(COALESCE(t.created_by, ''))) = LOWER(TRIM(?))
+             OR EXISTS (
+               SELECT 1 FROM chat_messages m
+               WHERE m.thread_id = t.id AND LOWER(TRIM(m.sender_username)) = LOWER(TRIM(?))
+             )
+           )`,
+      )
+      .all(username, username, username) as Array<{ id: string }>;
+
+    for (const dm of relevantDmIds) {
+      healDirectThreadParticipants(dm.id);
+    }
+
+    // Also heal any DM the user participates in that might be missing the peer participant
+    const userGroupDmIds = db
+      .prepare(
+        `SELECT DISTINCT t.id
+         FROM chat_threads t
+         JOIN chat_participants p ON t.id = p.thread_id
+         WHERE t.is_group = 0 AND LOWER(TRIM(p.username)) = LOWER(TRIM(?))`,
+      )
+      .all(username) as Array<{ id: string }>;
+    for (const dm of userGroupDmIds) {
+      healDirectThreadParticipants(dm.id);
+    }
+
     const threads = db
       .prepare(
         `
-       SELECT t.*, 
-       (SELECT COUNT(*) FROM chat_participants cp2 WHERE cp2.thread_id = t.id) as participant_count,
-       (SELECT content FROM chat_messages m WHERE m.thread_id = t.id ORDER BY created_at DESC LIMIT 1) as last_message,
-       (SELECT file_name FROM chat_messages m WHERE m.thread_id = t.id ORDER BY created_at DESC LIMIT 1) as last_message_file_name,
-       (SELECT file_type FROM chat_messages m WHERE m.thread_id = t.id ORDER BY created_at DESC LIMIT 1) as last_message_file_type,
-       (SELECT created_at FROM chat_messages m WHERE m.thread_id = t.id ORDER BY created_at DESC LIMIT 1) as last_message_time,
-       (SELECT sender_username FROM chat_messages m WHERE m.thread_id = t.id ORDER BY created_at DESC LIMIT 1) as last_message_sender,
-       (SELECT COUNT(*) FROM chat_messages m WHERE m.thread_id = t.id AND COALESCE(m.is_deleted, 0) = 0 AND m.sender_username != ? AND (m.read_by NOT LIKE '%' || ? || '%' OR m.read_by IS NULL)) as unread_count
+       SELECT t.*,
+       (SELECT content FROM chat_messages m WHERE m.thread_id = t.id ORDER BY created_at DESC, rowid DESC LIMIT 1) as last_message,
+       (SELECT file_name FROM chat_messages m WHERE m.thread_id = t.id ORDER BY created_at DESC, rowid DESC LIMIT 1) as last_message_file_name,
+       (SELECT file_type FROM chat_messages m WHERE m.thread_id = t.id ORDER BY created_at DESC, rowid DESC LIMIT 1) as last_message_file_type,
+       (SELECT created_at FROM chat_messages m WHERE m.thread_id = t.id ORDER BY created_at DESC, rowid DESC LIMIT 1) as last_message_time,
+       (SELECT sender_username FROM chat_messages m WHERE m.thread_id = t.id ORDER BY created_at DESC, rowid DESC LIMIT 1) as last_message_sender
        FROM chat_threads t
-       JOIN chat_participants p ON t.id = p.thread_id
-       WHERE p.username = ?
-       ORDER BY COALESCE((SELECT MAX(created_at) FROM chat_messages m WHERE m.thread_id = t.id), t.created_at) DESC
+       WHERE t.id IN (
+         SELECT DISTINCT thread_id
+         FROM chat_participants
+         WHERE LOWER(TRIM(username)) = LOWER(TRIM(?))
+       )
+       ORDER BY COALESCE((SELECT MAX(created_at) FROM chat_messages m WHERE m.thread_id = t.id), t.updated_at, t.created_at) DESC
      `,
       )
-      .all(username, username, username) as any[];
+      .all(username) as any[];
 
-    for (let t of threads) {
-      t.participants = db
-        .prepare("SELECT username FROM chat_participants WHERE thread_id = ?")
-        .all(t.id)
-        .map((x: any) => x.username);
+    const unreadStmt = db.prepare(
+      `SELECT read_by FROM chat_messages
+       WHERE thread_id = ?
+         AND COALESCE(is_deleted, 0) = 0
+         AND LOWER(TRIM(sender_username)) != LOWER(TRIM(?))`,
+    );
+
+    const participantRowsStmt = db.prepare(
+      `SELECT cp.username as raw_username,
+              u.username as canonical_username,
+              u.name,
+              u.role,
+              u.level,
+              u.avatar_url
+       FROM chat_participants cp
+       LEFT JOIN users u ON LOWER(TRIM(u.username)) = LOWER(TRIM(cp.username))
+       WHERE cp.thread_id = ?`,
+    );
+
+    for (const t of threads) {
+      const partRows = participantRowsStmt.all(t.id) as Array<{
+        raw_username: string;
+        canonical_username?: string | null;
+        name?: string | null;
+        role?: string | null;
+        level?: string | null;
+        avatar_url?: string | null;
+      }>;
+
+      const seenKeys = new Set<string>();
+      const participants: string[] = [];
+      const participantProfiles: Array<{
+        username: string;
+        name: string;
+        role: string;
+        level?: string;
+        avatar_url?: string | null;
+      }> = [];
+
+      for (const row of partRows) {
+        const uname = row.canonical_username || row.raw_username;
+        const key = normUserKey(uname);
+        if (!key || seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        participants.push(uname);
+        participantProfiles.push({
+          username: uname,
+          name: row.name || uname,
+          role: row.role || "STAFF",
+          level: row.level || undefined,
+          avatar_url: row.avatar_url || null,
+        });
+      }
+
+      t.participants = participants;
+      t.participant_profiles = participantProfiles;
+      t.participant_count = participants.length;
+
+      const msgReadRows = unreadStmt.all(t.id, username) as Array<{ read_by?: string | null }>;
+      t.unread_count = msgReadRows.filter((r) => !hasUserReadMessage(r.read_by, username)).length;
     }
 
     res.json(threads);
@@ -150,20 +393,29 @@ chatRouter.get("/api/chat/threads", (req, res) => {
   }
 });
 
-function findOrCreateDirectThread(userA: string, userB: string): string {
+function findOrCreateDirectThread(rawUserA: string, rawUserB: string): string {
+  const userA = resolveCanonicalUsername(rawUserA);
+  const userB = resolveCanonicalUsername(rawUserB);
+  if (!userA || !userB || sameUserKey(userA, userB)) {
+    throw new Error("Direct message requires two distinct users");
+  }
+
+  // Look for existing 1-on-1 DM containing both users (or a repairable single-row legacy DM with no 3rd party)
   const existing = db
     .prepare(
       `
      SELECT t.id FROM chat_threads t
-     JOIN chat_participants p1 ON t.id = p1.thread_id AND LOWER(p1.username) = LOWER(?)
-     JOIN chat_participants p2 ON t.id = p2.thread_id AND LOWER(p2.username) = LOWER(?)
+     JOIN chat_participants p1 ON t.id = p1.thread_id AND LOWER(TRIM(p1.username)) = LOWER(TRIM(?))
+     JOIN chat_participants p2 ON t.id = p2.thread_id AND LOWER(TRIM(p2.username)) = LOWER(TRIM(?))
      WHERE t.is_group = 0
+       AND (SELECT COUNT(DISTINCT LOWER(TRIM(cp.username))) FROM chat_participants cp WHERE cp.thread_id = t.id) <= 2
      LIMIT 1
    `,
     )
     .get(userA, userB) as any;
 
   if (existing?.id) {
+    healDirectThreadParticipants(existing.id);
     return existing.id;
   }
 
@@ -172,8 +424,7 @@ function findOrCreateDirectThread(userA: string, userB: string): string {
     "INSERT INTO chat_threads (id, name, is_group, created_by) VALUES (?, ?, 0, ?)",
   ).run(id, null, userA);
 
-  const uniqueUsers = Array.from(new Set([userA, userB]));
-  for (const u of uniqueUsers) {
+  for (const u of [userA, userB]) {
     db.prepare(
       "INSERT OR IGNORE INTO chat_participants (thread_id, username) VALUES (?, ?)",
     ).run(id, u);
@@ -187,27 +438,41 @@ chatRouter.post("/api/chat/threads", (req, res) => {
     const username = getAuthUsername(req);
     if (!username) return res.status(401).json({ error: "Unauthorized" });
 
-    const safeParticipants = Array.isArray(participants) ? [...participants] : [];
-    if (!safeParticipants.includes(username)) {
-      safeParticipants.push(username);
-    }
+    const seenKeys = new Set<string>();
+    const safeParticipants: string[] = [];
 
-    if (!is_group && safeParticipants.length === 2) {
-      const existing = db
-        .prepare(
-          `
-       SELECT t.id FROM chat_threads t
-       JOIN chat_participants p1 ON t.id = p1.thread_id AND LOWER(p1.username) = LOWER(?)
-       JOIN chat_participants p2 ON t.id = p2.thread_id AND LOWER(p2.username) = LOWER(?)
-       WHERE t.is_group = 0
-       LIMIT 1
-     `,
-        )
-        .get(safeParticipants[0], safeParticipants[1]) as any;
+    const addUnique = (rawUser: unknown) => {
+      const canonical = resolveCanonicalUsername(rawUser);
+      const key = normUserKey(canonical);
+      if (!key || seenKeys.has(key)) return;
+      seenKeys.add(key);
+      safeParticipants.push(canonical);
+    };
 
-      if (existing) {
-        return res.json({ success: true, id: existing.id });
+    if (Array.isArray(participants)) {
+      for (const p of participants) {
+        addUnique(p);
       }
+    }
+    addUnique(username);
+
+    const isGroupChat = Boolean(is_group) || safeParticipants.length > 2;
+
+    if (!isGroupChat) {
+      if (safeParticipants.length !== 2) {
+        return res
+          .status(400)
+          .json({ error: "Direct message requires one other teammate" });
+      }
+      const peer = safeParticipants.find((p) => !sameUserKey(p, username));
+      if (!peer) {
+        return res
+          .status(400)
+          .json({ error: "Cannot start a direct message with yourself" });
+      }
+      const dmId = db.transaction(() => findOrCreateDirectThread(username, peer))();
+      emitChatRefreshToThread(dmId);
+      return res.json({ success: true, id: dmId });
     }
 
     const id = "THR-" + crypto.randomUUID();
@@ -215,15 +480,16 @@ chatRouter.post("/api/chat/threads", (req, res) => {
     db.transaction(() => {
       db.prepare(
         "INSERT INTO chat_threads (id, name, is_group, created_by) VALUES (?, ?, ?, ?)",
-      ).run(id, name || null, is_group ? 1 : 0, username);
+      ).run(id, name ? String(name).trim() || null : null, 1, username);
 
-      for (let p of safeParticipants) {
+      for (const p of safeParticipants) {
         db.prepare(
           "INSERT OR IGNORE INTO chat_participants (thread_id, username) VALUES (?, ?)",
         ).run(id, p);
       }
     })();
 
+    emitChatRefreshToThread(id);
     res.json({ success: true, id });
   } catch (e) {
     console.error(e);
@@ -247,13 +513,23 @@ chatRouter.post("/api/chat/threads/:id/participants", (req, res) => {
         .status(400)
         .json({ error: "Invalid thread or not a group" });
 
+    const currentParts = db
+      .prepare("SELECT username FROM chat_participants WHERE thread_id = ?")
+      .all(req.params.id) as Array<{ username: string }>;
+    const existingKeys = new Set(currentParts.map((p) => normUserKey(p.username)));
+
     db.transaction(() => {
-      for (let u of (users || [])) {
+      for (const rawUser of Array.isArray(users) ? users : []) {
+        const canonical = resolveCanonicalUsername(rawUser);
+        const key = normUserKey(canonical);
+        if (!key || existingKeys.has(key)) continue;
+        existingKeys.add(key);
         db.prepare(
           "INSERT OR IGNORE INTO chat_participants (thread_id, username) VALUES (?, ?)",
-        ).run(req.params.id, u);
+        ).run(req.params.id, canonical);
       }
     })();
+    emitChatRefreshToThread(req.params.id);
     res.json({ success: true });
   } catch (e) {
     console.error(e);
@@ -280,9 +556,10 @@ chatRouter.delete("/api/chat/threads/:id/participants/:username", (req, res) => 
         .json({ error: "Invalid thread or not a group" });
 
     db.prepare(
-      "DELETE FROM chat_participants WHERE thread_id = ? AND username = ?",
+      "DELETE FROM chat_participants WHERE thread_id = ? AND LOWER(TRIM(username)) = LOWER(TRIM(?))",
     ).run(threadId, targetUser);
 
+    emitChatRefreshToThread(threadId);
     res.json({ success: true });
   } catch (e) {
     console.error(e);
@@ -309,13 +586,14 @@ chatRouter.delete("/api/chat/threads/:id", (req, res) => {
     }
 
     const roleUpper = ((req as any).userRole || "").toUpperCase();
-    const isOwner = thread.created_by && thread.created_by.toLowerCase() === username.toLowerCase();
+    const isOwner = Boolean(thread.created_by && sameUserKey(thread.created_by, username));
     const isExecutive = ["FC", "ADMIN", "SUPERADMIN", "BOD", "DIRECTOR"].includes(roleUpper);
 
     if (!isOwner && !isExecutive) {
       return res.status(403).json({ error: "Only the thread creator or an administrator can delete this thread" });
     }
 
+    emitChatRefreshToThread(threadId);
     db.prepare("DELETE FROM chat_messages WHERE thread_id = ?").run(threadId);
     db.prepare("DELETE FROM chat_participants WHERE thread_id = ?").run(threadId);
     db.prepare("DELETE FROM chat_threads WHERE id = ?").run(threadId);
@@ -328,12 +606,17 @@ chatRouter.delete("/api/chat/threads/:id", (req, res) => {
 
 chatRouter.get("/api/chat/threads/:id/messages", (req, res) => {
   try {
+    const username = getAuthUsername(req);
+    if (!username) return res.status(401).json({ error: "Unauthorized" });
+
+    healDirectThreadParticipants(req.params.id);
+
     const messages = db
       .prepare(
         `SELECT m.*, u.avatar_url as sender_avatar_url, COALESCE(u.name, m.sender_username) as sender_name
          FROM chat_messages m
          LEFT JOIN users u ON LOWER(TRIM(u.username)) = LOWER(TRIM(m.sender_username))
-         WHERE m.thread_id = ? ORDER BY m.created_at ASC`,
+         WHERE m.thread_id = ? ORDER BY m.created_at ASC, m.rowid ASC`,
       )
       .all(req.params.id);
     res.json(messages);
@@ -350,26 +633,29 @@ chatRouter.post("/api/chat/threads/:id/read", (req, res) => {
 
     const messages = db
       .prepare(
-        "SELECT id, read_by FROM chat_messages WHERE thread_id = ? AND sender_username != ? AND (read_by IS NULL OR read_by NOT LIKE '%' || ? || '%')",
+        "SELECT id, read_by FROM chat_messages WHERE thread_id = ? AND LOWER(TRIM(sender_username)) != LOWER(TRIM(?)) AND COALESCE(is_deleted, 0) = 0",
       )
-      .all(req.params.id, username, username) as any[];
+      .all(req.params.id, username) as any[];
 
     const updateStmt = db.prepare(
       "UPDATE chat_messages SET read_by = ? WHERE id = ?",
     );
 
+    let changed = false;
     db.transaction(() => {
       for (const msg of messages) {
-        let currentArr: string[] = [];
-        try {
-          currentArr = JSON.parse(msg.read_by || "[]");
-        } catch (e) {}
-        if (!currentArr.includes(username)) {
+        if (!hasUserReadMessage(msg.read_by, username)) {
+          const currentArr = parseReadBy(msg.read_by);
           currentArr.push(username);
           updateStmt.run(JSON.stringify(currentArr), msg.id);
+          changed = true;
         }
       }
     })();
+
+    if (changed) {
+      emitChatRefreshToThread(req.params.id);
+    }
     res.json({ success: true });
   } catch (e) {
     console.error(e);
@@ -395,17 +681,20 @@ chatRouter.post("/api/chat/threads/:id/messages", (req, res) => {
     } = req.body;
     const id = "MSG-" + crypto.randomUUID();
 
-    // Ensure thread exists if sending to THREAD-GENERAL or similar
-    const threadExists = db
-      .prepare("SELECT id FROM chat_threads WHERE id = ?")
-      .get(req.params.id);
-    if (!threadExists && req.params.id === "THREAD-GENERAL") {
+    // Ensure thread exists if sending to THREAD-GENERAL or ensure sender participates cleanly
+    const thread = db
+      .prepare("SELECT id, is_group FROM chat_threads WHERE id = ?")
+      .get(req.params.id) as { id: string; is_group: number } | undefined;
+
+    if (!thread && req.params.id === "THREAD-GENERAL") {
       db.prepare(
         "INSERT OR IGNORE INTO chat_threads (id, name, is_group, created_by) VALUES ('THREAD-GENERAL', 'General Discussion', 1, ?)",
       ).run(username);
       db.prepare(
         "INSERT OR IGNORE INTO chat_participants (thread_id, username) VALUES ('THREAD-GENERAL', ?)",
       ).run(username);
+    } else if (!thread) {
+      return res.status(404).json({ error: "Conversation not found" });
     }
 
     db.prepare(
@@ -431,6 +720,15 @@ chatRouter.post("/api/chat/threads/:id/messages", (req, res) => {
       reply_to_sender || null,
       reply_to_content || null,
     );
+
+    try {
+      db.prepare(
+        "UPDATE chat_threads SET updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+      ).run(req.params.id);
+    } catch {}
+
+    healDirectThreadParticipants(req.params.id);
+    emitChatRefreshToThread(req.params.id);
 
     res.json({ success: true, id });
   } catch (e) {
@@ -473,8 +771,9 @@ chatRouter.post("/api/chat/forward", (req, res) => {
 
     db.transaction(() => {
       if (Array.isArray(target_usernames)) {
-        for (const targetUser of target_usernames) {
-          if (!targetUser || targetUser === username) continue;
+        for (const rawTarget of target_usernames) {
+          const targetUser = resolveCanonicalUsername(rawTarget);
+          if (!targetUser || sameUserKey(targetUser, username)) continue;
           const dmThreadId = findOrCreateDirectThread(username, targetUser);
           resolvedThreadIds.add(dmThreadId);
           createdThreadIds.push(dmThreadId);
@@ -510,8 +809,18 @@ chatRouter.post("/api/chat/forward", (req, res) => {
             null,
           );
         }
+
+        try {
+          db.prepare(
+            "UPDATE chat_threads SET updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+          ).run(tid);
+        } catch {}
       }
     })();
+
+    for (const tid of resolvedThreadIds) {
+      emitChatRefreshToThread(tid);
+    }
 
     res.json({
       success: true,
@@ -1246,7 +1555,7 @@ chatRouter.delete("/api/chat/messages/:id", (req, res) => {
     if (!msg) return res.status(404).json({ error: "Message not found" });
 
     const roleUpper = ((req as any).userRole || "").toUpperCase();
-    const isOwner = msg.sender_username === username;
+    const isOwner = sameUserKey(msg.sender_username, username);
     const isExecutive = ["FC", "ADMIN", "SUPERADMIN"].includes(roleUpper);
 
     if (!isOwner && !isExecutive) {

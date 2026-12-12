@@ -23,10 +23,14 @@ export class ErrorBoundary extends Component<Props, State> {
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error("Uncaught error:", error, errorInfo);
     
-    // If it's a dynamic module import failure (Vite chunk hash changed after code update)
-    const isChunkLoadError = 
-      error?.message?.includes("Failed to fetch dynamically imported module") ||
-      error?.message?.includes("Importing a module script failed") ||
+    // If it's a dynamic module import failure (Vite chunk hash changed or dev server restarted)
+    const msg = String(error?.message || error || "").toLowerCase();
+    const isChunkLoadError =
+      msg.includes("dynamically imported module") ||
+      msg.includes("importing a module script failed") ||
+      msg.includes("failed to load module script") ||
+      msg.includes("outdated optimize dep") ||
+      msg.includes("loading chunk") ||
       error?.name === "ChunkLoadError";
 
     if (isChunkLoadError) {
@@ -34,12 +38,14 @@ export class ErrorBoundary extends Component<Props, State> {
       const lastReload = sessionStorage.getItem(reloadKey);
       const now = Date.now();
       
-      // Auto reload once if it hasn't reloaded in the last 10 seconds
-      if (!lastReload || now - Number(lastReload) > 10000) {
-        sessionStorage.setItem(reloadKey, String(now));
-        window.location.reload();
-        return;
-      }
+      // Auto reload at most once every 60s to prevent reload storms under rate limits
+      try {
+        if (!lastReload || now - Number(lastReload) > 60000) {
+          sessionStorage.setItem(reloadKey, String(now));
+          window.location.reload();
+          return;
+        }
+      } catch {}
     }
   }
 

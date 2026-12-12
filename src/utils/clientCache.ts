@@ -129,24 +129,35 @@ export async function fetchJsonWithSmartCache<T = any>(
   return triggerNetworkFetch<T>(url, options?.fetchInit);
 }
 
-async function triggerNetworkFetch<T = any>(url: string, fetchInit?: RequestInit): Promise<T> {
+async function triggerNetworkFetch<T = any>(
+  url: string,
+  fetchInit?: RequestInit,
+  rateRetries = 3,
+  backoffMs = 1500,
+): Promise<T> {
   const existing = inFlightRequests.get(url);
-  if (existing) {
+  if (existing && rateRetries === 3) {
     return existing as Promise<T>;
   }
 
-  const requestPromise = fetch(url, fetchInit)
-    .then(async (res) => {
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status} on ${url}`);
-      }
-      const data = (await res.json()) as T;
-      setCachedData(url, data);
-      return data;
-    })
-    .finally(() => {
-      inFlightRequests.delete(url);
-    });
+  const execute = async (attemptRetries: number, delayMs: number): Promise<T> => {
+    const res = await fetch(url, fetchInit);
+    if (res.status === 429 && attemptRetries > 0) {
+      const waitMs = Math.round(delayMs + Math.random() * 500);
+      await new Promise((r) => setTimeout(r, waitMs));
+      return execute(attemptRetries - 1, Math.min(delayMs * 2, 10_000));
+    }
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} on ${url}`);
+    }
+    const data = (await res.json()) as T;
+    setCachedData(url, data);
+    return data;
+  };
+
+  const requestPromise = execute(rateRetries, backoffMs).finally(() => {
+    inFlightRequests.delete(url);
+  });
 
   inFlightRequests.set(url, requestPromise);
   return requestPromise;

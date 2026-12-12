@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
+import { useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/shared/PageHeader";
 import {
   Workflow,
@@ -18,6 +19,7 @@ import {
   FileCheck2,
   Flame,
   KeyRound,
+  ExternalLink,
   X,
 } from "lucide-react";
 import { motion } from "motion/react";
@@ -56,14 +58,16 @@ const DOCUMENT_TYPES = [
   "Quotation",
   "General Request",
   "Workspace Document",
+  "Stamped Document",
 ];
 
 export default function WorkflowSettings() {
+  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<
     "QUEUE" | "MATRIX" | "SLA" | "AUDIT" | "VISUAL"
   >("QUEUE");
   const { showToast } = useToast();
-  const { user } = useAuth();
+  const { user, openMissingPinWarning } = useAuth();
   const [loading, setLoading] = useState(true);
   const [evaluatingSla, setEvaluatingSla] = useState(false);
 
@@ -186,6 +190,18 @@ export default function WorkflowSettings() {
   const handleConfirmStepApproval = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!approvalModal.item) return;
+
+    if (approvalModal.item.document_type === "Stamped Document") {
+      if (user && !user.has_daily_pin) {
+        setApprovalModal((prev) => ({ ...prev, isOpen: false }));
+        openMissingPinWarning("Stamped Document");
+        return;
+      }
+      if (!/^\d{6}$/.test(approvalModal.pin.trim())) {
+        showToast("Enter your 6-digit Daily Auth PIN to issue the Ed25519 QRSig seal.", "warning");
+        return;
+      }
+    }
 
     try {
       setApprovalModal((prev) => ({ ...prev, submitting: true }));
@@ -601,30 +617,43 @@ export default function WorkflowSettings() {
                         </TableCell>
 
                         <TableCell className="text-right">
-                          {item.can_current_user_approve ? (
-                            <Button
-                              size="xs"
-                              variant="primary"
-                              onClick={() =>
-                                setApprovalModal({
-                                  isOpen: true,
-                                  item,
-                                  note: "",
-                                  pin: "",
-                                  fastTrackAll: false,
-                                  submitting: false,
-                                })
-                              }
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>Approve Step ({item.current_step_role})</span>
-                            </Button>
-                          ) : (
-                            <span className="text-[11px] font-mono text-stone-400">
-                              Awaiting {item.current_step_role}
-                              {item.escalated_to ? ` / ${item.escalated_to}` : ""}
-                            </span>
-                          )}
+                          <div className="flex items-center justify-end gap-1.5">
+                            {item.document_type === "Stamped Document" && (
+                              <Button
+                                size="xs"
+                                variant="secondary"
+                                onClick={() => navigate(`/stamp-it?docId=${encodeURIComponent(item.document_id)}`)}
+                                title="Inspect draft stamped PDF in Stamp it!"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                <span>Inspect PDF</span>
+                              </Button>
+                            )}
+                            {item.can_current_user_approve ? (
+                              <Button
+                                size="xs"
+                                variant="primary"
+                                onClick={() =>
+                                  setApprovalModal({
+                                    isOpen: true,
+                                    item,
+                                    note: "",
+                                    pin: "",
+                                    fastTrackAll: false,
+                                    submitting: false,
+                                  })
+                                }
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Approve Step ({item.current_step_role})</span>
+                              </Button>
+                            ) : (
+                              <span className="text-[11px] font-mono text-stone-400">
+                                Awaiting {item.current_step_role}
+                                {item.escalated_to ? ` / ${item.escalated_to}` : ""}
+                              </span>
+                            )}
+                          </div>
                         </TableCell>
                       </TableRow>
                     );
@@ -1155,17 +1184,48 @@ export default function WorkflowSettings() {
             />
 
             <Input
-              label="6-Digit Daily Authorization PIN (Optional)"
-              type="text"
+              label={
+                approvalModal.item.document_type === "Stamped Document"
+                  ? "6-Digit Daily Authorization PIN (Required for Ed25519 QRSig)"
+                  : "6-Digit Daily Authorization PIN (Optional)"
+              }
+              type="password"
+              inputMode="numeric"
               maxLength={6}
+              required={approvalModal.item.document_type === "Stamped Document"}
               icon={<KeyRound className="w-3.5 h-3.5 text-stone-400" />}
-              placeholder="Enter 6-digit Daily Auth Key if required"
+              placeholder={
+                approvalModal.item.document_type === "Stamped Document"
+                  ? "Enter 6-digit PIN to activate color stamp & QRSig"
+                  : "Enter 6-digit Daily Auth Key if required"
+              }
               value={approvalModal.pin}
               onChange={(e) =>
-                setApprovalModal((prev) => ({ ...prev, pin: e.target.value }))
+                setApprovalModal((prev) => ({
+                  ...prev,
+                  pin: e.target.value.replace(/\D/g, "").slice(0, 6),
+                }))
               }
               className="font-mono tracking-widest tabular-nums"
             />
+
+            {approvalModal.item.document_type === "Stamped Document" && (
+              <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-emerald-50/70 border border-emerald-200/80 text-xs text-emerald-900">
+                <span>Approving removes DRAFT watermark, restores official ink color, and embeds Ed25519 QRSig onto PDF.</span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="secondary"
+                  onClick={() => {
+                    const id = approvalModal.item?.document_id;
+                    setApprovalModal((prev) => ({ ...prev, isOpen: false }));
+                    if (id) navigate(`/stamp-it?docId=${encodeURIComponent(id)}`);
+                  }}
+                >
+                  Open Studio
+                </Button>
+              </div>
+            )}
 
             {isExecutiveOrAdmin &&
               approvalModal.item.current_step_index <

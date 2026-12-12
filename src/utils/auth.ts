@@ -23,25 +23,6 @@ export const isValidSixDigitPin = (
   return /^\d{6}$/.test(String(pin).trim());
 };
 
-/**
- * Legacy helper preserved only as a no-op so any leftover non-critical callers
- * never fabricate or expose algorithmic Daily Auth Keys.
- * Daily Auth PINs are strictly user-defined 6-digit numeric secrets.
- */
-export const setClientDailyAuthKeyCache = (
-  _username: string | undefined | null,
-  _key: string | undefined | null,
-  _dateStr?: string,
-): void => {
-  // No-op: Daily Auth PINs are never cached in plaintext on the client.
-};
-
-export const getDailyAuthKey = (
-  _username: string | undefined | null,
-): string => {
-  return "";
-};
-
 export const hasUserDailyPin = (
   username: string | undefined | null,
 ): boolean => {

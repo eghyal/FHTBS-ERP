@@ -147,9 +147,12 @@ export default function Team() {
       if (!user) return false;
       const role = String(user.role || "").toUpperCase();
       if (EXEC_ROLES.has(role)) return true;
-      if (meeting.host_username === user.username) return true;
+      const selfKey = String(user.username || "").trim().toLowerCase();
+      if (String(meeting.host_username || "").trim().toLowerCase() === selfKey) return true;
       return meeting.participants.some(
-        (p) => p.username === user.username && (p.role === "HOST" || p.role === "CO_HOST"),
+        (p) =>
+          String(p.username || "").trim().toLowerCase() === selfKey &&
+          (p.role === "HOST" || p.role === "CO_HOST"),
       );
     },
     [user],
@@ -185,7 +188,10 @@ export default function Team() {
     try {
       const now = new Date();
       const end = new Date(now.getTime() + 60 * 60 * 1000);
-      const participants = (thread.participants || []).filter((p) => p !== user?.username);
+      const selfKey = String(user?.username || "").trim().toLowerCase();
+      const participants = (thread.participants || []).filter(
+        (p) => String(p || "").trim().toLowerCase() !== selfKey,
+      );
       const res = await apiFetch("/api/team/meetings", {
         method: "POST",
         body: {
@@ -242,10 +248,15 @@ export default function Team() {
 
   const pendingRsvpCount = useMemo(() => {
     if (!user?.username) return 0;
+    const selfKey = String(user.username || "").trim().toLowerCase();
     return meetings.filter(
       (m) =>
         m.status === "SCHEDULED" &&
-        m.participants.some((p) => p.username === user.username && p.rsvp_status === "INVITED"),
+        m.participants.some(
+          (p) =>
+            String(p.username || "").trim().toLowerCase() === selfKey &&
+            p.rsvp_status === "INVITED",
+        ),
     ).length;
   }, [meetings, user?.username]);
 

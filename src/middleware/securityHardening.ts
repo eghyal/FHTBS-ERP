@@ -248,12 +248,23 @@ export function csrfOriginGuardMiddleware(
 const rateLimitValidate = {
   xForwardedForHeader: false,
   forwardedHeader: false,
+  keyGeneratorIpFallback: false,
   default: true,
+};
+
+const getRateLimitKey = (req: Request): string => {
+  const userEmail = String(req.headers["x-user-email"] || "").trim().toLowerCase();
+  const clientIp =
+    (req.headers["x-forwarded-for"] as string | undefined)?.split(",")[0]?.trim() ||
+    req.ip ||
+    "unknown";
+  return userEmail ? `${clientIp}:${userEmail}` : clientIp;
 };
 
 export const authRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 30,
+  max: 60,
+  keyGenerator: getRateLimitKey,
   message: {
     error: "Too many authentication attempts. Please try again after 15 minutes.",
   },
@@ -264,7 +275,8 @@ export const authRateLimiter = rateLimit({
 
 export const sensitiveWriteRateLimiter = rateLimit({
   windowMs: 5 * 60 * 1000,
-  max: 60,
+  max: 240,
+  keyGenerator: getRateLimitKey,
   message: {
     error: "Rate limit exceeded for sensitive write or export operations.",
   },
@@ -275,7 +287,8 @@ export const sensitiveWriteRateLimiter = rateLimit({
 
 export const generalApiRateLimiter = rateLimit({
   windowMs: 5 * 60 * 1000,
-  max: 800,
+  max: 2500,
+  keyGenerator: getRateLimitKey,
   message: {
     error: "API rate limit exceeded. Please slow down and retry shortly.",
   },

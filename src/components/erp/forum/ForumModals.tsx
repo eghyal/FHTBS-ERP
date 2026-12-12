@@ -23,6 +23,9 @@ import {
   type UserDirectory,
   type ErpRefItem,
   getColorHash,
+  sameUsername,
+  findByUsername,
+  getUnreadForUsername,
 } from "@/pages/erp/core/forumTypes";
 
 export interface ForumModalsProps {
@@ -467,7 +470,7 @@ export const ForumModals = React.memo(function ForumModals({
                     })
                 : directory
                     .filter((u) => {
-                      if (u.username === user?.username) return false;
+                      if (sameUsername(u.username, user?.username)) return false;
                       const isMgr =
                         String(u.level || "").toUpperCase() === "MANAGER" ||
                         ["FC", "BOD", "DIRECTOR", "ADMIN", "SUPERADMIN"].includes(
@@ -750,8 +753,8 @@ export const ForumModals = React.memo(function ForumModals({
 
         <div className="flex-1 min-h-0 overflow-y-auto p-2 custom-scrollbar">
           {filteredDirectory.map((u) => {
-            const isSelected = selectedUsers.includes(u.username);
-            const senderUnread = unreadBySender[u.username] || 0;
+            const isSelected = selectedUsers.some((p) => sameUsername(p, u.username));
+            const senderUnread = getUnreadForUsername(unreadBySender, u.username);
             const isMgr =
               String(u.level || "").toUpperCase() === "MANAGER" ||
               ["FC", "BOD", "DIRECTOR", "ADMIN", "SUPERADMIN"].includes(
@@ -847,8 +850,10 @@ export const ForumModals = React.memo(function ForumModals({
       >
         <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
           {selectedThread?.participants.map((pUser) => {
-            const dirUser = directory.find((d) => d.username === pUser);
-            const unreadFromUser = unreadBySender[pUser] || 0;
+            const dirUser =
+              findByUsername(directory, pUser) ||
+              findByUsername(selectedThread.participant_profiles, pUser);
+            const unreadFromUser = getUnreadForUsername(unreadBySender, pUser);
             return (
               <div
                 key={pUser}
@@ -930,9 +935,12 @@ export const ForumModals = React.memo(function ForumModals({
         <div className="flex-1 min-h-0 overflow-y-auto p-2 custom-scrollbar">
           {selectedThread &&
             filteredDirectory
-              .filter((u) => !selectedThread.participants.includes(u.username))
+              .filter(
+                (u) =>
+                  !selectedThread.participants.some((p) => sameUsername(p, u.username)),
+              )
               .map((u) => {
-                const isSelected = selectedUsers.includes(u.username);
+                const isSelected = selectedUsers.some((p) => sameUsername(p, u.username));
                 return (
                   <div
                     key={u.username}

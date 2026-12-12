@@ -91,11 +91,6 @@ export const formatIDRWithDecimals = (
     .replace(/\s+/g, "\u00A0");
 };
 
-export const parseRawNumber = (formattedValue: string): number => {
-  if (!formattedValue) return 0;
-  return parseFloat(formattedValue.replace(/[^\d]/g, "")) || 0;
-};
-
 export const formatNumberWithDots = (val: string | number): string => {
   const strVal = String(val ?? "").replace(/[^\d]/g, "");
   if (!strVal) return "";
@@ -105,16 +100,6 @@ export const formatNumberWithDots = (val: string | number): string => {
 export const formatRupiah = (val: unknown): string => {
   const num = Math.round(Number(val) || 0);
   return idrBaseFormatter.format(num);
-};
-
-/**
- * Parses and rounds any monetary value to exact integer Rupiah (avoiding fractional floating points).
- */
-export const toRupiahInt = (val: unknown): number => {
-  if (typeof val === "number") return Number.isFinite(val) ? Math.round(val) : 0;
-  if (val === null || val === undefined || val === "") return 0;
-  const parsed = parseFloat(String(val).replace(/[^0-9.-]+/g, ""));
-  return Number.isNaN(parsed) ? 0 : Math.round(parsed);
 };
 
 /**

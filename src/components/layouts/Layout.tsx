@@ -655,9 +655,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     location.pathname === "/team" ||
     location.pathname.startsWith("/team/") ||
     location.pathname === "/forum";
-  const isGeneralActive = ["/general-requests", "/document-workspace"].includes(
+  const isGeneralActive = ["/general-requests", "/document-workspace", "/stamp-it"].includes(
     location.pathname,
   );
+  const isStampStudioRoute = location.pathname === "/stamp-it";
 
   return (
     <ScopedLenisProvider
@@ -1151,13 +1152,20 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
       <main
         ref={mainRef}
-        className="flex-1 overflow-y-auto overflow-x-hidden w-full"
+        className={cn(
+          "flex-1 w-full",
+          isStampStudioRoute
+            ? "overflow-hidden flex flex-col"
+            : "overflow-y-auto overflow-x-hidden",
+        )}
         onClick={handleMainClick}
         onClickCapture={handleMainClickCapture}
       >
         <div
           className={cn(
-            "max-w-7xl mx-auto w-full px-2.5 py-3 sm:px-4 md:px-6 lg:px-8 md:py-5",
+            isStampStudioRoute
+              ? "w-full flex-1 min-h-0 flex flex-col overflow-hidden"
+              : "max-w-7xl mx-auto w-full px-2.5 py-3 sm:px-4 md:px-6 lg:px-8 md:py-5",
             isMobileViewport && isForceDesktopMode && "min-w-[1024px]",
           )}
         >
@@ -1178,7 +1186,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
       <DesktopModeNoticeModal />
 
-      <footer className="hidden sm:block shrink-0 border-t border-stone-100 bg-white py-2.5">
+      {!isStampStudioRoute && (
+        <footer className="hidden sm:block shrink-0 border-t border-stone-100 bg-white py-2.5">
         <div className="w-full px-4 md:px-10 flex flex-row justify-between items-center gap-4">
           <div className="flex items-center gap-3">
             <span className="text-[11px] text-stone-400 font-medium tracking-wide">
@@ -1197,7 +1206,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             <LiveClock />
           </div>
         </div>
-      </footer>
+        </footer>
+      )}
 
       <ChatNotificationToast
         chatNotification={chatNotification}

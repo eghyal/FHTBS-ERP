@@ -27,7 +27,7 @@ import {
   IdCard,
   Loader2,
 } from "lucide-react";
-import { cn, formatRupiah as canonicalFormatRupiah } from "@/utils/format";
+import { cn, formatRupiah } from "@/utils/format";
 import { hasGodMode } from "@/utils/permissions";
 import {
   jakartaLiveClockFormatter,
@@ -189,10 +189,6 @@ export default function EmployeeSelfService() {
     } catch {
       return isoOrString;
     }
-  }, []);
-
-  const formatRupiah = useCallback((val: any) => {
-    return canonicalFormatRupiah(val);
   }, []);
 
   if (!user) return null;

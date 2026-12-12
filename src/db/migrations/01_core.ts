@@ -223,6 +223,53 @@ export function runCoreAndSystemMigrations(db: any) {
       );
       CREATE INDEX IF NOT EXISTS idx_outbox_status_created ON outbox_events(status, created_at);
       CREATE INDEX IF NOT EXISTS idx_outbox_aggregate ON outbox_events(aggregate_type, aggregate_id);
+
+      CREATE TABLE IF NOT EXISTS user_custom_stamps (
+        id TEXT PRIMARY KEY,
+        owner_username TEXT NOT NULL,
+        name TEXT NOT NULL,
+        processed_data_url TEXT NOT NULL,
+        original_data_url TEXT,
+        ink_color TEXT DEFAULT '#18181B',
+        opacity REAL DEFAULT 0.9,
+        bg_threshold INTEGER DEFAULT 232,
+        distress_level INTEGER DEFAULT 25,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS idx_custom_stamps_owner ON user_custom_stamps(owner_username);
+
+      CREATE TABLE IF NOT EXISTS stamped_documents (
+        id TEXT PRIMARY KEY,
+        document_code TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL,
+        stamp_type TEXT NOT NULL DEFAULT 'DIRECT',
+        status TEXT NOT NULL DEFAULT 'DIRECT_COMPLETED',
+        source_pdf_asset_id TEXT NOT NULL,
+        source_pdf_filename TEXT,
+        final_pdf_asset_id TEXT,
+        page_count INTEGER NOT NULL DEFAULT 1,
+        placements_json TEXT NOT NULL DEFAULT '[]',
+        target_auth_role TEXT DEFAULT 'FINANCE_MANAGER',
+        target_auth_dept TEXT DEFAULT 'FINANCE',
+        created_by_username TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        approved_by_username TEXT,
+        approved_by_name TEXT,
+        approved_by_role TEXT,
+        approved_at DATETIME,
+        revision_note TEXT,
+        qrsig_token TEXT,
+        qrsig_kid TEXT,
+        escalated_to TEXT,
+        workflow_step_index INTEGER DEFAULT 0,
+        workflow_total_steps INTEGER DEFAULT 1,
+        workflow_current_role TEXT,
+        step_started_at DATETIME,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS idx_stamped_docs_status ON stamped_documents(status, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_stamped_docs_creator ON stamped_documents(created_by_username);
     `);
   safeExec(db, "ALTER TABLE users ADD COLUMN status TEXT DEFAULT 'PENDING';");
   safeExec(db, "ALTER TABLE users ADD COLUMN is_approved INTEGER DEFAULT 0;");
@@ -241,5 +288,6 @@ export function runCoreAndSystemMigrations(db: any) {
   safeExec(db, "ALTER TABLE chat_messages ADD COLUMN reply_to_content TEXT;");
   safeExec(db, "ALTER TABLE chat_messages ADD COLUMN is_pinned INTEGER DEFAULT 0;");
   safeExec(db, "ALTER TABLE chat_messages ADD COLUMN pinned_by TEXT;");
+  safeExec(db, "ALTER TABLE chat_threads ADD COLUMN updated_at TEXT;");
 }
 

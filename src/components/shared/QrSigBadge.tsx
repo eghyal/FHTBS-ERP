@@ -1,7 +1,8 @@
 import React from "react";
-import { QRCodeSVG } from "qrcode.react";
 import { cn } from "@/utils/format";
 import { useQrSigStamp } from "@/utils/signatureIdentity";
+import { ModernQrCode } from "./ModernQrCode";
+import { formatAnonymousQrSigCode } from "@/utils/sealFormatting";
 
 export interface QrSigBadgeProps {
   docType: string;
@@ -10,10 +11,31 @@ export interface QrSigBadgeProps {
   slot?: string;
   signerIdentifier?: string | null;
   issuedAt?: string | null;
+  token?: string | null;
   fallbackValue?: string;
   size?: number;
+  fgColor?: string;
+  bgColor?: string;
   enabled?: boolean;
   className?: string;
+}
+
+export function resolveQrSigCodeValue(
+  token?: string | null,
+  shortUrl?: string | null,
+  fallbackValue?: string,
+  docRefOrId?: string,
+): string {
+  if (shortUrl) return shortUrl;
+  if (token && token.startsWith("QRSIG1.")) {
+    const parts = token.split(".");
+    const sigPart = parts[2] || parts[1] || token;
+    const clean = sigPart.replace(/[^A-Za-z0-9]/g, "").slice(0, 10).toUpperCase();
+    return `https://fhtbs-erp.shared/v/SIG-${clean || "VERIFIED"}`;
+  }
+  if (fallbackValue) return fallbackValue;
+  if (docRefOrId) return `https://fhtbs-erp.shared/doc/${encodeURIComponent(docRefOrId)}`;
+  return "https://fhtbs-erp.shared";
 }
 
 export const QrSigBadge: React.FC<QrSigBadgeProps> = ({
@@ -23,11 +45,15 @@ export const QrSigBadge: React.FC<QrSigBadgeProps> = ({
   slot,
   signerIdentifier,
   issuedAt,
+  token,
   fallbackValue,
   size = 38,
+  fgColor = "#000000",
+  bgColor = "#FFFFFF",
   enabled = true,
   className,
 }) => {
+  const hasCanonicalToken = Boolean(token && token.startsWith("QRSIG1."));
   const { stamp } = useQrSigStamp({
     docType,
     docId,
@@ -35,20 +61,25 @@ export const QrSigBadge: React.FC<QrSigBadgeProps> = ({
     slot,
     signerIdentifier,
     issuedAt,
-    enabled,
+    enabled: enabled && !hasCanonicalToken,
   });
 
-  const qrValue =
-    stamp?.token ||
-    fallbackValue ||
-    `https://fhtbs-erp.shared/doc/${docRef || docId}`;
+  const effectiveToken = hasCanonicalToken ? token : stamp?.token;
+  const effectiveShortUrl = stamp?.shortUrl;
+  const qrValue = resolveQrSigCodeValue(
+    effectiveToken,
+    effectiveShortUrl,
+    fallbackValue,
+    docRef || docId,
+  );
 
   return (
-    <QRCodeSVG
+    <ModernQrCode
       value={qrValue}
       size={size}
-      level="M"
-      fgColor="#000000"
+      fgColor={fgColor}
+      bgColor={bgColor}
+      errorCorrectionLevel="L"
       className={className}
     />
   );
@@ -61,10 +92,13 @@ export interface QrSigStampCardProps {
   slot?: string;
   signerIdentifier?: string | null;
   issuedAt?: string | null;
+  token?: string | null;
+  kidOverride?: string | null;
   title?: string;
   subtitle?: string;
   fallbackValue?: string;
   compact?: boolean;
+  qrSize?: number;
   enabled?: boolean;
   className?: string;
 }
@@ -76,13 +110,17 @@ export const QrSigStampCard: React.FC<QrSigStampCardProps> = ({
   slot,
   signerIdentifier,
   issuedAt,
+  token,
+  kidOverride,
   title = "Verified e-Sign",
   subtitle,
   fallbackValue,
   compact = false,
+  qrSize,
   enabled = true,
   className,
 }) => {
+  const hasCanonicalToken = Boolean(token && token.startsWith("QRSIG1."));
   const { stamp } = useQrSigStamp({
     docType,
     docId,
@@ -90,32 +128,40 @@ export const QrSigStampCard: React.FC<QrSigStampCardProps> = ({
     slot,
     signerIdentifier,
     issuedAt,
-    enabled,
+    enabled: enabled && !hasCanonicalToken,
   });
 
-  const qrValue =
-    stamp?.token ||
-    fallbackValue ||
-    `https://fhtbs-erp.shared/doc/${docRef || docId}`;
+  const effectiveToken = hasCanonicalToken ? token : stamp?.token;
+  const effectiveShortUrl = stamp?.shortUrl;
+  const qrValue = resolveQrSigCodeValue(
+    effectiveToken,
+    effectiveShortUrl,
+    fallbackValue,
+    docRef || docId,
+  );
 
-  const kidShort = stamp?.signer?.kid
-    ? stamp.signer.kid.replace(/^qrsig-/, "")
-    : subtitle || "Ed25519 QRSig";
+  const effectiveKid = kidOverride || stamp?.signer?.kid;
+  const kidShort = subtitle
+    ? subtitle
+    : formatAnonymousQrSigCode(effectiveKid);
+
+  const resolvedQrSize = qrSize ?? (compact ? 32 : 38);
 
   return (
     <div
       className={cn(
-        "inline-flex items-center gap-2 border border-emerald-200 bg-emerald-50/70 rounded-lg",
+        "inline-flex items-center gap-2 border border-emerald-200 bg-emerald-50/70 rounded-lg max-w-full overflow-hidden",
         compact ? "px-2 py-1" : "px-2.5 py-1.5",
         className,
       )}
     >
       <div className="bg-white p-0.5 rounded-xs border border-stone-200 shrink-0 flex items-center justify-center">
-        <QRCodeSVG
+        <ModernQrCode
           value={qrValue}
-          size={compact ? 32 : 38}
-          level="M"
+          size={resolvedQrSize}
           fgColor="#000000"
+          bgColor="#FFFFFF"
+          errorCorrectionLevel="L"
         />
       </div>
       <div className="text-left min-w-0">

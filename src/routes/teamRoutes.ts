@@ -691,18 +691,20 @@ teamRouter.get("/api/team/meetings/check/:roomCode", (req, res) => {
     .prepare("SELECT username, name, avatar_url FROM users WHERE LOWER(TRIM(username)) = LOWER(TRIM(?))")
     .get(row.host_username) as { username?: string; name?: string; avatar_url?: string | null } | undefined;
 
+  const selfKey = String(user.username || "").trim().toLowerCase();
+  const hostKey = String(row.host_username || "").trim().toLowerCase();
   const participantRow = (hydrated?.participants || []).find(
-    (p: any) => p.username === user.username,
+    (p: any) => String(p.username || "").trim().toLowerCase() === selfKey,
   );
 
   const verifiedRole: "HOST" | "CO_HOST" | "PARTICIPANT" =
-    row.host_username === user.username || participantRow?.role === "HOST"
+    hostKey === selfKey || participantRow?.role === "HOST"
       ? "HOST"
       : participantRow?.role === "CO_HOST"
         ? "CO_HOST"
         : "PARTICIPANT";
 
-  const isInvited = Boolean(participantRow) || row.host_username === user.username;
+  const isInvited = Boolean(participantRow) || hostKey === selfKey;
   const isMod = canModerateMeeting(row.id, user);
 
   let canJoin = true;
@@ -857,30 +859,49 @@ teamRouter.post("/api/team/meetings", (req, res) => {
   const seriesId = occurrences.length > 1 ? `SER-${crypto.randomBytes(5).toString("hex").toUpperCase()}` : null;
 
   // Gather all invitees (always include host and designated co-hosts)
-  const coHostSet = new Set<string>(
-    (d.coHosts || []).map((u) => u.trim()).filter((u) => u && u !== user.username),
+  const selfNormKey = String(user.username || "").trim().toLowerCase();
+  const coHostKeySet = new Set<string>(
+    (d.coHosts || [])
+      .map((u) => u.trim().toLowerCase())
+      .filter((u) => u && u !== selfNormKey),
   );
-  const inviteeSet = new Set<string>([user.username, ...(d.participants || []), ...Array.from(coHostSet)]);
+  const rawInviteeList: string[] = [
+    user.username,
+    ...(d.participants || []),
+    ...(d.coHosts || []),
+  ];
   if (d.threadId) {
     try {
       const threadUsers = db
         .prepare("SELECT username FROM chat_participants WHERE thread_id = ?")
         .all(d.threadId) as Array<{ username: string }>;
-      for (const tu of threadUsers) inviteeSet.add(tu.username);
+      for (const tu of threadUsers) rawInviteeList.push(tu.username);
     } catch {}
   }
 
   const sanitizedBanner = sanitizeMeetingBannerUrl(d.bannerUrl);
-  const inviteeUsernames = Array.from(inviteeSet);
+  const rawInviteeKeys = Array.from(
+    new Set(rawInviteeList.map((u) => String(u || "").trim().toLowerCase()).filter(Boolean)),
+  );
   const userRows =
-    inviteeUsernames.length > 0
+    rawInviteeKeys.length > 0
       ? (db
           .prepare(
-            `SELECT username, name, role FROM users WHERE username IN (${inviteeUsernames.map(() => "?").join(",")})`,
+            `SELECT username, name, role FROM users WHERE LOWER(TRIM(username)) IN (${rawInviteeKeys.map(() => "?").join(",")})`,
           )
-          .all(...inviteeUsernames) as any[])
+          .all(...rawInviteeKeys) as any[])
       : [];
-  const userMap = new Map(userRows.map((u) => [u.username, u]));
+  const userMap = new Map(userRows.map((u) => [String(u.username).trim().toLowerCase(), u]));
+  const inviteeSet = new Map<string, string>();
+  for (const raw of rawInviteeList) {
+    const clean = String(raw || "").trim();
+    const k = clean.toLowerCase();
+    if (!k) continue;
+    if (!inviteeSet.has(k)) {
+      inviteeSet.set(k, userMap.get(k)?.username || clean);
+    }
+  }
+  const inviteeUsernames = Array.from(inviteeSet.values());
 
   const createdMeetings: any[] = [];
   const conflictsByOccurrence: any[] = [];
@@ -940,9 +961,10 @@ teamRouter.post("/api/team/meetings", (req, res) => {
       );
 
       for (const uname of inviteeUsernames) {
-        const uInfo = userMap.get(uname);
-        const isHost = uname === user.username;
-        const partRole = isHost ? "HOST" : coHostSet.has(uname) ? "CO_HOST" : "PARTICIPANT";
+        const uKey = uname.trim().toLowerCase();
+        const uInfo = userMap.get(uKey);
+        const isHost = uKey === selfNormKey;
+        const partRole = isHost ? "HOST" : coHostKeySet.has(uKey) ? "CO_HOST" : "PARTICIPANT";
         insertPartStmt.run(
           `MP-${crypto.randomBytes(5).toString("hex")}`,
           meetingId,
@@ -1002,7 +1024,7 @@ teamRouter.post("/api/team/meetings", (req, res) => {
   // Real-time Socket.io invite notification to every invitee
   if (io && primary) {
     for (const uname of inviteeUsernames) {
-      if (uname === user.username) continue;
+      if (uname.trim().toLowerCase() === selfNormKey) continue;
       io.to(`user:${uname}`).emit("team:notification", {
         type: d.meetingType === "INSTANT" ? "INSTANT_MEETING_CALL" : "MEETING_INVITE",
         title: d.meetingType === "INSTANT" ? `Incoming Team Call: ${d.title}` : `Meeting Invite: ${d.title}`,
@@ -1048,7 +1070,7 @@ teamRouter.post("/api/team/calls/direct", (req, res) => {
   }
 
   const { threadId, targetUsername, mode } = parsed.data;
-  if (targetUsername === user.username) {
+  if (targetUsername.trim().toLowerCase() === user.username.trim().toLowerCase()) {
     return res.status(400).json({ success: false, error: "Cannot place a call to yourself." });
   }
 
@@ -1069,8 +1091,12 @@ teamRouter.post("/api/team/calls/direct", (req, res) => {
   const participants = db
     .prepare("SELECT username FROM chat_participants WHERE thread_id = ?")
     .all(threadId) as Array<{ username: string }>;
-  const participantSet = new Set(participants.map((p) => p.username));
-  if (!participantSet.has(user.username) || !participantSet.has(targetUsername) || participantSet.size > 2) {
+  const participantSet = new Set(participants.map((p) => p.username.trim().toLowerCase()));
+  if (
+    !participantSet.has(user.username.trim().toLowerCase()) ||
+    !participantSet.has(targetUsername.trim().toLowerCase()) ||
+    participantSet.size > 2
+  ) {
     return res.status(403).json({
       success: false,
       error: "Direct calls can only be started between the two participants of a 1-on-1 DM.",
@@ -1078,7 +1104,7 @@ teamRouter.post("/api/team/calls/direct", (req, res) => {
   }
 
   const targetUser = db
-    .prepare("SELECT username, name, role, avatar_url FROM users WHERE username = ?")
+    .prepare("SELECT username, name, role, avatar_url FROM users WHERE LOWER(TRIM(username)) = LOWER(TRIM(?))")
     .get(targetUsername) as { username: string; name?: string; role?: string; avatar_url?: string | null } | undefined;
   if (!targetUser) {
     return res.status(404).json({ success: false, error: "Recipient user not found." });
@@ -1714,7 +1740,7 @@ teamRouter.post("/api/team/recordings/:id/process", async (req, res) => {
       .prepare(
         `SELECT p.username, COALESCE(u.name, p.display_name, p.username) as display_name, COALESCE(u.role, p.department, 'GENERAL') as dept
          FROM meeting_participants p
-         LEFT JOIN users u ON u.username = p.username
+         LEFT JOIN users u ON LOWER(TRIM(u.username)) = LOWER(TRIM(p.username))
          WHERE p.meeting_id = ?`,
       )
       .all(rec.meeting_id) as any[];
@@ -1724,7 +1750,9 @@ teamRouter.post("/api/team/recordings/:id/process", async (req, res) => {
       displayName: r.display_name || r.username,
       department: String(r.dept || "GENERAL").toUpperCase(),
     }));
-    const fallbackHost = roster.find((r) => r.username === meeting.host_username) ||
+    const hostKeyLower = String(meeting.host_username || "").trim().toLowerCase();
+    const fallbackHost =
+      roster.find((r) => String(r.username || "").trim().toLowerCase() === hostKeyLower) ||
       roster[0] || { username: user.username, displayName: user.name, department: user.role };
 
     const linkedEntitiesPre = db

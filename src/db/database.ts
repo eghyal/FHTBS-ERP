@@ -574,16 +574,44 @@ export function installHybridCdcTriggers(targetDb: any = db): number {
 
         if (!columns || columns.length === 0) continue;
 
-        const pkColObj =
-          columns.find((c) => c.pk === 1) ||
+        const pkCols = columns
+          .filter((c) => c.pk > 0)
+          .sort((a, b) => a.pk - b.pk);
+
+        const singleFallbackCol =
           columns.find((c) => c.name === "id") ||
           columns.find((c) => c.name === "key") ||
           columns.find((c) => c.name === "section_key") ||
           columns[0];
 
-        const pkCol = pkColObj ? pkColObj.name : "rowid";
-        const newPkExpr = pkCol === "rowid" ? "CAST(NEW.rowid AS TEXT)" : `CAST(COALESCE(NEW."${pkCol}", NEW.rowid) AS TEXT)`;
-        const oldPkExpr = pkCol === "rowid" ? "CAST(OLD.rowid AS TEXT)" : `CAST(COALESCE(OLD."${pkCol}", OLD.rowid) AS TEXT)`;
+        let newPkExpr: string;
+        let oldPkExpr: string;
+        let delPayloadExpr: string;
+
+        if (pkCols.length > 1) {
+          newPkExpr = pkCols
+            .map((c) => `COALESCE(CAST(NEW."${c.name}" AS TEXT), '')`)
+            .join(" || '::' || ");
+          oldPkExpr = pkCols
+            .map((c) => `COALESCE(CAST(OLD."${c.name}" AS TEXT), '')`)
+            .join(" || '::' || ");
+          const oldPkJsonArgs = pkCols
+            .map((c) => `'${c.name.replace(/'/g, "''")}', OLD."${c.name}"`)
+            .join(", ");
+          delPayloadExpr = `json_object('id', ${oldPkExpr}, ${oldPkJsonArgs})`;
+        } else {
+          const pkColObj = pkCols[0] || singleFallbackCol;
+          const pkCol = pkColObj ? pkColObj.name : "rowid";
+          newPkExpr =
+            pkCol === "rowid"
+              ? "CAST(NEW.rowid AS TEXT)"
+              : `CAST(COALESCE(NEW."${pkCol}", NEW.rowid) AS TEXT)`;
+          oldPkExpr =
+            pkCol === "rowid"
+              ? "CAST(OLD.rowid AS TEXT)"
+              : `CAST(COALESCE(OLD."${pkCol}", OLD.rowid) AS TEXT)`;
+          delPayloadExpr = `json_object('id', ${oldPkExpr})`;
+        }
 
         // Build json_object arguments (capped at 60 columns = 120 args for SQLite limits)
         const cappedCols = columns.slice(0, 60);
@@ -656,7 +684,7 @@ export function installHybridCdcTriggers(targetDb: any = db): number {
                 '${tableName}',
                 ${oldPkExpr},
                 'DELETE',
-                json_object('id', ${oldPkExpr}),
+                ${delPayloadExpr},
                 'POSTGRES',
                 'PENDING',
                 0,

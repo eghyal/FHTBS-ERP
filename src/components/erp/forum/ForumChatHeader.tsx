@@ -23,6 +23,8 @@ import {
   type UserDirectory,
   getColorHash,
   stripMarkdown,
+  sameUsername,
+  normalizeUsername,
 } from "@/pages/erp/core/forumTypes";
 
 interface ForumChatHeaderProps {
@@ -85,10 +87,16 @@ export const ForumChatHeader = React.memo(function ForumChatHeader({
   const isDirectOneOnOne =
     !selectedThread.is_group &&
     Boolean(peer?.username) &&
-    peer!.username !== user?.username &&
+    !sameUsername(peer?.username, user?.username) &&
     (selectedThread.participants?.length || 0) <= 2;
 
-  const peerPresence = peer?.username ? presenceMap[peer.username]?.status : undefined;
+  const peerPresence = (() => {
+    if (!peer?.username) return undefined;
+    if (presenceMap[peer.username]?.status) return presenceMap[peer.username].status;
+    const norm = normalizeUsername(peer.username);
+    const entry = Object.entries(presenceMap).find(([k]) => normalizeUsername(k) === norm);
+    return entry?.[1]?.status;
+  })();
   const callBusyLocally = Boolean(activeSession || outgoingCall || incomingCall);
 
   const isPeerMgr =
@@ -136,11 +144,13 @@ export const ForumChatHeader = React.memo(function ForumChatHeader({
               <h3 className="font-extrabold text-stone-900 text-xs sm:text-sm tracking-tight leading-tight truncate">
                 {getThreadTitle(selectedThread)}
               </h3>
-              {peer && (
+              {peer && (peer.role || isPeerMgr) && (
                 <div className="hidden sm:flex items-center gap-1 shrink-0">
-                  <span className="px-1.5 py-0.5 rounded bg-stone-100 text-stone-600 text-[9px] font-bold uppercase tracking-wider">
-                    {peer.role}
-                  </span>
+                  {peer.role && (
+                    <span className="px-1.5 py-0.5 rounded bg-stone-100 text-stone-600 text-[9px] font-bold uppercase tracking-wider">
+                      {peer.role}
+                    </span>
+                  )}
                   {isPeerMgr && (
                     <span className="px-1.5 py-0.5 rounded bg-stone-100 text-stone-700 border border-stone-200/80 text-[9px] font-extrabold uppercase tracking-wider flex items-center gap-0.5">
                       <ShieldCheck className="w-2.5 h-2.5 text-stone-500" /> Manager
@@ -180,6 +190,7 @@ export const ForumChatHeader = React.memo(function ForumChatHeader({
                         : peerPresence === "BUSY"
                           ? "Busy"
                           : "Direct message"}
+                    {peer?.username ? ` · @${peer.username}` : ""}
                     {" · "}Participant info
                   </span>
                 </>

@@ -77,12 +77,18 @@ export const safeFetchJson = async <T = any>(
       };
     }
 
-    if (text.includes("Rate exceeded") || text.includes("RESOURCE_EXHAUSTED")) {
+    const lowerText = text.toLowerCase();
+    if (
+      res.status === 429 ||
+      lowerText.includes("rate exceeded") ||
+      lowerText.includes("too many requests") ||
+      lowerText.includes("resource_exhausted")
+    ) {
       return {
         data: null,
-        error: "Rate limit exceeded. Please wait.",
+        error: "Rate limit exceeded. Retrying shortly...",
         ok: false,
-        status: res.status,
+        status: res.status || 429,
         rateLimited: true,
       };
     }
@@ -224,6 +230,29 @@ function hashPayload(input: string): string {
 
 const activeMutationFlight = new Map<string, Promise<ApiResponse<any>>>();
 const activeGetFlight = new Map<string, Promise<ApiResponse<any>>>();
+let globalRateLimitUntilTs = 0;
+
+// Concurrency semaphore so initial page mounts never blast >5 parallel /api requests at the proxy
+const MAX_CONCURRENT_API_REQUESTS = 5;
+let activeApiRequestCount = 0;
+const pendingRequestWaiters: Array<() => void> = [];
+
+async function acquireApiSlot(): Promise<void> {
+  if (activeApiRequestCount < MAX_CONCURRENT_API_REQUESTS) {
+    activeApiRequestCount++;
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    pendingRequestWaiters.push(resolve);
+  });
+  activeApiRequestCount++;
+}
+
+function releaseApiSlot(): void {
+  activeApiRequestCount = Math.max(0, activeApiRequestCount - 1);
+  const next = pendingRequestWaiters.shift();
+  if (next) next();
+}
 
 const NON_CACHEABLE_PREFIXES = [
   "/api/auth/",
@@ -333,30 +362,50 @@ export const apiFetch = async <T = any>(
     const timeoutId = setTimeout(() => controller.abort(), 15000); // 15 second timeout
 
     try {
+      const cooldownWaitMs = globalRateLimitUntilTs - Date.now();
+      if (cooldownWaitMs > 0) {
+        // Staggered jitter prevents thundering-herd retries when cooldown ends
+        const staggeredMs = Math.min(cooldownWaitMs + Math.round(Math.random() * 650), 12_000);
+        await new Promise((resolve) => setTimeout(resolve, staggeredMs));
+      }
+
       const isAuthCredentialEndpoint =
         url.startsWith("/api/auth/login") ||
         url.startsWith("/api/auth/register") ||
         url.startsWith("/api/auth/exchange-token");
 
-      const res = await fetch(url, {
-        credentials: "same-origin",
-        ...options,
-        body,
-        headers,
-        signal: controller.signal,
-      });
+      let res: Response;
+      await acquireApiSlot();
+      try {
+        res = await fetch(url, {
+          credentials: "same-origin",
+          ...options,
+          body,
+          headers,
+          signal: controller.signal,
+        });
+      } finally {
+        releaseApiSlot();
+      }
       clearTimeout(timeoutId);
       const parsedRes = await safeFetchJson<T>(res, {
         suppressUnauthorizedEvent: isAuthCredentialEndpoint,
         sentToken: authToken,
       });
 
-      // Exponential Backoff for Rate Limits (429 or RESOURCE_EXHAUSTED)
+      // Exponential Backoff with jitter + shared cooldown for Rate Limits (429 / Rate exceeded / RESOURCE_EXHAUSTED)
       if ((parsedRes.rateLimited || res.status === 429) && rateLimitRetries > 0) {
+        const retryAfterHdr = Number(res.headers.get("retry-after") || "0");
+        const baseWait =
+          Number.isFinite(retryAfterHdr) && retryAfterHdr > 0
+            ? Math.min(retryAfterHdr * 1000, 15_000)
+            : currentBackoffMs;
+        const waitMs = Math.round(baseWait + 350 + Math.random() * 850);
+        globalRateLimitUntilTs = Math.max(globalRateLimitUntilTs, Date.now() + waitMs);
         console.warn(
-          `[Rate Limit] API ${url} throttled. Retrying in ${currentBackoffMs}ms... (${rateLimitRetries} retries left)`
+          `[Rate Limit] API ${url} throttled. Retrying in ${waitMs}ms... (${rateLimitRetries} retries left)`,
         );
-        await new Promise((resolve) => setTimeout(resolve, currentBackoffMs));
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
         return apiFetch(
           url,
           options,
@@ -364,7 +413,7 @@ export const apiFetch = async <T = any>(
           retries,
           isStartingRetries,
           rateLimitRetries - 1,
-          currentBackoffMs * 2
+          Math.min(currentBackoffMs * 2, 15_000),
         );
       }
 

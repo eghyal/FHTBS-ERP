@@ -179,17 +179,20 @@ export function NotificationProvider({
     return (notifications || []).filter((n) => !n.isRead).length;
   }, [notifications]);
 
+  const contextValue = useMemo(
+    () => ({
+      notifications: notifications || [],
+      addNotification,
+      markAsRead,
+      markAllAsRead,
+      clearAll,
+      unreadCount,
+    }),
+    [notifications, addNotification, markAsRead, markAllAsRead, clearAll, unreadCount],
+  );
+
   return (
-    <NotificationContext.Provider
-      value={{
-        notifications: notifications || [],
-        addNotification,
-        markAsRead,
-        markAllAsRead,
-        clearAll,
-        unreadCount,
-      }}
-    >
+    <NotificationContext.Provider value={contextValue}>
       {children}
     </NotificationContext.Provider>
   );

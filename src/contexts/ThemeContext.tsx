@@ -232,8 +232,3 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 export function useTheme() {
   return useContext(ThemeContext);
 }
-
-export function useAppLogo() {
-  const { appLogo } = useTheme();
-  return appLogo;
-}

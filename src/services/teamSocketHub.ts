@@ -89,22 +89,35 @@ const userSockets = new Map<string, Set<string>>(); // username -> Set<socketId>
 const userPresence = new Map<string, { status: PresenceStatus; roomCode?: string; updatedAt: string }>();
 const roomCaptionHistory = new Map<string, Array<{ speakerName: string; text: string }>>();
 
+function sameUser(a?: string | null, b?: string | null): boolean {
+  const ka = String(a || "").trim().toLowerCase();
+  const kb = String(b || "").trim().toLowerCase();
+  return Boolean(ka) && ka === kb;
+}
+
 export function isUserBusyInCallOrRoom(username: string): boolean {
-  const clean = String(username || "").trim();
+  const clean = String(username || "").trim().toLowerCase();
   if (!clean) return false;
-  if (userActiveDirectCall.has(clean)) return true;
+  for (const activeUser of userActiveDirectCall.keys()) {
+    if (String(activeUser).trim().toLowerCase() === clean) return true;
+  }
   for (const room of activeRooms.values()) {
     for (const peer of room.peers.values()) {
-      if (peer.username === clean) return true;
+      if (sameUser(peer.username, clean)) return true;
     }
   }
   return false;
 }
 
 export function getActiveDirectCallForUser(username: string): DirectCallRuntime | null {
-  const callId = userActiveDirectCall.get(String(username || "").trim());
-  if (!callId) return null;
-  return activeDirectCalls.get(callId) || null;
+  const clean = String(username || "").trim().toLowerCase();
+  if (!clean) return null;
+  for (const [activeUser, callId] of userActiveDirectCall.entries()) {
+    if (String(activeUser).trim().toLowerCase() === clean) {
+      return activeDirectCalls.get(callId) || null;
+    }
+  }
+  return null;
 }
 
 function logDirectCallCardToThread(
@@ -232,7 +245,7 @@ export function acceptDirectCallSession(
   if (!runtime) {
     return { ok: false, error: "Call has ended or expired." };
   }
-  if (runtime.callee.username !== actorUsername) {
+  if (!sameUser(runtime.callee.username, actorUsername)) {
     return { ok: false, error: "Only the recipient can accept this call." };
   }
   if (runtime.finalized || runtime.status === "ENDED") {
@@ -328,7 +341,7 @@ export function finalizeDirectCallSession(
   logDirectCallCardToThread(io, runtime, outcome, durationSeconds, actorUsername);
 
   const actorProfile =
-    actorUsername === runtime.callee.username ? runtime.callee : runtime.caller;
+    sameUser(actorUsername, runtime.callee.username) ? runtime.callee : runtime.caller;
 
   const endPayload = {
     callId: runtime.callId,
@@ -430,9 +443,9 @@ function serializeRoomState(room: LiveRoomRuntime) {
 }
 
 function isRoomHostOrCoHost(room: LiveRoomRuntime, username: string): boolean {
-  if (room.hostUsername === username) return true;
+  if (sameUser(room.hostUsername, username)) return true;
   const part = db
-    .prepare("SELECT role FROM meeting_participants WHERE meeting_id = ? AND username = ?")
+    .prepare("SELECT role FROM meeting_participants WHERE meeting_id = ? AND LOWER(TRIM(username)) = LOWER(TRIM(?))")
     .get(room.meetingId, username) as any;
   return part?.role === "HOST" || part?.role === "CO_HOST";
 }
@@ -587,35 +600,39 @@ export function attachTeamSocketHandlers(io: SocketIOServer) {
       .prepare("SELECT username, name, role, avatar_url FROM users WHERE LOWER(TRIM(username)) = LOWER(TRIM(?))")
       .get(username) as { username: string; name?: string; role?: string; avatar_url?: string | null } | undefined;
 
-    const displayName = dbUser?.name || authUser.name || username;
+    const canonicalUsername = dbUser?.username || username;
+    const displayName = dbUser?.name || authUser.name || canonicalUsername;
     const department = String(dbUser?.role || authUser.role || "GENERAL").toUpperCase();
     const avatarUrl = dbUser?.avatar_url || null;
 
-    // Register personal notification & direct message channel
-    socket.join(`user:${username}`);
-    if (!userSockets.has(username)) {
-      userSockets.set(username, new Set());
+    // Register personal notification & direct message channel (both canonical and raw if different)
+    socket.join(`user:${canonicalUsername}`);
+    if (username !== canonicalUsername) {
+      socket.join(`user:${username}`);
     }
-    userSockets.get(username)!.add(socket.id);
+    if (!userSockets.has(canonicalUsername)) {
+      userSockets.set(canonicalUsername, new Set());
+    }
+    userSockets.get(canonicalUsername)!.add(socket.id);
 
-    if (!userPresence.has(username) || userPresence.get(username)?.status === "AWAY") {
-      userPresence.set(username, { status: "ONLINE", updatedAt: new Date().toISOString() });
+    if (!userPresence.has(canonicalUsername) || userPresence.get(canonicalUsername)?.status === "AWAY") {
+      userPresence.set(canonicalUsername, { status: "ONLINE", updatedAt: new Date().toISOString() });
     }
     io.emit("team:presence:update", {
-      username,
-      status: userPresence.get(username)?.status || "ONLINE",
-      roomCode: userPresence.get(username)?.roomCode,
+      username: canonicalUsername,
+      status: userPresence.get(canonicalUsername)?.status || "ONLINE",
+      roomCode: userPresence.get(canonicalUsername)?.roomCode,
     });
 
     // Send initial presence snapshot to connecting client
     socket.emit("team:presence:snapshot", getPresenceSnapshot());
 
     // If this user currently has an unanswered incoming direct call ringing, re-deliver immediately
-    const pendingCall = getActiveDirectCallForUser(username);
+    const pendingCall = getActiveDirectCallForUser(canonicalUsername);
     if (
       pendingCall &&
       pendingCall.status === "RINGING" &&
-      pendingCall.callee.username === username &&
+      sameUser(pendingCall.callee.username, canonicalUsername) &&
       pendingCall.expiresAtMs > Date.now()
     ) {
       socket.emit("team:call:incoming", {
@@ -634,46 +651,50 @@ export function attachTeamSocketHandlers(io: SocketIOServer) {
     // Direct 1-on-1 Call Signaling Actions (Accept / Decline / Cancel / End)
     socket.on("team:call:accept", (payload: { callId?: string }, ack?: (res: any) => void) => {
       if (!payload?.callId) return;
-      const result = acceptDirectCallSession(io, payload.callId, username);
+      const result = acceptDirectCallSession(io, payload.callId, canonicalUsername);
       if (typeof ack === "function") ack(result);
     });
 
     socket.on("team:call:decline", (payload: { callId?: string }, ack?: (res: any) => void) => {
       if (!payload?.callId) return;
       const runtime = activeDirectCalls.get(String(payload.callId).trim());
-      if (!runtime || runtime.callee.username !== username) {
+      if (!runtime || !sameUser(runtime.callee.username, canonicalUsername)) {
         if (typeof ack === "function") ack({ ok: false });
         return;
       }
-      const res = finalizeDirectCallSession(io, runtime.callId, "DECLINED", username, "Declined by recipient");
+      const res = finalizeDirectCallSession(io, runtime.callId, "DECLINED", canonicalUsername, "Declined by recipient");
       if (typeof ack === "function") ack(res || { ok: true });
     });
 
     socket.on("team:call:cancel", (payload: { callId?: string }, ack?: (res: any) => void) => {
       if (!payload?.callId) return;
       const runtime = activeDirectCalls.get(String(payload.callId).trim());
-      if (!runtime || runtime.caller.username !== username) {
+      if (!runtime || !sameUser(runtime.caller.username, canonicalUsername)) {
         if (typeof ack === "function") ack({ ok: false });
         return;
       }
-      const res = finalizeDirectCallSession(io, runtime.callId, "CANCELLED", username, "Cancelled by caller");
+      const res = finalizeDirectCallSession(io, runtime.callId, "CANCELLED", canonicalUsername, "Cancelled by caller");
       if (typeof ack === "function") ack(res || { ok: true });
     });
 
     socket.on("team:call:end", (payload: { callId?: string }, ack?: (res: any) => void) => {
       if (!payload?.callId) return;
       const runtime = activeDirectCalls.get(String(payload.callId).trim());
-      if (!runtime || (runtime.caller.username !== username && runtime.callee.username !== username)) {
+      if (
+        !runtime ||
+        (!sameUser(runtime.caller.username, canonicalUsername) &&
+          !sameUser(runtime.callee.username, canonicalUsername))
+      ) {
         if (typeof ack === "function") ack({ ok: false });
         return;
       }
       const outcome = runtime.status === "RINGING" ? "CANCELLED" : "COMPLETED";
-      const res = finalizeDirectCallSession(io, runtime.callId, outcome, username);
+      const res = finalizeDirectCallSession(io, runtime.callId, outcome, canonicalUsername);
       if (typeof ack === "function") ack(res || { ok: true });
     });
 
     // Attach Collaborative ERP Music Player socket handlers
-    attachMusicSocketHandlers(io, socket, username, displayName, department);
+    attachMusicSocketHandlers(io, socket, canonicalUsername, displayName, department);
 
     // Lightweight RTT ping probe for genuine signaling latency readout
     socket.on("team:ping", (clientSentAt: number, ack?: (serverTs: number, sentAt: number) => void) => {
@@ -686,8 +707,8 @@ export function attachTeamSocketHandlers(io: SocketIOServer) {
     socket.on("team:presence:set", (payload: { status?: PresenceStatus }) => {
       const next = payload?.status;
       if (!next || !["ONLINE", "BUSY", "AWAY"].includes(next)) return;
-      userPresence.set(username, { status: next, updatedAt: new Date().toISOString() });
-      io.emit("team:presence:update", { username, status: next });
+      userPresence.set(canonicalUsername, { status: next, updatedAt: new Date().toISOString() });
+      io.emit("team:presence:update", { username: canonicalUsername, status: next });
     });
 
     // Real-time chat typing indicators
@@ -698,10 +719,10 @@ export function attachTeamSocketHandlers(io: SocketIOServer) {
           .prepare("SELECT username FROM chat_participants WHERE thread_id = ?")
           .all(payload.threadId) as Array<{ username: string }>;
         for (const m of members) {
-          if (m.username !== username) {
+          if (!sameUser(m.username, canonicalUsername)) {
             io.to(`user:${m.username}`).emit("team:chat:typing", {
               threadId: payload.threadId,
-              username,
+              username: canonicalUsername,
               displayName,
               isTyping: Boolean(payload.isTyping),
             });
@@ -1224,19 +1245,19 @@ export function attachTeamSocketHandlers(io: SocketIOServer) {
     });
 
     socket.on("disconnect", () => {
-      leaveAllMeetingRooms(io, socket, username);
+      leaveAllMeetingRooms(io, socket, canonicalUsername);
       leaveAllMusicRooms(io, socket);
-      const set = userSockets.get(username);
+      const set = userSockets.get(canonicalUsername);
       if (set) {
         set.delete(socket.id);
         if (set.size === 0) {
-          userSockets.delete(username);
-          userPresence.delete(username);
-          io.emit("team:presence:update", { username, status: "AWAY" });
+          userSockets.delete(canonicalUsername);
+          userPresence.delete(canonicalUsername);
+          io.emit("team:presence:update", { username: canonicalUsername, status: "AWAY" });
           // If caller dropped all sockets while a direct call was still ringing, cancel it cleanly
-          const pending = getActiveDirectCallForUser(username);
-          if (pending && pending.status === "RINGING" && pending.caller.username === username) {
-            finalizeDirectCallSession(io, pending.callId, "CANCELLED", username, "Caller disconnected");
+          const pending = getActiveDirectCallForUser(canonicalUsername);
+          if (pending && pending.status === "RINGING" && sameUser(pending.caller.username, canonicalUsername)) {
+            finalizeDirectCallSession(io, pending.callId, "CANCELLED", canonicalUsername, "Caller disconnected");
           }
         }
       }

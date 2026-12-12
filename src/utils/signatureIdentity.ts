@@ -28,6 +28,8 @@ export interface ResolvedSignerIdentity {
 
 export interface QrSigStampData {
   token: string;
+  shortCode?: string;
+  shortUrl?: string;
   payload: Record<string, any>;
   signer: {
     username: string;
@@ -237,9 +239,110 @@ export function resolveSignerIdentity(params: {
   };
 }
 
-// Module-level QRSig stamp cache & request deduplication
+// Module-level QRSig stamp cache & 35ms micro-batch queue (eliminates multi-card HTTP bursts)
 const qrSigStampCache = new Map<string, QrSigStampData>();
 const qrSigInFlight = new Map<string, Promise<QrSigStampData | null>>();
+
+interface QrSigBatchQueueEntry {
+  cacheKey: string;
+  item: {
+    key: string;
+    docType: string;
+    docId: string;
+    docRef: string;
+    slot?: string;
+    signerIdentifier?: string;
+    issuedAt?: string;
+  };
+  resolve: (val: QrSigStampData | null) => void;
+}
+
+let qrSigBatchQueue: QrSigBatchQueueEntry[] = [];
+let qrSigBatchTimer: ReturnType<typeof setTimeout> | null = null;
+
+function flushQrSigBatchQueue() {
+  qrSigBatchTimer = null;
+  if (qrSigBatchQueue.length === 0) return;
+
+  const pending = qrSigBatchQueue;
+  qrSigBatchQueue = [];
+
+  // Process in chunks of 24 (matching backend /api/qrsig/stamp-batch cap)
+  for (let i = 0; i < pending.length; i += 24) {
+    const chunk = pending.slice(i, i + 24);
+    apiFetch<{
+      success?: boolean;
+      stamps?: Record<string, QrSigStampData>;
+    }>("/api/qrsig/stamp-batch", {
+      method: "POST",
+      body: {
+        items: chunk.map((c) => c.item),
+      },
+    })
+      .then((res) => {
+        const stampsMap = res.ok && res.data?.stamps ? res.data.stamps : {};
+        for (const entry of chunk) {
+          const matched = stampsMap[entry.cacheKey];
+          if (matched?.token && matched?.signer) {
+            const normalized: QrSigStampData = {
+              token: matched.token,
+              shortCode: matched.shortCode,
+              shortUrl: matched.shortUrl,
+              payload: matched.payload || {},
+              signer: matched.signer,
+            };
+            qrSigStampCache.set(entry.cacheKey, normalized);
+            entry.resolve(normalized);
+          } else {
+            entry.resolve(null);
+          }
+          qrSigInFlight.delete(entry.cacheKey);
+        }
+      })
+      .catch(() => {
+        for (const entry of chunk) {
+          entry.resolve(null);
+          qrSigInFlight.delete(entry.cacheKey);
+        }
+      });
+  }
+}
+
+function enqueueQrSigStampRequest(entry: {
+  cacheKey: string;
+  docType: string;
+  docId: string;
+  docRef: string;
+  slot?: string;
+  signerIdentifier?: string;
+  issuedAt?: string | null;
+}): Promise<QrSigStampData | null> {
+  const existing = qrSigInFlight.get(entry.cacheKey);
+  if (existing) return existing;
+
+  const promise = new Promise<QrSigStampData | null>((resolve) => {
+    qrSigBatchQueue.push({
+      cacheKey: entry.cacheKey,
+      item: {
+        key: entry.cacheKey,
+        docType: entry.docType,
+        docId: entry.docId,
+        docRef: entry.docRef,
+        ...(entry.slot ? { slot: entry.slot } : {}),
+        ...(entry.signerIdentifier ? { signerIdentifier: entry.signerIdentifier } : {}),
+        ...(entry.issuedAt ? { issuedAt: entry.issuedAt } : {}),
+      },
+      resolve,
+    });
+
+    if (!qrSigBatchTimer) {
+      qrSigBatchTimer = setTimeout(flushQrSigBatchQueue, 35);
+    }
+  });
+
+  qrSigInFlight.set(entry.cacheKey, promise);
+  return promise;
+}
 
 export function useQrSigStamp(params: {
   docType: string;
@@ -287,45 +390,15 @@ export function useQrSigStamp(params: {
     let cancelled = false;
     setIsLoading(true);
 
-    let promise = qrSigInFlight.get(cacheKey);
-    if (!promise) {
-      promise = apiFetch<{
-        success?: boolean;
-        token?: string;
-        payload?: Record<string, any>;
-        signer?: QrSigStampData["signer"];
-      }>("/api/qrsig/stamp", {
-        method: "POST",
-        body: {
-          docType,
-          docId: cleanDocId,
-          docRef: cleanDocRef,
-          ...(cleanSlot ? { slot: cleanSlot } : {}),
-          ...(cleanSigner ? { signerIdentifier: cleanSigner } : {}),
-          ...(issuedAt ? { issuedAt } : {}),
-        },
-      })
-        .then((res) => {
-          if (res.ok && res.data?.token && res.data?.signer) {
-            const entry: QrSigStampData = {
-              token: res.data.token,
-              payload: res.data.payload || {},
-              signer: res.data.signer,
-            };
-            qrSigStampCache.set(cacheKey, entry);
-            return entry;
-          }
-          return null;
-        })
-        .catch(() => null)
-        .finally(() => {
-          qrSigInFlight.delete(cacheKey);
-        });
-
-      qrSigInFlight.set(cacheKey, promise);
-    }
-
-    promise.then((result) => {
+    enqueueQrSigStampRequest({
+      cacheKey,
+      docType,
+      docId: cleanDocId,
+      docRef: cleanDocRef,
+      slot: cleanSlot || undefined,
+      signerIdentifier: cleanSigner || undefined,
+      issuedAt,
+    }).then((result) => {
       if (!cancelled) {
         setStamp(result);
         setIsLoading(false);

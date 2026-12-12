@@ -22,13 +22,6 @@ export function normalizeIsoDate(iso?: string | null): string {
   return d.toISOString().split("T")[0];
 }
 
-export function isWeekendIso(isoDate: string): boolean {
-  const clean = normalizeIsoDate(isoDate);
-  const d = new Date(`${clean}T00:00:00Z`);
-  const day = d.getUTCDay();
-  return day === 0 || day === 6;
-}
-
 /**
  * Snaps a weekend date to the nearest Monday–Friday working day.
  * - "PREV": Saturday/Sunday -> Friday (used when pulling orders/arrivals earlier)

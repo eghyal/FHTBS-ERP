@@ -246,6 +246,10 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         name: "Document Workspace",
         path: "/document-workspace",
       },
+      {
+        name: "Stamp it!",
+        path: "/stamp-it",
+      },
     ],
   },
   {

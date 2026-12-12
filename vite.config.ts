@@ -224,10 +224,24 @@ export default defineConfig({
       "recharts",
       "qrcode",
       "qrcode.react",
+      "html5-qrcode",
+      "html-to-image",
       "socket.io-client",
       "zustand",
       "clsx",
       "tailwind-merge",
+      "dexie",
+      "dexie-react-hooks",
+      "papaparse",
+      "zod",
+      "react-markdown",
+      "lenis",
+      "gsap",
+      "@gsap/react",
+      "idb-keyval",
+      "copy-to-clipboard",
+      "@xyflow/react",
+      "@supabase/supabase-js",
     ],
   },
   resolve: {
@@ -267,6 +281,9 @@ export default defineConfig({
               id.includes("/node_modules/d3-")
             ) {
               return "vendor-viz";
+            }
+            if (id.includes("/node_modules/pdfjs-dist/")) {
+              return "vendor-pdfjs";
             }
             if (id.includes("/node_modules/html-to-image/")) {
               return "vendor-pdf";

@@ -97,6 +97,8 @@ export const MIGRATABLE_TABLES: { table: string; pk: string }[] = [
   { table: "eco_logs", pk: "id" },
   { table: "workflow_configs", pk: "id" },
   { table: "workspace_documents", pk: "id" },
+  { table: "user_custom_stamps", pk: "id" },
+  { table: "stamped_documents", pk: "id" },
   { table: "project_tasks", pk: "id" },
   { table: "customers", pk: "id" },
   { table: "suppliers", pk: "id" },

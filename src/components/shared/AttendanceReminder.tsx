@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { Clock, MapPin } from "lucide-react";
@@ -6,14 +7,29 @@ import { Modal } from "@/components/ui/Modal";
 import { apiFetch } from "@/utils/api";
 
 export function AttendanceReminder() {
+  const location = useLocation();
   const { user, isAuthChecking } = useAuth();
   const { showToast } = useToast();
   const [show, setShow] = useState(false);
   const [type, setType] = useState<"CLOCK_IN" | "CLOCK_OUT" | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
 
+  // Exclude all public storefront, careers, landing, and authentication routes
+  const isPublicOrAuthPath =
+    location.pathname === "/" ||
+    location.pathname === "/login" ||
+    location.pathname === "/hr-login" ||
+    location.pathname === "/careers" ||
+    location.pathname.startsWith("/careers/") ||
+    location.pathname === "/shop" ||
+    location.pathname.startsWith("/shop/");
+
   useEffect(() => {
-    if (!user || isAuthChecking) return;
+    // Only check attendance on internal ERP and HRIS pages for authenticated users
+    if (!user || isAuthChecking || isPublicOrAuthPath) {
+      if (show) setShow(false);
+      return;
+    }
 
     const checkAttendance = async () => {
       try {
@@ -80,7 +96,7 @@ export function AttendanceReminder() {
     // Check every 10 minutes
     const interval = setInterval(checkAttendance, 10 * 60 * 1000);
     return () => clearInterval(interval);
-  }, [user, isAuthChecking]);
+  }, [user, isAuthChecking, isPublicOrAuthPath]);
 
   const getLocation = (): Promise<string | null> => {
     return new Promise((resolve) => {
@@ -142,7 +158,7 @@ export function AttendanceReminder() {
     }
   };
 
-  if (!show || !user) return null;
+  if (!show || !user || isPublicOrAuthPath) return null;
 
   return (
     <Modal
@@ -176,17 +192,27 @@ export function AttendanceReminder() {
         </span>
       </div>
 
-      <button
-        onClick={handleAction}
-        disabled={isProcessing}
-        className="w-full bg-stone-900 hover:bg-stone-800 text-white font-bold py-3 px-4 rounded-xl shadow-md transition-all text-sm flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
-      >
-        {isProcessing
-          ? "Processing..."
-          : type === "CLOCK_IN"
-            ? "Clock In Now"
-            : "Clock Out Now"}
-      </button>
+      <div className="flex flex-col-reverse sm:flex-row gap-2 mt-4">
+        <button
+          type="button"
+          onClick={() => setShow(false)}
+          className="flex-1 py-3 px-4 rounded-xl border border-stone-200 text-stone-600 hover:bg-stone-100 font-semibold transition-all text-xs text-center cursor-pointer"
+        >
+          Remind Later
+        </button>
+        <button
+          type="button"
+          onClick={handleAction}
+          disabled={isProcessing}
+          className="flex-2 bg-stone-900 hover:bg-stone-800 text-white font-bold py-3 px-4 rounded-xl shadow-md transition-all text-sm flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+        >
+          {isProcessing
+            ? "Processing..."
+            : type === "CLOCK_IN"
+              ? "Clock In Now"
+              : "Clock Out Now"}
+        </button>
+      </div>
     </Modal>
   );
 }

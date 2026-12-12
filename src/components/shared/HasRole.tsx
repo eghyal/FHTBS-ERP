@@ -25,10 +25,3 @@ export const HasRole: React.FC<HasRoleProps> = ({
 
   return <>{fallback}</>;
 };
-
-export const useHasRole = (allowedRoles: string[]) => {
-  const { user } = useAuth();
-  if (!user) return false;
-  if (user.role === "FC") return true;
-  return allowedRoles.includes(user.role);
-};

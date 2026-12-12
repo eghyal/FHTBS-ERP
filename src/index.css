@@ -9,6 +9,9 @@
 @source not "./scripts";
 @source not "../package-lock.json";
 @source not "../bun.lock";
+@source not "../docs";
+@source not "../tests";
+@source not "../data";
 
 @custom-variant dark (&:where(.tw-dark-disabled));
 
