@@ -128,7 +128,8 @@ import { stockOpnameRouter } from "./warehouse/stockOpnameRoutes.ts";
           SELECT i.*, 
                  COALESCE(inv.free_stock, 0) as free_stock, 
                  COALESCE(inv.allocated_stock, 0) as allocated_stock,
-                 COALESCE((SELECT MIN(isp.unit_price) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0), i.unit_price, 0) as ssot_unit_price
+                 COALESCE((SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1), 0) as ssot_unit_price,
+                 CASE WHEN EXISTS (SELECT 1 FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) THEN 0 ELSE 1 END as is_rfq
           FROM items i
           LEFT JOIN inventory inv ON i.id = inv.item_id
           WHERE i.deleted_at IS NULL
@@ -174,7 +175,8 @@ import { stockOpnameRouter } from "./warehouse/stockOpnameRoutes.ts";
             SELECT i.*, 
                    COALESCE(inv.free_stock, 0) as free_stock, 
                    COALESCE(inv.allocated_stock, 0) as allocated_stock,
-                   COALESCE((SELECT MIN(isp.unit_price) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0), i.unit_price, 0) as ssot_unit_price
+                   COALESCE((SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1), 0) as ssot_unit_price,
+                   CASE WHEN EXISTS (SELECT 1 FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) THEN 0 ELSE 1 END as is_rfq
             FROM items i
             LEFT JOIN inventory inv ON i.id = inv.item_id
             WHERE (UPPER(TRIM(i.item_code)) = UPPER(TRIM(?)) OR i.id = ?)
@@ -201,7 +203,8 @@ import { stockOpnameRouter } from "./warehouse/stockOpnameRoutes.ts";
         SELECT i.*, 
                COALESCE(inv.free_stock, 0) as free_stock, 
                COALESCE(inv.allocated_stock, 0) as allocated_stock,
-               COALESCE((SELECT MIN(isp.unit_price) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0), i.unit_price, 0) as ssot_unit_price
+               COALESCE((SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1), 0) as ssot_unit_price,
+               CASE WHEN EXISTS (SELECT 1 FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) THEN 0 ELSE 1 END as is_rfq
         FROM items i
         LEFT JOIN inventory inv ON i.id = inv.item_id
         WHERE i.deleted_at IS NULL
@@ -656,7 +659,8 @@ import { stockOpnameRouter } from "./warehouse/stockOpnameRoutes.ts";
       (req, res) => {
         try {
           const itemsWithPrices = db.prepare(
-            `SELECT i.id, COALESCE((SELECT MIN(unit_price) FROM item_supplier_prices WHERE item_id = i.id), i.unit_price, 0) as matrix_price
+            `SELECT i.id, COALESCE(i.type, '') as type,
+                    COALESCE((SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1), 0) as matrix_price
              FROM items i`
           ).all() as any[];
 
@@ -672,12 +676,13 @@ import { stockOpnameRouter } from "./warehouse/stockOpnameRoutes.ts";
 
           db.transaction(() => {
             for (const item of itemsWithPrices) {
-              if (item.matrix_price > 0) {
-                stmtUpdateItems.run(item.matrix_price, item.id);
-                const resBom = stmtBom.run(item.matrix_price, item.id);
-                stmtTpl.run(item.matrix_price, item.id);
-                totalUpdatedBoms += resBom.changes;
-              }
+              const isFg = ["FINISHED", "FINISH_GOOD", "FINISH_GOODS"].includes(String(item.type).toUpperCase());
+              if (isFg) continue;
+              const nextPrice = Number(item.matrix_price) > 0 ? Number(item.matrix_price) : 0;
+              stmtUpdateItems.run(nextPrice, item.id);
+              const resBom = stmtBom.run(nextPrice, item.id);
+              stmtTpl.run(nextPrice, item.id);
+              totalUpdatedBoms += resBom.changes;
             }
           })();
 
@@ -698,21 +703,17 @@ import { stockOpnameRouter } from "./warehouse/stockOpnameRoutes.ts";
         try {
           const { id } = req.params;
           const bestPriceRow = db.prepare(
-            "SELECT MIN(unit_price) as min_p FROM item_supplier_prices WHERE item_id = ?"
+            "SELECT unit_price as min_p FROM item_supplier_prices WHERE item_id = ? AND unit_price > 0 ORDER BY COALESCE(is_preferred, 0) DESC, unit_price ASC LIMIT 1"
           ).get(id) as any;
-          const itemRow = db.prepare("SELECT unit_price FROM items WHERE id = ?").get(id) as any;
-          const matrixPrice = bestPriceRow?.min_p ?? itemRow?.unit_price ?? 0;
+          const matrixPrice = Number(bestPriceRow?.min_p || 0);
 
-          if (matrixPrice > 0) {
-            db.prepare("UPDATE items SET unit_price = ? WHERE id = ?").run(matrixPrice, id);
-            const resBom = db.prepare(
-              `UPDATE boms SET unit_price = ? WHERE item_id = ? AND project_id IN (SELECT id FROM projects WHERE status NOT IN ('FINISHED', 'CLOSED', 'CANCELLED'))`
-            ).run(matrixPrice, id);
-            db.prepare("UPDATE bom_template_items SET unit_price = ? WHERE item_id = ?").run(matrixPrice, id);
-            cacheService.invalidateNamespace("items");
-            return res.json({ success: true, matrix_price: matrixPrice, updated_boms: resBom.changes });
-          }
-          res.json({ success: true, matrix_price: 0, updated_boms: 0 });
+          db.prepare("UPDATE items SET unit_price = ? WHERE id = ?").run(matrixPrice, id);
+          const resBom = db.prepare(
+            `UPDATE boms SET unit_price = ? WHERE item_id = ? AND project_id IN (SELECT id FROM projects WHERE status NOT IN ('FINISHED', 'CLOSED', 'CANCELLED'))`
+          ).run(matrixPrice, id);
+          db.prepare("UPDATE bom_template_items SET unit_price = ? WHERE item_id = ?").run(matrixPrice, id);
+          cacheService.invalidateNamespace("items");
+          return res.json({ success: true, matrix_price: matrixPrice, is_rfq: matrixPrice <= 0, updated_boms: resBom.changes });
         } catch (error) {
           console.error(error);
           res.status(500).json({ error: "Failed to sync price with BOM" });
@@ -794,12 +795,10 @@ import { stockOpnameRouter } from "./warehouse/stockOpnameRoutes.ts";
           const projectBoms = db.prepare(`
             SELECT b.id, b.item_id,
                    COALESCE(
-                     (SELECT MIN(isp.unit_price) FROM item_supplier_prices isp WHERE isp.item_id = b.item_id),
-                     i.unit_price,
+                     (SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = b.item_id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1),
                      0
                    ) as matrix_price
             FROM boms b
-            LEFT JOIN items i ON b.item_id = i.id
             WHERE b.project_id = ?
           `).all(projectId) as any[];
 
@@ -809,10 +808,8 @@ import { stockOpnameRouter } from "./warehouse/stockOpnameRoutes.ts";
           db.transaction(() => {
             for (const bom of projectBoms) {
               const matrixPrice = Number(bom.matrix_price) || 0;
-              if (matrixPrice > 0) {
-                stmtUpdate.run(matrixPrice, bom.id);
-                updatedCount++;
-              }
+              stmtUpdate.run(matrixPrice, bom.id);
+              updatedCount++;
             }
           })();
 
@@ -1055,15 +1052,22 @@ import { stockOpnameRouter } from "./warehouse/stockOpnameRoutes.ts";
         `,
             ).run(id, supplierId);
 
-            // Re-evaluate lowest matrix price
+            // Re-evaluate lowest/preferred matrix price (0 if no active supplier quotes remain -> RFQ)
             const best = db
               .prepare(
-                "SELECT MIN(unit_price) as min_p FROM item_supplier_prices WHERE item_id = ?",
+                "SELECT unit_price as min_p FROM item_supplier_prices WHERE item_id = ? AND unit_price > 0 ORDER BY COALESCE(is_preferred, 0) DESC, unit_price ASC LIMIT 1",
               )
               .get(id) as any;
-            const newMatrixPrice = best?.min_p ?? 0;
+            const newMatrixPrice = Number(best?.min_p || 0);
 
             db.prepare("UPDATE items SET unit_price = ? WHERE id = ?").run(
+              newMatrixPrice,
+              id,
+            );
+            db.prepare(
+              `UPDATE boms SET unit_price = ? WHERE item_id = ? AND project_id IN (SELECT id FROM projects WHERE status NOT IN ('FINISHED', 'CLOSED', 'CANCELLED'))`,
+            ).run(newMatrixPrice, id);
+            db.prepare("UPDATE bom_template_items SET unit_price = ? WHERE item_id = ?").run(
               newMatrixPrice,
               id,
             );
@@ -1327,7 +1331,9 @@ import { stockOpnameRouter } from "./warehouse/stockOpnameRoutes.ts";
                COALESCE(inv.allocated_stock, 0) as allocated_stock,
                COALESCE(NULLIF(i.min_stock, 0), inv.min_stock, 0) as min_stock,
                COALESCE(inv.max_stock, i.max_stock, 0) as max_stock,
-               COALESCE((SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1), i.unit_price, 0) as ssot_unit_price,
+               COALESCE((SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1), 0) as ssot_unit_price,
+               CASE WHEN EXISTS (SELECT 1 FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) THEN 0 ELSE 1 END as is_rfq,
+               (SELECT MAX(COALESCE(isp.updated_at, isp.created_at)) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) as price_as_of,
                (SELECT COUNT(*) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) as supplier_quotes_count
         FROM items i
         LEFT JOIN inventory inv ON i.id = inv.item_id
@@ -1361,7 +1367,9 @@ import { stockOpnameRouter } from "./warehouse/stockOpnameRoutes.ts";
                COALESCE(inv.allocated_stock, 0) as allocated_stock,
                COALESCE(NULLIF(i.min_stock, 0), inv.min_stock, 0) as min_stock,
                COALESCE(inv.max_stock, i.max_stock, 0) as max_stock,
-               COALESCE((SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1), i.unit_price, 0) as ssot_unit_price,
+               COALESCE((SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1), 0) as ssot_unit_price,
+               CASE WHEN EXISTS (SELECT 1 FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) THEN 0 ELSE 1 END as is_rfq,
+               (SELECT MAX(COALESCE(isp.updated_at, isp.created_at)) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) as price_as_of,
                (SELECT COUNT(*) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) as supplier_quotes_count,
                (SELECT COUNT(DISTINCT pb.project_id) FROM boms pb WHERE pb.item_id = i.id) as bom_projects_count
         FROM items i

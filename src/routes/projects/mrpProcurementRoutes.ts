@@ -358,11 +358,10 @@ export function registerMrpProcurementRoutes(router: Router) {
           b.required_qty as unit_required_qty,
           (b.required_qty * COALESCE(p.qty, 1)) as total_required,
           COALESCE(
-            (SELECT MIN(unit_price) FROM item_supplier_prices WHERE item_id = i.id),
-            i.unit_price,
-            b.unit_price,
+            (SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1),
             0
           ) as unit_price,
+          CASE WHEN EXISTS (SELECT 1 FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) THEN 0 ELSE 1 END as is_rfq,
           COALESCE(bic.qty_consumed, 0) as consumed
         FROM boms b
         JOIN items i ON b.item_id = i.id
@@ -560,7 +559,10 @@ export function registerMrpProcurementRoutes(router: Router) {
                 b.item_id,
                 b.dimension,
                 b.spec,
-                COALESCE(i.unit_price, b.unit_price, 0) as unit_price,
+                COALESCE(
+                  (SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1),
+                  0
+                ) as unit_price,
                 b.required_qty as unit_required_qty,
                 COALESCE(p.qty, 1) as project_qty,
                 (b.required_qty * COALESCE(p.qty, 1)) as total_required,
@@ -966,7 +968,10 @@ export function registerMrpProcurementRoutes(router: Router) {
           b.item_id, 
           b.dimension, 
           b.spec, 
-          COALESCE(i.unit_price, b.unit_price, 0) as unit_price,
+          COALESCE(
+            (SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1),
+            0
+          ) as unit_price,
           b.required_qty as unit_required_qty,
           COALESCE(p.qty, 1) as project_qty,
           (b.required_qty * COALESCE(p.qty, 1)) as total_required,

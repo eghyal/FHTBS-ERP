@@ -28,6 +28,7 @@ import {
 import { cn } from "@/utils/format";
 import type {
   DailyRecordEntry,
+  DailyRecordScope,
   TerminalProject,
   TerminalWot,
 } from "./types";
@@ -41,6 +42,9 @@ interface DailyRecordWorkspaceProps {
   loadingWots: boolean;
   selectedWotId: string;
   onSelectWot: (wotId: string) => void;
+  scopeStations?: any[];
+  scopeProcesses?: any[];
+  scopeRollup?: any | null;
   records: DailyRecordEntry[];
   loadingRecords: boolean;
   pendingOfflineRecords: DailyRecordEntry[];
@@ -48,6 +52,11 @@ interface DailyRecordWorkspaceProps {
   isSubmittingRecord: boolean;
   isCompletingWot: boolean;
   onSubmitRecord: (payload: {
+    scope?: DailyRecordScope;
+    station_id?: string | null;
+    process_step_id?: string | null;
+    progress_pct?: number | null;
+    blocker_flag?: boolean;
     record_date: string;
     activity: string;
     issue: string;
@@ -106,6 +115,9 @@ export function DailyRecordWorkspace({
   loadingWots,
   selectedWotId,
   onSelectWot,
+  scopeStations = [],
+  scopeProcesses = [],
+  scopeRollup = null,
   records,
   loadingRecords,
   pendingOfflineRecords,
@@ -120,6 +132,13 @@ export function DailyRecordWorkspace({
   const [wotSearch, setWotSearch] = useState("");
   const [wotFilter, setWotFilter] = useState<WotFilterMode>("ALL");
   const [logFilter, setLogFilter] = useState<LogFilterMode>("ALL");
+
+  // Hierarchical Scope & Progress Fields
+  const [scope, setScope] = useState<DailyRecordScope>("WOT");
+  const [selectedStationId, setSelectedStationId] = useState<string>("");
+  const [selectedProcessId, setSelectedProcessId] = useState<string>("");
+  const [progressPct, setProgressPct] = useState<string>("");
+  const [blockerFlag, setBlockerFlag] = useState(false);
 
   // Form fields: Date, Activity, Issue (optional)
   const [recordDate, setRecordDate] = useState<string>(getTodayIsoDate);
@@ -189,10 +208,27 @@ export function DailyRecordWorkspace({
   const wotIsBlockedNdp =
     String(selectedWot?.status || "").toUpperCase() === "BLOCKED_NDP";
 
+  const canSubmitScopedForm = useMemo(() => {
+    if (!selectedProject || !activity.trim() || !recordDate) return false;
+    if (scope === "WOT" && !selectedWot) return false;
+    if (scope === "STATION" && !selectedStationId) return false;
+    if (scope === "PROCESS" && !selectedProcessId) return false;
+    return true;
+  }, [selectedProject, activity, recordDate, scope, selectedWot, selectedStationId, selectedProcessId]);
+
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedWot || !activity.trim() || !recordDate) return;
+    if (!canSubmitScopedForm) return;
+    const parsedPct =
+      progressPct.trim() !== "" && Number.isFinite(Number(progressPct))
+        ? Math.max(0, Math.min(100, Number(progressPct)))
+        : null;
     const ok = await onSubmitRecord({
+      scope,
+      station_id: scope === "STATION" || scope === "PROCESS" ? selectedStationId || null : null,
+      process_step_id: scope === "PROCESS" ? selectedProcessId || null : null,
+      progress_pct: parsedPct,
+      blocker_flag: blockerFlag || Boolean(issue.trim()),
       record_date: recordDate,
       activity: activity.trim(),
       issue: issue.trim(),
@@ -200,6 +236,8 @@ export function DailyRecordWorkspace({
     if (ok) {
       setActivity("");
       setIssue("");
+      setProgressPct("");
+      setBlockerFlag(false);
     }
   };
 
@@ -370,91 +408,100 @@ export function DailyRecordWorkspace({
 
       {/* RIGHT PANEL: Daily Record Form & Chronological History */}
       <div className="lg:col-span-7 space-y-4">
-        {!selectedWot ? (
+        {!selectedProject ? (
           <Card padding="lg">
             <EmptyState
               icon={<FileText />}
-              title="Select a WOT"
-              description="Choose a project and WOT on the left to submit a daily record or review its history."
+              title="Select a Project"
+              description="Choose a project on the left to submit a scoped daily record or inspect its roll-up."
             />
           </Card>
         ) : (
           <>
-            {/* Active WOT & WO Header + Daily Record Form */}
+            {/* Active Project / WOT Header + Scoped Daily Record Form */}
             <Card padding="lg" className="space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-3 border-b border-stone-200/80">
                 <div className="space-y-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge
-                      variant={getWotStatusBadgeVariant(selectedWot.status)}
+                      variant={selectedWot ? getWotStatusBadgeVariant(selectedWot.status) : "info"}
                       size="md"
                       dot
                     >
-                      {selectedWot.status || "PLANNED"}
+                      {selectedWot ? selectedWot.status || "PLANNED" : `${scope} SCOPE`}
                     </Badge>
-                    {selectedWot.wo_number && (
+                    {selectedWot?.wo_number && (
                       <Badge variant="outline" size="md" className="font-mono tabular-nums">
                         WO: {selectedWot.wo_number}
                       </Badge>
                     )}
-                    <Badge variant="neutral" size="md" className="font-mono tabular-nums">
-                      Qty: {selectedWot.qty}
-                    </Badge>
+                    {selectedWot && (
+                      <Badge variant="neutral" size="md" className="font-mono tabular-nums">
+                        Qty: {selectedWot.qty}
+                      </Badge>
+                    )}
+                    {scopeRollup && (
+                      <Badge variant="success" size="md" className="font-mono tabular-nums">
+                        Roll-up: {scopeRollup.project_progress_pct ?? 0}%
+                      </Badge>
+                    )}
                   </div>
                   <h3 className="text-base sm:text-lg font-bold text-stone-900 font-mono tabular-nums tracking-tight pt-1">
-                    {selectedWot.display_wot_number}
+                    {selectedWot ? selectedWot.display_wot_number : selectedProject.name}
                   </h3>
                   <p className="text-xs text-stone-500">
                     <span className="font-semibold text-stone-800">
-                      {selectedProject?.name || selectedWot.project_name}
+                      {selectedProject.name}
                     </span>
-                    {selectedWot.current_process_name
+                    {selectedWot?.current_process_name
                       ? ` · ${selectedWot.current_process_name}`
                       : ""}
-                    {selectedWot.current_station_name
+                    {selectedWot?.current_station_name
                       ? ` · ${selectedWot.current_station_name}`
                       : ""}
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    leftIcon={<Layers />}
-                    onClick={() => onOpenTravelLog(selectedWot)}
-                  >
-                    Travel Log
-                  </Button>
-                  {wotIsCompleted ? (
-                    <Badge variant="success" size="lg" icon={<CheckCircle2 />}>
-                      Completed
-                    </Badge>
-                  ) : (
+                {selectedWot && (
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <Button
                       type="button"
-                      variant="success_soft"
+                      variant="secondary"
                       size="sm"
-                      disabled={isCompletingWot || wotIsBlockedNdp || isOffline}
-                      isLoading={isCompletingWot}
-                      leftIcon={<CheckCircle2 />}
-                      onClick={() => setShowCompleteConfirm(true)}
-                      title={
-                        wotIsBlockedNdp
-                          ? "Resolve active NDP first"
-                          : isOffline
-                            ? "Unavailable offline"
-                            : "Mark WOT as completed"
-                      }
+                      leftIcon={<Layers />}
+                      onClick={() => onOpenTravelLog(selectedWot)}
                     >
-                      Mark WOT Completed
+                      Travel Log
                     </Button>
-                  )}
-                </div>
+                    {wotIsCompleted ? (
+                      <Badge variant="success" size="lg" icon={<CheckCircle2 />}>
+                        Completed
+                      </Badge>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="success_soft"
+                        size="sm"
+                        disabled={isCompletingWot || wotIsBlockedNdp || isOffline}
+                        isLoading={isCompletingWot}
+                        leftIcon={<CheckCircle2 />}
+                        onClick={() => setShowCompleteConfirm(true)}
+                        title={
+                          wotIsBlockedNdp
+                            ? "Resolve active NDP first"
+                            : isOffline
+                              ? "Unavailable offline"
+                              : "Mark WOT as completed"
+                        }
+                      >
+                        Mark WOT Completed
+                      </Button>
+                    )}
+                  </div>
+                )}
               </div>
 
-              {wotIsBlockedNdp && (
+              {selectedWot && wotIsBlockedNdp && (
                 <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-3">
                   <div className="flex items-start gap-2.5">
                     <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
@@ -473,7 +520,7 @@ export function DailyRecordWorkspace({
                 </div>
               )}
 
-              {selectedWot.machine_code && (
+              {selectedWot?.machine_code && (
                 <div className="flex items-center gap-2 text-xs text-stone-600 bg-stone-50 border border-stone-200/80 rounded-xl px-3 py-2">
                   <Wrench className="w-3.5 h-3.5 text-stone-500 shrink-0" />
                   <span>Machine:</span>
@@ -483,13 +530,65 @@ export function DailyRecordWorkspace({
                 </div>
               )}
 
-              {/* 3-Field Daily Record Form */}
+              {/* Hierarchical Scope Daily Record Form */}
               <form onSubmit={handleFormSubmit} className="space-y-3.5 pt-1">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-stone-800">
-                  Daily Record
-                </h4>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-stone-800">
+                    Daily Record Scope
+                  </h4>
+                  <div className="inline-flex p-0.5 bg-stone-100 border border-stone-200 rounded-xl">
+                    {(["PROJECT", "WOT", "STATION", "PROCESS"] as DailyRecordScope[]).map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        onClick={() => setScope(s)}
+                        className={cn(
+                          "px-2.5 py-1 text-[10.5px] font-bold rounded-lg transition-colors cursor-pointer",
+                          scope === s
+                            ? "bg-stone-900 text-white shadow-2xs"
+                            : "text-stone-500 hover:text-stone-800",
+                        )}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {(scope === "STATION" || scope === "PROCESS") && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <Select
+                      label={scope === "STATION" ? "Target Station *" : "Station (Filter)"}
+                      value={selectedStationId}
+                      onValueChange={(v) => setSelectedStationId(v)}
+                      options={[
+                        { value: "", label: "Select Station..." },
+                        ...scopeStations.map((st) => ({
+                          value: st.id,
+                          label: st.station_code ? `[${st.station_code}] ${st.station_name}` : st.station_name,
+                        })),
+                      ]}
+                    />
+                    {scope === "PROCESS" && (
+                      <Select
+                        label="Target Process Step *"
+                        value={selectedProcessId}
+                        onValueChange={(v) => setSelectedProcessId(v)}
+                        options={[
+                          { value: "", label: "Select Process..." },
+                          ...scopeProcesses
+                            .filter((p) => !selectedStationId || p.station_id === selectedStationId)
+                            .map((p) => ({
+                              value: p.id,
+                              label: `#${p.step_sequence} · ${p.process_name}`,
+                            })),
+                        ]}
+                      />
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <Input
                     label="Date"
                     type="date"
@@ -499,19 +598,29 @@ export function DailyRecordWorkspace({
                     required
                     className="font-mono tabular-nums"
                   />
+                  <Input
+                    label="Progress (%)"
+                    type="number"
+                    min={0}
+                    max={100}
+                    step={5}
+                    placeholder="0 - 100"
+                    value={progressPct}
+                    onChange={(e) => setProgressPct(e.target.value)}
+                    className="font-mono tabular-nums"
+                  />
                   <div className="flex flex-col justify-end space-y-1.5">
                     <span className="block text-[10px] font-bold text-stone-600 uppercase tracking-wider">
-                      WOT / WO
+                      Active Target
                     </span>
                     <div className="h-9 px-3 rounded-xl border border-stone-200/90 bg-stone-50/80 flex items-center justify-between text-xs font-mono tabular-nums text-stone-800">
                       <span className="truncate font-semibold">
-                        {selectedWot.display_wot_number}
+                        {scope === "WOT"
+                          ? selectedWot?.display_wot_number || "Pick WOT on left"
+                          : scope === "PROJECT"
+                            ? selectedProject.spk_number || selectedProject.name
+                            : scope}
                       </span>
-                      {selectedWot.wo_number && (
-                        <span className="text-[10.5px] text-stone-500 shrink-0 ml-2">
-                          {selectedWot.wo_number}
-                        </span>
-                      )}
                     </div>
                   </div>
                 </div>
@@ -525,13 +634,26 @@ export function DailyRecordWorkspace({
                   onChange={(e) => setActivity(e.target.value)}
                 />
 
-                <Textarea
-                  label="Issue (Optional)"
-                  rows={2}
-                  placeholder="Describe any issue or blocker, if applicable..."
-                  value={issue}
-                  onChange={(e) => setIssue(e.target.value)}
-                />
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-stone-700">Issue (Optional)</span>
+                    <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={blockerFlag}
+                        onChange={(e) => setBlockerFlag(e.target.checked)}
+                        className="rounded border-rose-300 text-rose-600 focus:ring-rose-500"
+                      />
+                      Flag as Blocker
+                    </label>
+                  </div>
+                  <Textarea
+                    rows={2}
+                    placeholder="Describe any issue or blocker, if applicable..."
+                    value={issue}
+                    onChange={(e) => setIssue(e.target.value)}
+                  />
+                </div>
 
                 <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
                   {isOffline && (
@@ -544,10 +666,10 @@ export function DailyRecordWorkspace({
                     variant="primary"
                     size="md"
                     isLoading={isSubmittingRecord}
-                    disabled={!activity.trim() || !recordDate}
+                    disabled={!canSubmitScopedForm}
                     leftIcon={<Send />}
                   >
-                    Save Record
+                    Save {scope} Record
                   </Button>
                 </div>
               </form>

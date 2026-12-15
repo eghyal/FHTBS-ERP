@@ -398,6 +398,8 @@ export const HrDashboardTab: React.FC<HrDashboardTabProps> = React.memo(
                     dataKey="period"
                     axisLine={false}
                     tickLine={false}
+                    interval="preserveStartEnd"
+                    minTickGap={24}
                     tick={{ fontSize: 11, fill: "#646876", fontWeight: 700 }}
                   />
                   <YAxis
@@ -424,6 +426,7 @@ export const HrDashboardTab: React.FC<HrDashboardTabProps> = React.memo(
                     strokeWidth={3}
                     fillOpacity={1}
                     fill="url(#glassKpiWave)"
+                    isAnimationActive={kpiTrendData.length <= 500}
                   />
                 </AreaChart>
               </ResponsiveContainer>

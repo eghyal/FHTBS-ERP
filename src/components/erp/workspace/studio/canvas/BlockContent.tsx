@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
   Plus,
   X,
@@ -11,9 +11,12 @@ import {
   Clock,
   CheckCircle2,
   RefreshCw,
+  Database,
 } from "lucide-react";
 import { cn } from "@/utils/format";
 import { DocBlock } from "@/types/workspace";
+import { useAuth } from "@/contexts/AuthContext";
+import { apiFetch } from "@/utils/api";
 import { QrSigBadge, QrSigStampCard } from "@/components/shared/QrSigBadge";
 import { normalizeDepartmentTitle } from "@/utils/signatureIdentity";
 import {
@@ -73,7 +76,33 @@ export const BlockContent = React.memo(function BlockContent({
   approvedByName,
   createdByName,
 }: BlockContentProps) {
+  const { user } = useAuth();
   const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const [erpLookupLoading, setErpLookupLoading] = useState(false);
+  const [erpLookupOptions, setErpLookupOptions] = useState<Array<{
+    id: string;
+    code: string;
+    label: string;
+    sourceType: string;
+    fields: Record<string, string>;
+  }>>([]);
+  const [erpPickerOpen, setErpPickerOpen] = useState(false);
+
+  const loadErpRecords = async (sourceType: string) => {
+    setErpLookupLoading(true);
+    try {
+      const res = await apiFetch(
+        `/api/workspace-documents/mail-merge-sources?type=${encodeURIComponent(sourceType)}`,
+        {},
+        user?.username
+      );
+      const list = Array.isArray(res.data?.data) ? res.data.data : [];
+      setErpLookupOptions(list);
+      setErpPickerOpen(true);
+    } finally {
+      setErpLookupLoading(false);
+    }
+  };
 
   const handlePhotoUploadChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -619,6 +648,173 @@ export const BlockContent = React.memo(function BlockContent({
           )}
         </div>
       );
+
+    /* --- 8B. LIVE ERP RECORD METADATA BLOCK --- */
+    case "ERP_FIELD": {
+      const erpMeta = block.erpFieldMeta || {
+        sourceType: "PO",
+        entityCode: "",
+        entityLabel: "",
+        fields: normalizedMetaList,
+      };
+      const fields =
+        Array.isArray(erpMeta.fields) && erpMeta.fields.length > 0
+          ? erpMeta.fields
+          : normalizedMetaList;
+
+      const applyErpRecord = (rec: {
+        id: string;
+        code: string;
+        label: string;
+        sourceType: string;
+        fields: Record<string, string>;
+      }) => {
+        const mappedFields = Object.entries(rec.fields || {})
+          .filter(([, val]) => val !== undefined && String(val).trim() !== "")
+          .slice(0, 6)
+          .map(([k, val]) => ({
+            key: k.replace(/_/g, " ").toUpperCase(),
+            value: String(val),
+          }));
+        const nextFields =
+          mappedFields.length > 0
+            ? mappedFields
+            : [
+                { key: "RECORD CODE", value: rec.code || rec.id },
+                { key: "LABEL", value: rec.label || rec.code },
+              ];
+        onUpdate({
+          title: `${rec.sourceType} Reference — ${rec.code || rec.label}`,
+          metaData: nextFields,
+          erpFieldMeta: {
+            sourceType: rec.sourceType,
+            entityId: rec.id,
+            entityCode: rec.code,
+            entityLabel: rec.label,
+            syncedAt: new Date().toISOString(),
+            fields: nextFields,
+          },
+        });
+        setErpPickerOpen(false);
+      };
+
+      return (
+        <div className="space-y-2.5 w-full rounded-xl border border-indigo-200 bg-indigo-50/35 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-900 text-white text-[9.5px] font-mono font-bold uppercase shrink-0">
+                <Database className="w-3 h-3" />
+                {erpMeta.sourceType || "ERP"}
+              </span>
+              <InlineInput
+                editable={editable}
+                value={block.title || ""}
+                onChange={(v) => onUpdate({ title: v })}
+                onFocus={onSelectBlock}
+                placeholder={isId ? "Judul referensi data ERP" : "Linked ERP record title"}
+                className={cn("font-bold text-stone-900 text-xs flex-1", alignClass)}
+              />
+            </div>
+
+            {editable && isSelected && (
+              <div
+                className="flex items-center gap-1 shrink-0 print:hidden"
+                data-export-ignore="true"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <select
+                  value={erpMeta.sourceType || "PO"}
+                  onChange={(e) =>
+                    onUpdate({
+                      erpFieldMeta: {
+                        ...erpMeta,
+                        sourceType: e.target.value,
+                      },
+                    })
+                  }
+                  className="text-[10px] font-mono font-bold bg-white border border-indigo-200 rounded px-1.5 py-0.5 text-stone-700"
+                >
+                  <option value="PO">PO</option>
+                  <option value="PROJECT">PROJECT</option>
+                  <option value="QUOTATION">QUOTATION</option>
+                  <option value="CUSTOMER">CUSTOMER</option>
+                  <option value="VENDOR">VENDOR</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={erpLookupLoading}
+                  onClick={() => loadErpRecords(erpMeta.sourceType || "PO")}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-700 hover:bg-indigo-800 text-white text-[10px] font-bold cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={cn("w-3 h-3", erpLookupLoading && "animate-spin")} />
+                  <span>{erpLookupLoading ? "Loading..." : "Pick Live ERP Record"}</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {editable && isSelected && erpPickerOpen && (
+            <div
+              className="p-2 rounded-lg bg-white border border-indigo-200 shadow-sm space-y-1 max-h-40 overflow-y-auto print:hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between text-[10px] font-bold text-stone-500 px-1">
+                <span>Select {erpMeta.sourceType || "ERP"} record ({erpLookupOptions.length})</span>
+                <button
+                  type="button"
+                  onClick={() => setErpPickerOpen(false)}
+                  className="text-stone-400 hover:text-stone-700 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+              {erpLookupOptions.length === 0 ? (
+                <div className="text-[11px] text-stone-500 px-1 py-2">No live records found for this entity type.</div>
+              ) : (
+                erpLookupOptions.slice(0, 12).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => applyErpRecord(opt)}
+                    className="w-full text-left px-2 py-1.5 rounded hover:bg-indigo-50 flex items-center justify-between gap-2 text-[11px] cursor-pointer"
+                  >
+                    <span className="font-mono font-bold text-indigo-800 shrink-0">{opt.code}</span>
+                    <span className="text-stone-700 truncate flex-1">{opt.label}</span>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            {fields.map((m, mIdx) => (
+              <div
+                key={mIdx}
+                className="p-2 bg-white border border-indigo-100 rounded-lg flex items-center gap-2"
+              >
+                <span className="font-bold text-stone-500 text-[10px] uppercase w-28 shrink-0 truncate">
+                  {m.key}
+                </span>
+                <InlineInput
+                  editable={editable}
+                  value={m.value}
+                  onChange={(v) => {
+                    const nextFields = [...fields];
+                    nextFields[mIdx] = { ...nextFields[mIdx], value: v };
+                    onUpdate({
+                      metaData: nextFields,
+                      erpFieldMeta: { ...erpMeta, fields: nextFields },
+                    });
+                  }}
+                  onFocus={onSelectBlock}
+                  className="font-mono font-bold text-stone-900 flex-1 text-right text-[11px]"
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
 
     /* --- 9. SIGNATURE COLUMN / STAMP --- */
     case "SIGNATURE_COLUMN":

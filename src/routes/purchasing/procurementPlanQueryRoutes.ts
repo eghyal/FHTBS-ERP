@@ -39,6 +39,7 @@ import {
   resolveOrCreateMasterProjectPr,
   pushWaveToDesignRequestPr,
   syncPlanWavesWithMasterDatesByPlanId,
+  syncPlanItemsSsotPricingAndAudit,
 } from "../../services/procurementPlanEngineService.ts";
 
 export function registerProcurementPlanQueryRoutes(purchasingRouter: Router) {
@@ -294,11 +295,25 @@ export function registerProcurementPlanQueryRoutes(purchasingRouter: Router) {
             }
           }
 
+          syncPlanItemsSsotPricingAndAudit(plan.id);
+
           const refreshedPlan = db
-            .prepare("SELECT status FROM procurement_plans WHERE id = ?")
-            .get(plan.id) as { status: string } | undefined;
+            .prepare("SELECT status, total_estimated_budget, rfq_items_count, is_budget_final, ssot_migrated_at FROM procurement_plans WHERE id = ?")
+            .get(plan.id) as {
+              status: string;
+              total_estimated_budget?: number;
+              rfq_items_count?: number;
+              is_budget_final?: number;
+              ssot_migrated_at?: string | null;
+            } | undefined;
           if (refreshedPlan?.status) {
             plan.status = refreshedPlan.status;
+          }
+          if (refreshedPlan) {
+            plan.total_estimated_budget = refreshedPlan.total_estimated_budget ?? plan.total_estimated_budget;
+            plan.rfq_items_count = refreshedPlan.rfq_items_count ?? 0;
+            plan.is_budget_final = refreshedPlan.is_budget_final ?? 1;
+            plan.ssot_migrated_at = refreshedPlan.ssot_migrated_at ?? plan.ssot_migrated_at;
           }
 
           const waves = db
@@ -465,6 +480,9 @@ export function registerProcurementPlanQueryRoutes(purchasingRouter: Router) {
                   is_priority_manual_override: false,
                   is_critical_path: isCrit,
                   lot_sizing_policy: normalizeLotSizingPolicy(it.lot_sizing_policy),
+                  is_rfq: Boolean(it.is_rfq) || Number(it.unit_price || 0) <= 0,
+                  price_source: it.price_source || (Number(it.unit_price || 0) > 0 ? "SUPPLIER_PRICE_MATRIX" : "RFQ_UNPRICED"),
+                  price_as_of: it.price_as_of || null,
                   feasible_delivery_date: itemSched.expected_delivery_date,
                   expected_delivery_date: itemSched.expected_delivery_date,
                   delay_gap_days: itemSched.delay_gap_days,
@@ -710,6 +728,17 @@ export function registerProcurementPlanQueryRoutes(purchasingRouter: Router) {
           return {
             ...plan,
             strategy_mode: normalizeStrategyMode(plan.strategy_mode),
+            wave_strategy: plan.wave_strategy || "OPTIMAL_WAVE",
+            schedule_source: plan.schedule_source || "AUTO_OPTIMIZER",
+            order_deadline: plan.order_deadline || null,
+            wave_optimizer: (() => {
+              if (!plan.auto_wave_snapshot_json) return null;
+              try {
+                return JSON.parse(plan.auto_wave_snapshot_json);
+              } catch {
+                return null;
+              }
+            })(),
             master_lot_size: resolvedLotSize,
             total_wot_lots: totalWotLots,
             shift_hours: Number(plan.resolved_shift_hours || 8),
@@ -717,6 +746,8 @@ export function registerProcurementPlanQueryRoutes(purchasingRouter: Router) {
             is_master_set: Boolean(plan.is_master_set),
             is_horizon_drifted: isHorizonDrifted,
             executed_waves_count: executedCount,
+            rfq_items_count: Number(plan.rfq_items_count || 0),
+            is_budget_final: Boolean(plan.is_budget_final ?? (Number(plan.rfq_items_count || 0) === 0 ? 1 : 0)),
             mrp_summary: ctx.mrpSummary,
             takt_summary: ctx.taktSummary,
             production_linkage: ctx.productionLinkage,
@@ -1507,5 +1538,164 @@ export function registerProcurementPlanQueryRoutes(purchasingRouter: Router) {
     },
   );
 
+  // 10. Material-View Wave Gantt Pivot Endpoint (supports ?supplierId=...&q=...)
+  purchasingRouter.get(
+    "/api/purchasing/procurement-plans/:planId/gantt-by-material",
+    requireRole(PROCUREMENT_PLAN_ROLES),
+    (req, res) => {
+      try {
+        ensureProcurementPlanSchema();
+        const { planId } = req.params;
+        const supplierIdFilter = String(req.query.supplierId || "").trim();
+        const searchQuery = String(req.query.q || "")
+          .trim()
+          .toLowerCase();
 
+        const plan = db
+          .prepare("SELECT * FROM procurement_plans WHERE id = ?")
+          .get(planId) as any;
+        if (!plan) {
+          return res.status(404).json({ error: "Procurement plan not found" });
+        }
+
+        const waves = db
+          .prepare(
+            `SELECT * FROM procurement_plan_waves
+             WHERE plan_id = ?
+             ORDER BY wave_number ASC`,
+          )
+          .all(planId) as any[];
+
+        const waveById = new Map<string, any>();
+        waves.forEach((w) => waveById.set(w.id, w));
+
+        const items = db
+          .prepare(
+            `SELECT pi.*,
+                    COALESCE(i.uom_class, 'CONTINUOUS') as item_uom_class,
+                    COALESCE(s.name, pi.preferred_supplier_name) as resolved_supplier_name
+             FROM procurement_plan_items pi
+             LEFT JOIN items i ON i.id = pi.item_id
+             LEFT JOIN suppliers s ON s.id = pi.preferred_supplier_id
+             WHERE pi.plan_id = ?
+             ORDER BY pi.item_code ASC, pi.station_need_date ASC`,
+          )
+          .all(planId) as any[];
+
+        const materialsMap = new Map<string, any>();
+        const suppliersMap = new Map<string, { id: string; name: string }>();
+
+        for (const it of items) {
+          const supId = it.preferred_supplier_id
+            ? String(it.preferred_supplier_id)
+            : "";
+          const supName =
+            it.resolved_supplier_name ||
+            it.preferred_supplier_name ||
+            "Unassigned Supplier";
+          if (supId) {
+            suppliersMap.set(supId, { id: supId, name: supName });
+          }
+
+          if (supplierIdFilter && supId !== supplierIdFilter) {
+            continue;
+          }
+
+          if (searchQuery) {
+            const hay =
+              `${it.item_code || ""} ${it.item_name || ""} ${supName} ${it.station_code || ""} ${it.process_step_name || ""}`.toLowerCase();
+            if (!hay.includes(searchQuery)) continue;
+          }
+
+          const matKey = String(it.item_id || it.item_code || it.item_name || it.id);
+          const wave = waveById.get(it.wave_id);
+          const qty = Number(it.allocated_wave_qty || 0);
+          const unitPrice = Number(it.unit_price || 0);
+          const isRfq = Boolean(it.is_rfq) || unitPrice <= 0;
+          const subtotal = isRfq
+            ? 0
+            : Number(it.subtotal_cost ?? qty * unitPrice);
+
+          if (!materialsMap.has(matKey)) {
+            materialsMap.set(matKey, {
+              material_key: matKey,
+              item_id: it.item_id || null,
+              item_code: it.item_code || "",
+              item_name: it.item_name || "",
+              uom: it.uom || "pcs",
+              uom_class: it.item_uom_class || "CONTINUOUS",
+              supplier_id: supId || null,
+              supplier_name: supName,
+              lead_time_days: Math.max(1, Number(it.lead_time_days || 4)),
+              unit_price: isRfq ? 0 : unitPrice,
+              is_rfq: isRfq,
+              price_source:
+                it.price_source ||
+                (isRfq ? "RFQ_UNPRICED" : "SUPPLIER_PRICE_MATRIX"),
+              total_qty: 0,
+              total_cost: 0,
+              wave_segments: [],
+            });
+          }
+
+          const row = materialsMap.get(matKey);
+          row.total_qty = Number((row.total_qty + qty).toFixed(4));
+          row.total_cost = Number((row.total_cost + subtotal).toFixed(2));
+          if (isRfq) {
+            row.is_rfq = true;
+            row.price_source = "RFQ_UNPRICED";
+          }
+
+          row.wave_segments.push({
+            plan_item_id: it.id,
+            wave_id: it.wave_id,
+            wave_number: Number(wave?.wave_number || 1),
+            wave_status: wave?.status || "PLANNED",
+            target_order_date:
+              it.target_order_date || wave?.target_order_date || null,
+            target_arrival_date: wave?.target_arrival_date || null,
+            qc_ready_date: it.qc_ready_date || wave?.qc_ready_date || null,
+            production_need_date:
+              it.station_need_date || wave?.production_need_date || null,
+            qty,
+            uom: it.uom || row.uom,
+            unit_price: isRfq ? 0 : unitPrice,
+            subtotal_cost: subtotal,
+            is_rfq: isRfq,
+            station_code: it.station_code || wave?.station_focus || "",
+            process_step_name:
+              it.process_step_name || wave?.bop_process_summary || "",
+            supplier_id: supId || null,
+            supplier_name: supName,
+            lead_time_days: Math.max(1, Number(it.lead_time_days || 4)),
+          });
+        }
+
+        const materials = Array.from(materialsMap.values()).map((mat) => ({
+          ...mat,
+          wave_segments: mat.wave_segments.sort(
+            (a: any, b: any) => a.wave_number - b.wave_number,
+          ),
+        }));
+
+        res.json({
+          ok: true,
+          plan_id: plan.id,
+          plan_code: plan.plan_code,
+          total_materials: materials.length,
+          rfq_materials_count: materials.filter((m) => m.is_rfq).length,
+          suppliers: Array.from(suppliersMap.values()).sort((a, b) =>
+            a.name.localeCompare(b.name),
+          ),
+          materials,
+        });
+      } catch (error: any) {
+        console.error("Failed to fetch material Gantt view:", error);
+        res.status(500).json({
+          error: "Failed to fetch material Gantt view",
+          details: error.message,
+        });
+      }
+    },
+  );
 }

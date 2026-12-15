@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { memo, useMemo } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -17,6 +17,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/Table";
+import {
+  useVirtualTableRows,
+  VirtualSpacerRow,
+} from "@/components/ui/VirtualizedTable";
 import { formatIDR } from "@/utils/format";
 import { CONFIDENTIAL_PRICE_MASK } from "@/utils/rbacFinancials";
 import type { ConsolidatedPrLine } from "../MasterPrOutputPreviewModal";
@@ -41,7 +45,116 @@ interface MasterPrSummaryTableProps {
   onOpenDetailDrawer: (tab: DetailDrawerTab) => void;
 }
 
-export const MasterPrSummaryTable: React.FC<MasterPrSummaryTableProps> = ({
+function renderLineStatus(line: ConsolidatedPrLine) {
+  switch (line.line_status) {
+    case "PO_LINKED":
+      return (
+        <span className="text-stone-900 dark:text-stone-100 font-semibold">
+          {line.po_number || "PO Issued"}
+        </span>
+      );
+    case "GRN_RECEIVED":
+      return (
+        <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+          Received
+        </span>
+      );
+    case "PR_AUTHORIZED":
+      return (
+        <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+          Authorized
+        </span>
+      );
+    case "PR_DRAFTED":
+      return (
+        <span className="text-amber-700 dark:text-amber-400 font-semibold">
+          Draft PR
+        </span>
+      );
+    default:
+      return (
+        <span className="text-stone-500 dark:text-stone-400">Pending Save</span>
+      );
+  }
+}
+
+const MasterPrSummaryRow = memo(function MasterPrSummaryRow({
+  line,
+  canViewPrPrices,
+}: {
+  line: ConsolidatedPrLine;
+  canViewPrPrices: boolean;
+}) {
+  const isLate = line.delay_gap_days > 0 || line.is_expedite_required;
+  return (
+    <TableRow className="hover:bg-stone-50/80 dark:hover:bg-stone-850/40">
+      <TableCell>
+        <div className="text-xs font-semibold text-stone-900 dark:text-stone-100">
+          <span className="font-mono text-stone-600 dark:text-stone-300 mr-1.5">
+            {line.item_code}
+          </span>
+          {line.item_name}
+        </div>
+        {line.spec && (
+          <div className="text-[11px] text-stone-500 dark:text-stone-400 truncate max-w-md">
+            {line.spec}
+          </div>
+        )}
+      </TableCell>
+
+      <TableCell className="font-mono text-xs text-stone-600 dark:text-stone-300 tabular-nums">
+        {line.wave_numbers.map((w) => `W${w}`).join(", ")}
+      </TableCell>
+
+      <TableCell className="text-right font-mono tabular-nums text-xs">
+        <div
+          className={
+            isLate
+              ? "font-semibold text-rose-700 dark:text-rose-400"
+              : "font-medium text-stone-900 dark:text-stone-100"
+          }
+        >
+          {line.expected_delivery_date}
+        </div>
+        {isLate && (
+          <div className="text-[11px] text-rose-600 dark:text-rose-400">
+            +{line.delay_gap_days}d late
+          </div>
+        )}
+      </TableCell>
+
+      <TableCell className="text-right font-mono tabular-nums text-xs font-bold text-stone-900 dark:text-stone-100">
+        {Number(line.total_qty || 0).toLocaleString("en-US")}{" "}
+        <span className="font-normal text-stone-500 dark:text-stone-400">
+          {line.uom}
+        </span>
+      </TableCell>
+
+      <TableCell className="text-right font-mono tabular-nums text-xs font-semibold text-stone-900 dark:text-stone-100">
+        {canViewPrPrices ? (
+          !line.is_rfq && line.unit_price && line.unit_price > 0 ? (
+            formatIDR(line.subtotal_cost || 0)
+          ) : (
+            <span
+              className="inline-flex items-center px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 font-sans text-[10px] font-bold uppercase tracking-wide"
+              title="Harga vendor belum tersedia — perlu RFQ sebelum approval PR/PO"
+            >
+              RFQ
+            </span>
+          )
+        ) : (
+          CONFIDENTIAL_PRICE_MASK
+        )}
+      </TableCell>
+
+      <TableCell className="text-right text-xs">
+        {renderLineStatus(line)}
+      </TableCell>
+    </TableRow>
+  );
+});
+
+export const MasterPrSummaryTable: React.FC<MasterPrSummaryTableProps> = memo(function MasterPrSummaryTable({
   masterPrNumber,
   masterPrStatus,
   consolidatedLines,
@@ -54,7 +167,7 @@ export const MasterPrSummaryTable: React.FC<MasterPrSummaryTableProps> = ({
   isRebalancingQty,
   onRebalanceQuantities,
   onOpenDetailDrawer,
-}) => {
+}) {
   const filteredLines = useMemo(() => {
     if (selectedWaveNumbers.length === 0) return consolidatedLines;
     return consolidatedLines.filter((cl) =>
@@ -63,8 +176,21 @@ export const MasterPrSummaryTable: React.FC<MasterPrSummaryTableProps> = ({
   }, [consolidatedLines, selectedWaveNumbers]);
 
   const unpricedLinesCount = useMemo(() => {
-    return filteredLines.filter((l) => !l.unit_price || l.unit_price <= 0).length;
+    return filteredLines.filter((l) => Boolean(l.is_rfq) || !l.unit_price || l.unit_price <= 0).length;
   }, [filteredLines]);
+
+  const {
+    scrollRef,
+    isVirtualized,
+    virtualItems,
+    paddingTop,
+    paddingBottom,
+  } = useVirtualTableRows({
+    count: filteredLines.length,
+    estimateSize: 56,
+    overscan: 8,
+    threshold: 40,
+  });
 
   const getPlainStatusBadge = () => {
     if (masterPrStatus === "AUTHORIZED" || masterPrStatus === "ORDERED") {
@@ -99,39 +225,6 @@ export const MasterPrSummaryTable: React.FC<MasterPrSummaryTableProps> = ({
     );
   };
 
-  const renderLineStatus = (line: ConsolidatedPrLine) => {
-    switch (line.line_status) {
-      case "PO_LINKED":
-        return (
-          <span className="text-stone-900 dark:text-stone-100 font-semibold">
-            {line.po_number || "PO Issued"}
-          </span>
-        );
-      case "GRN_RECEIVED":
-        return (
-          <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
-            Received
-          </span>
-        );
-      case "PR_AUTHORIZED":
-        return (
-          <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
-            Authorized
-          </span>
-        );
-      case "PR_DRAFTED":
-        return (
-          <span className="text-amber-700 dark:text-amber-400 font-semibold">
-            Draft PR
-          </span>
-        );
-      default:
-        return (
-          <span className="text-stone-500 dark:text-stone-400">Pending Save</span>
-        );
-    }
-  };
-
   return (
     <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl overflow-hidden">
       {/* Clean Header Bar */}
@@ -161,8 +254,8 @@ export const MasterPrSummaryTable: React.FC<MasterPrSummaryTableProps> = ({
                 unpricedLinesCount > 0 ? (
                   <span>
                     {formatIDR(totalBudget)}{" "}
-                    <span className="text-amber-700 dark:text-amber-400 font-sans text-[11px] font-normal">
-                      (Est. Parsial · {unpricedLinesCount} item belum ada harga)
+                    <span className="text-amber-700 dark:text-amber-400 font-sans text-[11px] font-medium">
+                      (Est. Parsial · Terdapat {unpricedLinesCount} item RFQ — total belum final)
                     </span>
                   </span>
                 ) : (
@@ -265,7 +358,12 @@ export const MasterPrSummaryTable: React.FC<MasterPrSummaryTableProps> = ({
           )}
         </div>
       ) : (
-        <Table unbordered>
+        <Table
+          unbordered
+          wrapperRef={isVirtualized ? scrollRef : undefined}
+          wrapperClassName={isVirtualized ? "max-h-[65vh] overflow-y-auto" : undefined}
+          preventLenis={isVirtualized}
+        >
           <TableHeader>
             <TableRow hoverable={false}>
               <TableHead>Material</TableHead>
@@ -276,79 +374,35 @@ export const MasterPrSummaryTable: React.FC<MasterPrSummaryTableProps> = ({
               <TableHead className="text-right">Status</TableHead>
             </TableRow>
           </TableHeader>
-          <TableBody>
-            {filteredLines.map((line, idx) => {
-              const isLate = line.delay_gap_days > 0 || line.is_expedite_required;
-              return (
-                <TableRow
+          <TableBody disableRowContainment={isVirtualized}>
+            {isVirtualized ? (
+              <>
+                <VirtualSpacerRow height={paddingTop} colSpan={6} />
+                {virtualItems.map((vRow) => {
+                  const line = filteredLines[vRow.index];
+                  if (!line) return null;
+                  return (
+                    <MasterPrSummaryRow
+                      key={line.consolidated_key || vRow.index}
+                      line={line}
+                      canViewPrPrices={canViewPrPrices}
+                    />
+                  );
+                })}
+                <VirtualSpacerRow height={paddingBottom} colSpan={6} />
+              </>
+            ) : (
+              filteredLines.map((line, idx) => (
+                <MasterPrSummaryRow
                   key={line.consolidated_key || idx}
-                  className="hover:bg-stone-50/80 dark:hover:bg-stone-850/40"
-                >
-                  <TableCell>
-                    <div className="text-xs font-semibold text-stone-900 dark:text-stone-100">
-                      <span className="font-mono text-stone-600 dark:text-stone-300 mr-1.5">
-                        {line.item_code}
-                      </span>
-                      {line.item_name}
-                    </div>
-                    {line.spec && (
-                      <div className="text-[11px] text-stone-500 dark:text-stone-400 truncate max-w-md">
-                        {line.spec}
-                      </div>
-                    )}
-                  </TableCell>
-
-                  <TableCell className="font-mono text-xs text-stone-600 dark:text-stone-300 tabular-nums">
-                    {line.wave_numbers.map((w) => `W${w}`).join(", ")}
-                  </TableCell>
-
-                  <TableCell className="text-right font-mono tabular-nums text-xs">
-                    <div
-                      className={
-                        isLate
-                          ? "font-semibold text-rose-700 dark:text-rose-400"
-                          : "font-medium text-stone-900 dark:text-stone-100"
-                      }
-                    >
-                      {line.expected_delivery_date}
-                    </div>
-                    {isLate && (
-                      <div className="text-[11px] text-rose-600 dark:text-rose-400">
-                        +{line.delay_gap_days}d late
-                      </div>
-                    )}
-                  </TableCell>
-
-                  <TableCell className="text-right font-mono tabular-nums text-xs font-bold text-stone-900 dark:text-stone-100">
-                    {Number(line.total_qty || 0).toLocaleString("en-US")}{" "}
-                    <span className="font-normal text-stone-500 dark:text-stone-400">
-                      {line.uom}
-                    </span>
-                  </TableCell>
-
-                  <TableCell className="text-right font-mono tabular-nums text-xs font-semibold text-stone-900 dark:text-stone-100">
-                    {canViewPrPrices ? (
-                      line.unit_price && line.unit_price > 0 ? (
-                        formatIDR(line.subtotal_cost || 0)
-                      ) : (
-                        <span className="text-amber-700 dark:text-amber-400 font-sans text-[11px] font-medium">
-                          Belum Ada Harga
-                        </span>
-                      )
-                    ) : (
-                      CONFIDENTIAL_PRICE_MASK
-                    )}
-                  </TableCell>
-
-                  <TableCell className="text-right text-xs">
-                    {renderLineStatus(line)}
-                  </TableCell>
-                </TableRow>
-              );
-            })}
+                  line={line}
+                  canViewPrPrices={canViewPrPrices}
+                />
+              ))
+            )}
           </TableBody>
         </Table>
       )}
     </div>
   );
-};
+});

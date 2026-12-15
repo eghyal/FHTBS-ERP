@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from "react";
+import { retainGlobalClock, useClockStore } from "@/stores/clockStore";
 
 const LIVE_CLOCK_FORMATTER = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Asia/Jakarta",
@@ -43,28 +44,25 @@ export const LiveClock = React.memo(function LiveClock() {
   const spanRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
-    const writeTime = () => {
+    const release = retainGlobalClock();
+    const writeTime = (ms: number) => {
       if (spanRef.current) {
-        spanRef.current.textContent = formatLiveClockWib(new Date());
+        spanRef.current.textContent = formatLiveClockWib(new Date(ms));
       }
     };
 
-    writeTime();
-    const id = window.setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      writeTime();
-    }, 1000);
-
-    const onVisibility = () => {
-      if (typeof document !== "undefined" && !document.hidden) {
-        writeTime();
+    writeTime(useClockStore.getState().nowMs);
+    let lastSec = useClockStore.getState().nowSec;
+    const unsub = useClockStore.subscribe((state) => {
+      if (state.nowSec !== lastSec) {
+        lastSec = state.nowSec;
+        writeTime(state.nowMs);
       }
-    };
-    document.addEventListener("visibilitychange", onVisibility);
+    });
 
     return () => {
-      window.clearInterval(id);
-      document.removeEventListener("visibilitychange", onVisibility);
+      unsub();
+      release();
     };
   }, []);
 
@@ -80,28 +78,25 @@ export const HeaderClock = React.memo(function HeaderClock() {
   const spanRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
-    const writeTime = () => {
+    const release = retainGlobalClock();
+    const writeTime = (ms: number) => {
       if (spanRef.current) {
-        spanRef.current.textContent = HEADER_CLOCK_FORMATTER.format(new Date());
+        spanRef.current.textContent = HEADER_CLOCK_FORMATTER.format(new Date(ms));
       }
     };
 
-    writeTime();
-    const id = window.setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      writeTime();
-    }, 1000);
-
-    const onVisibility = () => {
-      if (typeof document !== "undefined" && !document.hidden) {
-        writeTime();
+    writeTime(useClockStore.getState().nowMs);
+    let lastSec = useClockStore.getState().nowSec;
+    const unsub = useClockStore.subscribe((state) => {
+      if (state.nowSec !== lastSec) {
+        lastSec = state.nowSec;
+        writeTime(state.nowMs);
       }
-    };
-    document.addEventListener("visibilitychange", onVisibility);
+    });
 
     return () => {
-      window.clearInterval(id);
-      document.removeEventListener("visibilitychange", onVisibility);
+      unsub();
+      release();
     };
   }, []);
 

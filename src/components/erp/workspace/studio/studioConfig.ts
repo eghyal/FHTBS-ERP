@@ -66,6 +66,7 @@ import {
   SeparatorHorizontal,
   FileCheck2,
   Image as ImageIcon,
+  Database,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/utils/format";
@@ -387,6 +388,11 @@ export interface CanvaStudioEditorProps {
     opts?: { closeAfter?: boolean }
   ) => Promise<{ ok?: boolean; version?: number; conflict?: boolean; currentVersion?: number; error?: string } | void>;
   onClose: () => void;
+  onOpenStampTransfer?: (docData: {
+    title: string;
+    content: DocBlock[];
+    layout_preset: LayoutPreset;
+  }) => void;
   isSaving: boolean;
   isId?: boolean;
 }
@@ -591,6 +597,18 @@ export const LIBRARY_ITEMS: LibraryItem[] = [
     descEn: "4-column reference box for document number, date, and priority.",
     accent: "bg-stone-100 text-stone-800",
     keywords: "metadata grid info key value parameter nomor tanggal",
+  },
+  {
+    key: "ERP_FIELD",
+    type: "ERP_FIELD",
+    category: "BODY_TEXT",
+    icon: Database,
+    labelId: "Data ERP Live (PO / Proyek / Penawaran)",
+    labelEn: "Live ERP Record Block (PO / Project)",
+    descId: "Tarik otomatis detail PO, Proyek, atau Penawaran langsung dari database ERP.",
+    descEn: "Pull live Purchase Order, Project, or Quotation fields directly from ERP records.",
+    accent: "bg-indigo-100 text-indigo-800",
+    keywords: "erp field live po project quotation vendor customer data merge",
   },
   {
     key: "TEXT",
@@ -1386,6 +1404,29 @@ export function buildBlock(
         alignment: "CENTER",
         style: "NORMAL",
       };
+    case "ERP_FIELD": {
+      const defaultFields = [
+        { key: "Record Type", value: "PURCHASE_ORDER" },
+        { key: "Reference Code", value: "Select ERP Record →" },
+        { key: "Partner / Client", value: "-" },
+        { key: "Status", value: "LIVE_SYNC" },
+      ];
+      return {
+        id,
+        type: "ERP_FIELD",
+        category: "BODY_TEXT",
+        title: isId ? "Referensi Data ERP Terhubung" : "Linked ERP Record Metadata",
+        metaData: defaultFields,
+        erpFieldMeta: {
+          sourceType: "PO",
+          entityCode: "",
+          entityLabel: "",
+          fields: defaultFields,
+        },
+        style: "NORMAL",
+        alignment: "LEFT",
+      };
+    }
     case "METADATA_GRID":
     default:
       return {
@@ -1453,6 +1494,7 @@ export const BLOCK_TYPE_LABELS: Partial<Record<DocBlockType, string>> & Record<s
   FOOTER: "ERP Footer",
   FOOTER_BLOCK: "ERP Footer",
   METADATA_GRID: "Metadata",
+  ERP_FIELD: "Live ERP Field",
   SIGNATURE_COLUMN: "Signature Column",
   SIGNATURE_STAMP: "Signature Stamp",
   DUAL_SIGNATURE: "Dual Signature",

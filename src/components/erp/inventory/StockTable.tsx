@@ -19,6 +19,10 @@ import {
   TableCell,
   TableEmpty,
 } from "@/components/ui/Table";
+import {
+  useVirtualTableRows,
+  VirtualSpacerRow,
+} from "@/components/ui/VirtualizedTable";
 import { Loader } from "@/components/shared/Loader";
 import { cn } from "@/utils/format";
 import { Action, hasPermission } from "@/utils/permissions";
@@ -335,9 +339,26 @@ export const WarehouseStockTable = memo(function WarehouseStockTable({
     hasPermission(user, Action.MANAGE_BOM);
   const isSalesRole = user?.role === "SALES";
 
+  const {
+    scrollRef,
+    isVirtualized,
+    virtualItems,
+    paddingTop,
+    paddingBottom,
+  } = useVirtualTableRows({
+    count: isLoading ? 0 : items.length,
+    estimateSize: 78,
+    overscan: 8,
+    threshold: 40,
+  });
+
   return (
     <div className="px-2.5 sm:px-5 pb-5 pt-2.5 space-y-3">
-      <Table>
+      <Table
+        wrapperRef={isVirtualized ? scrollRef : undefined}
+        wrapperClassName={isVirtualized ? "max-h-[70vh] overflow-y-auto" : undefined}
+        preventLenis={isVirtualized}
+      >
         <TableHeader>
           <TableRow>
             <TableHead>Item & SKU Details</TableHead>
@@ -346,7 +367,7 @@ export const WarehouseStockTable = memo(function WarehouseStockTable({
             <TableHead className="text-center">Action Protocol</TableHead>
           </TableRow>
         </TableHeader>
-        <TableBody>
+        <TableBody disableRowContainment={isVirtualized}>
           {isLoading ? (
             <TableRow>
               <TableCell colSpan={4}>
@@ -361,6 +382,27 @@ export const WarehouseStockTable = memo(function WarehouseStockTable({
               colSpan={4}
               message='No items or SKUs found. Click "Register Item / SKU" to add.'
             />
+          ) : isVirtualized ? (
+            <>
+              <VirtualSpacerRow height={paddingTop} colSpan={4} />
+              {virtualItems.map((vRow) => {
+                const item = items[vRow.index];
+                if (!item) return null;
+                return (
+                  <StockTableRow
+                    key={item.id}
+                    item={item}
+                    canWarehouseAction={canWarehouseAction}
+                    canEditGeneral={canEditGeneral}
+                    isSalesRole={isSalesRole}
+                    onOpenLabelModal={onOpenLabelModal}
+                    onOpenEditModal={onOpenEditModal}
+                    onDeleteItem={onDeleteItem}
+                  />
+                );
+              })}
+              <VirtualSpacerRow height={paddingBottom} colSpan={4} />
+            </>
           ) : (
             items.map((item) => (
               <StockTableRow

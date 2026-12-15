@@ -236,8 +236,9 @@ export function LenisRootProvider({
     }
 
     const lenis = new Lenis({
-      lerp: 0.105,
+      lerp: 0.1,
       smoothWheel: true,
+      syncTouch: true,
       autoRaf: false,
       allowNestedScroll: true,
       respectReducedMotion: true,
@@ -352,8 +353,9 @@ export function ScopedLenisProvider({
       wrapper: wrapperEl,
       content: resolvedContent,
       eventsTarget: wrapperEl,
-      lerp: 0.105,
+      lerp: 0.1,
       smoothWheel: true,
+      syncTouch: true,
       autoRaf: false,
       allowNestedScroll: true,
       respectReducedMotion: true,

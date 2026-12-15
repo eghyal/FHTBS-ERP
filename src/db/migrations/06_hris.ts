@@ -21,6 +21,8 @@ export const initAttendanceDb = (attendanceDbPath: string) => {
     );
     CREATE INDEX IF NOT EXISTS idx_attendances_emp ON hr_attendances(employee_username);
     CREATE INDEX IF NOT EXISTS idx_attendances_date ON hr_attendances(date);
+    CREATE INDEX IF NOT EXISTS idx_attendances_emp_date ON hr_attendances(employee_username, date DESC);
+    CREATE INDEX IF NOT EXISTS idx_attendances_date_status ON hr_attendances(date, status);
   `);
   safeExec(hrDb, "ALTER TABLE hr_attendances ADD COLUMN clock_in_location TEXT;");
   safeExec(hrDb, "ALTER TABLE hr_attendances ADD COLUMN clock_out_location TEXT;");

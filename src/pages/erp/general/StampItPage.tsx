@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Stamp,
   Upload,
@@ -30,6 +30,7 @@ import {
   Unlock,
   CopyPlus,
   Edit3,
+  FileText,
 } from "lucide-react";
 import { cn } from "@/utils/format";
 import { apiFetch } from "@/utils/api";
@@ -54,6 +55,7 @@ import {
   TableHead,
   TableCell,
   TableEmpty,
+  TableSkeletonRows,
 } from "@/components/ui/index";
 import { PdfStampCanvas } from "@/components/erp/stamp/PdfStampCanvas";
 import {
@@ -81,6 +83,13 @@ import {
   type PageTargetMode,
   type StampPlacementItem,
 } from "@/utils/stampConverter";
+import {
+  clearBatchStampQueue,
+  parseStampStudioQuery,
+  readBatchStampQueue,
+  type BatchStampQueueItem,
+  type StampIntent,
+} from "@/services/documentStampHandoff";
 
 interface StampedDocumentRecord {
   id: string;
@@ -108,6 +117,8 @@ interface StampedDocumentRecord {
   qrsig_kid?: string | null;
   escalated_to?: string | null;
   can_current_user_approve?: boolean;
+  source_workspace_doc_id?: string | null;
+  source_workspace_doc_code?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -134,6 +145,7 @@ function getStatusBadge(doc: Pick<StampedDocumentRecord, "status">) {
 export default function StampItPage() {
   const { user, token } = useAuth();
   const { showToast } = useToast();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Top-level Studio Workspace Tabs
@@ -157,6 +169,12 @@ export default function StampItPage() {
   const workspaceContainerRef = useRef<HTMLDivElement | null>(null);
 
   const [editingDoc, setEditingDoc] = useState<StampedDocumentRecord | null>(null);
+  const [sourceWorkspaceDocId, setSourceWorkspaceDocId] = useState<string | null>(null);
+  const [sourceWorkspaceDocCode, setSourceWorkspaceDocCode] = useState<string | null>(null);
+  const [stampIntent, setStampIntent] = useState<StampIntent | null>(null);
+  const [returnUrl, setReturnUrl] = useState<string>("/document-workspace");
+  const [batchQueue, setBatchQueue] = useState<BatchStampQueueItem[]>([]);
+  const [completedBatchIds, setCompletedBatchIds] = useState<string[]>([]);
   const [docTitle, setDocTitle] = useState("");
   const [stampType, setStampType] = useState<"DIRECT" | "AUTHORIZED">("DIRECT");
   const [targetAuthRole, setTargetAuthRole] = useState<string>("FINANCE_MANAGER");
@@ -241,6 +259,8 @@ export default function StampItPage() {
         }
         const doc: StampedDocumentRecord = res.data.data;
         setEditingDoc(doc);
+        setSourceWorkspaceDocId(doc.source_workspace_doc_id || null);
+        setSourceWorkspaceDocCode(doc.source_workspace_doc_code || null);
         setDocTitle(doc.title);
         setStampType(doc.stamp_type);
         setTargetAuthRole(doc.target_auth_role || "FINANCE_MANAGER");
@@ -276,16 +296,87 @@ export default function StampItPage() {
     [user?.username, authHeaders, showToast],
   );
 
+  const loadBatchItemIntoStudio = useCallback(
+    (item: BatchStampQueueItem) => {
+      setEditingDoc(null);
+      setSourceWorkspaceDocId(item.documentId);
+      setSourceWorkspaceDocCode(item.documentCode);
+      setSourcePdfAssetId(item.assetId);
+      setPdfSource(`/api/media/${item.assetId}`);
+      setSourcePdfFilename(item.filename || `${item.documentCode}.pdf`);
+      setDocTitle(item.title);
+      setStampType(item.mode);
+      setTargetAuthRole(item.role || "FINANCE_MANAGER");
+      setStampIntent(item.intent);
+      setCurrentPage(1);
+      setPlacements([]);
+      setUndoPast([]);
+      setRedoFuture([]);
+      setSelectedPlacementId(null);
+      setActiveTab("STUDIO");
+    },
+    [],
+  );
+
   useEffect(() => {
-    const docIdParam = searchParams.get("docId");
-    if (docIdParam) {
-      loadDocumentIntoStudio(docIdParam);
+    const parsed = parseStampStudioQuery(searchParams);
+    if (parsed.docIdParam) {
+      if (parsed.returnUrl) setReturnUrl(parsed.returnUrl);
+      if (parsed.intent) setStampIntent(parsed.intent);
+      loadDocumentIntoStudio(parsed.docIdParam);
+      setSearchParams({}, { replace: true });
+      return;
+    }
+
+    if (parsed.workspaceDocId || parsed.assetId || parsed.title) {
+      if (parsed.workspaceDocId) setSourceWorkspaceDocId(parsed.workspaceDocId);
+      if (parsed.workspaceDocCode) setSourceWorkspaceDocCode(parsed.workspaceDocCode);
+      if (parsed.assetId) {
+        setSourcePdfAssetId(parsed.assetId);
+        setPdfSource(`/api/media/${parsed.assetId}`);
+      }
+      if (parsed.filename) setSourcePdfFilename(parsed.filename);
+      if (parsed.title) setDocTitle(parsed.title);
+      if (parsed.mode) setStampType(parsed.mode);
+      if (parsed.role) setTargetAuthRole(parsed.role);
+      if (parsed.intent) setStampIntent(parsed.intent);
+      if (parsed.returnUrl) setReturnUrl(parsed.returnUrl);
+
+      if (parsed.batchIds.length > 1) {
+        const queued = readBatchStampQueue().filter((q) =>
+          parsed.batchIds.includes(q.documentId),
+        );
+        if (queued.length > 1) {
+          setBatchQueue(queued);
+          setCompletedBatchIds([]);
+        }
+      }
+
+      setActiveTab("STUDIO");
+      if (parsed.intent === "SIGN") setSignatureModalOpen(true);
+      else if (parsed.intent === "WATERMARK") setWatermarkModalOpen(true);
+
+      showToast(
+        parsed.workspaceDocCode
+          ? `Workspace document ${parsed.workspaceDocCode} loaded into Stamp Studio.`
+          : parsed.title
+            ? `${parsed.title} ready in Stamp Studio.`
+            : "Document loaded into Stamp Studio.",
+        "info",
+      );
       setSearchParams({}, { replace: true });
     }
-  }, [searchParams, setSearchParams, loadDocumentIntoStudio]);
+  }, [searchParams, setSearchParams, loadDocumentIntoStudio, showToast]);
 
   const resetStudio = () => {
     setEditingDoc(null);
+    setSourceWorkspaceDocId(null);
+    setSourceWorkspaceDocCode(null);
+    setStampIntent(null);
+    setReturnUrl("/document-workspace");
+    setBatchQueue([]);
+    setCompletedBatchIds([]);
+    clearBatchStampQueue();
     setDocTitle("");
     setStampType("DIRECT");
     setTargetAuthRole("FINANCE_MANAGER");
@@ -722,6 +813,8 @@ export default function StampItPage() {
             page_count: pageCount,
             placements,
             target_auth_role: targetAuthRole,
+            source_workspace_doc_id: sourceWorkspaceDocId || undefined,
+            source_workspace_doc_code: sourceWorkspaceDocCode || undefined,
           }),
         },
         user?.username,
@@ -734,6 +827,11 @@ export default function StampItPage() {
 
       const created: StampedDocumentRecord = res.data.data;
       setEditingDoc(created);
+      if (sourceWorkspaceDocId) {
+        setCompletedBatchIds((prev) =>
+          prev.includes(sourceWorkspaceDocId) ? prev : [...prev, sourceWorkspaceDocId],
+        );
+      }
       await fetchDocuments();
 
       if (saveAsDraft) {
@@ -1185,6 +1283,68 @@ export default function StampItPage() {
       {/* Active View Body */}
       {activeTab === "STUDIO" && (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          {/* Linked from Workspace Document / Batch Handoff Strip */}
+          {(sourceWorkspaceDocId || batchQueue.length > 1 || stampIntent || returnUrl !== "/document-workspace") && (
+            <div className="px-4 py-1.5 bg-indigo-50 border-b border-indigo-200 flex flex-wrap items-center justify-between gap-2 text-xs text-indigo-900 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <FileText className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                {sourceWorkspaceDocId ? (
+                  <>
+                    <span className="font-bold">Linked to Workspace:</span>
+                    <span className="font-mono text-indigo-700 font-semibold">
+                      {sourceWorkspaceDocCode || sourceWorkspaceDocId}
+                    </span>
+                  </>
+                ) : (
+                  <span className="font-bold">{docTitle || "ERP Stamp Session"}</span>
+                )}
+                {stampIntent && (
+                  <span className="px-1.5 py-0.5 rounded bg-indigo-100 border border-indigo-300 text-[10px] font-mono font-bold text-indigo-800 uppercase">
+                    {stampIntent}
+                  </span>
+                )}
+                {batchQueue.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-1 ml-1 pl-2 border-l border-indigo-200">
+                    <span className="text-[10px] font-bold text-indigo-700 uppercase mr-0.5">
+                      Batch ({batchQueue.length}):
+                    </span>
+                    {batchQueue.map((item) => {
+                      const isCurrent = item.documentId === sourceWorkspaceDocId;
+                      const isDone = completedBatchIds.includes(item.documentId);
+                      return (
+                        <button
+                          key={item.documentId}
+                          type="button"
+                          onClick={() => loadBatchItemIntoStudio(item)}
+                          className={cn(
+                            "px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border transition-colors cursor-pointer",
+                            isCurrent
+                              ? "bg-indigo-700 text-white border-indigo-700"
+                              : isDone
+                                ? "bg-emerald-100 text-emerald-800 border-emerald-300 hover:bg-emerald-200"
+                                : "bg-white text-indigo-800 border-indigo-200 hover:bg-indigo-100",
+                          )}
+                          title={item.title}
+                        >
+                          {isDone ? `✓ ${item.documentCode}` : item.documentCode}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate(returnUrl || "/document-workspace")}
+                className="inline-flex items-center gap-1 font-bold text-indigo-700 hover:text-indigo-950 underline underline-offset-2 cursor-pointer shrink-0"
+              >
+                <span>
+                  {returnUrl === "/procurement" ? "Back to Procurement" : "Back to Document Workspace"}
+                </span>
+              </button>
+            </div>
+          )}
+
           {/* Optional Revision / Direct Re-Edit / Pending / Approved Strip */}
           {editingDoc?.status === "REVISION_REQUIRED" && editingDoc.revision_note && (
             <div className="px-4 py-2 bg-rose-50 border-b border-rose-200 flex items-center gap-2 text-xs text-rose-900 shrink-0">
@@ -1286,55 +1446,26 @@ export default function StampItPage() {
                       className="py-1.5 text-xs"
                     />
 
-                    <div className="space-y-1.5">
-                      <label className="text-[11px] font-bold uppercase tracking-wider text-stone-600 block">
-                        Stamping Mode
+                    <div className="space-y-1.5 p-3 rounded-xl border border-stone-200 bg-stone-50/70">
+                      <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={stampType === "AUTHORIZED"}
+                          disabled={Boolean(editingDoc && !["DRAFT", "REVISION_REQUIRED"].includes(editingDoc.status))}
+                          onChange={(e) => setStampType(e.target.checked ? "AUTHORIZED" : "DIRECT")}
+                          className="mt-0.5 w-4 h-4 rounded border-stone-300 text-stone-900 focus:ring-stone-900 focus:ring-offset-0 cursor-pointer disabled:opacity-50"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <span className="text-xs font-bold text-stone-900 block leading-tight">
+                            Require QRSig Authorization (Type 2)
+                          </span>
+                          <span className="text-[11px] text-stone-500 block mt-0.5 leading-snug">
+                            {stampType === "AUTHORIZED"
+                              ? "Grayscale draft locked behind Daily Auth PIN & Ed25519 QRSig signature."
+                              : "Direct Stamp (Type 1): Instant export with re-editable placement layout."}
+                          </span>
+                        </div>
                       </label>
-                      <div className="space-y-2">
-                        <button
-                          type="button"
-                          disabled={Boolean(editingDoc && !["DRAFT", "REVISION_REQUIRED"].includes(editingDoc.status))}
-                          onClick={() => setStampType("DIRECT")}
-                          className={cn(
-                            "w-full p-2.5 rounded-xl border text-left transition-colors cursor-pointer disabled:opacity-60",
-                            stampType === "DIRECT"
-                              ? "border-stone-900 bg-stone-900 text-white"
-                              : "border-stone-200 bg-white text-stone-800 hover:bg-stone-50",
-                          )}
-                        >
-                          <div className="text-xs font-bold">Type 1 · Direct Stamp</div>
-                          <div
-                            className={cn(
-                              "text-[11px] mt-0.5",
-                              stampType === "DIRECT" ? "text-stone-300" : "text-stone-500",
-                            )}
-                          >
-                            Instant export & re-editable layout
-                          </div>
-                        </button>
-
-                        <button
-                          type="button"
-                          disabled={Boolean(editingDoc && !["DRAFT", "REVISION_REQUIRED"].includes(editingDoc.status))}
-                          onClick={() => setStampType("AUTHORIZED")}
-                          className={cn(
-                            "w-full p-2.5 rounded-xl border text-left transition-colors cursor-pointer disabled:opacity-60",
-                            stampType === "AUTHORIZED"
-                              ? "border-stone-900 bg-stone-900 text-white"
-                              : "border-stone-200 bg-white text-stone-800 hover:bg-stone-50",
-                          )}
-                        >
-                          <div className="text-xs font-bold">Type 2 · Authorized Seal</div>
-                          <div
-                            className={cn(
-                              "text-[11px] mt-0.5",
-                              stampType === "AUTHORIZED" ? "text-stone-300" : "text-stone-500",
-                            )}
-                          >
-                            Grayscale Draft · Daily PIN & QRSig
-                          </div>
-                        </button>
-                      </div>
                     </div>
 
                     {stampType === "AUTHORIZED" && (
@@ -1955,6 +2086,10 @@ export default function StampItPage() {
                       </TableCell>
                     </TableRow>
                   ))}
+
+                  {loadingDocs && filteredDocuments.length === 0 && (
+                    <TableSkeletonRows colSpan={5} columns={5} rows={4} />
+                  )}
 
                   {!loadingDocs && filteredDocuments.length === 0 && (
                     <TableEmpty

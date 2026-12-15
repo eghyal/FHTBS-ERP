@@ -218,10 +218,17 @@ export function WipMovementTable({ onViewTag, className }: WipMovementTableProps
     );
   }, [user]);
 
-  const fetchMovements = useCallback(async () => {
-    setIsLoading(true);
+  const fetchMovements = useCallback(async (isBackground: unknown = false) => {
+    const background = isBackground === true;
+    if (!background) {
+      setIsLoading(true);
+    }
     try {
-      const res = await apiFetch("/api/wip/movements?limit=100", {}, user?.username);
+      const res = await apiFetch(
+        "/api/wip/movements?limit=100",
+        { silent: background },
+        user?.username,
+      );
       const list = Array.isArray(res.data)
         ? res.data
         : Array.isArray((res.data as any)?.data)
@@ -234,9 +241,13 @@ export function WipMovementTable({ onViewTag, className }: WipMovementTableProps
       }
     } catch (err) {
       console.error(err);
-      showToast("Failed to load WIP movements", "error");
+      if (!background) {
+        showToast("Failed to load WIP movements", "error");
+      }
     } finally {
-      setIsLoading(false);
+      if (!background) {
+        setIsLoading(false);
+      }
     }
   }, [user?.username, showToast]);
 
@@ -244,7 +255,7 @@ export function WipMovementTable({ onViewTag, className }: WipMovementTableProps
     fetchMovements();
   }, [fetchMovements]);
 
-  useInterval(fetchMovements, 30000);
+  useInterval(() => fetchMovements(true), 30000);
 
   const stationsList = useMemo(() => {
     const st = new Set<string>();

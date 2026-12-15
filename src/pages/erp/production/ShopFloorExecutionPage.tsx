@@ -16,6 +16,8 @@ import {
   Printer,
   Award,
   Activity,
+  ClipboardCheck,
+  TrendingUp,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
@@ -35,10 +37,13 @@ import {
   TableCell,
   TableEmpty,
 } from "@/components/ui/Table";
+import { Skeleton, TableSkeletonRows } from "@/components/ui/Skeleton";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { cn } from "@/utils/format";
 import { WipMovementTable } from "@/components/erp/production/wip/MovementTable";
 import { FgrPreviewModal } from "@/components/erp/FgrPreviewModal";
+import { SpvChecklistTab } from "@/components/erp/production/SpvChecklistTab";
+import { PlanVsActualComparisonTab } from "@/components/erp/production/PlanVsActualComparisonTab";
 
 interface ActiveProjectItem {
   id: string;
@@ -78,7 +83,12 @@ interface CommandCenterData {
   active_line_stops: any[];
 }
 
-type ShopFloorTab = "SHOP_FLOOR_QUEUE" | "WIP_LEDGER" | "FINISHED_FGR";
+type ShopFloorTab =
+  | "SHOP_FLOOR_QUEUE"
+  | "PLAN_VS_ACTUAL"
+  | "WIP_LEDGER"
+  | "FINISHED_FGR"
+  | "SPV_CHECKLISTS";
 
 export function ShopFloorExecution() {
   const navigate = useNavigate();
@@ -87,6 +97,7 @@ export function ShopFloorExecution() {
 
   const [activeTab, setActiveTab] = useState<ShopFloorTab>("SHOP_FLOOR_QUEUE");
   const [data, setData] = useState<CommandCenterData | null>(null);
+  const [checklistSummary, setChecklistSummary] = useState<{ total: number; open: number; missed: number } | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -98,22 +109,38 @@ export function ShopFloorExecution() {
   const [selectedFgrDoc, setSelectedFgrDoc] = useState<any | null>(null);
   const [isOpeningFgrId, setIsOpeningFgrId] = useState<string | null>(null);
 
-  const fetchShopFloorData = useCallback(async () => {
-    setIsLoading(true);
+  const fetchShopFloorData = useCallback(async (isBackground: unknown = false) => {
+    const background = isBackground === true;
+    if (!background) {
+      setIsLoading(true);
+    }
     try {
       const res = await apiFetch(
         "/api/production/command-center",
-        {},
+        { silent: background },
         user?.username
       );
       if (res.ok && res.data) {
         setData(res.data.data || res.data);
       }
+
+      // Also fetch checklist summary
+      apiFetch("/api/production/checklists/summary", { silent: background }, user?.username)
+        .then((chkRes) => {
+          if (chkRes.ok && chkRes.data?.summary) {
+            setChecklistSummary(chkRes.data.summary);
+          }
+        })
+        .catch(() => {});
     } catch (err) {
       console.error(err);
-      showToast("Failed to load Shop Floor Execution data", "error");
+      if (!background) {
+        showToast("Failed to load Shop Floor Execution data", "error");
+      }
     } finally {
-      setIsLoading(false);
+      if (!background) {
+        setIsLoading(false);
+      }
     }
   }, [user?.username, showToast]);
 
@@ -121,7 +148,7 @@ export function ShopFloorExecution() {
     fetchShopFloorData();
   }, [fetchShopFloorData]);
 
-  useInterval(fetchShopFloorData, 20000);
+  useInterval(() => fetchShopFloorData(true), 20000);
 
   // Strictly only projects committed by PPIC (is_master_set === true) or already completed
   const committedProjects = useMemo(() => {
@@ -367,6 +394,20 @@ export function ShopFloorExecution() {
 
           <button
             type="button"
+            onClick={() => setActiveTab("PLAN_VS_ACTUAL")}
+            className={cn(
+              "inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition-all cursor-pointer",
+              activeTab === "PLAN_VS_ACTUAL"
+                ? "bg-white text-stone-900 border border-stone-200/80 shadow-xs"
+                : "text-stone-600 hover:text-stone-900 hover:bg-white/60"
+            )}
+          >
+            <TrendingUp className="w-4 h-4 text-indigo-600" />
+            <span>KOMPARASI PLAN VS AKTUAL</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab("WIP_LEDGER")}
             className={cn(
               "inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition-all cursor-pointer",
@@ -401,6 +442,30 @@ export function ShopFloorExecution() {
             >
               {finishedProjects.length}
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("SPV_CHECKLISTS")}
+            className={cn(
+              "inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition-all cursor-pointer",
+              activeTab === "SPV_CHECKLISTS"
+                ? "bg-white text-stone-900 border border-stone-200/80 shadow-xs"
+                : "text-stone-600 hover:text-stone-900 hover:bg-white/60"
+            )}
+          >
+            <ClipboardCheck className="w-4 h-4 text-indigo-600" />
+            <span>PANDUAN &amp; CHECKLIST SPV</span>
+            {checklistSummary && checklistSummary.open > 0 && (
+              <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                {checklistSummary.open}
+              </span>
+            )}
+            {checklistSummary && checklistSummary.missed > 0 && (
+              <span className="px-1.5 py-0.5 rounded-md text-[9px] font-mono font-bold bg-rose-100 text-rose-700 border border-rose-300">
+                {checklistSummary.missed} Terlewat
+              </span>
+            )}
           </button>
         </div>
       </div>
@@ -452,7 +517,29 @@ export function ShopFloorExecution() {
           </div>
 
           {/* Committed Work Order Execution List / Grid */}
-          {activeFloorOrders.length === 0 ? (
+          {isLoading && activeFloorOrders.length === 0 ? (
+            <div aria-hidden="true" className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {Array.from({ length: 3 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="bg-white border border-stone-200 rounded-2xl p-5 space-y-4 shadow-2xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="space-y-2 flex-1">
+                      <Skeleton className="h-4 w-32" />
+                      <Skeleton className="h-3 w-48" />
+                    </div>
+                    <Skeleton className="h-6 w-20" />
+                  </div>
+                  <Skeleton rounded="xl" className="h-16 w-full" />
+                  <div className="flex items-center justify-between pt-2">
+                    <Skeleton className="h-3 w-24" />
+                    <Skeleton className="h-8 w-28" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : activeFloorOrders.length === 0 ? (
             <div className="bg-white border border-stone-200 rounded-2xl p-12 text-center shadow-2xs space-y-2">
               <Factory className="w-8 h-8 text-stone-300 mx-auto" />
               <p className="text-sm font-bold text-stone-800">
@@ -645,7 +732,9 @@ export function ShopFloorExecution() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {finishedProjects.length === 0 ? (
+                {isLoading && finishedProjects.length === 0 ? (
+                  <TableSkeletonRows colSpan={5} columns={5} rows={4} />
+                ) : finishedProjects.length === 0 ? (
                   <TableEmpty
                     colSpan={5}
                     message="No completed manufacturing projects found yet."
@@ -710,6 +799,18 @@ export function ShopFloorExecution() {
           </div>
         </div>
       )}
+
+      {/* =================================================================== */}
+      {/* TAB 2: UNIFIED PLAN VS ACTUAL COMPARISON (PPIC MPS & SHOP FLOOR)   */}
+      {/* =================================================================== */}
+      {activeTab === "PLAN_VS_ACTUAL" && (
+        <PlanVsActualComparisonTab user={user} projects={committedProjects} />
+      )}
+
+      {/* =================================================================== */}
+      {/* TAB 4: SPV CHECKLISTS & GUIDANCE INSTRUCTIONS                       */}
+      {/* =================================================================== */}
+      {activeTab === "SPV_CHECKLISTS" && <SpvChecklistTab user={user} />}
 
       {selectedFgrDoc && selectedFgrProject && (
         <FgrPreviewModal

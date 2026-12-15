@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/Button";
 import { Loader } from "@/components/shared/Loader";
 import { cn } from "@/utils/format";
 import { Action, hasPermission } from "@/utils/permissions";
+import { useTodayIso } from "@/hooks/useNow";
 
 export interface ActivePOItem {
   id: string;
@@ -84,8 +85,8 @@ export const ActivePoQueuePanel = memo(function ActivePoQueuePanel({
     hasPermission(user, Action.RECEIVE_PO) ||
     hasPermission(user, Action.INSPECT_QC);
 
-  const todayDate = new Date();
-  todayDate.setHours(0, 0, 0, 0);
+  const todayIso = useTodayIso();
+  const todayDateMs = Date.parse(`${todayIso}T00:00:00`);
 
   return (
     <div className="w-full lg:w-[calc(50%-0.625rem)] shrink-0 space-y-4">
@@ -120,9 +121,9 @@ export const ActivePoQueuePanel = memo(function ActivePoQueuePanel({
           <div className="divide-y divide-stone-100">
             {pos.map((po) => {
               const isCancelled = po.status === "CANCELLED";
+              const expectedMs = po.expected_date ? Date.parse(po.expected_date) : NaN;
               const isOverdueDate =
-                Boolean(po.expected_date) &&
-                new Date(po.expected_date) < todayDate;
+                Number.isFinite(expectedMs) && expectedMs < todayDateMs;
               const isLate =
                 isOverdueDate &&
                 (po.status === "ISSUED" || po.status === "PARTIAL");

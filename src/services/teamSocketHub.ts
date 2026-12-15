@@ -10,6 +10,7 @@ import db from "../db/database.ts";
 import { repairIndonesianSentenceWithKbbi } from "./kbbiDictionaryService.ts";
 import { refineUtteranceLocally } from "./localNlpService.ts";
 import { attachMusicSocketHandlers, leaveAllMusicRooms } from "./musicSocketHub.ts";
+import { queueMeetingsChanged, queuePresenceUpdate } from "./socketBatcher.ts";
 
 export interface LivePeerState {
   socketId: string;
@@ -514,7 +515,7 @@ export function terminateMeetingRoom(
     }
     for (const p of room.peers.values()) {
       userPresence.set(p.username, { status: "ONLINE", updatedAt: new Date().toISOString() });
-      io?.emit("team:presence:update", { username: p.username, status: "ONLINE" });
+      queuePresenceUpdate(io, { username: p.username, status: "ONLINE" });
     }
     activeRooms.delete(roomCode);
   } else if (io && row?.room_code) {
@@ -527,7 +528,7 @@ export function terminateMeetingRoom(
     io.in(`meet:${row.room_code}`).socketsLeave(`meet:${row.room_code}`);
   }
 
-  io?.emit("team:meetings:changed", { meetingId: meetingId || key, roomCode, status: "ENDED" });
+  queueMeetingsChanged(io, { meetingId: meetingId || key, roomCode, status: "ENDED" });
   return meetingId ? { meetingId, roomCode } : null;
 }
 
@@ -585,7 +586,7 @@ function leaveAllMeetingRooms(io: SocketIOServer, socket: Socket, username: stri
   const sockets = userSockets.get(username);
   if (sockets && sockets.size > 0) {
     userPresence.set(username, { status: "ONLINE", updatedAt: new Date().toISOString() });
-    io.emit("team:presence:update", { username, status: "ONLINE" });
+    queuePresenceUpdate(io, { username, status: "ONLINE" });
   }
 }
 
@@ -618,7 +619,7 @@ export function attachTeamSocketHandlers(io: SocketIOServer) {
     if (!userPresence.has(canonicalUsername) || userPresence.get(canonicalUsername)?.status === "AWAY") {
       userPresence.set(canonicalUsername, { status: "ONLINE", updatedAt: new Date().toISOString() });
     }
-    io.emit("team:presence:update", {
+    queuePresenceUpdate(io, {
       username: canonicalUsername,
       status: userPresence.get(canonicalUsername)?.status || "ONLINE",
       roomCode: userPresence.get(canonicalUsername)?.roomCode,
@@ -708,7 +709,7 @@ export function attachTeamSocketHandlers(io: SocketIOServer) {
       const next = payload?.status;
       if (!next || !["ONLINE", "BUSY", "AWAY"].includes(next)) return;
       userPresence.set(canonicalUsername, { status: next, updatedAt: new Date().toISOString() });
-      io.emit("team:presence:update", { username: canonicalUsername, status: next });
+      queuePresenceUpdate(io, { username: canonicalUsername, status: next });
     });
 
     // Real-time chat typing indicators
@@ -1045,7 +1046,7 @@ export function attachTeamSocketHandlers(io: SocketIOServer) {
               status: "ONLINE",
               updatedAt: new Date().toISOString(),
             });
-            io.emit("team:presence:update", { username: targetPeer.username, status: "ONLINE" });
+            queuePresenceUpdate(io, { username: targetPeer.username, status: "ONLINE" });
             io.to(payload.targetSocketId).emit("team:room:kicked", {
               roomCode: room.roomCode,
               by: displayName,
@@ -1253,7 +1254,7 @@ export function attachTeamSocketHandlers(io: SocketIOServer) {
         if (set.size === 0) {
           userSockets.delete(canonicalUsername);
           userPresence.delete(canonicalUsername);
-          io.emit("team:presence:update", { username: canonicalUsername, status: "AWAY" });
+          queuePresenceUpdate(io, { username: canonicalUsername, status: "AWAY" });
           // If caller dropped all sockets while a direct call was still ringing, cancel it cleanly
           const pending = getActiveDirectCallForUser(canonicalUsername);
           if (pending && pending.status === "RINGING" && sameUser(pending.caller.username, canonicalUsername)) {
@@ -1339,7 +1340,7 @@ function admitSocketToRoom(
     roomCode: room.roomCode,
     updatedAt: new Date().toISOString(),
   });
-  io.emit("team:presence:update", {
+  queuePresenceUpdate(io, {
     username: peerInfo.username,
     status: "IN_MEETING",
     roomCode: room.roomCode,

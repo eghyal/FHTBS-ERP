@@ -155,14 +155,35 @@ export function CartDrawer({
     }
   }, [promoProducts]);
 
-  // Auto rotate promo billboard every 6 seconds
+  // Auto rotate promo billboard every 6 seconds when drawer is open and tab visible
   useEffect(() => {
-    if (internalPromoItems.length <= 1) return;
-    const interval = setInterval(() => {
-      setActivePromoIndex((prev) => (prev + 1) % internalPromoItems.length);
-    }, 6000);
-    return () => clearInterval(interval);
-  }, [internalPromoItems.length]);
+    if (!isOpen || internalPromoItems.length <= 1) return;
+    let timerId: number | null = null;
+    const schedule = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      timerId = window.setTimeout(() => {
+        timerId = null;
+        if (typeof document === "undefined" || !document.hidden) {
+          setActivePromoIndex((prev) => (prev + 1) % internalPromoItems.length);
+          schedule();
+        }
+      }, 6000);
+    };
+    const onVis = () => {
+      if (document.hidden && timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      } else if (!document.hidden && timerId === null) {
+        schedule();
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    schedule();
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [isOpen, internalPromoItems.length]);
 
   if (!isOpen) return null;
 

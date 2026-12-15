@@ -418,10 +418,10 @@ target_project_id: "",
           const masterDim = matched.dimension || "";
           const masterSpec = matched.spec || "";
           const masterUnit = matched.uom || "PCS";
-          const newPrice =
-            r.unit_price && r.unit_price !== "0"
-              ? r.unit_price
-              : (matched.unit_price || 0).toString();
+          const ssotPrice = Number(matched.ssot_unit_price ?? matched.unit_price ?? 0);
+          const newPrice = ssotPrice.toString();
+          const isRfq = ssotPrice <= 0;
+          const priceAsOf = matched.price_as_of || null;
 
           if (
             r.item_id !== matched.id ||
@@ -430,6 +430,9 @@ target_project_id: "",
             r.dimension !== masterDim ||
             r.spec !== masterSpec ||
             r.unit !== masterUnit ||
+            r.unit_price !== newPrice ||
+            r.matrix_unit_price !== newPrice ||
+            Boolean(r.is_rfq) !== isRfq ||
             r.free_stock !== (matched.free_stock || 0) ||
             r.notFound
           ) {
@@ -443,7 +446,9 @@ target_project_id: "",
               spec: masterSpec,
               unit: masterUnit,
               unit_price: newPrice,
-              matrix_unit_price: (matched.unit_price || 0).toString(),
+              matrix_unit_price: newPrice,
+              is_rfq: isRfq,
+              price_as_of: priceAsOf,
               free_stock: matched.free_stock || 0,
               notFound: false,
             };
@@ -499,12 +504,10 @@ target_project_id: "",
                     spec: b.spec || "",
                     qty: b.required_qty.toString(),
                     unit: b.uom || "",
-                    unit_price: (b.unit_price || 0).toString(),
-                    matrix_unit_price: (
-                      b.matrix_unit_price ||
-                      b.unit_price ||
-                      0
-                    ).toString(),
+                    unit_price: Number(b.matrix_unit_price ?? 0).toString(),
+                    matrix_unit_price: Number(b.matrix_unit_price ?? 0).toString(),
+                    is_rfq: Boolean(b.is_rfq) || Number(b.matrix_unit_price ?? 0) <= 0,
+                    price_as_of: b.price_as_of || null,
                     reference: b.reference || "",
 target_project_id: b.target_project_id || "",
 
@@ -620,6 +623,7 @@ target_project_id: "",
     );
 
     if (matchedItem) {
+      const ssotPrice = Number(matchedItem.ssot_unit_price ?? matchedItem.unit_price ?? 0);
       setRows((prev) =>
         prev.map((r) =>
           r.id === id
@@ -631,8 +635,10 @@ target_project_id: "",
                 dimension: matchedItem.dimension || "",
                 spec: matchedItem.spec || "",
                 unit: matchedItem.uom || "PCS",
-                unit_price: (matchedItem.unit_price || 0).toString(),
-                matrix_unit_price: (matchedItem.unit_price || 0).toString(),
+                unit_price: ssotPrice.toString(),
+                matrix_unit_price: ssotPrice.toString(),
+                is_rfq: ssotPrice <= 0,
+                price_as_of: matchedItem.price_as_of || null,
                 free_stock: matchedItem.free_stock || 0,
                 notFound: false,
               }
@@ -676,6 +682,7 @@ target_project_id: "",
           setRows((prev) =>
             prev.map((r) => {
               if (r.id === id && r.item_code.trim().toUpperCase() === cleanCode) {
+                const ssotPrice = Number(item.ssot_unit_price ?? item.unit_price ?? 0);
                 return {
                   ...r,
                   item_id: item.id,
@@ -683,8 +690,10 @@ target_project_id: "",
                   dimension: item.dimension || "",
                   spec: item.spec || "",
                   unit: item.uom || "PCS",
-                  unit_price: (item.unit_price || 0).toString(),
-                  matrix_unit_price: (item.unit_price || 0).toString(),
+                  unit_price: ssotPrice.toString(),
+                  matrix_unit_price: ssotPrice.toString(),
+                  is_rfq: ssotPrice <= 0,
+                  price_as_of: item.price_as_of || null,
                   free_stock: item.free_stock || 0,
                   notFound: false,
                 };
@@ -1093,7 +1102,7 @@ target_project_id: "",
 
   const selectItemFromSearch = (item: any) => {
     if (!searchModal.rowId) return;
-    const resolvedPrice = Number(item.unit_price || item.ssot_unit_price || 0);
+    const resolvedPrice = Number(item.ssot_unit_price ?? item.unit_price ?? 0);
     setRows((prev) =>
       prev.map((r) =>
         r.id === searchModal.rowId
@@ -1107,6 +1116,8 @@ target_project_id: "",
               unit: item.uom || item.unit || "PCS",
               unit_price: resolvedPrice.toString(),
               matrix_unit_price: resolvedPrice.toString(),
+              is_rfq: resolvedPrice <= 0,
+              price_as_of: item.price_as_of || null,
               free_stock: Number(item.free_stock || 0),
               notFound: false,
             }

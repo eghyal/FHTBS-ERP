@@ -3,6 +3,7 @@ import { cn } from "@/utils/format";
 
 export interface TableProps extends React.HTMLAttributes<HTMLTableElement> {
   wrapperClassName?: string;
+  wrapperRef?: React.Ref<HTMLDivElement>;
   compact?: boolean;
   unbordered?: boolean;
   preventLenis?: boolean;
@@ -14,6 +15,7 @@ export const Table = memo(
       {
         className,
         wrapperClassName,
+        wrapperRef,
         compact = false,
         unbordered = false,
         preventLenis = false,
@@ -22,6 +24,7 @@ export const Table = memo(
       ref,
     ) => (
       <div
+        ref={wrapperRef}
         data-lenis-prevent={preventLenis ? "" : undefined}
         className={cn(
           "relative w-full overflow-x-auto custom-scrollbar bg-white",

@@ -633,8 +633,8 @@ export const OverviewCalendarNotes: React.FC<OverviewCalendarNotesProps> = ({
           )}
         >
           <div
-            className="tophub-progress-fill absolute inset-y-0 left-0 bg-[#1c1917] dark:bg-[#f5f5f4] transition-[width] duration-200"
-            style={{ width: `${todayStats.pct}%` }}
+            className="tophub-progress-fill w-full h-full origin-left bg-[#1c1917] dark:bg-[#f5f5f4] transition-transform duration-200"
+            style={{ transform: `scaleX(${Math.max(0, Math.min(1, todayStats.pct / 100))})` }}
           />
         </div>
       </div>

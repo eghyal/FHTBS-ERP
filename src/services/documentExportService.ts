@@ -240,7 +240,7 @@ export function blockToPlainText(block: DocBlock): string {
 
   const metaRows = Array.isArray(block.metaData)
     ? block.metaData
-    : block.metadataRows || (block.metaData as any)?.items || [];
+    : block.metadataRows || (block.metaData as any)?.items || block.erpFieldMeta?.fields || [];
   if (Array.isArray(metaRows) && metaRows.length > 0) {
     parts.push(metaRows.map((m: any) => `${m.key || m.label || ""}: ${m.value || ""}`).join(" · "));
   }
@@ -1452,8 +1452,10 @@ export function exportBlocksToHtml(
       );
       continue;
     }
-    if (b.type === "METADATA_GRID") {
-      const rows = Array.isArray(b.metaData) ? b.metaData : b.metadataRows || [];
+    if (b.type === "METADATA_GRID" || b.type === "ERP_FIELD") {
+      const rows = Array.isArray(b.metaData)
+        ? b.metaData
+        : b.metadataRows || b.erpFieldMeta?.fields || [];
       parts.push(
         `<dl style="column-span:all;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;background:${theme.accentSoftBg};border:1px solid ${theme.borderColor};padding:10px;border-radius:6px;margin:12px 0;">
           ${rows

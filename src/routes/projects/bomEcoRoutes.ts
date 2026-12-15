@@ -3,6 +3,7 @@ import db from "../../db/database.ts";
 import { requireRole } from "../../middleware/auth.ts";
 import { isValidDailyAuthKey } from "../../utils/auth.ts";
 import { logAudit } from "../../utils/audit.ts";
+import { resolveSsotPriceFromDb } from "../../services/procurementPlanEngineService.ts";
 
 export function registerBomEcoRoutes(router: Router) {
   router.delete(
@@ -280,7 +281,8 @@ export function registerBomEcoRoutes(router: Router) {
             const itemId = existingItem.id;
             const masterDimension = existingItem.dimension ?? item.dimension ?? "";
             const masterSpec = existingItem.spec ?? item.spec ?? "";
-            const resolvedUnitPrice = Number(item.unit_price) || Number(existingItem.unit_price) || 0;
+            const ssotResolved = resolveSsotPriceFromDb(itemId);
+            const resolvedUnitPrice = ssotResolved.is_rfq ? 0 : ssotResolved.unit_price;
 
             db.prepare(
               "INSERT OR IGNORE INTO inventory (item_id, free_stock, allocated_stock) VALUES (?, 0, 0)",

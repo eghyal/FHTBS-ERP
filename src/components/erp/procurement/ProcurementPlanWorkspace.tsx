@@ -206,6 +206,8 @@ export const ProcurementPlanWorkspace: React.FC<
     "BOP_STAGE_AND_WOT_LOT",
   );
   const [wotLotsPerWave, setWotLotsPerWave] = useState<number>(2);
+  const [isManualWaveLotsOverride, setIsManualWaveLotsOverride] =
+    useState<boolean>(false);
   const [leadTimeBufferDays, setLeadTimeBufferDays] = useState<number>(3);
 
   // Live bottleneck metrics from GANTT drag/resize interactions
@@ -345,11 +347,20 @@ export const ProcurementPlanWorkspace: React.FC<
     async (options?: {
       overrideProjectId?: string;
       overrideStrategy?: ManufacturingStrategyMode;
-      overrideWotLotsPerWave?: number;
+      overrideWotLotsPerWave?: number | null;
       overrideBufferDays?: number;
     }) => {
       const targetProj = options?.overrideProjectId || selectedProjectId;
       if (!targetProj) return;
+
+      const effectiveWotLotsPerWave =
+        options?.overrideWotLotsPerWave === null
+          ? undefined
+          : options?.overrideWotLotsPerWave !== undefined
+            ? options.overrideWotLotsPerWave
+            : isManualWaveLotsOverride
+              ? wotLotsPerWave
+              : undefined;
 
       const reqId = ++simRequestIdRef.current;
       setIsSimulating(true);
@@ -363,8 +374,9 @@ export const ProcurementPlanWorkspace: React.FC<
             body: JSON.stringify({
               project_id: targetProj,
               strategy_mode: options?.overrideStrategy || strategyMode,
-              wot_lots_per_wave:
-                options?.overrideWotLotsPerWave ?? wotLotsPerWave,
+              ...(effectiveWotLotsPerWave !== undefined
+                ? { wot_lots_per_wave: effectiveWotLotsPerWave }
+                : {}),
               lead_time_buffer_days:
                 options?.overrideBufferDays ?? leadTimeBufferDays,
             }),
@@ -378,10 +390,7 @@ export const ProcurementPlanWorkspace: React.FC<
         if (res.ok && res.data) {
           setSimulatedPlan(res.data);
           setSimError(null);
-          if (
-            options?.overrideWotLotsPerWave === undefined &&
-            res.data.wot_lots_per_wave
-          ) {
+          if (res.data.wot_lots_per_wave) {
             setWotLotsPerWave(Number(res.data.wot_lots_per_wave));
           }
         } else {
@@ -408,6 +417,7 @@ export const ProcurementPlanWorkspace: React.FC<
       selectedProjectId,
       strategyMode,
       wotLotsPerWave,
+      isManualWaveLotsOverride,
       leadTimeBufferDays,
       user?.username,
       showToast,
@@ -793,6 +803,14 @@ export const ProcurementPlanWorkspace: React.FC<
             spk_number: simulatedPlan.spk_number,
             plan_name: `Manufacturing Wave Plan — ${simulatedPlan.project_name}`,
             strategy_mode: simulatedPlan.strategy_mode,
+            wave_strategy: simulatedPlan.wave_strategy || "OPTIMAL_WAVE",
+            auto_wave_snapshot_json: simulatedPlan.wave_optimizer
+              ? JSON.stringify(simulatedPlan.wave_optimizer)
+              : simulatedPlan.auto_wave_snapshot_json || null,
+            order_deadline: simulatedPlan.order_deadline || null,
+            schedule_source:
+              simulatedPlan.schedule_source ||
+              (isManualWaveLotsOverride ? "MANUAL_OVERRIDE" : "AUTO_OPTIMIZER"),
             wot_lots_per_wave:
               Number(simulatedPlan.wot_lots_per_wave) || wotLotsPerWave,
             master_lot_size: Number(simulatedPlan.master_lot_size) || 10,
@@ -1376,6 +1394,9 @@ export const ProcurementPlanWorkspace: React.FC<
           ),
           unit_price: Number(it.unit_price || 0),
           subtotal_cost: Number(it.subtotal_cost || 0),
+          is_rfq: Boolean(it.is_rfq) || Number(it.unit_price || 0) <= 0,
+          price_source: it.price_source || undefined,
+          price_as_of: it.price_as_of || null,
           line_status: lineStatus,
           po_number: it.po_number || matchedPrLine?.po_number || null,
         });
@@ -1409,6 +1430,9 @@ export const ProcurementPlanWorkspace: React.FC<
             total_qty: Number(l.allocated_wave_qty || 0),
             unit_price: Number(l.unit_price || 0),
             subtotal_cost: Number(l.subtotal_cost || 0),
+            is_rfq: Boolean(l.is_rfq) || Number(l.unit_price || 0) <= 0,
+            price_source: l.price_source,
+            price_as_of: l.price_as_of || null,
             expected_delivery_date: l.expected_delivery_date,
             target_arrival_date: l.expected_delivery_date,
             station_need_date: l.production_need_date || null,
@@ -1529,6 +1553,9 @@ export const ProcurementPlanWorkspace: React.FC<
             qc_ready_date: it.qc_ready_date,
             feasible_delivery_date: it.feasible_delivery_date,
             lot_sizing_policy: it.lot_sizing_policy,
+            is_rfq: Boolean(it.is_rfq) || Number(it.unit_price || 0) <= 0,
+            price_source: it.price_source,
+            price_as_of: it.price_as_of || null,
           }))
         : [],
     }));
@@ -1557,6 +1584,7 @@ export const ProcurementPlanWorkspace: React.FC<
       setSimError(null);
       setSelectedWaveNumbers([]);
       setVendorSlipSimDays(0);
+      setIsManualWaveLotsOverride(false);
       setIsRevisionEditMode(false);
       setIsGanttReadOnly(false);
       if (nextId) {
@@ -1584,6 +1612,14 @@ export const ProcurementPlanWorkspace: React.FC<
   const unbalancedItemsCount = computedReconciliationMatrix.filter(
     (r) => !r.is_balanced,
   ).length;
+  const rfqItemsCount = useMemo(() => {
+    if (typeof activePlanView?.rfq_items_count === "number") {
+      return activePlanView.rfq_items_count;
+    }
+    return computedMasterPrSummary.consolidatedLines.filter(
+      (l) => Boolean(l.is_rfq) || Number(l.unit_price || 0) <= 0,
+    ).length;
+  }, [activePlanView?.rfq_items_count, computedMasterPrSummary.consolidatedLines]);
 
   const orderWindowStart = useMemo(() => {
     const dates = ganttRows
@@ -1792,6 +1828,7 @@ export const ProcurementPlanWorkspace: React.FC<
             totalEstimatedBudget={Number(
               activePlanView.total_estimated_budget || 0,
             )}
+            rfqItemsCount={rfqItemsCount}
             canViewPrPrices={canViewPrPrices}
             masterPrNumber={computedMasterPrSummary.masterPrNumber}
             masterPrStatus={computedMasterPrSummary.masterPrStatus}
@@ -1859,6 +1896,7 @@ export const ProcurementPlanWorkspace: React.FC<
               totalWotLots={totalWotLots}
               onWotLotsPerWaveChange={(lots) => {
                 setWotLotsPerWave(lots);
+                setIsManualWaveLotsOverride(true);
                 runSimulation({ overrideWotLotsPerWave: lots });
               }}
               leadTimeBufferDays={leadTimeBufferDays}
@@ -1883,6 +1921,15 @@ export const ProcurementPlanWorkspace: React.FC<
               onSyncWaveDatesToMaster={handleSyncWaveDatesToMaster}
               isPushingAllPr={isPushingAllPr}
               onPushAllWavesToPr={handlePushAllWavesToPr}
+              waveOptimizer={activePlanView.wave_optimizer || null}
+              scheduleSource={activePlanView.schedule_source || null}
+              onRegenerateAuto={() => {
+                setIsManualWaveLotsOverride(false);
+                runSimulation({
+                  overrideProjectId: selectedProjectId,
+                  overrideWotLotsPerWave: null,
+                });
+              }}
             />
           </div>
 

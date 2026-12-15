@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import {
   Play,
@@ -16,7 +16,7 @@ import {
 import { cn } from "@/utils/format";
 import { useAuth } from "@/contexts/AuthContext";
 import { useMeetingSession } from "@/contexts/MeetingSessionContext";
-import { useMusicPlayer, useMusicProgress } from "@/contexts/MusicPlayerContext";
+import { useMusicPlayer, useMusicProgressControl } from "@/contexts/MusicPlayerContext";
 import {
   formatTrackTime,
   getPrivacyShortLabel,
@@ -35,12 +35,11 @@ const PUBLIC_OR_HIDDEN_PATHS = new Set([
   "/terms",
 ]);
 
-export const GlobalMusicMiniBar: React.FC = () => {
+export const GlobalMusicMiniBar: React.FC = React.memo(() => {
   const { user } = useAuth();
   const { activeSession } = useMeetingSession();
   const { pathname } = useLocation();
-
-  const { currentPositionSec, detectedDurationSec } = useMusicProgress();
+  const { subscribeProgress, getProgressSnapshot } = useMusicProgressControl();
 
   const {
     activeRoom,
@@ -61,31 +60,78 @@ export const GlobalMusicMiniBar: React.FC = () => {
 
   const track = activeRoom?.currentTrack || null;
   const [artworkError, setArtworkError] = useState(false);
+  const fillRef = useRef<HTMLDivElement | null>(null);
+  const timeRef = useRef<HTMLSpanElement | null>(null);
 
   useEffect(() => {
     setArtworkError(false);
   }, [track?.artworkUrl]);
 
-  // Hide on unauthenticated views, public storefront routes, Overview (where Music Hub lives), active meetings, or after explicit Stop & Close
-  if (!user?.username) return null;
-  if (activeSession || miniBarDismissed) return null;
-
   const normalizedPath = pathname.replace(/\/+$/, "") || "/";
-  if (
-    normalizedPath === "/overview" ||
-    PUBLIC_OR_HIDDEN_PATHS.has(normalizedPath) ||
-    normalizedPath.startsWith("/track")
-  ) {
-    return null;
-  }
+  const isVisible = Boolean(
+    user?.username &&
+      !activeSession &&
+      !miniBarDismissed &&
+      normalizedPath !== "/overview" &&
+      !PUBLIC_OR_HIDDEN_PATHS.has(normalizedPath) &&
+      !normalizedPath.startsWith("/track") &&
+      track,
+  );
 
-  if (!track) return null;
+  useEffect(() => {
+    if (!isVisible || !track) return;
+    let rafId = 0;
+    let active = true;
 
-  const totalDur = detectedDurationSec > 0 ? detectedDurationSec : track.durationSec || 0;
-  const pct =
-    totalDur > 0
-      ? Math.max(0, Math.min(100, (currentPositionSec / totalDur) * 100))
-      : 0;
+    const syncDom = () => {
+      const snap = getProgressSnapshot();
+      const totalDur = snap.detectedDurationSec > 0 ? snap.detectedDurationSec : track.durationSec || 0;
+      const ratio =
+        totalDur > 0
+          ? Math.max(0, Math.min(1, snap.currentPositionSec / totalDur))
+          : 0;
+      if (fillRef.current) {
+        fillRef.current.style.transform = `scaleX(${ratio})`;
+      }
+      if (timeRef.current) {
+        timeRef.current.textContent = `${formatTrackTime(snap.currentPositionSec)}${totalDur > 0 ? ` / ${formatTrackTime(totalDur)}` : ""}`;
+      }
+    };
+
+    const scheduleLoop = () => {
+      if (!active) return;
+      syncDom();
+      const snap = getProgressSnapshot();
+      if (snap.isActivelyTicking && typeof document !== "undefined" && !document.hidden) {
+        rafId = window.requestAnimationFrame(scheduleLoop);
+      } else {
+        rafId = 0;
+      }
+    };
+
+    const kick = () => {
+      window.cancelAnimationFrame(rafId);
+      rafId = 0;
+      scheduleLoop();
+    };
+
+    kick();
+    const unsub = subscribeProgress(kick);
+    const onVisibility = () => {
+      if (!document.hidden) kick();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      active = false;
+      window.cancelAnimationFrame(rafId);
+      unsub();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [isVisible, track, subscribeProgress, getProgressSnapshot]);
+
+  // Hide on unauthenticated views, public storefront routes, Overview (where Music Hub lives), active meetings, or after explicit Stop & Close
+  if (!isVisible || !track) return null;
 
   return (
     <div
@@ -94,10 +140,11 @@ export const GlobalMusicMiniBar: React.FC = () => {
       className="fixed bottom-4 right-4 z-[65] w-[calc(100vw-2rem)] sm:w-[356px] bg-white/95 dark:bg-stone-900/95 backdrop-blur-md border border-stone-200/90 dark:border-stone-800 rounded-xl shadow-lg overflow-hidden"
     >
       {/* Top 2px hairline progress track */}
-      <div className="h-1 w-full bg-stone-200/80 dark:bg-stone-800">
+      <div className="h-1 w-full bg-stone-200/80 dark:bg-stone-800 overflow-hidden">
         <div
-          className="h-full bg-[#1c1917] dark:bg-[#f5f5f4] transition-[width] duration-200"
-          style={{ width: `${pct}%` }}
+          ref={fillRef}
+          className="h-full w-full bg-[#1c1917] dark:bg-[#f5f5f4] origin-left will-change-transform"
+          style={{ transform: "scaleX(0)" }}
         />
       </div>
 
@@ -138,9 +185,8 @@ export const GlobalMusicMiniBar: React.FC = () => {
               </>
             )}
             <span className="text-stone-300 dark:text-stone-600">·</span>
-            <span className="font-mono tabular-nums shrink-0">
-              {formatTrackTime(currentPositionSec)}
-              {totalDur > 0 ? ` / ${formatTrackTime(totalDur)}` : ""}
+            <span ref={timeRef} className="font-mono tabular-nums shrink-0">
+              0:00{track.durationSec > 0 ? ` / ${formatTrackTime(track.durationSec)}` : ""}
             </span>
           </p>
         </div>
@@ -248,4 +294,4 @@ export const GlobalMusicMiniBar: React.FC = () => {
       </div>
     </div>
   );
-};
+});

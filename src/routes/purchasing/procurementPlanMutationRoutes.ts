@@ -19,6 +19,8 @@ import {
   resolveQcBufferDays,
   getOrderReleaseCohortIso,
   evaluateProcurementReconciliation,
+  resolveUomClass,
+  roundQtyByUom,
   type LotSizingPolicy,
 } from "../../utils/procurementCalculator.ts";
 import { evaluatePpicTaktAndCapacity } from "../../utils/taktTimeCalculator.ts";
@@ -39,6 +41,7 @@ import {
   resolveOrCreateMasterProjectPr,
   pushWaveToDesignRequestPr,
   syncPlanWavesWithMasterDatesByPlanId,
+  resolveSsotPriceFromDb,
   type ManufacturingPriorityTier,
 } from "../../services/procurementPlanEngineService.ts";
 
@@ -109,6 +112,10 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
           wave_interval_days = 5,
           notes = "",
           waves = [],
+          wave_strategy = "OPTIMAL_WAVE",
+          auto_wave_snapshot_json = null,
+          order_deadline = null,
+          schedule_source = "AUTO_OPTIMIZER",
         } = req.body || {};
 
         if (!project_id || !Array.isArray(waves) || waves.length === 0) {
@@ -194,27 +201,44 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
         let totalLotQty = 0;
         let totalBudget = 0;
         const uniqueItemIds = new Set<string>();
+        const rfqItemIds = new Set<string>();
+        const ssotCacheByItemSup = new Map<string, ReturnType<typeof resolveSsotPriceFromDb>>();
+        const getCachedSsot = (itemId: string, supplierId?: string | null, qty?: number) => {
+          const k = `${itemId}::${supplierId || ""}`;
+          let resSsot = ssotCacheByItemSup.get(k);
+          if (!resSsot) {
+            resSsot = resolveSsotPriceFromDb(itemId, supplierId, qty);
+            ssotCacheByItemSup.set(k, resSsot);
+          }
+          return resSsot;
+        };
 
         waves.forEach((w: any) => {
           (w.items || []).forEach((it: any) => {
             const q = Number(it.allocated_wave_qty || 0);
-            const p = Number(it.unit_price || 0);
+            const ssot = getCachedSsot(it.item_id, it.preferred_supplier_id, q);
+            const p = ssot.is_rfq ? 0 : ssot.unit_price;
             totalLotQty += q;
             totalBudget += q * p;
-            if (it.item_id) uniqueItemIds.add(it.item_id);
+            if (it.item_id) {
+              uniqueItemIds.add(it.item_id);
+              if (ssot.is_rfq || p <= 0) rfqItemIds.add(it.item_id);
+            }
           });
         });
 
         const insertPlan = db.prepare(`
           INSERT INTO procurement_plans (
             id, plan_code, project_id, project_name, spk_number, plan_name,
-            source_type, strategy_mode, total_waves,
+            source_type, strategy_mode, wave_strategy, auto_wave_snapshot_json,
+            order_deadline, schedule_source, total_waves,
             wot_lots_per_wave, master_lot_size, total_wot_lots, shift_hours, factory_factor,
             lead_time_buffer_days, wave_interval_days,
             total_items_count, total_lot_qty, total_estimated_budget,
+            rfq_items_count, is_budget_final, ssot_migrated_at,
             master_pr_id, master_pr_number,
             status, notes, created_by
-          ) VALUES (?, ?, ?, ?, ?, ?, 'PR_QUEUE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PR_CREATED', ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, 'PR_QUEUE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?, 'PR_CREATED', ?, ?)
         `);
 
         const insertWave = db.prepare(`
@@ -234,8 +258,9 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
         const insertItem = db.prepare(`
           INSERT INTO procurement_plan_items (
             id, plan_id, wave_id, wave_number, item_id, item_code, item_name,
-            dimension, spec, uom, total_project_qty, allocated_wave_qty,
-            unit_price, subtotal_cost, lead_time_days,
+            dimension, spec, uom, uom_class, total_project_qty, allocated_wave_qty,
+            unit_price, subtotal_cost, price_source, price_as_of, is_rfq,
+            lead_time_days,
             process_step_name, step_sequence, bop_step_id, station_id, station_name, bom_id,
             priority_tier, priority_score, priority_reason,
             downstream_process_count, total_process_count, float_hours,
@@ -247,7 +272,7 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
             feasible_delivery_date, delay_gap_days, is_expedite_required,
             lot_sizing_policy, safety_stock_qty, open_po_credit_qty,
             contention_shortfall_qty, nettable_free_stock_qty
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
 
         let syncedMasterPrId: string | null = existingActivePlan?.master_pr_id || null;
@@ -274,6 +299,14 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
             spk_number || null,
             plan_name || `Manufacturing Wave Plan — ${project_name || project_id}`,
             normalizedMode,
+            String(wave_strategy || "OPTIMAL_WAVE"),
+            auto_wave_snapshot_json
+              ? typeof auto_wave_snapshot_json === "string"
+                ? auto_wave_snapshot_json
+                : JSON.stringify(auto_wave_snapshot_json)
+              : null,
+            order_deadline || null,
+            String(schedule_source || "AUTO_OPTIMIZER"),
             waves.length,
             wotLotsPerWaveVal,
             masterLotSizeVal,
@@ -285,6 +318,8 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
             uniqueItemIds.size,
             totalLotQty,
             totalBudget,
+            rfqItemIds.size,
+            rfqItemIds.size === 0 ? 1 : 0,
             existingActivePlan?.master_pr_id || null,
             existingActivePlan?.master_pr_number || null,
             notes || null,
@@ -316,12 +351,11 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
               (s: number, it: any) => s + Number(it.allocated_wave_qty || 0),
               0,
             );
-            const waveCost = waveItems.reduce(
-              (s: number, it: any) =>
-                s +
-                Number(it.allocated_wave_qty || 0) * Number(it.unit_price || 0),
-              0,
-            );
+            const waveCost = waveItems.reduce((s: number, it: any) => {
+              const q = Number(it.allocated_wave_qty || 0);
+              const ssot = getCachedSsot(it.item_id, it.preferred_supplier_id, q);
+              return s + q * (ssot.is_rfq ? 0 : ssot.unit_price);
+            }, 0);
 
             const criticalCount = waveItems.filter(
               (it: any) =>
@@ -445,11 +479,13 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
             for (const it of waveItems) {
               const planItemId =
                 "PPITM-" + Math.random().toString(36).substring(2, 10);
-              const allocQty = Math.max(
-                0.01,
-                Number(it.allocated_wave_qty || 1),
+              const uomClass = resolveUomClass(it.uom, it.uom_class);
+              const allocQty = roundQtyByUom(
+                Math.max(0.01, Number(it.allocated_wave_qty || 1)),
+                uomClass,
               );
-              const unitPrice = Math.max(0, Number(it.unit_price || 0));
+              const ssotIt = getCachedSsot(it.item_id, it.preferred_supplier_id, allocQty);
+              const unitPrice = ssotIt.is_rfq ? 0 : ssotIt.unit_price;
               const normPriority = normalizePriorityTier(it.priority_tier);
               const itemNeedDate = it.station_need_date || prodNeedDate;
               const itemSched = resolveClampedItemDeliveryDate({
@@ -474,10 +510,14 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
                 it.dimension || "",
                 it.spec || "",
                 it.uom || "PCS",
+                uomClass,
                 Number(it.total_project_qty || allocQty),
                 allocQty,
                 unitPrice,
                 allocQty * unitPrice,
+                ssotIt.price_source,
+                ssotIt.price_as_of,
+                ssotIt.is_rfq ? 1 : 0,
                 Number(it.lead_time_days || 4),
                 it.process_step_name || "Manufacturing",
                 Number(it.step_sequence || 1),
@@ -1298,6 +1338,67 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
         console.error("Failed to rebalance plan quantities:", error);
         res.status(500).json({
           error: error.message || "Failed to rebalance plan quantities",
+        });
+      }
+    },
+  );
+
+  // 5g2. Lock or Unlock Procurement Plan Schedule (Auto Optimizer vs Manual Override)
+  purchasingRouter.patch(
+    "/api/purchasing/procurement-plans/:planId/schedule-lock",
+    requireRole(PROCUREMENT_PLAN_ROLES),
+    (req, res) => {
+      try {
+        ensureProcurementPlanSchema();
+        const { planId } = req.params;
+        const { locked, reason } = req.body || {};
+        const username =
+          (req as any).username ||
+          (req.headers["x-user-email"] as string) ||
+          "Purchasing";
+
+        const plan = db
+          .prepare("SELECT id, plan_code FROM procurement_plans WHERE id = ?")
+          .get(planId) as any;
+        if (!plan) {
+          return res.status(404).json({ error: "Procurement plan not found." });
+        }
+
+        const isLock = Boolean(locked);
+        db.prepare(
+          `UPDATE procurement_plans
+           SET schedule_source = ?,
+               schedule_locked_by = ?,
+               schedule_locked_at = ?,
+               updated_at = CURRENT_TIMESTAMP
+           WHERE id = ?`,
+        ).run(
+          isLock ? "MANUAL_LOCKED" : "AUTO_OPTIMIZER",
+          isLock ? username : null,
+          isLock ? new Date().toISOString() : null,
+          planId,
+        );
+
+        logAudit(
+          username,
+          isLock ? "LOCK_PLAN_SCHEDULE" : "UNLOCK_PLAN_SCHEDULE",
+          "PROCUREMENT_PLAN",
+          planId,
+          reason
+            ? `${isLock ? "Locked" : "Unlocked"} schedule: ${reason}`
+            : `${isLock ? "Locked manual" : "Restored auto-optimizer"} wave schedule`,
+        );
+
+        res.json({
+          ok: true,
+          schedule_source: isLock ? "MANUAL_LOCKED" : "AUTO_OPTIMIZER",
+          schedule_locked_by: isLock ? username : null,
+          schedule_locked_at: isLock ? new Date().toISOString() : null,
+        });
+      } catch (error: any) {
+        console.error("Failed to toggle plan schedule lock:", error);
+        res.status(500).json({
+          error: error.message || "Failed to toggle schedule lock",
         });
       }
     },

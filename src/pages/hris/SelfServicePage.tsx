@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { cn, formatRupiah } from "@/utils/format";
 import { hasGodMode } from "@/utils/permissions";
+import { useNowSec } from "@/hooks/useNow";
 import {
   jakartaLiveClockFormatter,
   jakartaDisplayDateFormatter,
@@ -37,16 +38,10 @@ import {
 } from "@/components/hris/hrisTypes";
 
 const LiveJakartaClock = memo(function LiveJakartaClock() {
-  const [now, setNow] = useState(() => new Date());
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setNow(new Date());
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
+  const nowSec = useNowSec();
 
   let formatted = "";
+  const now = new Date(nowSec * 1000);
   try {
     formatted = jakartaLiveClockFormatter.format(now);
   } catch {

@@ -1,6 +1,6 @@
-import { Edge, MarkerType, Node } from "@xyflow/react";
-import { BopNodeData } from "@/components/erp/BopFlowNode";
-import { BoPStepRow, BopProductRole } from "../bopTypes";
+import type { Edge, MarkerType, Node } from "@xyflow/react";
+import type { BopNodeData } from "@/components/erp/BopFlowNode";
+import type { BoPStepRow, BopProductRole } from "../bopTypes";
 import type {
   BopCpmAnalysisResult,
   BopValidationResult,
@@ -20,26 +20,34 @@ export function isGhostProcurementStep(s: any): boolean {
   );
 }
 
-export interface BopLayoutOptions {
+export interface BopSerializableCpmAnalysis
+  extends Omit<BopCpmAnalysisResult, "criticalNodeIds" | "criticalEdgeIds"> {
+  criticalNodeIds: string[] | Set<string>;
+  criticalEdgeIds: string[] | Set<string>;
+}
+
+export interface BopSerializableLayoutOptions {
   stepsList: BoPStepRow[];
   projectBoms: any[];
   inventoryItems: any[];
   stations: any[];
   machines: any[];
   selectedStepIds: string[];
-  cpmAnalysis?: BopCpmAnalysisResult | null;
+  cpmAnalysis?: BopSerializableCpmAnalysis | null;
   validationResult?: BopValidationResult | null;
   highlightCpm?: boolean;
+}
+
+export interface BopLayoutOptions extends BopSerializableLayoutOptions {
   onAddChild: (parentId: string, type: "PROCESS" | "PRODUCT") => void;
   onAddParallel: (siblingId: string, type: "PROCESS" | "PRODUCT") => void;
   onDelete: (id: string) => void;
 }
 
 /**
- * Calculates DAG topological layout coordinates, barycentric crossing minimization,
- * non-overlapping vertical lanes, and React Flow Nodes + Edges for BOP steps.
+ * Pure DAG layout calculator (structured-clone / Web Worker safe — zero function references).
  */
-export function buildBopFlowLayout({
+export function computeBopLayoutData({
   stepsList,
   projectBoms,
   inventoryItems,
@@ -49,13 +57,16 @@ export function buildBopFlowLayout({
   cpmAnalysis,
   validationResult,
   highlightCpm = true,
-  onAddChild,
-  onAddParallel,
-  onDelete,
-}: BopLayoutOptions): { nodes: Node[]; edges: Edge[] } {
+}: BopSerializableLayoutOptions): { nodes: Node[]; edges: Edge[] } {
   if (!stepsList || stepsList.length === 0) {
     return { nodes: [], edges: [] };
   }
+
+  const criticalEdgeSet: Set<string> | null = !cpmAnalysis?.criticalEdgeIds
+    ? null
+    : cpmAnalysis.criticalEdgeIds instanceof Set
+      ? cpmAnalysis.criticalEdgeIds
+      : new Set(cpmAnalysis.criticalEdgeIds);
 
   const validIds = new Set(stepsList.map((s) => s.id));
   const stepMap = new Map<string, BoPStepRow>();
@@ -149,9 +160,7 @@ export function buildBopFlowLayout({
       }
 
       const edgeId = `edge_${predId}_to_${s.id}`;
-      const isCriticalEdge = Boolean(
-        highlightCpm && cpmAnalysis?.criticalEdgeIds?.has(edgeId),
-      );
+      const isCriticalEdge = Boolean(highlightCpm && criticalEdgeSet?.has(edgeId));
 
       if (isCriticalEdge) {
         strokeColor = "#dc2626";
@@ -178,7 +187,7 @@ export function buildBopFlowLayout({
           strokeDasharray,
         },
         markerEnd: {
-          type: MarkerType.ArrowClosed,
+          type: "arrowclosed" as MarkerType,
           color: strokeColor,
           width: isCriticalEdge ? 20 : 18,
           height: isCriticalEdge ? 20 : 18,
@@ -444,10 +453,7 @@ export function buildBopFlowLayout({
       highlight_cpm: highlightCpm,
       cpm_metrics: cpmAnalysis?.nodeMetrics?.[step.id] || null,
       validation_issues: validationResult?.nodeIssuesMap?.[step.id] || [],
-      onAddChild,
-      onAddParallel,
-      onDelete,
-    };
+    } as unknown as BopNodeData;
 
     return {
       id: step.id,
@@ -460,3 +466,40 @@ export function buildBopFlowLayout({
 
   return { nodes: nodeList, edges: edgeList };
 }
+
+export function hydrateBopNodesWithHandlers(
+  nodes: Node[],
+  handlers: Pick<BopLayoutOptions, "onAddChild" | "onAddParallel" | "onDelete">,
+): Node[] {
+  return nodes.map((n) => ({
+    ...n,
+    data: {
+      ...(n.data as Record<string, any>),
+      onAddChild: handlers.onAddChild,
+      onAddParallel: handlers.onAddParallel,
+      onDelete: handlers.onDelete,
+    },
+  }));
+}
+
+/**
+ * Calculates DAG topological layout coordinates, barycentric crossing minimization,
+ * non-overlapping vertical lanes, and React Flow Nodes + Edges for BOP steps.
+ */
+export function buildBopFlowLayout({
+  onAddChild,
+  onAddParallel,
+  onDelete,
+  ...serializable
+}: BopLayoutOptions): { nodes: Node[]; edges: Edge[] } {
+  const { nodes, edges } = computeBopLayoutData(serializable);
+  return {
+    nodes: hydrateBopNodesWithHandlers(nodes, {
+      onAddChild,
+      onAddParallel,
+      onDelete,
+    }),
+    edges,
+  };
+}
+

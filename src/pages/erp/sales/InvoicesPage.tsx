@@ -41,6 +41,7 @@ import {
   TableCell,
   TableEmpty,
 } from "@/components/ui/Table";
+import { TableSkeletonRows } from "@/components/ui/Skeleton";
 import { calculateFinancialBreakdown } from "@/services/financialCalculationService";
 
 export default function Invoices() {
@@ -620,7 +621,7 @@ export default function Invoices() {
             </TableHeader>
             <TableBody>
               {isLoading ? (
-                <TableEmpty colSpan={3} message="Loading unpaid invoices..." />
+                <TableSkeletonRows colSpan={3} columns={3} rows={4} />
               ) : displayedInvoices.filter(
                   (i) => i.status !== "PAID" && i.status !== "FINISHED",
                 ).length === 0 ? (
@@ -759,7 +760,7 @@ export default function Invoices() {
             </TableHeader>
             <TableBody>
               {isLoading ? (
-                <TableEmpty colSpan={3} message="Loading received payments..." />
+                <TableSkeletonRows colSpan={3} columns={3} rows={4} />
               ) : displayedInvoices.filter(
                   (i) => i.status === "PAID" || i.status === "FINISHED",
                 ).length === 0 ? (

@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { io, type Socket } from "socket.io-client";
 import { useAuth } from "@/contexts/AuthContext";
+import {
+  clearPendingRealtimePresence,
+  enqueueRealtimePresenceUpdate,
+  useRealtimeStore,
+} from "@/stores/realtimeStore";
 import type { PresenceStatus, TeamNotificationEvent } from "./teamTypes";
 
 export function useTeamSocket(
@@ -40,6 +45,7 @@ export function useTeamSocket(
 
     const measurePing = () => {
       if (!socket.connected) return;
+      if (typeof document !== "undefined" && document.hidden) return;
       const sentAt = performance.now();
       socket.timeout(2500).emit("team:ping", sentAt, (err: any) => {
         if (!err) {
@@ -50,51 +56,86 @@ export function useTeamSocket(
     };
 
     let pingInterval: number | null = null;
-    socket.on("connect", () => {
+    let presenceBatchTimer: number | null = null;
+    let pendingPresence: Record<string, { status: PresenceStatus; roomCode?: string }> = {};
+
+    const flushPresenceBatch = () => {
+      presenceBatchTimer = null;
+      const batch = pendingPresence;
+      pendingPresence = {};
+      if (Object.keys(batch).length === 0) return;
+      setPresenceMap((prev) => ({ ...prev, ...batch }));
+    };
+
+    const handleConnect = () => {
       setIsConnected(true);
       measurePing();
       if (pingInterval !== null) window.clearInterval(pingInterval);
       pingInterval = window.setInterval(measurePing, 3000);
-    });
-    socket.on("disconnect", () => {
+    };
+
+    const handleDisconnect = () => {
       setIsConnected(false);
       setSignalingPingMs(null);
       if (pingInterval !== null) {
         window.clearInterval(pingInterval);
         pingInterval = null;
       }
-    });
+    };
 
-    socket.on(
-      "team:presence:snapshot",
-      (snap: Record<string, { status: PresenceStatus; roomCode?: string }>) => {
-        if (snap && typeof snap === "object") {
-          setPresenceMap(snap);
+    const handlePresenceSnapshot = (
+      snap: Record<string, { status: PresenceStatus; roomCode?: string }>,
+    ) => {
+      if (snap && typeof snap === "object") {
+        pendingPresence = {};
+        if (presenceBatchTimer !== null) {
+          window.clearTimeout(presenceBatchTimer);
+          presenceBatchTimer = null;
         }
-      },
-    );
+        setPresenceMap(snap);
+        useRealtimeStore.getState().setPresenceSnapshot(snap);
+      }
+    };
 
-    socket.on(
-      "team:presence:update",
-      (payload: { username: string; status: PresenceStatus; roomCode?: string }) => {
-        if (!payload?.username) return;
-        setPresenceMap((prev) => ({
-          ...prev,
-          [payload.username]: { status: payload.status, roomCode: payload.roomCode },
-        }));
-      },
-    );
+    const handlePresenceUpdate = (payload: {
+      username: string;
+      status: PresenceStatus;
+      roomCode?: string;
+    }) => {
+      if (!payload?.username) return;
+      const entry = { status: payload.status, roomCode: payload.roomCode };
+      pendingPresence[payload.username] = entry;
+      enqueueRealtimePresenceUpdate(payload.username, entry);
+      if (presenceBatchTimer === null) {
+        presenceBatchTimer = window.setTimeout(flushPresenceBatch, 60);
+      }
+    };
 
-    socket.on("team:notification", (evt: TeamNotificationEvent) => {
+    const handleNotification = (evt: TeamNotificationEvent) => {
       onNotifRef.current?.(evt);
-    });
+    };
 
-    socket.on("team:meetings:changed", () => {
+    const handleMeetingsChanged = () => {
       onMeetingsChangedRef.current?.();
-    });
+    };
+
+    socket.off("connect", handleConnect).on("connect", handleConnect);
+    socket.off("disconnect", handleDisconnect).on("disconnect", handleDisconnect);
+    socket.off("team:presence:snapshot", handlePresenceSnapshot).on("team:presence:snapshot", handlePresenceSnapshot);
+    socket.off("team:presence:update", handlePresenceUpdate).on("team:presence:update", handlePresenceUpdate);
+    socket.off("team:notification", handleNotification).on("team:notification", handleNotification);
+    socket.off("team:meetings:changed", handleMeetingsChanged).on("team:meetings:changed", handleMeetingsChanged);
 
     return () => {
       if (pingInterval !== null) window.clearInterval(pingInterval);
+      if (presenceBatchTimer !== null) window.clearTimeout(presenceBatchTimer);
+      clearPendingRealtimePresence();
+      socket.off("connect", handleConnect);
+      socket.off("disconnect", handleDisconnect);
+      socket.off("team:presence:snapshot", handlePresenceSnapshot);
+      socket.off("team:presence:update", handlePresenceUpdate);
+      socket.off("team:notification", handleNotification);
+      socket.off("team:meetings:changed", handleMeetingsChanged);
       socket.disconnect();
       socketRef.current = null;
       setSocketState(null);

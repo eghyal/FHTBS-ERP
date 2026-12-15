@@ -3,15 +3,22 @@ import {
   Check,
   Compass,
   Filter,
+  Layers,
   Lock,
   Maximize2,
   Minimize2,
+  Package,
+  RefreshCw,
+  Search,
+  Sparkles,
   Unlock,
   Wand2,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import type { ManufacturingStrategyMode } from "../ProcurementPlanWorkspace";
+import type { GanttViewMode } from "./ganttTypes";
+import type { MaterialSupplierOption } from "./materialGanttUtils";
 
 interface GanttCommandBarProps {
   isLocked: boolean;
@@ -47,6 +54,22 @@ interface GanttCommandBarProps {
   onClearSearch: () => void;
   onlyBottlenecks: boolean;
   onToggleOnlyBottlenecks: () => void;
+  waveOptimizer?: {
+    optimalWaveCount: number;
+    rationale: string[];
+    strategyMode: string;
+    minWaves: number;
+    maxWaves: number;
+  } | null;
+  scheduleSource?: string | null;
+  onRegenerateAuto?: () => void;
+  viewMode: GanttViewMode;
+  onViewModeChange: (mode: GanttViewMode) => void;
+  materialCount?: number;
+  supplierFilter?: string;
+  onSupplierFilterChange?: (supplierId: string) => void;
+  suppliers?: MaterialSupplierOption[];
+  onSearchQueryChange?: (q: string) => void;
 }
 
 export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
@@ -83,8 +106,21 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
   onClearSearch,
   onlyBottlenecks,
   onToggleOnlyBottlenecks,
+  waveOptimizer,
+  scheduleSource,
+  onRegenerateAuto,
+  viewMode,
+  onViewModeChange,
+  materialCount = 0,
+  supplierFilter = "",
+  onSupplierFilterChange,
+  suppliers = [],
+  onSearchQueryChange,
 }) => {
-  const hasActiveFilter = Boolean(searchQuery.trim()) || onlyBottlenecks;
+  const hasActiveFilter =
+    Boolean(searchQuery.trim()) ||
+    onlyBottlenecks ||
+    Boolean(supplierFilter.trim());
 
   return (
     <>
@@ -110,9 +146,11 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
             )}
             <span className="text-stone-300 dark:text-stone-700">·</span>
             <span className="font-mono text-[11px] text-stone-500 dark:text-stone-400 tabular-nums">
-              {hasActiveFilter
-                ? `${visibleWavesCount}/${totalWavesCount} Waves`
-                : `${totalWavesCount} Waves`}
+              {viewMode === "MATERIAL"
+                ? `${materialCount} Materials · ${totalWavesCount} Waves`
+                : hasActiveFilter
+                  ? `${visibleWavesCount}/${totalWavesCount} Waves`
+                  : `${totalWavesCount} Waves`}
               {!isLocked && criticalCount > 0 && (
                 <>
                   {" · "}
@@ -134,7 +172,38 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
         </div>
 
         {/* Right Actions */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {/* View Mode Switcher: Material View vs Station View */}
+          <div
+            data-testid="gantt_view_toggle"
+            className="inline-flex items-center p-0.5 rounded-lg bg-stone-200/80 dark:bg-stone-800 border border-stone-300/80 dark:border-stone-700"
+          >
+            <button
+              type="button"
+              onClick={() => onViewModeChange("MATERIAL")}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${
+                viewMode === "MATERIAL"
+                  ? "bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-2xs"
+                  : "text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200"
+              }`}
+            >
+              <Package className="w-3 h-3" />
+              <span>Material View</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onViewModeChange("STATION")}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${
+                viewMode === "STATION"
+                  ? "bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-2xs"
+                  : "text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200"
+              }`}
+            >
+              <Layers className="w-3 h-3" />
+              <span>Station View</span>
+            </button>
+          </div>
+
           {isLocked && onActivateStrategyPlanning && (
             <Button
               type="button"
@@ -300,6 +369,31 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
                   /{totalWotLots}
                 </span>
               </div>
+
+              {waveOptimizer && (
+                <div
+                  className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-[11px] text-indigo-800 dark:text-indigo-200"
+                  title={waveOptimizer.rationale.join(" · ")}
+                >
+                  <Sparkles className="w-3 h-3 text-indigo-600 shrink-0" />
+                  <span className="font-semibold whitespace-nowrap">
+                    {scheduleSource === "MANUAL_OVERRIDE" || scheduleSource === "MANUAL_LOCKED"
+                      ? `Manual (Auto: ${waveOptimizer.optimalWaveCount} wave)`
+                      : `Auto: ${waveOptimizer.optimalWaveCount} wave`}
+                  </span>
+                  {onRegenerateAuto && scheduleSource !== "AUTO_OPTIMIZER" && (
+                    <button
+                      type="button"
+                      onClick={onRegenerateAuto}
+                      className="inline-flex items-center gap-0.5 ml-1 px-1.5 py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold cursor-pointer"
+                      title="Kembalikan kalkulasi jumlah wave optimal otomatis"
+                    >
+                      <RefreshCw className="w-2.5 h-2.5" />
+                      <span>Auto</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             <span className="text-stone-300 dark:text-stone-700">·</span>
@@ -445,6 +539,54 @@ export const GanttCommandBar: React.FC<GanttCommandBarProps> = ({
               </span>
             </div>
           )}
+        </div>
+      )}
+
+      {/* 3. MATERIAL VIEW SEARCH & SUPPLIER FILTER STRIP */}
+      {viewMode === "MATERIAL" && (
+        <div className="px-4 py-1.5 bg-white dark:bg-stone-900 border-b border-stone-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => onSearchQueryChange?.(e.target.value)}
+                placeholder="Cari item code, nama material, atau wave (mis. W1)..."
+                className="no-base-style h-7 pl-8 pr-7 w-64 text-xs bg-stone-50 dark:bg-stone-850 border border-stone-300 dark:border-stone-700 rounded-lg text-stone-900 dark:text-stone-100 outline-none focus:border-stone-500"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={onClearSearch}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+
+            {onSupplierFilterChange && (
+              <select
+                value={supplierFilter}
+                onChange={(e) => onSupplierFilterChange(e.target.value)}
+                className="no-base-style h-7 px-2.5 text-xs bg-stone-50 dark:bg-stone-850 border border-stone-300 dark:border-stone-700 rounded-lg text-stone-800 dark:text-stone-200 outline-none focus:border-stone-500 cursor-pointer"
+              >
+                <option value="">Semua Supplier</option>
+                <option value="__RFQ__">Hanya Item RFQ (Belum Ada Harga)</option>
+                {suppliers.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          <div className="text-[11px] text-stone-500 dark:text-stone-400">
+            Menampilkan <strong className="text-stone-800 dark:text-stone-200">{materialCount}</strong> material lintas{" "}
+            <strong className="text-stone-800 dark:text-stone-200">{totalWavesCount}</strong> wave pengadaan
+          </div>
         </div>
       )}
     </>

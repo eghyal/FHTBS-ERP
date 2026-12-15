@@ -46,17 +46,26 @@ export interface TerminalWot {
   last_record_date?: string | null;
 }
 
+export type DailyRecordScope = "PROJECT" | "WOT" | "STATION" | "PROCESS";
+
 export interface DailyRecordEntry {
   id: string;
   project_id: string;
-  wot_id: string;
+  wot_id?: string | null;
   wo_number?: string | null;
   wot_number?: string | null;
+  display_wot_number?: string | null;
+  scope?: DailyRecordScope | string;
   record_date: string;
   activity: string;
   issue?: string | null;
   has_issue: number | boolean;
   station_id?: string | null;
+  station_name?: string | null;
+  process_step_id?: string | null;
+  process_name?: string | null;
+  progress_pct?: number | null;
+  blocker_flag?: number | boolean;
   reported_by?: string | null;
   escalated_ndp_id?: string | null;
   ndp_number?: string | null;

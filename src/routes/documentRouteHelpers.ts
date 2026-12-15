@@ -56,6 +56,10 @@ export function initWorkspaceTable() {
         locked_at TEXT,
         lock_expires_at TEXT,
         idempotency_key TEXT,
+        stamp_job_id TEXT,
+        stamp_intent TEXT,
+        stamped_pdf_asset_id TEXT,
+        stamped_pdf_url TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -133,6 +137,10 @@ export function initWorkspaceTable() {
       "ALTER TABLE workspace_document_versions ADD COLUMN created_by_user_id TEXT;",
       "ALTER TABLE workspace_document_versions ADD COLUMN change_summary TEXT;",
       "ALTER TABLE workspace_document_locks ADD COLUMN locked_by_user_id TEXT;",
+      "ALTER TABLE workspace_documents ADD COLUMN stamp_job_id TEXT;",
+      "ALTER TABLE workspace_documents ADD COLUMN stamp_intent TEXT;",
+      "ALTER TABLE workspace_documents ADD COLUMN stamped_pdf_asset_id TEXT;",
+      "ALTER TABLE workspace_documents ADD COLUMN stamped_pdf_url TEXT;",
     ];
 
     for (const stmt of alterColumns) {

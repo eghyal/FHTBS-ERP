@@ -381,11 +381,11 @@ export function registerOverviewTasksRoutes(router: Router) {
         COALESCE(b.dimension, i.dimension) as dimension,
         COALESCE(b.spec, i.spec) as spec,
         COALESCE(
-          (SELECT MIN(unit_price) FROM item_supplier_prices WHERE item_id = i.id),
-          i.unit_price,
-          b.unit_price,
+          (SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = COALESCE(i.id, b.item_id) AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1),
           0
         ) as matrix_unit_price,
+        CASE WHEN EXISTS (SELECT 1 FROM item_supplier_prices isp WHERE isp.item_id = COALESCE(i.id, b.item_id) AND isp.unit_price > 0) THEN 0 ELSE 1 END as is_rfq,
+        (SELECT COALESCE(isp.updated_at, isp.created_at) FROM item_supplier_prices isp WHERE isp.item_id = COALESCE(i.id, b.item_id) AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1) as price_as_of,
         COALESCE(inv.free_stock, 0) as free_stock,
         COALESCE(inv.allocated_stock, 0) as allocated_stock,
         bic.qty_consumed,
@@ -640,11 +640,11 @@ export function registerOverviewTasksRoutes(router: Router) {
         COALESCE(b.dimension, i.dimension) as dimension,
         COALESCE(b.spec, i.spec) as spec,
         COALESCE(
-          (SELECT MIN(unit_price) FROM item_supplier_prices WHERE item_id = i.id),
-          i.unit_price,
-          b.unit_price,
+          (SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = COALESCE(i.id, b.item_id) AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1),
           0
         ) as matrix_unit_price,
+        CASE WHEN EXISTS (SELECT 1 FROM item_supplier_prices isp WHERE isp.item_id = COALESCE(i.id, b.item_id) AND isp.unit_price > 0) THEN 0 ELSE 1 END as is_rfq,
+        (SELECT COALESCE(isp.updated_at, isp.created_at) FROM item_supplier_prices isp WHERE isp.item_id = COALESCE(i.id, b.item_id) AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1) as price_as_of,
         COALESCE(inv.free_stock, 0) as free_stock,
         COALESCE(inv.allocated_stock, 0) as allocated_stock,
         bic.qty_consumed

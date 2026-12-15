@@ -1,4 +1,4 @@
-import React, { memo } from "react";
+import React, { memo, startTransition } from "react";
 import { cn } from "@/utils/format";
 
 export interface TabItem<T extends string = string> {
@@ -66,9 +66,13 @@ export const SegmentedTabs = memo(function SegmentedTabs<T extends string = stri
             role="tab"
             aria-selected={isActive}
             disabled={item.disabled}
-            onClick={() => !item.disabled && onChange(item.id)}
+            onClick={() => {
+              if (!item.disabled) {
+                startTransition(() => onChange(item.id));
+              }
+            }}
             className={cn(
-              "inline-flex items-center justify-center gap-1.5 rounded-lg font-bold uppercase tracking-wider transition-all cursor-pointer select-none whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-400 disabled:opacity-50 disabled:cursor-not-allowed",
+              "inline-flex items-center justify-center gap-1.5 rounded-lg font-bold uppercase tracking-wider transition-[transform,opacity,background-color,border-color,color,box-shadow] cursor-pointer select-none whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-400 disabled:opacity-50 disabled:cursor-not-allowed",
               size === "sm"
                 ? "h-7 px-2.5 text-[11px]"
                 : "h-8 px-3 text-xs",

@@ -223,12 +223,15 @@ export function PpicPlanningHub() {
 
   const ganttSectionRef = useRef<HTMLDivElement>(null);
 
-  const fetchPlanningData = useCallback(async () => {
-    setIsLoading(true);
+  const fetchPlanningData = useCallback(async (isBackground: unknown = false) => {
+    const background = isBackground === true;
+    if (!background) {
+      setIsLoading(true);
+    }
     try {
       const res = await apiFetch(
         "/api/production/command-center",
-        {},
+        { silent: background },
         user?.username,
       );
       if (res.ok && res.data) {
@@ -237,9 +240,13 @@ export function PpicPlanningHub() {
       }
     } catch (err) {
       console.error(err);
-      showToast("Failed to load Production Plan data", "error");
+      if (!background) {
+        showToast("Failed to load Production Plan data", "error");
+      }
     } finally {
-      setIsLoading(false);
+      if (!background) {
+        setIsLoading(false);
+      }
     }
   }, [user?.username, showToast]);
 
@@ -247,7 +254,7 @@ export function PpicPlanningHub() {
     fetchPlanningData();
   }, [fetchPlanningData]);
 
-  useInterval(fetchPlanningData, 25000);
+  useInterval(() => fetchPlanningData(true), 25000);
 
   useEffect(() => {
     if (!isLoading) {

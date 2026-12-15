@@ -10,6 +10,7 @@ import {
   WaveBottleneckMetric,
 } from "./WaveBottleneckInsightPanel";
 import {
+  GanttViewMode,
   InteractiveWaveGanttCanvasProps,
   TimeScalePreset,
   WaveDragState,
@@ -26,10 +27,19 @@ import {
   computeMonthSpans,
   computeStepDays,
   computeTimelineBounds,
+  getEpochDay,
 } from "./gantt/ganttDateUtils";
 import { GanttCommandBar } from "./gantt/GanttCommandBar";
 import { GanttLeftMenuPane } from "./gantt/GanttLeftMenuPane";
 import { GanttWaveTrackRow } from "./gantt/GanttWaveTrackRow";
+import {
+  GanttMaterialLeftPane,
+  GanttMaterialTrackRow,
+} from "./gantt/GanttMaterialRows";
+import {
+  extractMaterialSuppliers,
+  pivotWavesToMaterialRows,
+} from "./gantt/materialGanttUtils";
 import { GanttFloatingDock } from "./gantt/GanttFloatingDock";
 import { GanttMinimapHud } from "./gantt/GanttMinimapHud";
 
@@ -67,6 +77,9 @@ export const InteractiveWaveGanttCanvas: React.FC<
   isSaving = false,
   onSavePlan,
   submitStrategyLabel = "Submit Strategy",
+  waveOptimizer = null,
+  scheduleSource = null,
+  onRegenerateAuto,
 }) => {
   const { user } = useAuth();
   const canSeeFinancials = canViewDocFinancials(user, "PO");
@@ -76,7 +89,7 @@ export const InteractiveWaveGanttCanvas: React.FC<
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const timelineTrackRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef<Record<number, HTMLDivElement | null>>({});
-  const todayIso = new Date().toISOString().split("T")[0];
+  const todayIso = useMemo(() => new Date().toISOString().split("T")[0], []);
 
   // Fullscreen & UI View States
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
@@ -92,8 +105,10 @@ export const InteractiveWaveGanttCanvas: React.FC<
   const [isViewSettingsOpen, setIsViewSettingsOpen] = useState<boolean>(false);
   const [isSearchFilterOpen, setIsSearchFilterOpen] = useState<boolean>(false);
 
-  // Search, Bottleneck Filter & Row Lock States
+  // Material View (Default) vs Station View + Search, Supplier, Bottleneck & Row Lock States
+  const [viewMode, setViewMode] = useState<GanttViewMode>("MATERIAL");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [supplierFilter, setSupplierFilter] = useState<string>("");
   const [onlyBottlenecks, setOnlyBottlenecks] = useState<boolean>(false);
   const [lockedWaveNumbers, setLockedWaveNumbers] = useState<number[]>([]);
 
@@ -194,21 +209,32 @@ export const InteractiveWaveGanttCanvas: React.FC<
   useEffect(() => {
     if (!isResizingSplitter) return;
 
+    let rafId = 0;
+    let latestClientX: number | null = null;
+    let latestWidth = leftPanelWidthPx;
+
     const handleSplitterMove = (e: MouseEvent) => {
-      const container = mainViewportRef.current;
-      if (!container) return;
-      const rect = container.getBoundingClientRect();
-      const relativeX = e.clientX - rect.left;
-      const newWidth = Math.max(220, Math.min(650, relativeX));
-      setLeftPanelWidthPx(Math.round(newWidth));
+      latestClientX = e.clientX;
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        const container = mainViewportRef.current;
+        if (!container || latestClientX === null) return;
+        const rect = container.getBoundingClientRect();
+        const relativeX = latestClientX - rect.left;
+        const newWidth = Math.round(Math.max(220, Math.min(650, relativeX)));
+        latestWidth = newWidth;
+        setLeftPanelWidthPx((prev) => (prev === newWidth ? prev : newWidth));
+      });
     };
 
     const handleSplitterUp = () => {
+      if (rafId) cancelAnimationFrame(rafId);
       setIsResizingSplitter(false);
       try {
         localStorage.setItem(
           "erp_procurement_gantt_split_px",
-          String(leftPanelWidthPx),
+          String(latestWidth),
         );
       } catch (_) {}
     };
@@ -216,6 +242,7 @@ export const InteractiveWaveGanttCanvas: React.FC<
     window.addEventListener("mousemove", handleSplitterMove);
     window.addEventListener("mouseup", handleSplitterUp);
     return () => {
+      if (rafId) cancelAnimationFrame(rafId);
       window.removeEventListener("mousemove", handleSplitterMove);
       window.removeEventListener("mouseup", handleSplitterUp);
     };
@@ -251,6 +278,8 @@ export const InteractiveWaveGanttCanvas: React.FC<
 
   // Active Bar Drag/Resize State
   const [dragState, setDragState] = useState<WaveDragState | null>(null);
+  const dragStateRef = useRef<WaveDragState | null>(null);
+  dragStateRef.current = dragState;
 
   const thumbRafRef = useRef<number>(0);
 
@@ -648,18 +677,20 @@ export const InteractiveWaveGanttCanvas: React.FC<
     [waves, getEffectiveWaveDates, todayIso, masterStartDate, masterEndDate],
   );
 
+  const timelineStartEpoch = useMemo(
+    () => getEpochDay(timelineStartIso),
+    [timelineStartIso],
+  );
+
   const getPct = useCallback(
     (isoDate?: string | null) => {
-      if (!isoDate) return 0;
-      const s = new Date(`${String(timelineStartIso).slice(0, 10)}T00:00:00Z`);
-      const e = new Date(`${String(isoDate).slice(0, 10)}T00:00:00Z`);
-      if (isNaN(s.getTime()) || isNaN(e.getTime())) return 0;
-      const offset = Math.round(
-        (e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24),
-      );
+      if (!isoDate || !Number.isFinite(timelineStartEpoch)) return 0;
+      const e = getEpochDay(isoDate);
+      if (!Number.isFinite(e)) return 0;
+      const offset = e - timelineStartEpoch;
       return Math.max(0, Math.min(100, (offset / totalSpanDays) * 100));
     },
-    [timelineStartIso, totalSpanDays],
+    [timelineStartEpoch, totalSpanDays],
   );
 
   const todayPct = getPct(todayIso);
@@ -698,12 +729,20 @@ export const InteractiveWaveGanttCanvas: React.FC<
     }
   }, [liveMetrics, onLiveBottleneckMetricsUpdate, isLocked]);
 
+  const liveMetricsByWave = useMemo(() => {
+    const map = new Map<number, WaveBottleneckMetric>();
+    for (let i = 0; i < liveMetrics.length; i++) {
+      map.set(liveMetrics[i].waveNumber, liveMetrics[i]);
+    }
+    return map;
+  }, [liveMetrics]);
+
   // Filtered Waves based on Search Query & Bottleneck Toggle
   const filteredWaves = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return waves.filter((w) => {
       if (onlyBottlenecks) {
-        const m = liveMetrics.find((metric) => metric.waveNumber === w.wave_number);
+        const m = liveMetricsByWave.get(w.wave_number);
         if (!m || m.severity === "OPTIMAL") return false;
       }
       if (!q) return true;
@@ -724,7 +763,7 @@ export const InteractiveWaveGanttCanvas: React.FC<
           (it.preferred_supplier_name || "").toLowerCase().includes(q),
       );
     });
-  }, [waves, searchQuery, onlyBottlenecks, liveMetrics]);
+  }, [waves, searchQuery, onlyBottlenecks, liveMetricsByWave]);
 
   // Auto-expand waves when search query matches their BOM items
   useEffect(() => {
@@ -750,6 +789,57 @@ export const InteractiveWaveGanttCanvas: React.FC<
   const cashflowSummary = useMemo(
     () => computeCashflowSummary(waves, getEffectiveWaveDates, getPct),
     [waves, getEffectiveWaveDates, getPct],
+  );
+
+  const materialSuppliers = useMemo(
+    () => extractMaterialSuppliers(waves),
+    [waves],
+  );
+
+  const allMaterialRows = useMemo(
+    () =>
+      pivotWavesToMaterialRows({
+        waves,
+        liveMetricsByWave,
+        getEffectiveWaveDates,
+        selectedWaveNumbers,
+        lockedWaveNumbers,
+        leadTimeBufferDays,
+      }),
+    [
+      waves,
+      liveMetricsByWave,
+      getEffectiveWaveDates,
+      selectedWaveNumbers,
+      lockedWaveNumbers,
+      leadTimeBufferDays,
+    ],
+  );
+
+  const filteredMaterialRows = useMemo(
+    () =>
+      pivotWavesToMaterialRows({
+        waves,
+        liveMetricsByWave,
+        getEffectiveWaveDates,
+        selectedWaveNumbers,
+        lockedWaveNumbers,
+        leadTimeBufferDays,
+        searchQuery,
+        supplierFilter,
+        onlyBottlenecks,
+      }),
+    [
+      waves,
+      liveMetricsByWave,
+      getEffectiveWaveDates,
+      selectedWaveNumbers,
+      lockedWaveNumbers,
+      leadTimeBufferDays,
+      searchQuery,
+      supplierFilter,
+      onlyBottlenecks,
+    ],
   );
 
   // Fit-to-View & Center Scroll on Today or T0
@@ -883,59 +973,74 @@ export const InteractiveWaveGanttCanvas: React.FC<
     [dragState, interactionMode, selectedWaveNumbers],
   );
 
-  // Window Mouse Move / Up for Bar Dragging (Single & Multi-Wave Batch + History Recording)
+  // Window Mouse Move / Up for Bar Dragging (rAF-throttled + deltaDays guard)
+  const isDragActive = Boolean(!isLocked && dragState);
   useEffect(() => {
-    if (isLocked || !dragState) return;
+    if (!isDragActive) return;
+
+    let rafId = 0;
+    let latestClientX: number | null = null;
 
     const handleMouseMove = (e: MouseEvent) => {
-      const trackEl = timelineTrackRef.current || scrollContainerRef.current;
-      if (!trackEl) return;
-      const rect = trackEl.getBoundingClientRect();
-      const timelinePixelWidth = Math.max(200, rect.width);
-      if (timelinePixelWidth <= 0) return;
+      latestClientX = e.clientX;
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        const currentDrag = dragStateRef.current;
+        if (!currentDrag || latestClientX === null) return;
+        const trackEl = timelineTrackRef.current || scrollContainerRef.current;
+        if (!trackEl) return;
+        const rect = trackEl.getBoundingClientRect();
+        const timelinePixelWidth = Math.max(200, rect.width);
+        if (timelinePixelWidth <= 0) return;
 
-      const deltaX = e.clientX - dragState.initialClientX;
-      const daysPerPixel = totalSpanDays / timelinePixelWidth;
-      const deltaDays = Math.round(deltaX * daysPerPixel);
+        const deltaX = latestClientX - currentDrag.initialClientX;
+        const daysPerPixel = totalSpanDays / timelinePixelWidth;
+        const deltaDays = Math.round(deltaX * daysPerPixel);
 
-      const primaryInit = dragState.initialWavesMap[dragState.waveNumber];
-      if (!primaryInit) return;
+        // Skip state updates when pointer hasn't crossed a calendar day boundary
+        if (deltaDays === currentDrag.deltaDays) return;
 
-      if (dragState.mode === "MOVE") {
-        const nextOrder = addDays(primaryInit.orderDate, deltaDays);
-        const nextArrival = addDays(primaryInit.arrivalDate, deltaDays);
-        setDragState((prev) =>
-          prev
-            ? {
-                ...prev,
-                deltaDays,
-                currentOrderDate: nextOrder,
-                currentArrivalDate: nextArrival,
-              }
-            : null,
-        );
-      } else if (dragState.mode === "RESIZE_LEFT") {
-        const nextOrder = addDays(primaryInit.orderDate, deltaDays);
-        if (nextOrder < dragState.currentArrivalDate) {
+        const primaryInit = currentDrag.initialWavesMap[currentDrag.waveNumber];
+        if (!primaryInit) return;
+
+        if (currentDrag.mode === "MOVE") {
+          const nextOrder = addDays(primaryInit.orderDate, deltaDays);
+          const nextArrival = addDays(primaryInit.arrivalDate, deltaDays);
           setDragState((prev) =>
-            prev ? { ...prev, deltaDays, currentOrderDate: nextOrder } : null,
+            prev
+              ? {
+                  ...prev,
+                  deltaDays,
+                  currentOrderDate: nextOrder,
+                  currentArrivalDate: nextArrival,
+                }
+              : null,
           );
+        } else if (currentDrag.mode === "RESIZE_LEFT") {
+          const nextOrder = addDays(primaryInit.orderDate, deltaDays);
+          if (nextOrder < currentDrag.currentArrivalDate) {
+            setDragState((prev) =>
+              prev ? { ...prev, deltaDays, currentOrderDate: nextOrder } : null,
+            );
+          }
+        } else if (currentDrag.mode === "RESIZE_RIGHT") {
+          const nextArrival = addDays(primaryInit.arrivalDate, deltaDays);
+          if (nextArrival > currentDrag.currentOrderDate) {
+            setDragState((prev) =>
+              prev ? { ...prev, deltaDays, currentArrivalDate: nextArrival } : null,
+            );
+          }
         }
-      } else if (dragState.mode === "RESIZE_RIGHT") {
-        const nextArrival = addDays(primaryInit.arrivalDate, deltaDays);
-        if (nextArrival > dragState.currentOrderDate) {
-          setDragState((prev) =>
-            prev ? { ...prev, deltaDays, currentArrivalDate: nextArrival } : null,
-          );
-        }
-      }
+      });
     };
 
     const handleMouseUp = () => {
-      if (dragState && dragState.deltaDays !== 0) {
-        // Save pre-drag schedule into undoStack
+      if (rafId) cancelAnimationFrame(rafId);
+      const currentDrag = dragStateRef.current;
+      if (currentDrag && currentDrag.deltaDays !== 0) {
         const preDragEntries: WaveScheduleEntry[] = Object.entries(
-          dragState.initialWavesMap,
+          currentDrag.initialWavesMap,
         ).map(([wNumStr, val]) => ({
           waveNumber: Number(wNumStr),
           orderDate: val.orderDate,
@@ -945,24 +1050,24 @@ export const InteractiveWaveGanttCanvas: React.FC<
           ...prev.slice(-29),
           {
             timestamp: Date.now(),
-            label: `${dragState.mode} W${dragState.waveNumber}`,
+            label: `${currentDrag.mode} W${currentDrag.waveNumber}`,
             entries: preDragEntries,
           },
         ]);
         setRedoStack([]);
 
         if (
-          dragState.mode === "MOVE" &&
-          dragState.batchWaveNumbers.length > 1
+          currentDrag.mode === "MOVE" &&
+          currentDrag.batchWaveNumbers.length > 1
         ) {
-          const updates = dragState.batchWaveNumbers
+          const updates = currentDrag.batchWaveNumbers
             .map((wNum) => {
-              const init = dragState.initialWavesMap[wNum];
+              const init = currentDrag.initialWavesMap[wNum];
               if (!init) return null;
               return {
                 waveNumber: wNum,
-                newOrderDate: addDays(init.orderDate, dragState.deltaDays),
-                newArrivalDate: addDays(init.arrivalDate, dragState.deltaDays),
+                newOrderDate: addDays(init.orderDate, currentDrag.deltaDays),
+                newArrivalDate: addDays(init.arrivalDate, currentDrag.deltaDays),
               };
             })
             .filter(Boolean) as {
@@ -980,9 +1085,9 @@ export const InteractiveWaveGanttCanvas: React.FC<
           }
         } else {
           onWaveDateChange(
-            dragState.waveNumber,
-            dragState.currentOrderDate,
-            dragState.currentArrivalDate,
+            currentDrag.waveNumber,
+            currentDrag.currentOrderDate,
+            currentDrag.currentArrivalDate,
           );
         }
       }
@@ -992,88 +1097,122 @@ export const InteractiveWaveGanttCanvas: React.FC<
     window.addEventListener("mousemove", handleMouseMove);
     window.addEventListener("mouseup", handleMouseUp);
     return () => {
+      if (rafId) cancelAnimationFrame(rafId);
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
     };
-  }, [dragState, totalSpanDays, onWaveDateChange, onBatchWaveDateChange, isLocked]);
+  }, [isDragActive, totalSpanDays, onWaveDateChange, onBatchWaveDateChange]);
 
-  // Window Mouse Move / Up for Canvas Pan-Drag
+  // Window Mouse Move / Up for Canvas Pan-Drag (rAF-throttled)
   useEffect(() => {
     if (!panState?.isPanning) return;
 
+    let rafId = 0;
+    let latestX = panState.startX;
+    let latestY = panState.startY;
+
     const handlePanMove = (e: MouseEvent) => {
-      if (!scrollContainerRef.current) return;
-      const dx = e.clientX - panState.startX;
-      const dy = e.clientY - panState.startY;
-      scrollContainerRef.current.scrollLeft = panState.scrollLeft - dx;
-      scrollContainerRef.current.scrollTop = panState.scrollTop - dy;
-      refreshViewportThumb();
+      latestX = e.clientX;
+      latestY = e.clientY;
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        if (!scrollContainerRef.current) return;
+        const dx = latestX - panState.startX;
+        const dy = latestY - panState.startY;
+        scrollContainerRef.current.scrollLeft = panState.scrollLeft - dx;
+        scrollContainerRef.current.scrollTop = panState.scrollTop - dy;
+        refreshViewportThumb();
+      });
     };
 
     const handlePanUp = () => {
+      if (rafId) cancelAnimationFrame(rafId);
       setPanState(null);
     };
 
     window.addEventListener("mousemove", handlePanMove);
     window.addEventListener("mouseup", handlePanUp);
     return () => {
+      if (rafId) cancelAnimationFrame(rafId);
       window.removeEventListener("mousemove", handlePanMove);
       window.removeEventListener("mouseup", handlePanUp);
     };
   }, [panState, refreshViewportThumb]);
 
-  // Window Mouse Move / Up for Marquee Box Selection
+  // Window Mouse Move / Up for Marquee Box Selection (rAF-throttled)
   useEffect(() => {
     if (!marqueeState) return;
 
+    let rafId = 0;
+    let latestClientX = 0;
+    let latestClientY = 0;
+
     const handleMarqueeMove = (e: MouseEvent) => {
-      const container = scrollContainerRef.current;
-      if (!container) return;
-      const rect = container.getBoundingClientRect();
-      const currentX = e.clientX - rect.left + container.scrollLeft;
-      const currentY = e.clientY - rect.top + container.scrollTop;
+      latestClientX = e.clientX;
+      latestClientY = e.clientY;
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        const container = scrollContainerRef.current;
+        if (!container) return;
+        const rect = container.getBoundingClientRect();
+        const currentX = latestClientX - rect.left + container.scrollLeft;
+        const currentY = latestClientY - rect.top + container.scrollTop;
 
-      setMarqueeState((prev) =>
-        prev ? { ...prev, currentX, currentY } : null,
-      );
+        setMarqueeState((prev) =>
+          prev ? { ...prev, currentX, currentY } : null,
+        );
 
-      const minY = Math.min(marqueeState.startY, currentY);
-      const maxY = Math.max(marqueeState.startY, currentY);
+        const minY = Math.min(marqueeState.startY, currentY);
+        const maxY = Math.max(marqueeState.startY, currentY);
 
-      const hitWaves: number[] = [];
-      filteredWaves.forEach((w) => {
-        const rowEl = rowRefs.current[w.wave_number];
-        if (!rowEl) return;
-        const rowRect = rowEl.getBoundingClientRect();
-        const rowTop = rowRect.top - rect.top + container.scrollTop;
-        const rowBottom = rowTop + rowRect.height;
-        if (rowBottom >= minY && rowTop <= maxY) {
-          hitWaves.push(w.wave_number);
+        const hitWaves: number[] = [];
+        filteredWaves.forEach((w) => {
+          const rowEl = rowRefs.current[w.wave_number];
+          if (!rowEl) return;
+          const rowRect = rowEl.getBoundingClientRect();
+          const rowTop = rowRect.top - rect.top + container.scrollTop;
+          const rowBottom = rowTop + rowRect.height;
+          if (rowBottom >= minY && rowTop <= maxY) {
+            hitWaves.push(w.wave_number);
+          }
+        });
+
+        if (marqueeState.additive) {
+          updateSelectedWaves([...marqueeState.initialSelected, ...hitWaves]);
+        } else {
+          updateSelectedWaves(hitWaves);
         }
       });
-
-      if (marqueeState.additive) {
-        updateSelectedWaves([...marqueeState.initialSelected, ...hitWaves]);
-      } else {
-        updateSelectedWaves(hitWaves);
-      }
     };
 
     const handleMarqueeUp = () => {
+      if (rafId) cancelAnimationFrame(rafId);
       setMarqueeState(null);
     };
 
     window.addEventListener("mousemove", handleMarqueeMove);
     window.addEventListener("mouseup", handleMarqueeUp);
     return () => {
+      if (rafId) cancelAnimationFrame(rafId);
       window.removeEventListener("mousemove", handleMarqueeMove);
       window.removeEventListener("mouseup", handleMarqueeUp);
     };
   }, [marqueeState, filteredWaves, updateSelectedWaves]);
 
-  const criticalCount = liveMetrics.filter((m) => m.severity === "CRITICAL").length;
-  const warningCount = liveMetrics.filter((m) => m.severity === "WARNING").length;
-  const optimalCount = liveMetrics.filter((m) => m.severity === "OPTIMAL").length;
+  const { criticalCount, warningCount, optimalCount } = useMemo(() => {
+    let crit = 0;
+    let warn = 0;
+    let opt = 0;
+    for (let i = 0; i < liveMetrics.length; i++) {
+      const sev = liveMetrics[i].severity;
+      if (sev === "CRITICAL") crit++;
+      else if (sev === "WARNING") warn++;
+      else if (sev === "OPTIMAL") opt++;
+    }
+    return { criticalCount: crit, warningCount: warn, optimalCount: opt };
+  }, [liveMetrics]);
 
   const canvasMinWidthPx = Math.round(920 * (zoomLevel / 100));
 
@@ -1124,6 +1263,16 @@ export const InteractiveWaveGanttCanvas: React.FC<
         onClearSearch={() => setSearchQuery("")}
         onlyBottlenecks={onlyBottlenecks}
         onToggleOnlyBottlenecks={() => setOnlyBottlenecks((prev) => !prev)}
+        waveOptimizer={waveOptimizer}
+        scheduleSource={scheduleSource}
+        onRegenerateAuto={onRegenerateAuto}
+        viewMode={viewMode}
+        onViewModeChange={setViewMode}
+        materialCount={filteredMaterialRows.length}
+        supplierFilter={supplierFilter}
+        onSupplierFilterChange={setSupplierFilter}
+        suppliers={materialSuppliers}
+        onSearchQueryChange={setSearchQuery}
       />
 
       {/* 2. TWO-PANE GANTT VIEWPORT */}
@@ -1131,34 +1280,58 @@ export const InteractiveWaveGanttCanvas: React.FC<
         ref={mainViewportRef}
         className="flex-1 min-h-0 flex items-stretch overflow-hidden relative"
       >
-        {/* PANE 1: LEFT WAVE METADATA & STATION PANE */}
-        <GanttLeftMenuPane
-          leftPanelWidthPx={leftPanelWidthPx}
-          leftPanelScrollRef={leftPanelScrollRef}
-          onWheelSync={(deltaY) => {
-            if (scrollContainerRef.current) {
-              scrollContainerRef.current.scrollTop += deltaY;
-            }
-          }}
-          isLocked={isLocked}
-          waves={filteredWaves}
-          totalWavesCount={waves.length}
-          liveMetrics={liveMetrics}
-          getEffectiveWaveDates={getEffectiveWaveDates}
-          selectedWaveNumbers={selectedWaveNumbers}
-          onWaveSelectionClick={handleWaveSelectionClick}
-          expandedWaveNums={expandedWaveNums}
-          onToggleWaveExpand={toggleWaveExpand}
-          lockedWaveNumbers={lockedWaveNumbers}
-          onToggleLockWave={handleToggleLockWave}
-          cashflowSummary={cashflowSummary}
-          showCashflowStrip={showCashflowStrip}
-          canSeeFinancials={canSeeFinancials}
-          onResetFilters={() => {
-            setSearchQuery("");
-            setOnlyBottlenecks(false);
-          }}
-        />
+        {/* PANE 1: LEFT METADATA PANE (Material View or Station View) */}
+        {viewMode === "MATERIAL" ? (
+          <GanttMaterialLeftPane
+            leftPanelWidthPx={leftPanelWidthPx}
+            leftPanelScrollRef={leftPanelScrollRef}
+            onWheelSync={(deltaY) => {
+              if (scrollContainerRef.current) {
+                scrollContainerRef.current.scrollTop += deltaY;
+              }
+            }}
+            isLocked={isLocked}
+            materials={filteredMaterialRows}
+            totalMaterialsCount={allMaterialRows.length}
+            cashflowSummary={cashflowSummary}
+            showCashflowStrip={showCashflowStrip}
+            canSeeFinancials={canSeeFinancials}
+            onResetFilters={() => {
+              setSearchQuery("");
+              setSupplierFilter("");
+              setOnlyBottlenecks(false);
+            }}
+            onSelectMaterialWaves={(wNums) => updateSelectedWaves(wNums)}
+          />
+        ) : (
+          <GanttLeftMenuPane
+            leftPanelWidthPx={leftPanelWidthPx}
+            leftPanelScrollRef={leftPanelScrollRef}
+            onWheelSync={(deltaY) => {
+              if (scrollContainerRef.current) {
+                scrollContainerRef.current.scrollTop += deltaY;
+              }
+            }}
+            isLocked={isLocked}
+            waves={filteredWaves}
+            totalWavesCount={waves.length}
+            liveMetrics={liveMetrics}
+            getEffectiveWaveDates={getEffectiveWaveDates}
+            selectedWaveNumbers={selectedWaveNumbers}
+            onWaveSelectionClick={handleWaveSelectionClick}
+            expandedWaveNums={expandedWaveNums}
+            onToggleWaveExpand={toggleWaveExpand}
+            lockedWaveNumbers={lockedWaveNumbers}
+            onToggleLockWave={handleToggleLockWave}
+            cashflowSummary={cashflowSummary}
+            showCashflowStrip={showCashflowStrip}
+            canSeeFinancials={canSeeFinancials}
+            onResetFilters={() => {
+              setSearchQuery("");
+              setOnlyBottlenecks(false);
+            }}
+          />
+        )}
 
         {/* DRAGGABLE RESIZER SPLITTER */}
         <div
@@ -1288,56 +1461,78 @@ export const InteractiveWaveGanttCanvas: React.FC<
               </div>
             </div>
 
-            {/* Two-Tier Stacked Wave Rows */}
+            {/* Timeline Track Rows: Material View or Station View */}
             <div className="divide-y divide-stone-200/80 dark:divide-stone-800">
-              {filteredWaves.map((wave) => {
-                const metric = !isLocked
-                  ? liveMetrics.find((m) => m.waveNumber === wave.wave_number) ||
-                    null
-                  : null;
-                const eff = getEffectiveWaveDates(wave);
-                const isSelected = selectedWaveNumbers.includes(wave.wave_number);
-                const isRowLocked = lockedWaveNumbers.includes(wave.wave_number);
-                const isExpanded = Boolean(expandedWaveNums[wave.wave_number]);
+              {viewMode === "MATERIAL"
+                ? filteredMaterialRows.map((mat) => (
+                    <GanttMaterialTrackRow
+                      key={`mat-track-${mat.materialKey}`}
+                      material={mat}
+                      isLocked={isLocked}
+                      ticks={ticks}
+                      todayPct={todayPct}
+                      masterStartPct={masterStartPct}
+                      getPct={getPct}
+                      onWaveSelectionClick={handleWaveSelectionClick}
+                      onStartDrag={startDrag}
+                    />
+                  ))
+                : filteredWaves.map((wave) => {
+                    const metric = !isLocked
+                      ? liveMetricsByWave.get(wave.wave_number) || null
+                      : null;
+                    const eff = getEffectiveWaveDates(wave);
+                    const isSelected = selectedWaveNumbers.includes(
+                      wave.wave_number,
+                    );
+                    const isRowLocked = lockedWaveNumbers.includes(
+                      wave.wave_number,
+                    );
+                    const isExpanded = Boolean(
+                      expandedWaveNums[wave.wave_number],
+                    );
 
-                const waveBudgetShare =
-                  cashflowSummary.totalBudget > 0
-                    ? Math.round(
-                        (Number(wave.estimated_cost || 0) /
-                          cashflowSummary.totalBudget) *
-                          100,
-                      )
-                    : 0;
+                    const waveBudgetShare =
+                      cashflowSummary.totalBudget > 0
+                        ? Math.round(
+                            (Number(wave.estimated_cost || 0) /
+                              cashflowSummary.totalBudget) *
+                              100,
+                          )
+                        : 0;
 
-                return (
-                  <GanttWaveTrackRow
-                    key={wave.id || `wave-row-${wave.wave_number}`}
-                    wave={wave}
-                    metric={metric}
-                    eff={eff}
-                    isLocked={isLocked}
-                    isRowLocked={isRowLocked}
-                    isSelected={isSelected}
-                    isExpanded={isExpanded}
-                    leadTimeBufferDays={leadTimeBufferDays}
-                    waveBudgetShare={waveBudgetShare}
-                    ticks={ticks}
-                    todayPct={todayPct}
-                    masterStartPct={masterStartPct}
-                    showConnectors={showConnectors}
-                    getPct={getPct}
-                    onRowRef={(wNum, el) => {
-                      rowRefs.current[wNum] = el;
-                    }}
-                    onWaveSelectionClick={handleWaveSelectionClick}
-                    onStartDrag={startDrag}
-                  />
-                );
-              })}
+                    return (
+                      <GanttWaveTrackRow
+                        key={wave.id || `wave-row-${wave.wave_number}`}
+                        wave={wave}
+                        metric={metric}
+                        eff={eff}
+                        isLocked={isLocked}
+                        isRowLocked={isRowLocked}
+                        isSelected={isSelected}
+                        isExpanded={isExpanded}
+                        leadTimeBufferDays={leadTimeBufferDays}
+                        waveBudgetShare={waveBudgetShare}
+                        ticks={ticks}
+                        todayPct={todayPct}
+                        masterStartPct={masterStartPct}
+                        showConnectors={showConnectors}
+                        getPct={getPct}
+                        onRowRef={(wNum, el) => {
+                          rowRefs.current[wNum] = el;
+                        }}
+                        onWaveSelectionClick={handleWaveSelectionClick}
+                        onStartDrag={startDrag}
+                      />
+                    );
+                  })}
             </div>
 
             {/* Cashflow Commitment Strip in Right Pane (h-16) */}
-            {showCashflowStrip && filteredWaves.length > 0 && (
+            {showCashflowStrip &&
+              (viewMode === "MATERIAL"
+                ? filteredMaterialRows.length > 0
+                : filteredWaves.length > 0) && (
               <div className="relative h-16 min-h-[64px] border-t-2 border-stone-200 dark:border-stone-800 bg-stone-100/80 dark:bg-stone-900/90 px-4 flex items-center overflow-hidden">
                 {ticks.map((t, idx) => (
                   <div

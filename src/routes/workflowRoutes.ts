@@ -10,6 +10,7 @@ import {
   recordWorkflowStepApproval,
 } from "../services/workflowService.ts";
 import { finalizeStampedDocumentWithQrSig } from "./stampRoutes.ts";
+import { findUnpricedRfqItems } from "../services/procurementPlanEngineService.ts";
 import crypto from "crypto";
 
 export const router = Router();
@@ -323,6 +324,55 @@ router.post("/api/workflow/approve-step", requireMinimumLevel("SUPERVISOR"), asy
     if (pin && typeof pin === "string" && pin.trim() !== "") {
       if (!isValidDailyAuthKey(username, pin.trim())) {
         return res.status(400).json({ error: "Invalid 6-digit Daily Authorization PIN." });
+      }
+    }
+
+    if (document_type === "Purchase Request") {
+      const prLineItems = db
+        .prepare("SELECT item_id, qty, preferred_supplier_id FROM pr_items WHERE pr_id = ?")
+        .all(document_id) as Array<{ item_id: string; qty: number; preferred_supplier_id?: string | null }>;
+      const unpricedPr = findUnpricedRfqItems(
+        prLineItems.map((li) => ({
+          item_id: li.item_id,
+          supplier_id: li.preferred_supplier_id,
+          qty: li.qty,
+        })),
+      );
+      if (unpricedPr.length > 0) {
+        return res.status(400).json({
+          error: `Approval PR diblokir (Status RFQ): ${unpricedPr.length} material (${unpricedPr.slice(0, 3).map((u) => u.item_code).join(", ")}) belum memiliki harga aktif di Pricing & Sourcing.`,
+          rfq_blocked: true,
+          rfq_items: unpricedPr.map((u) => ({
+            item_id: u.item_id,
+            item_code: u.item_code,
+            item_name: u.item_name,
+          })),
+        });
+      }
+    } else if (document_type === "Purchase Order") {
+      const poHeader = db
+        .prepare("SELECT supplier_id FROM purchase_orders WHERE id = ?")
+        .get(document_id) as { supplier_id?: string } | undefined;
+      const poLineItems = db
+        .prepare("SELECT item_id, qty FROM pr_items WHERE po_id = ?")
+        .all(document_id) as Array<{ item_id: string; qty: number }>;
+      const unpricedPo = findUnpricedRfqItems(
+        poLineItems.map((li) => ({
+          item_id: li.item_id,
+          supplier_id: poHeader?.supplier_id,
+          qty: li.qty,
+        })),
+      );
+      if (unpricedPo.length > 0) {
+        return res.status(400).json({
+          error: `Approval PO diblokir (Status RFQ): ${unpricedPo.length} material (${unpricedPo.slice(0, 3).map((u) => u.item_code).join(", ")}) belum memiliki harga aktif di Pricing & Sourcing.`,
+          rfq_blocked: true,
+          rfq_items: unpricedPo.map((u) => ({
+            item_id: u.item_id,
+            item_code: u.item_code,
+            item_name: u.item_name,
+          })),
+        });
       }
     }
 

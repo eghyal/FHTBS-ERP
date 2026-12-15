@@ -15,11 +15,61 @@ export interface WaveGanttItem {
   process_step_name: string;
   product_node_name?: string;
   priority_tier?: string;
+  preferred_supplier_id?: string | null;
   preferred_supplier_name?: string;
   target_order_date?: string;
   qc_ready_date?: string;
   feasible_delivery_date?: string;
   lot_sizing_policy?: string;
+  uom_class?: string;
+  is_rfq?: boolean;
+  price_source?: string;
+  price_as_of?: string | null;
+}
+
+export type GanttViewMode = "MATERIAL" | "STATION";
+
+export interface MaterialGanttSegment {
+  waveId: string;
+  waveNumber: number;
+  waveStatus?: string;
+  orderDate: string;
+  arrivalDate: string;
+  qcReadyDate: string;
+  productionNeedDate: string;
+  qty: number;
+  uom: string;
+  unitPrice: number;
+  subtotalCost: number;
+  isRfq: boolean;
+  leadTimeDays: number;
+  stationFocus: string;
+  processStepName: string;
+  qcBufferDays: number;
+  isRowLocked: boolean;
+  isSelected: boolean;
+  isDragging: boolean;
+  severity: "CRITICAL" | "WARNING" | "OPTIMAL";
+  slackDays: number;
+}
+
+export interface MaterialGanttRow {
+  materialKey: string;
+  itemCode: string;
+  itemName: string;
+  uom: string;
+  uomClass: string;
+  supplierId: string | null;
+  supplierName: string;
+  leadTimeDays: number;
+  unitPrice: number;
+  isRfq: boolean;
+  totalQty: number;
+  totalCost: number;
+  worstSeverity: "CRITICAL" | "WARNING" | "OPTIMAL";
+  worstSlackDays: number;
+  waveNumbers: number[];
+  segments: MaterialGanttSegment[];
 }
 
 export interface WaveGanttRow {
@@ -163,4 +213,13 @@ export interface InteractiveWaveGanttCanvasProps {
   onSyncWaveDatesToMaster?: (planId: string) => void;
   isPushingAllPr?: boolean;
   onPushAllWavesToPr?: (planId: string) => void;
+  waveOptimizer?: {
+    optimalWaveCount: number;
+    rationale: string[];
+    strategyMode: string;
+    minWaves: number;
+    maxWaves: number;
+  } | null;
+  scheduleSource?: string | null;
+  onRegenerateAuto?: () => void;
 }

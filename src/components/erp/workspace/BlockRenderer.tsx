@@ -7,6 +7,7 @@ import {
   Lock,
   Landmark,
   Clock,
+  Database,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { cn } from "@/utils/format";
@@ -704,6 +705,44 @@ export const SharedBlockRenderer: React.FC<SharedBlockRendererProps> = React.mem
                 {cleanBoldMarkdown(m.key)}
               </span>
               <span className="font-mono font-bold text-stone-900 flex-1 text-right wrap-break-word">
+                {cleanBoldMarkdown(m.value)}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  /* --- 8B. LIVE ERP RECORD METADATA BLOCK --- */
+  if (type === "ERP_FIELD") {
+    const erpFields =
+      Array.isArray(block.erpFieldMeta?.fields) && block.erpFieldMeta!.fields!.length > 0
+        ? block.erpFieldMeta!.fields!
+        : normalizeMetadataRows(block, effectiveDocRef);
+    return (
+      <div className="space-y-2 w-full rounded-xl border border-indigo-200 bg-indigo-50/35 p-3">
+        <div className="flex items-center gap-1.5">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-900 text-white text-[9.5px] font-mono font-bold uppercase shrink-0">
+            <Database className="w-3 h-3" />
+            {block.erpFieldMeta?.sourceType || "ERP"}
+          </span>
+          {block.title && (
+            <span className={cn("font-bold text-stone-900 text-xs", alignClass)}>
+              {cleanBoldMarkdown(block.title)}
+            </span>
+          )}
+        </div>
+        <div className="grid grid-cols-2 gap-2 text-xs">
+          {erpFields.map((m, mIdx) => (
+            <div
+              key={mIdx}
+              className="p-2 bg-white border border-indigo-100 rounded-lg flex items-center gap-2"
+            >
+              <span className="font-bold text-stone-500 text-[10px] uppercase w-28 shrink-0 truncate">
+                {cleanBoldMarkdown(m.key)}
+              </span>
+              <span className="font-mono font-bold text-stone-900 flex-1 text-right text-[11px] wrap-break-word">
                 {cleanBoldMarkdown(m.value)}
               </span>
             </div>

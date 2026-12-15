@@ -14,6 +14,7 @@ import { cn, getInitials } from "@/utils/format";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { Input } from "@/components/ui/Input";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { Action, hasPermission } from "@/utils/permissions";
 import { KpiCounter, useStaggerBatch } from "@/components/motion/GsapMotion";
 import { UserAvatar } from "@/components/shared/UserAvatar";
@@ -21,12 +22,14 @@ import { UserAvatar } from "@/components/shared/UserAvatar";
 interface OverviewTeamStatusStripProps {
   sortedUsers: any[];
   isRefreshingStatus: boolean;
+  isLoading?: boolean;
   onRefresh: () => void;
 }
 
 export const OverviewTeamStatusStrip = React.memo(function OverviewTeamStatusStrip({
   sortedUsers,
   isRefreshingStatus,
+  isLoading = false,
   onRefresh,
 }: OverviewTeamStatusStripProps) {
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -93,7 +96,21 @@ export const OverviewTeamStatusStrip = React.memo(function OverviewTeamStatusStr
         onScroll={updateScrollBounds}
         className="flex-1 min-w-0 flex items-center gap-2 overflow-x-auto scrollbar-hide scroll-smooth"
       >
-        {sortedUsers.length === 0 ? (
+        {sortedUsers.length === 0 && (isLoading || isRefreshingStatus) ? (
+          Array.from({ length: 5 }).map((_, idx) => (
+            <div
+              key={idx}
+              aria-hidden="true"
+              className="flex items-center gap-2 py-0.5 pr-2 shrink-0"
+            >
+              <Skeleton rounded="full" className="w-7 h-7 shrink-0" />
+              <div className="space-y-1">
+                <Skeleton className="h-2.5 w-16" />
+                <Skeleton className="h-2 w-10" />
+              </div>
+            </div>
+          ))
+        ) : sortedUsers.length === 0 ? (
           <span className="text-[11px] text-stone-400 tracking-wider uppercase font-semibold py-1 whitespace-nowrap">
             No team data
           </span>
@@ -172,6 +189,7 @@ export const OverviewTeamStatusStrip = React.memo(function OverviewTeamStatusStr
 
 interface OverviewProjectMonitorGridProps {
   monitorData: any[];
+  isLoading?: boolean;
   user: any;
   t: {
     purchasedItems: string;
@@ -187,6 +205,7 @@ interface OverviewProjectMonitorGridProps {
 
 export const OverviewProjectMonitorGrid = React.memo(function OverviewProjectMonitorGrid({
   monitorData,
+  isLoading = false,
   user,
   t,
   onCancelProject,
@@ -314,9 +333,11 @@ export const OverviewProjectMonitorGrid = React.memo(function OverviewProjectMon
                   </div>
                   <div className="h-1.5 w-full bg-stone-200/60 rounded-full overflow-hidden">
                     <div
-                      style={{ width: `${grnProgress}%` }}
+                      style={{
+                        transform: `scaleX(${Math.max(0, Math.min(1, grnProgress / 100))})`,
+                      }}
                       className={cn(
-                        "h-full transition-all duration-700 ease-out",
+                        "w-full h-full origin-left transition-transform duration-700 ease-out",
                         grnProgress === 100
                           ? "bg-emerald-500"
                           : "bg-stone-800",
@@ -418,13 +439,14 @@ export const OverviewProjectMonitorGrid = React.memo(function OverviewProjectMon
                             >
                               <div
                                 style={{
-                                  width:
+                                  transform: `scaleX(${
                                     task.status === "CANCELLED"
-                                      ? "0%"
-                                      : `${task.progress}%`,
+                                      ? 0
+                                      : Math.max(0, Math.min(1, Number(task.progress || 0) / 100))
+                                  })`,
                                 }}
                                 className={cn(
-                                  "h-full transition-all duration-300",
+                                  "w-full h-full origin-left transition-transform duration-300",
                                   task.status === "COMPLETED"
                                     ? "bg-emerald-400"
                                     : "bg-stone-400",
@@ -445,7 +467,29 @@ export const OverviewProjectMonitorGrid = React.memo(function OverviewProjectMon
             </div>
           );
         })}
-        {monitorData.length === 0 && (
+        {monitorData.length === 0 && isLoading &&
+          Array.from({ length: 2 }).map((_, idx) => (
+            <div
+              key={idx}
+              aria-hidden="true"
+              className="card-elegant p-4 sm:p-5 rounded-xl sm:rounded-2xl flex flex-col gap-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-2 flex-1">
+                  <Skeleton className="h-4 w-44" />
+                  <Skeleton className="h-2.5 w-32" />
+                </div>
+                <Skeleton className="w-8 h-8" />
+              </div>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+                <Skeleton rounded="xl" className="h-14" />
+                <Skeleton rounded="xl" className="h-14" />
+                <Skeleton rounded="xl" className="col-span-2 h-14" />
+              </div>
+              <Skeleton rounded="xl" className="h-28" />
+            </div>
+          ))}
+        {monitorData.length === 0 && !isLoading && (
           <div className="col-span-full border border-stone-100 rounded-3xl p-10 text-center bg-stone-50 text-stone-400">
             No active projects at this time.
           </div>
@@ -465,12 +509,14 @@ interface OverviewActionRequiredPanelProps {
     priority: "HIGH" | "MEDIUM" | "LOW";
   }[];
   resolveLabel: string;
+  isLoading?: boolean;
 }
 
 export const OverviewActionRequiredPanel = React.memo(function OverviewActionRequiredPanel({
   actionRequiredCount,
   filteredActions,
   resolveLabel,
+  isLoading = false,
 }: OverviewActionRequiredPanelProps) {
   const listRef = useRef<HTMLDivElement>(null);
   useStaggerBatch(listRef, {
@@ -501,7 +547,7 @@ export const OverviewActionRequiredPanel = React.memo(function OverviewActionReq
               data-gsap-card=""
               to={action.link || "/erp"}
               className={cn(
-                "cv-row p-3.5 sm:p-4 rounded-xl border shrink-0 flex flex-col justify-between action-required-card group transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-stone-300",
+                "cv-row p-3.5 sm:p-4 rounded-xl border shrink-0 flex flex-col justify-between action-required-card group transition-[transform,opacity,background-color,border-color,box-shadow] cursor-pointer focus:outline-none focus:ring-2 focus:ring-stone-300",
                 action.priority === "HIGH"
                   ? "border-rose-200/80 bg-rose-50/40 hover:border-rose-300 hover:bg-rose-50/70"
                   : "border-stone-200/80 bg-stone-50/30 hover:border-stone-300 hover:bg-stone-50",
@@ -540,7 +586,22 @@ export const OverviewActionRequiredPanel = React.memo(function OverviewActionReq
               </div>
             </Link>
           ))}
-          {filteredActions.length === 0 && (
+          {filteredActions.length === 0 && isLoading &&
+            Array.from({ length: 3 }).map((_, idx) => (
+              <div
+                key={idx}
+                aria-hidden="true"
+                className="p-4 rounded-xl border border-stone-200/70 bg-stone-50/40 space-y-2.5 shrink-0"
+              >
+                <div className="flex items-center justify-between">
+                  <Skeleton className="w-8 h-8" />
+                  <Skeleton className="h-3 w-12" />
+                </div>
+                <Skeleton className="h-3.5 w-36" />
+                <Skeleton className="h-3 w-full" />
+              </div>
+            ))}
+          {filteredActions.length === 0 && !isLoading && (
             <div className="flex flex-col items-center justify-center flex-1 text-center text-stone-400 min-h-[160px]">
               <CheckCircle2 className="w-7 h-7 mb-2 text-stone-400" />
               <div className="text-[10px] uppercase tracking-widest font-bold text-stone-400">
@@ -579,11 +640,13 @@ export interface OverviewProjectItem {
 interface OverviewArchiveSectionProps {
   archivedProjects: OverviewProjectItem[];
   user: any;
+  isLoading?: boolean;
 }
 
 export const OverviewArchiveSection = React.memo(function OverviewArchiveSection({
   archivedProjects,
   user,
+  isLoading = false,
 }: OverviewArchiveSectionProps) {
   const archiveGridRef = useRef<HTMLDivElement>(null);
   useStaggerBatch(archiveGridRef, { deps: [archivedProjects.length] });
@@ -608,7 +671,7 @@ export const OverviewArchiveSection = React.memo(function OverviewArchiveSection
           <div
             key={p.id}
             data-gsap-card=""
-            className="cv-card bg-white border border-stone-200/80 p-3.5 sm:p-4 rounded-xl sm:rounded-2xl hover:border-stone-300 transition-all flex flex-col justify-between group shadow-2xs hover:shadow-xs"
+            className="cv-card bg-white border border-stone-200/80 p-3.5 sm:p-4 rounded-xl sm:rounded-2xl hover:border-stone-300 transition-[transform,opacity,background-color,border-color,box-shadow] flex flex-col justify-between group shadow-2xs hover:shadow-xs"
           >
             <div>
               <div className="text-[10px] bg-stone-100 text-stone-500 font-bold px-2 py-0.5 rounded w-fit mb-2">
@@ -662,7 +725,23 @@ export const OverviewArchiveSection = React.memo(function OverviewArchiveSection
             </div>
           </div>
         ))}
-        {archivedProjects.length === 0 && (
+        {archivedProjects.length === 0 && isLoading &&
+          Array.from({ length: 4 }).map((_, idx) => (
+            <div
+              key={idx}
+              aria-hidden="true"
+              className="bg-white border border-stone-200/80 p-4 rounded-xl sm:rounded-2xl space-y-3"
+            >
+              <Skeleton className="h-4 w-20" />
+              <Skeleton className="h-4 w-3/4" />
+              <Skeleton className="h-3 w-full" />
+              <div className="pt-3 border-t border-stone-100 flex items-center justify-between">
+                <Skeleton className="h-3 w-20" />
+                <Skeleton className="h-6 w-20" />
+              </div>
+            </div>
+          ))}
+        {archivedProjects.length === 0 && !isLoading && (
           <div className="col-span-full py-12 text-center border-2 border-dashed border-stone-200 rounded-2xl bg-stone-50/70">
             <div className="text-stone-400 font-bold tracking-widest uppercase text-xs">
               No projects in archive yet.

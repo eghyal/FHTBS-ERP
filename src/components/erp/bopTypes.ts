@@ -55,6 +55,10 @@ export interface BoPStepRow {
     po_status?: string;
     plan_code?: string;
     consuming_process_name?: string;
+    unit_price?: number;
+    is_rfq?: boolean;
+    price_source?: string;
+    price_as_of?: string | null;
   }[];
   procurement_summary?: {
     plan_code?: string;

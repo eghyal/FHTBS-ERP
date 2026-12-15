@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { apiFetch } from "@/utils/api";
 import { useToast } from "@/contexts/ToastContext";
+import { useVisibilityInterval } from "@/hooks/useNow";
 import { PageHeader } from "@/components/shared/PageHeader";
 import {
   Button,
@@ -153,11 +154,9 @@ export default function CloudMigrationHub() {
 
   useEffect(() => {
     fetchStatus();
-    const interval = setInterval(() => {
-      if (!document.hidden) fetchStatus();
-    }, 15000);
-    return () => clearInterval(interval);
   }, []);
+
+  useVisibilityInterval(fetchStatus, 15000);
 
   const handleStartFullMigration = async () => {
     if (migrating) return;

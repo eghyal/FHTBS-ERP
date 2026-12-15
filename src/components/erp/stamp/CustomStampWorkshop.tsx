@@ -14,6 +14,7 @@ import { cn } from "@/utils/format";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
+import { Skeleton } from "@/components/ui/Skeleton";
 import {
   STAMP_INK_PALETTE,
   processCustomStampImage,
@@ -614,8 +615,17 @@ export const CustomStampWorkshop: React.FC<TemplateStampBuilderProps> = ({
 
         <div className="flex-1 overflow-y-auto p-6">
           {loadingSaved ? (
-            <div className="py-20 text-center text-xs text-stone-500">
-              Loading saved stamp templates...
+            <div aria-hidden="true" className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-4">
+              {Array.from({ length: 4 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="bg-white border border-stone-200 rounded-xl p-3 space-y-2.5"
+                >
+                  <Skeleton rounded="lg" className="h-28 w-full" />
+                  <Skeleton className="h-3.5 w-24" />
+                  <Skeleton className="h-3 w-12" />
+                </div>
+              ))}
             </div>
           ) : filteredSaved.length === 0 ? (
             <div className="max-w-md mx-auto my-12 bg-white border border-stone-200 rounded-2xl p-8 text-center space-y-2">

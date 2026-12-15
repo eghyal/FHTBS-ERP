@@ -1,4 +1,4 @@
-import React from "react";
+import React, { memo } from "react";
 import { Lock, Move } from "lucide-react";
 import type { WaveBottleneckMetric } from "../WaveBottleneckInsightPanel";
 import type {
@@ -37,7 +37,7 @@ interface GanttWaveTrackRowProps {
   ) => void;
 }
 
-export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
+export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = memo(({
   wave,
   metric,
   eff,
@@ -107,6 +107,7 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
   return (
     <div
       ref={(el) => onRowRef(wave.wave_number, el)}
+      className={isExpanded ? undefined : "cv-row"}
     >
       {/* Primary Two-Tier Wave Summary Track (h-[96px]) */}
       <div
@@ -516,4 +517,4 @@ export const GanttWaveTrackRow: React.FC<GanttWaveTrackRowProps> = ({
       )}
     </div>
   );
-};
+});

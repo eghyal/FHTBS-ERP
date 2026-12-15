@@ -84,6 +84,7 @@ export function useCanvaStudioState({
   onClone,
   onSave,
   onClose,
+  onOpenStampTransfer,
   isSaving,
   isId: _isIdProp = false,
 }: CanvaStudioEditorProps) {
@@ -2137,6 +2138,7 @@ export function useCanvaStudioState({
       events,
       onClone,
       onClose,
+      onOpenStampTransfer,
       isSaving,
       docTitle,
       setDocTitle,
@@ -2531,6 +2533,7 @@ export function useCanvaStudioState({
       activeDeptConfig,
       isApproved,
       isEditable,
+      onOpenStampTransfer,
     ]
   );
 }

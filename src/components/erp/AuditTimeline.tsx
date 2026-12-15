@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useCallback } from "react";
 import { apiFetch } from "@/utils/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { History, Activity, ChevronDown, ChevronUp } from "lucide-react";
 import { cn } from "@/utils/format";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { useVisibilityInterval } from "@/hooks/useNow";
 
 interface AuditLog {
   id: string;
@@ -37,35 +38,29 @@ export function AuditTimeline({
     setIsSectionCollapsed(defaultCollapsed);
   }, [defaultCollapsed]);
 
-  useEffect(() => {
-    let mounted = true;
-    const fetchLogs = async () => {
-      const url = resourceId
-        ? `/api/audit-trail?resource_id=${resourceId}`
-        : `/api/audit-trail`;
+  const fetchLogs = useCallback(async () => {
+    const url = resourceId
+      ? `/api/audit-trail?resource_id=${resourceId}`
+      : `/api/audit-trail`;
 
-      try {
-        const res = await apiFetch(url, {}, user?.username);
-        if (res.ok && mounted) {
-          setLogs(Array.isArray(res.data) ? res.data : []);
-        }
-      } catch (err) {
-        console.error("Failed to fetch audit trail", err);
-      } finally {
-        if (mounted) setLoading(false);
+    try {
+      const res = await apiFetch(url, {}, user?.username);
+      if (res.ok) {
+        setLogs(Array.isArray(res.data) ? res.data : []);
       }
-    };
-    fetchLogs();
+    } catch (err) {
+      console.error("Failed to fetch audit trail", err);
+    } finally {
+      setLoading(false);
+    }
+  }, [resourceId, user?.username]);
 
-    // Auto-refresh every 30 seconds for real-time observability
-    const interval = setInterval(() => {
-      if (!document.hidden) fetchLogs();
-    }, 30000);
-    return () => {
-      mounted = false;
-      clearInterval(interval);
-    };
-  }, [resourceId, resourceType, user?.username]);
+  useEffect(() => {
+    fetchLogs();
+  }, [fetchLogs, resourceType]);
+
+  // Auto-refresh every 30 seconds when tab is visible and section is expanded
+  useVisibilityInterval(fetchLogs, !isSectionCollapsed ? 30000 : null);
 
   if (loading) {
     return (

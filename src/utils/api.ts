@@ -237,6 +237,37 @@ const MAX_CONCURRENT_API_REQUESTS = 5;
 let activeApiRequestCount = 0;
 const pendingRequestWaiters: Array<() => void> = [];
 
+let foregroundApiRequestCount = 0;
+const apiLoadingListeners = new Set<(count: number) => void>();
+
+function notifyApiLoadingListeners(): void {
+  for (const listener of apiLoadingListeners) {
+    try {
+      listener(foregroundApiRequestCount);
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
+
+export function subscribeApiLoading(listener: (count: number) => void): () => void {
+  apiLoadingListeners.add(listener);
+  listener(foregroundApiRequestCount);
+  return () => {
+    apiLoadingListeners.delete(listener);
+  };
+}
+
+function beginForegroundApiLoading(): void {
+  foregroundApiRequestCount++;
+  notifyApiLoadingListeners();
+}
+
+function endForegroundApiLoading(): void {
+  foregroundApiRequestCount = Math.max(0, foregroundApiRequestCount - 1);
+  notifyApiLoadingListeners();
+}
+
 async function acquireApiSlot(): Promise<void> {
   if (activeApiRequestCount < MAX_CONCURRENT_API_REQUESTS) {
     activeApiRequestCount++;
@@ -275,6 +306,7 @@ export const apiFetch = async <T = any>(
     idempotencyKey?: string;
     skipCache?: boolean;
     cacheTtlMs?: number;
+    silent?: boolean;
   }) = {},
   userEmail: string = "",
   retries = 1,
@@ -331,7 +363,7 @@ export const apiFetch = async <T = any>(
       }
       // Stale-While-Revalidate: return cached immediately and refresh in background
       if (!activeGetFlight.has(getCacheKey)) {
-        const bgPromise = executeFetchInternal().finally(() => {
+        const bgPromise = executeFetchInternal(true).finally(() => {
           activeGetFlight.delete(getCacheKey);
         });
         activeGetFlight.set(getCacheKey, bgPromise);
@@ -344,7 +376,12 @@ export const apiFetch = async <T = any>(
     }
   }
 
-  async function executeFetchInternal(): Promise<ApiResponse<T>> {
+  async function executeFetchInternal(isBackground = false): Promise<ApiResponse<T>> {
+    const shouldTrackLoading = !isBackground && !options.silent;
+    if (shouldTrackLoading) {
+      beginForegroundApiLoading();
+    }
+
     const headers = {
       ...(body instanceof FormData
         ? {}
@@ -471,6 +508,10 @@ export const apiFetch = async <T = any>(
         error: "Network error. Check your connection.",
         ok: false,
       };
+    } finally {
+      if (shouldTrackLoading) {
+        endForegroundApiLoading();
+      }
     }
   }
 

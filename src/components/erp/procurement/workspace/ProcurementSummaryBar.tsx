@@ -25,6 +25,7 @@ interface ProcurementSummaryBarProps {
   floorWindowEnd?: string | null;
   wavesCount: number;
   totalEstimatedBudget: number;
+  rfqItemsCount?: number;
   canViewPrPrices: boolean;
   masterPrNumber: string;
   masterPrStatus: string;
@@ -60,6 +61,7 @@ export const ProcurementSummaryBar: React.FC<ProcurementSummaryBarProps> = ({
   floorWindowEnd,
   wavesCount,
   totalEstimatedBudget,
+  rfqItemsCount = 0,
   canViewPrPrices,
   masterPrNumber,
   masterPrStatus,
@@ -377,10 +379,17 @@ export const ProcurementSummaryBar: React.FC<ProcurementSummaryBarProps> = ({
           <div className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
             Planned Procurement Budget
           </div>
-          <div className="mt-0.5 text-sm font-mono font-bold tabular-nums text-stone-900 dark:text-stone-100">
-            {canViewPrPrices
-              ? formatIDR(totalEstimatedBudget || 0)
-              : CONFIDENTIAL_PRICE_MASK}
+          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-sm font-mono font-bold tabular-nums text-stone-900 dark:text-stone-100">
+            <span>
+              {canViewPrPrices
+                ? formatIDR(totalEstimatedBudget || 0)
+                : CONFIDENTIAL_PRICE_MASK}
+            </span>
+            {rfqItemsCount > 0 && (
+              <span className="font-sans text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300">
+                Terdapat {rfqItemsCount} item RFQ — total belum final
+              </span>
+            )}
           </div>
         </div>
 

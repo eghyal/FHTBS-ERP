@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useRef, useCallback, memo } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback, memo } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { Loader2 } from "lucide-react";
 import { cn } from "@/utils/format";
-import { useMusicProgress } from "@/contexts/MusicPlayerContext";
+import { useMusicProgressControl } from "@/contexts/MusicPlayerContext";
 import { formatTrackTime, type MusicTrack } from "@/components/erp/music/musicTypes";
 
 export const CompactProgressCaption = memo(function CompactProgressCaption({
@@ -10,14 +10,64 @@ export const CompactProgressCaption = memo(function CompactProgressCaption({
 }: {
   trackDurationSec?: number;
 }) {
-  const { currentPositionSec, detectedDurationSec } = useMusicProgress();
-  const totalDuration = detectedDurationSec > 0 ? detectedDurationSec : trackDurationSec || 0;
-  if (totalDuration <= 0) return null;
+  const { subscribeProgress, getProgressSnapshot } = useMusicProgressControl();
+  const spanRef = useRef<HTMLSpanElement | null>(null);
+
+  useEffect(() => {
+    let rafId = 0;
+    let active = true;
+
+    const syncDom = () => {
+      const el = spanRef.current;
+      if (!el) return;
+      const snap = getProgressSnapshot();
+      const totalDuration = snap.detectedDurationSec > 0 ? snap.detectedDurationSec : trackDurationSec || 0;
+      if (totalDuration <= 0) {
+        el.style.display = "none";
+        return;
+      }
+      el.style.display = "";
+      el.textContent = `· ${formatTrackTime(snap.currentPositionSec)} / ${formatTrackTime(totalDuration)}`;
+    };
+
+    const scheduleLoop = () => {
+      if (!active) return;
+      syncDom();
+      const snap = getProgressSnapshot();
+      if (snap.isActivelyTicking && typeof document !== "undefined" && !document.hidden) {
+        rafId = window.requestAnimationFrame(scheduleLoop);
+      } else {
+        rafId = 0;
+      }
+    };
+
+    const kick = () => {
+      window.cancelAnimationFrame(rafId);
+      rafId = 0;
+      scheduleLoop();
+    };
+
+    kick();
+    const unsub = subscribeProgress(kick);
+    const onVisibility = () => {
+      if (!document.hidden) kick();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      active = false;
+      window.cancelAnimationFrame(rafId);
+      unsub();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [subscribeProgress, getProgressSnapshot, trackDurationSec]);
 
   return (
-    <span className="font-mono text-[10.5px] tabular-nums text-stone-500 dark:text-stone-400 whitespace-nowrap shrink-0">
-      · {formatTrackTime(currentPositionSec)} / {formatTrackTime(totalDuration)}
-    </span>
+    <span
+      ref={spanRef}
+      style={{ display: trackDurationSec && trackDurationSec > 0 ? undefined : "none" }}
+      className="font-mono text-[10.5px] tabular-nums text-stone-500 dark:text-stone-400 whitespace-nowrap shrink-0"
+    />
   );
 });
 
@@ -28,12 +78,56 @@ export const CompactBottomProgressBar = memo(function CompactBottomProgressBar({
   expanded: boolean;
   track: MusicTrack | null;
 }) {
-  const { currentPositionSec, detectedDurationSec } = useMusicProgress();
-  const totalDuration = detectedDurationSec > 0 ? detectedDurationSec : track?.durationSec || 0;
-  const progressPct =
-    track && totalDuration > 0
-      ? Math.max(0, Math.min(100, (currentPositionSec / totalDuration) * 100))
-      : 0;
+  const { subscribeProgress, getProgressSnapshot } = useMusicProgressControl();
+  const fillRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    let rafId = 0;
+    let active = true;
+
+    const syncDom = () => {
+      const el = fillRef.current;
+      if (!el) return;
+      const snap = getProgressSnapshot();
+      const totalDuration = snap.detectedDurationSec > 0 ? snap.detectedDurationSec : track?.durationSec || 0;
+      const ratio =
+        track && totalDuration > 0
+          ? Math.max(0, Math.min(1, snap.currentPositionSec / totalDuration))
+          : 0;
+      el.style.transform = `scaleX(${ratio})`;
+    };
+
+    const scheduleLoop = () => {
+      if (!active) return;
+      syncDom();
+      const snap = getProgressSnapshot();
+      if (snap.isActivelyTicking && typeof document !== "undefined" && !document.hidden) {
+        rafId = window.requestAnimationFrame(scheduleLoop);
+      } else {
+        rafId = 0;
+      }
+    };
+
+    const kick = () => {
+      window.cancelAnimationFrame(rafId);
+      rafId = 0;
+      scheduleLoop();
+    };
+
+    kick();
+    const unsub = subscribeProgress(kick);
+    const onVisibility = () => {
+      if (!document.hidden) kick();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      active = false;
+      window.cancelAnimationFrame(rafId);
+      unsub();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [subscribeProgress, getProgressSnapshot, track]);
 
   return (
     <div
@@ -43,8 +137,9 @@ export const CompactBottomProgressBar = memo(function CompactBottomProgressBar({
       )}
     >
       <div
-        className="tophub-progress-fill absolute inset-y-0 left-0 bg-[#1c1917] dark:bg-[#f5f5f4] transition-[width] duration-200"
-        style={{ width: `${progressPct}%` }}
+        ref={fillRef}
+        className="tophub-progress-fill absolute inset-0 bg-[#1c1917] dark:bg-[#f5f5f4] origin-left will-change-transform"
+        style={{ transform: "scaleX(0)" }}
       />
     </div>
   );
@@ -59,55 +154,146 @@ export const ExpandedProgressScrubber = memo(function ExpandedProgressScrubber({
   isHost: boolean;
   onSeekTo: (sec: number) => void;
 }) {
-  const { currentPositionSec, detectedDurationSec } = useMusicProgress();
-  const totalDuration = useMemo(() => {
-    const tDur = track?.durationSec || 0;
-    return detectedDurationSec > 0 ? detectedDurationSec : tDur;
-  }, [track?.durationSec, detectedDurationSec]);
+  const { subscribeProgress, getProgressSnapshot } = useMusicProgressControl();
+  const [hasDuration, setHasDuration] = useState(() => Boolean(track && (track.durationSec || 0) > 0));
+  const curTimeRef = useRef<HTMLSpanElement | null>(null);
+  const totalTimeRef = useRef<HTMLSpanElement | null>(null);
+  const fillRef = useRef<HTMLDivElement | null>(null);
+  const knobTrackRef = useRef<HTMLDivElement | null>(null);
+  const rangeInputRef = useRef<HTMLInputElement | null>(null);
+  const isDraggingRef = useRef(false);
+  const totalDurRef = useRef(track?.durationSec || 0);
 
-  const progressPct = useMemo(() => {
-    if (!track || totalDuration <= 0) return 0;
-    return Math.max(0, Math.min(100, (currentPositionSec / totalDuration) * 100));
-  }, [track, currentPositionSec, totalDuration]);
+  useEffect(() => {
+    setHasDuration(Boolean(track && (track.durationSec || 0) > 0));
+  }, [track]);
+
+  useEffect(() => {
+    let rafId = 0;
+    let active = true;
+
+    const syncDom = () => {
+      const snap = getProgressSnapshot();
+      const totalDuration = snap.detectedDurationSec > 0 ? snap.detectedDurationSec : track?.durationSec || 0;
+      totalDurRef.current = totalDuration;
+      if (track && totalDuration > 0) {
+        setHasDuration((prev) => (prev ? prev : true));
+      }
+
+      const ratio =
+        track && totalDuration > 0
+          ? Math.max(0, Math.min(1, snap.currentPositionSec / totalDuration))
+          : 0;
+      const pct = ratio * 100;
+
+      if (curTimeRef.current) {
+        curTimeRef.current.textContent = formatTrackTime(snap.currentPositionSec);
+      }
+      if (totalTimeRef.current) {
+        totalTimeRef.current.textContent = totalDuration > 0 ? formatTrackTime(totalDuration) : "0:00";
+      }
+      if (fillRef.current) {
+        fillRef.current.style.transform = `scaleX(${ratio})`;
+      }
+      if (knobTrackRef.current) {
+        knobTrackRef.current.style.transform = `translate3d(${pct}%, 0, 0)`;
+      }
+      if (rangeInputRef.current && !isDraggingRef.current && totalDuration > 0) {
+        const floorDur = Math.max(1, Math.floor(totalDuration));
+        rangeInputRef.current.max = String(floorDur);
+        rangeInputRef.current.value = String(Math.min(Math.floor(snap.currentPositionSec), floorDur));
+      }
+    };
+
+    const scheduleLoop = () => {
+      if (!active) return;
+      syncDom();
+      const snap = getProgressSnapshot();
+      if (snap.isActivelyTicking && typeof document !== "undefined" && !document.hidden) {
+        rafId = window.requestAnimationFrame(scheduleLoop);
+      } else {
+        rafId = 0;
+      }
+    };
+
+    const kick = () => {
+      window.cancelAnimationFrame(rafId);
+      rafId = 0;
+      scheduleLoop();
+    };
+
+    kick();
+    const unsub = subscribeProgress(kick);
+    const onVisibility = () => {
+      if (!document.hidden) kick();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      active = false;
+      window.cancelAnimationFrame(rafId);
+      unsub();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [subscribeProgress, getProgressSnapshot, track]);
 
   const handleScrub = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
+      const totalDuration = totalDurRef.current;
       if (!track || totalDuration <= 0) return;
       const nextSec = Number(e.target.value);
       if (Number.isFinite(nextSec)) {
+        const ratio = Math.max(0, Math.min(1, nextSec / totalDuration));
+        if (curTimeRef.current) curTimeRef.current.textContent = formatTrackTime(nextSec);
+        if (fillRef.current) fillRef.current.style.transform = `scaleX(${ratio})`;
+        if (knobTrackRef.current) knobTrackRef.current.style.transform = `translate3d(${ratio * 100}%, 0, 0)`;
         onSeekTo(nextSec);
       }
     },
-    [track, totalDuration, onSeekTo],
+    [track, onSeekTo],
   );
 
   return (
     <div className="h-[14px] flex items-center gap-2">
-      <span className="font-mono text-[10px] tabular-nums font-medium text-stone-500 dark:text-stone-300 shrink-0 w-7">
-        {formatTrackTime(currentPositionSec)}
+      <span
+        ref={curTimeRef}
+        className="font-mono text-[10px] tabular-nums font-medium text-stone-500 dark:text-stone-300 shrink-0 w-7"
+      >
+        0:00
       </span>
       <div className="group/scrubber relative flex-1 h-3 flex items-center">
         <div className="tophub-slider-track relative w-full h-[3px] rounded-full bg-stone-200/90 dark:bg-stone-800 overflow-hidden">
           <div
-            className="tophub-slider-fill h-full bg-stone-500 dark:bg-stone-400 transition-[width] duration-150 rounded-full"
-            style={{ width: `${progressPct}%` }}
+            ref={fillRef}
+            className="tophub-slider-fill w-full h-full bg-stone-500 dark:bg-stone-400 rounded-full origin-left will-change-transform"
+            style={{ transform: "scaleX(0)" }}
           />
         </div>
-        {track && totalDuration > 0 && (
+        {track && hasDuration && (
           <>
             <div
-              className="tophub-slider-point pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#1c1917] dark:bg-[#f5f5f4] ring-1.5 ring-white dark:ring-stone-900 shadow-xs transition-[left,transform] duration-150 group-hover/scrubber:scale-125"
-              style={{ left: `${progressPct}%` }}
-            />
+              ref={knobTrackRef}
+              className="pointer-events-none absolute inset-y-0 inset-x-0 will-change-transform"
+              style={{ transform: "translate3d(0%, 0, 0)" }}
+            >
+              <div className="tophub-slider-point absolute top-1/2 left-0 -translate-y-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#1c1917] dark:bg-[#f5f5f4] ring-1.5 ring-white dark:ring-stone-900 shadow-xs transition-transform duration-150 group-hover/scrubber:scale-125" />
+            </div>
             {isHost && (
               <input
+                ref={rangeInputRef}
                 type="range"
                 min={0}
-                max={Math.max(1, Math.floor(totalDuration))}
-                value={Math.min(
-                  Math.floor(currentPositionSec),
-                  Math.floor(totalDuration),
-                )}
+                max={Math.max(1, Math.floor(track?.durationSec || 1))}
+                defaultValue={0}
+                onPointerDown={() => {
+                  isDraggingRef.current = true;
+                }}
+                onPointerUp={() => {
+                  isDraggingRef.current = false;
+                }}
+                onBlur={() => {
+                  isDraggingRef.current = false;
+                }}
                 onChange={handleScrub}
                 aria-label="Seek track progress"
                 className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
@@ -116,8 +302,11 @@ export const ExpandedProgressScrubber = memo(function ExpandedProgressScrubber({
           </>
         )}
       </div>
-      <span className="font-mono text-[10px] tabular-nums text-stone-400 shrink-0 w-7 text-right">
-        {totalDuration > 0 ? formatTrackTime(totalDuration) : "0:00"}
+      <span
+        ref={totalTimeRef}
+        className="font-mono text-[10px] tabular-nums text-stone-400 shrink-0 w-7 text-right"
+      >
+        {track?.durationSec && track.durationSec > 0 ? formatTrackTime(track.durationSec) : "0:00"}
       </span>
     </div>
   );
@@ -126,6 +315,19 @@ export const ExpandedProgressScrubber = memo(function ExpandedProgressScrubber({
 export interface SyncedLyricLine {
   timeSec: number;
   text: string;
+}
+
+function findLyricIndex(lines: SyncedLyricLine[] | null | undefined, posSec: number): number {
+  if (!lines || lines.length === 0) return -1;
+  let idx = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (posSec + 0.35 >= lines[i].timeSec) {
+      idx = i;
+    } else {
+      break;
+    }
+  }
+  return idx;
 }
 
 export const MusicLyricsPanel = memo(function MusicLyricsPanel({
@@ -141,21 +343,35 @@ export const MusicLyricsPanel = memo(function MusicLyricsPanel({
   isHost: boolean;
   onSeekTo: (sec: number) => void;
 }) {
-  const { currentPositionSec } = useMusicProgress();
+  const { subscribeProgress, getProgressSnapshot } = useMusicProgressControl();
+  const [activeLyricIndex, setActiveLyricIndex] = useState<number>(() =>
+    findLyricIndex(lyrics.synced, getProgressSnapshot().currentPositionSec),
+  );
   const activeLyricRef = useRef<HTMLDivElement | null>(null);
 
-  const activeLyricIndex = useMemo(() => {
-    if (!lyrics.synced || lyrics.synced.length === 0) return -1;
-    let idx = -1;
-    for (let i = 0; i < lyrics.synced.length; i++) {
-      if (currentPositionSec + 0.35 >= lyrics.synced[i].timeSec) {
-        idx = i;
-      } else {
-        break;
-      }
+  useEffect(() => {
+    const syncIndex = () => {
+      const next = findLyricIndex(lyrics.synced, getProgressSnapshot().currentPositionSec);
+      setActiveLyricIndex((prev) => (prev === next ? prev : next));
+    };
+
+    syncIndex();
+    const unsub = subscribeProgress(syncIndex);
+    if (!lyrics.synced || lyrics.synced.length === 0) {
+      return unsub;
     }
-    return idx;
-  }, [lyrics.synced, currentPositionSec]);
+
+    const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (!getProgressSnapshot().isActivelyTicking) return;
+      syncIndex();
+    }, 200);
+
+    return () => {
+      unsub();
+      window.clearInterval(timer);
+    };
+  }, [lyrics.synced, subscribeProgress, getProgressSnapshot]);
 
   const visibleSyncedLyrics = useMemo(() => {
     if (!lyrics.synced || lyrics.synced.length === 0) return [];

@@ -32,7 +32,7 @@ export const Card = memo(function Card({
   return (
     <div
       className={cn(
-        "rounded-xl relative overflow-hidden transition-all duration-200",
+        "rounded-xl relative overflow-hidden transition-[transform,opacity,background-color,border-color,box-shadow] duration-200",
         variantStyles[variant],
         paddingStyles[padding],
         className,

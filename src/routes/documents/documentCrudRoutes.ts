@@ -88,6 +88,40 @@ documentCrudRouter.get("/api/workspace-documents", (req, res) => {
     const omitFullContent =
       lightweight === "true" || lightweight === "1" || include_content === "false" || include_content === "0";
 
+    const docIds = pagedRows.map((r: any) => r.id);
+    const linkedStampsByDocId: Record<string, any[]> = {};
+    if (docIds.length > 0) {
+      try {
+        const placeholders = docIds.map(() => "?").join(",");
+        const stampRows = db
+          .prepare(
+            `SELECT id, document_code, title, stamp_type, status, source_workspace_doc_id, final_pdf_asset_id, qrsig_kid, updated_at
+             FROM stamped_documents
+             WHERE source_workspace_doc_id IN (${placeholders})
+             ORDER BY updated_at DESC`
+          )
+          .all(...docIds) as any[];
+        for (const sr of stampRows) {
+          if (sr.source_workspace_doc_id) {
+            if (!linkedStampsByDocId[sr.source_workspace_doc_id]) {
+              linkedStampsByDocId[sr.source_workspace_doc_id] = [];
+            }
+            linkedStampsByDocId[sr.source_workspace_doc_id].push({
+              id: sr.id,
+              document_code: sr.document_code,
+              title: sr.title,
+              stamp_type: sr.stamp_type,
+              status: sr.status,
+              final_pdf_asset_id: sr.final_pdf_asset_id,
+              final_pdf_url: sr.final_pdf_asset_id ? `/api/media/${sr.final_pdf_asset_id}` : null,
+              qrsig_kid: sr.qrsig_kid,
+              updated_at: sr.updated_at,
+            });
+          }
+        }
+      } catch (_) {}
+    }
+
     const formatted = pagedRows.map((r: any) => {
       let content: any[] = [];
       try {
@@ -101,6 +135,7 @@ documentCrudRouter.get("/api/workspace-documents", (req, res) => {
         ...rest,
         block_count: visibleBlocks.length,
         content: omitFullContent ? undefined : content,
+        linked_stamps: linkedStampsByDocId[r.id] || [],
       };
     });
 
@@ -407,6 +442,29 @@ documentCrudRouter.get("/api/workspace-documents/:id", (req, res) => {
 
     const activeLock = getActiveLock(id);
 
+    let linkedStamps: any[] = [];
+    try {
+      const stampRows = db
+        .prepare(
+          `SELECT id, document_code, title, stamp_type, status, source_workspace_doc_id, final_pdf_asset_id, qrsig_kid, updated_at
+           FROM stamped_documents
+           WHERE source_workspace_doc_id = ?
+           ORDER BY updated_at DESC`
+        )
+        .all(id) as any[];
+      linkedStamps = stampRows.map((sr) => ({
+        id: sr.id,
+        document_code: sr.document_code,
+        title: sr.title,
+        stamp_type: sr.stamp_type,
+        status: sr.status,
+        final_pdf_asset_id: sr.final_pdf_asset_id,
+        final_pdf_url: sr.final_pdf_asset_id ? `/api/media/${sr.final_pdf_asset_id}` : null,
+        qrsig_kid: sr.qrsig_kid,
+        updated_at: sr.updated_at,
+      }));
+    } catch (_) {}
+
     res.json({
       success: true,
       data: {
@@ -415,6 +473,7 @@ documentCrudRouter.get("/api/workspace-documents/:id", (req, res) => {
         versions,
         events,
         active_lock: activeLock,
+        linked_stamps: linkedStamps,
       },
     });
   } catch (err: any) {
@@ -675,8 +734,12 @@ documentCrudRouter.put("/api/workspace-documents/:id", (req, res) => {
       });
     }
 
-    // P0-01 State Machine Guard: General edits only allowed in DRAFT or REVISION_REQUIRED
-    if (existing.status !== "DRAFT" && existing.status !== "REVISION_REQUIRED") {
+    // P0-01 State Machine Guard: General edits allowed in DRAFT, REVISION_REQUIRED, or PENDING_STAMP
+    if (
+      existing.status !== "DRAFT" &&
+      existing.status !== "REVISION_REQUIRED" &&
+      existing.status !== "PENDING_STAMP"
+    ) {
       return res.status(403).json({
         error: `Cannot edit document while in '${existing.status}' status. Cancel submission first or await approver review.`,
       });

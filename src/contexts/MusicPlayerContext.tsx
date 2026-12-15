@@ -143,9 +143,15 @@ interface MusicPlayerContextValue {
   stopAndCloseMiniBar: () => void;
 }
 
-interface MusicPlaybackProgressContextValue {
+export interface MusicPlaybackProgressSnapshot {
   currentPositionSec: number;
   detectedDurationSec: number;
+  isActivelyTicking: boolean;
+}
+
+interface MusicPlaybackProgressContextValue {
+  subscribeProgress: (cb: () => void) => () => void;
+  getProgressSnapshot: () => MusicPlaybackProgressSnapshot;
 }
 
 const MusicPlayerContext = createContext<MusicPlayerContextValue | null>(null);
@@ -168,8 +174,13 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
     useState<MusicRoomSummary | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
 
-  const [currentPositionSec, setCurrentPositionSec] = useState(0);
-  const [detectedDurationSec, setDetectedDurationSec] = useState(0);
+  const detectedDurationRef = useRef(0);
+  const progressSubscribersRef = useRef(new Set<() => void>());
+  const ytSampleRef = useRef<{ videoId: string | null; posSec: number; sampledAtPerf: number }>({
+    videoId: null,
+    posSec: 0,
+    sampledAtPerf: 0,
+  });
   const [volume, setVolumeState] = useState<number>(() => {
     try {
       const saved = Number(localStorage.getItem(VOLUME_STORAGE_KEY));
@@ -222,8 +233,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
   duckedRef.current = duckedForCall;
   const miniBarDismissedRef = useRef(miniBarDismissed);
   miniBarDismissedRef.current = miniBarDismissed;
-  const currentPositionRef = useRef(currentPositionSec);
-  currentPositionRef.current = currentPositionSec;
+  const currentPositionRef = useRef(0);
 
   // Audio / YouTube engine refs
   const ytHostRef = useRef<HTMLDivElement | null>(null);
@@ -237,6 +247,26 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
   const autoJoinedOnceRef = useRef(false);
   const prewarmYouTubeRef = useRef<(() => void) | null>(null);
 
+  const notifyProgressSubscribers = useCallback(() => {
+    progressSubscribersRef.current.forEach((cb) => {
+      try {
+        cb();
+      } catch {}
+    });
+  }, []);
+
+  const setProgressPosition = useCallback(
+    (nextPos: number, nextDur?: number, notify = true) => {
+      const clamped = Math.max(0, Number.isFinite(nextPos) ? nextPos : 0);
+      currentPositionRef.current = clamped;
+      if (typeof nextDur === "number" && Number.isFinite(nextDur)) {
+        detectedDurationRef.current = Math.max(0, nextDur);
+      }
+      if (notify) notifyProgressSubscribers();
+    },
+    [notifyProgressSubscribers],
+  );
+
   const clearPasswordError = useCallback(() => setPasswordError(null), []);
 
   // Compute expected server playback position at current wall time
@@ -249,19 +279,89 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
     return maxDur > 0 ? Math.min(live, maxDur) : live;
   }, []);
 
+  const getProgressSnapshot = useCallback((): MusicPlaybackProgressSnapshot => {
+    const room = activeRoomRef.current;
+    const track = room?.currentTrack;
+    if (!room || !track) {
+      return {
+        currentPositionSec: 0,
+        detectedDurationSec: 0,
+        isActivelyTicking: false,
+      };
+    }
+
+    const activelyPlaying = Boolean(
+      room.isPlaying && !duckedRef.current && !miniBarDismissedRef.current,
+    );
+
+    if (!activelyPlaying) {
+      const pausedPos = Math.max(0, room.playbackPositionSec || currentPositionRef.current || 0);
+      currentPositionRef.current = pausedPos;
+      return {
+        currentPositionSec: pausedPos,
+        detectedDurationSec: detectedDurationRef.current || track.durationSec || 0,
+        isActivelyTicking: false,
+      };
+    }
+
+    if (
+      track.trackSource === "DIRECT_AUDIO" &&
+      audioElRef.current &&
+      !audioElRef.current.paused
+    ) {
+      const pos = Math.max(0, audioElRef.current.currentTime || 0);
+      currentPositionRef.current = pos;
+      return {
+        currentPositionSec: pos,
+        detectedDurationSec: detectedDurationRef.current || track.durationSec || 0,
+        isActivelyTicking: true,
+      };
+    }
+
+    if (
+      track.trackSource === "YOUTUBE" &&
+      ytSampleRef.current.videoId === track.externalId &&
+      ytSampleRef.current.sampledAtPerf > 0
+    ) {
+      const elapsedSec = Math.max(0, (performance.now() - ytSampleRef.current.sampledAtPerf) / 1000);
+      const maxDur = detectedDurationRef.current || track.durationSec || 0;
+      const raw = ytSampleRef.current.posSec + elapsedSec;
+      const pos = maxDur > 0 ? Math.min(raw, maxDur) : raw;
+      currentPositionRef.current = pos;
+      return {
+        currentPositionSec: pos,
+        detectedDurationSec: maxDur,
+        isActivelyTicking: true,
+      };
+    }
+
+    const expected = getExpectedPosition(room);
+    currentPositionRef.current = expected;
+    return {
+      currentPositionSec: expected,
+      detectedDurationSec: detectedDurationRef.current || track.durationSec || 0,
+      isActivelyTicking: true,
+    };
+  }, [getExpectedPosition]);
+
+  const subscribeProgress = useCallback((cb: () => void) => {
+    progressSubscribersRef.current.add(cb);
+    return () => {
+      progressSubscribersRef.current.delete(cb);
+    };
+  }, []);
+
   const applyRoomState = useCallback(
     (nextState: HydratedMusicRoomState | null | undefined) => {
       if (!nextState?.id) return;
       activeRoomRef.current = nextState;
       setActiveRoom(nextState);
-      setCurrentPositionSec(getExpectedPosition(nextState));
-      if (nextState.currentTrack?.durationSec) {
-        setDetectedDurationSec(nextState.currentTrack.durationSec);
-      } else if (!nextState.currentTrack) {
-        setDetectedDurationSec(0);
-      }
+      ytSampleRef.current = { videoId: null, posSec: 0, sampledAtPerf: 0 };
+      const expected = getExpectedPosition(nextState);
+      const dur = nextState.currentTrack?.durationSec || 0;
+      setProgressPosition(expected, nextState.currentTrack ? dur : 0, true);
     },
-    [getExpectedPosition],
+    [getExpectedPosition, setProgressPosition],
   );
 
   const refreshRooms = useCallback(async () => {
@@ -898,10 +998,16 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
         notifyHostOnly(room);
         return;
       }
-      setCurrentPositionSec(Math.max(0, positionSec));
-      void emitPlaybackUpdate({ action: "SEEK", positionSec: Math.max(0, positionSec) });
+      const nextPos = Math.max(0, positionSec);
+      ytSampleRef.current = {
+        videoId: room.currentTrack?.trackSource === "YOUTUBE" ? room.currentTrack.externalId : null,
+        posSec: nextPos,
+        sampledAtPerf: performance.now(),
+      };
+      setProgressPosition(nextPos, undefined, true);
+      void emitPlaybackUpdate({ action: "SEEK", positionSec: nextPos });
     },
-    [emitPlaybackUpdate, notifyHostOnly],
+    [emitPlaybackUpdate, notifyHostOnly, setProgressPosition],
   );
 
   const nextTrack = useCallback(() => {
@@ -1050,7 +1156,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
       setActiveRoom((prev) =>
         prev ? { ...prev, isPlaying: false, playbackPositionSec: 0 } : null,
       );
-      setCurrentPositionSec(0);
+      setProgressPosition(0, undefined, true);
     } else {
       if (socket && isConnected) {
         socket.emit("music:leave", { roomId: room.id });
@@ -1147,7 +1253,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
     });
     audio.addEventListener("loadedmetadata", () => {
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
-        setDetectedDurationSec(audio.duration);
+        setProgressPosition(currentPositionRef.current, audio.duration, true);
       }
     });
     audioElRef.current = audio;
@@ -1157,7 +1263,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
       audio.src = "";
       audioElRef.current = null;
     };
-  }, []);
+  }, [setProgressPosition]);
 
   // Reset when user logs out
   useEffect(() => {
@@ -1166,8 +1272,8 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
       setPlaylists([]);
       setLikedTracks([]);
       setActiveRoom(null);
-      setCurrentPositionSec(0);
-      setDetectedDurationSec(0);
+      ytSampleRef.current = { videoId: null, posSec: 0, sampledAtPerf: 0 };
+      setProgressPosition(0, 0, true);
       autoJoinedOnceRef.current = false;
       if (audioElRef.current) {
         audioElRef.current.pause();
@@ -1228,10 +1334,12 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!nextState?.id) return;
       if (activeRoomRef.current && activeRoomRef.current.id !== nextState.id) return;
       setActiveRoom(nextState);
-      setCurrentPositionSec(getExpectedPosition(nextState));
-      if (nextState.currentTrack?.durationSec) {
-        setDetectedDurationSec(nextState.currentTrack.durationSec);
-      }
+      ytSampleRef.current = { videoId: null, posSec: 0, sampledAtPerf: 0 };
+      setProgressPosition(
+        getExpectedPosition(nextState),
+        nextState.currentTrack?.durationSec || detectedDurationRef.current,
+        true,
+      );
     };
 
     const handleListenersUpdate = (payload: {
@@ -1336,7 +1444,18 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
                   setAutoplayBlocked(false);
                   try {
                     const dur = Number(player.getDuration?.() || 0);
-                    if (dur > 0) setDetectedDurationSec(dur);
+                    const cur = Number(player.getCurrentTime?.() || 0);
+                    const vid = activeRoomRef.current?.currentTrack?.externalId || null;
+                    ytSampleRef.current = {
+                      videoId: vid,
+                      posSec: Math.max(0, cur),
+                      sampledAtPerf: performance.now(),
+                    };
+                    setProgressPosition(
+                      cur,
+                      dur > 0 ? dur : detectedDurationRef.current,
+                      true,
+                    );
                   } catch {}
                 } else if (state === YT.PlayerState.ENDED) {
                   handleLocalTrackEndedRef.current();
@@ -1422,8 +1541,8 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
           ytPlayerRef.current.pauseVideo();
         } catch {}
       }
-      setCurrentPositionSec(0);
-      setDetectedDurationSec(0);
+      ytSampleRef.current = { videoId: null, posSec: 0, sampledAtPerf: 0 };
+      setProgressPosition(0, 0, true);
       return;
     }
 
@@ -1540,20 +1659,26 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [getExpectedPosition]);
 
-  // Smooth local progress clock
+  // Visibility-aware background engine sampler (0 React re-renders)
   useEffect(() => {
-    const timer = window.setInterval(() => {
+    const syncEngineSample = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       const room = activeRoomRef.current;
       const track = room?.currentTrack;
       if (!room || !track) return;
 
-      if (!room.isPlaying || duckedRef.current) {
-        setCurrentPositionSec(room.playbackPositionSec || 0);
+      if (!room.isPlaying || duckedRef.current || miniBarDismissedRef.current) {
+        ytSampleRef.current = { videoId: null, posSec: 0, sampledAtPerf: 0 };
+        const pausedPos = Math.max(0, room.playbackPositionSec || 0);
+        const changed = Math.abs(currentPositionRef.current - pausedPos) > 0.01;
+        if (changed) {
+          setProgressPosition(pausedPos, undefined, true);
+        }
         return;
       }
 
       if (track.trackSource === "DIRECT_AUDIO" && audioElRef.current && !audioElRef.current.paused) {
-        setCurrentPositionSec(audioElRef.current.currentTime || 0);
+        setProgressPosition(audioElRef.current.currentTime || 0, undefined, false);
         return;
       }
 
@@ -1563,18 +1688,33 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
           if (st === 1) {
             const cur = Number(ytPlayerRef.current.getCurrentTime?.() || 0);
             const dur = Number(ytPlayerRef.current.getDuration?.() || 0);
-            setCurrentPositionSec(cur);
-            if (dur > 0) setDetectedDurationSec(dur);
+            const prevDur = detectedDurationRef.current;
+            ytSampleRef.current = {
+              videoId: track.externalId,
+              posSec: Math.max(0, cur),
+              sampledAtPerf: performance.now(),
+            };
+            setProgressPosition(cur, dur > 0 ? dur : prevDur, dur > 0 && Math.abs(dur - prevDur) > 0.2);
             return;
           }
         } catch {}
       }
 
-      setCurrentPositionSec(getExpectedPosition(room));
-    }, 250);
+      setProgressPosition(getExpectedPosition(room), undefined, false);
+    };
 
-    return () => window.clearInterval(timer);
-  }, [getExpectedPosition]);
+    syncEngineSample();
+    const timer = window.setInterval(syncEngineSample, 500);
+    const onVisibility = () => {
+      if (!document.hidden) syncEngineSample();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [getExpectedPosition, setProgressPosition]);
 
   // Fetch synced lyrics cleanly whenever active track changes
   useEffect(() => {
@@ -1737,10 +1877,10 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const progressContextValue = useMemo<MusicPlaybackProgressContextValue>(
     () => ({
-      currentPositionSec,
-      detectedDurationSec,
+      subscribeProgress,
+      getProgressSnapshot,
     }),
-    [currentPositionSec, detectedDurationSec],
+    [subscribeProgress, getProgressSnapshot],
   );
 
   return (
@@ -1766,10 +1906,10 @@ export function useMusicPlayer(): MusicPlayerContextValue {
   return ctx;
 }
 
-export function useMusicProgress(): MusicPlaybackProgressContextValue {
+export function useMusicProgressControl(): MusicPlaybackProgressContextValue {
   const ctx = useContext(MusicPlaybackProgressContext);
   if (!ctx) {
-    throw new Error("useMusicProgress must be used inside MusicPlayerProvider");
+    throw new Error("useMusicProgressControl must be used inside MusicPlayerProvider");
   }
   return ctx;
 }

@@ -1,6 +1,6 @@
 import React from "react";
 import { Trash2 } from "lucide-react";
-import { cn } from "@/utils/format";
+import { cn, formatIDR } from "@/utils/format";
 import {
   getUpstreamProductNodes,
   analyzeBopNodeMaterialPriority,
@@ -90,14 +90,19 @@ export const BopMaterialAllocationSection: React.FC<BopMaterialAllocationSection
                       ? "bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
                       : "bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 border-stone-200 dark:border-stone-700";
 
+                  const resolvedPrice = Number(
+                    alloc.unit_price ?? bomRef?.matrix_unit_price ?? bomRef?.unit_price ?? 0
+                  );
+                  const isRfq = alloc.is_rfq ?? bomRef?.is_rfq ?? resolvedPrice <= 0;
+
                   return (
                     <div
                       key={idx}
                       className="flex flex-col gap-1.5 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 p-2.5 rounded-xl shadow-2xs"
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span
-                          className="text-[11px] font-bold text-stone-900 dark:text-stone-100 truncate pr-2"
+                          className="text-[11px] font-bold text-stone-900 dark:text-stone-100 truncate pr-1"
                           title={
                             bomRef
                               ? `${bomRef.item_name} (${bomRef.item_code})`
@@ -108,18 +113,32 @@ export const BopMaterialAllocationSection: React.FC<BopMaterialAllocationSection
                             ? `${bomRef.item_name} (${bomRef.item_code})`
                             : "Unknown Material"}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const newAllocs = [...(selectedStep.bom_allocations || [])];
-                            newAllocs.splice(idx, 1);
-                            handleUpdateStep(selectedStep.id, "bom_allocations", newAllocs);
-                          }}
-                          className="text-stone-400 hover:text-red-500 transition-colors p-0.5 cursor-pointer"
-                          title="Remove allocation"
-                        >
-                          <Trash2 size={13} />
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {isRfq ? (
+                            <span
+                              className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-[9px] font-bold uppercase tracking-wider"
+                              title="Belum ada quote di Pricing & Sourcing (RFQ)"
+                            >
+                              RFQ
+                            </span>
+                          ) : (
+                            <span className="text-[9.5px] font-mono tabular-nums text-stone-500 dark:text-stone-400">
+                              {formatIDR(resolvedPrice)}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const newAllocs = [...(selectedStep.bom_allocations || [])];
+                              newAllocs.splice(idx, 1);
+                              handleUpdateStep(selectedStep.id, "bom_allocations", newAllocs);
+                            }}
+                            className="text-stone-400 hover:text-red-500 transition-colors p-0.5 cursor-pointer"
+                            title="Remove allocation"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
                       </div>
 
                       <div className="flex items-center gap-2">
@@ -343,6 +362,10 @@ export const BopMaterialAllocationSection: React.FC<BopMaterialAllocationSection
                     : smartPriority.priorityTier === "CORE_PROCESS"
                     ? "bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
                     : "bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 border-stone-200 dark:border-stone-700";
+                const matUnitPrice = Number(
+                  mat.bomRef.matrix_unit_price ?? mat.bomRef.unit_price ?? 0
+                );
+                const matIsRfq = mat.bomRef.is_rfq ?? matUnitPrice <= 0;
                 return (
                   <div
                     key={idx}
@@ -352,9 +375,16 @@ export const BopMaterialAllocationSection: React.FC<BopMaterialAllocationSection
                       <span className="text-[11px] font-bold text-stone-900 dark:text-stone-100 truncate pr-2">
                         {mat.bomRef.item_name} ({mat.bomRef.item_code})
                       </span>
-                      <span className="font-mono tabular-nums font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 px-1.5 py-0.5 rounded text-[10px] shrink-0">
-                        {Math.round(mat.fraction * 100)}%
-                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {matIsRfq && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-[9px] font-bold uppercase">
+                            RFQ
+                          </span>
+                        )}
+                        <span className="font-mono tabular-nums font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 px-1.5 py-0.5 rounded text-[10px]">
+                          {Math.round(mat.fraction * 100)}%
+                        </span>
+                      </div>
                     </div>
                     <div className="flex items-center justify-between gap-2 text-[10px]">
                       <span className="text-stone-500 dark:text-stone-400 font-mono tabular-nums">

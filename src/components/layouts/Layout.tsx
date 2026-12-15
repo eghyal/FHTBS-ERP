@@ -1,6 +1,7 @@
-import { safeFetchJson } from "@/utils/api";
+import { safeFetchJson, subscribeApiLoading } from "@/utils/api";
 import React, {
   useEffect,
+  useLayoutEffect,
   useState,
   useRef,
   useCallback,
@@ -110,6 +111,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   } = useNotifications();
 
   const [unreadCount, setUnreadCount] = useState(0);
+  const [showGlobalProgress, setShowGlobalProgress] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
@@ -185,14 +187,12 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const handleDropdownClick = useCallback(
     (groupName: string) => {
       ensureNavButtonVisible(groupName);
-      setActiveDropdown((prev) => {
-        const next = prev === groupName ? null : groupName;
-        if (next) {
-          const nextLeft = computeDropdownLeft(next);
-          if (nextLeft !== null) setDropdownLeft(nextLeft);
-        }
-        return next;
-      });
+      const next = activeDropdownRef.current === groupName ? null : groupName;
+      if (next) {
+        const nextLeft = computeDropdownLeft(next);
+        if (nextLeft !== null) setDropdownLeft(nextLeft);
+      }
+      setActiveDropdown(next);
     },
     [ensureNavButtonVisible, computeDropdownLeft],
   );
@@ -219,7 +219,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     }
   }, [computeDropdownLeft]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (activeDropdown) {
       updateDropdownPosition();
     }
@@ -660,6 +660,48 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   );
   const isStampStudioRoute = location.pathname === "/stamp-it";
 
+  useEffect(() => {
+    let showTimer: ReturnType<typeof setTimeout> | null = null;
+    let hideTimer: ReturnType<typeof setTimeout> | null = null;
+    let visibleSince = 0;
+
+    const unsub = subscribeApiLoading((activeCount) => {
+      if (activeCount > 0) {
+        if (hideTimer) {
+          clearTimeout(hideTimer);
+          hideTimer = null;
+        }
+        if (!showTimer && visibleSince === 0) {
+          showTimer = setTimeout(() => {
+            showTimer = null;
+            visibleSince = Date.now();
+            setShowGlobalProgress(true);
+          }, 140);
+        }
+      } else {
+        if (showTimer) {
+          clearTimeout(showTimer);
+          showTimer = null;
+        }
+        if (visibleSince > 0) {
+          const elapsed = Date.now() - visibleSince;
+          const remaining = Math.max(0, 240 - elapsed);
+          hideTimer = setTimeout(() => {
+            hideTimer = null;
+            visibleSince = 0;
+            setShowGlobalProgress(false);
+          }, remaining);
+        }
+      }
+    });
+
+    return () => {
+      unsub();
+      if (showTimer) clearTimeout(showTimer);
+      if (hideTimer) clearTimeout(hideTimer);
+    };
+  }, []);
+
   return (
     <ScopedLenisProvider
       wrapperRef={mainRef}
@@ -667,7 +709,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       refreshKey={`${location.pathname}${location.search}`}
     >
       <div className="h-screen bg-stone-50 text-stone-900 font-sans selection:bg-stone-200 selection:text-stone-900 flex flex-col overflow-hidden">
-      <header className="shrink-0 border-b border-stone-200 bg-white/95 backdrop-blur-xl z-50 sticky top-0 relative shadow-2xs">
+      <header className="shrink-0 border-b border-stone-200 bg-white/95 backdrop-blur-xl z-50 sticky top-0 shadow-2xs relative">
         <div className="w-full px-3 sm:px-6 md:px-10 h-[50px] sm:h-[56px] md:h-[62px] flex items-center justify-between gap-3 relative z-10">
           {/* Column 1: Brand Logo */}
           <div className="flex items-center shrink-0">
@@ -1137,6 +1179,30 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             />
           </div>
         </div>
+        <AnimatePresence>
+          {showGlobalProgress && (
+            <motion.div
+              role="progressbar"
+              aria-label="Syncing ERP data"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.15 }}
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-stone-200/70 z-30"
+            >
+              <motion.div
+                className="h-full w-1/3 bg-gradient-to-r from-stone-400 via-stone-900 to-stone-400 rounded-full"
+                initial={{ x: "-100%" }}
+                animate={{ x: "400%" }}
+                transition={{
+                  repeat: Infinity,
+                  duration: 1.1,
+                  ease: "easeInOut",
+                }}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
       </header>
 
       {/* Mobile Monitoring & Force Desktop Status Strip */}

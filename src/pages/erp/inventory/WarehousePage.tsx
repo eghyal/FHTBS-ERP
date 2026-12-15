@@ -4,6 +4,8 @@ import React, {
   useMemo,
   useCallback,
   useRef,
+  useDeferredValue,
+  startTransition,
   lazy,
   Suspense,
 } from "react";
@@ -953,6 +955,8 @@ export default function Warehouse() {
     let mcCount = 0;
     let rawCount = 0;
     let consumableCount = 0;
+    let sparepartCount = 0;
+    let toolCount = 0;
     let lowStockCount = 0;
     let zeroStockCount = 0;
 
@@ -977,10 +981,22 @@ export default function Warehouse() {
         cat === "CONSUMABLE" ||
         code.startsWith("CS - ") ||
         code.startsWith("CS-");
+      const isSparepart =
+        i.type === "SPAREPART" ||
+        cat === "SPAREPART" ||
+        code.startsWith("SP - ") ||
+        code.startsWith("SP-");
+      const isTool =
+        i.type === "TOOL" ||
+        cat === "TOOL" ||
+        code.startsWith("TL - ") ||
+        code.startsWith("TL-");
       const isRaw =
         !isFg &&
         !isMc &&
         !isConsumable &&
+        !isSparepart &&
+        !isTool &&
         (i.type === "RAW" ||
           cat === "RAW" ||
           code.startsWith("RW - ") ||
@@ -992,6 +1008,8 @@ export default function Warehouse() {
       if (isMc) mcCount++;
       if (isRaw) rawCount++;
       if (isConsumable) consumableCount++;
+      if (isSparepart) sparepartCount++;
+      if (isTool) toolCount++;
 
       if (!isMc) {
         const free = i.free_stock ?? 0;
@@ -1005,13 +1023,17 @@ export default function Warehouse() {
       mcCount,
       rawCount,
       consumableCount,
+      sparepartCount,
+      toolCount,
       lowStockCount,
       zeroStockCount,
     };
   }, [inventory]);
 
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+
   const filteredInventory = useMemo(() => {
-    const query = searchQuery.toLowerCase().trim();
+    const query = deferredSearchQuery.toLowerCase().trim();
     return inventory.filter((item) => {
       const matchesQuery =
         !query ||
@@ -1084,7 +1106,7 @@ export default function Warehouse() {
       }
       return item.type === selectedTypeFilter || cat === selectedTypeFilter;
     });
-  }, [inventory, searchQuery, selectedTypeFilter]);
+  }, [inventory, deferredSearchQuery, selectedTypeFilter]);
 
   return (
     <div className="space-y-5 pb-20 animate-in fade-in duration-300">
@@ -1146,9 +1168,9 @@ export default function Warehouse() {
                     <button
                       key={tab.id}
                       type="button"
-                      onClick={() => setActiveTab(tab.id)}
+                      onClick={() => startTransition(() => setActiveTab(tab.id))}
                       className={cn(
-                        "px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider rounded-lg transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0",
+                        "px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider rounded-lg transition-[transform,opacity,background-color,color,box-shadow] cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0",
                         isActive
                           ? "bg-white text-stone-900 shadow-2xs"
                           : "text-stone-600 hover:text-stone-900"
@@ -1224,25 +1246,16 @@ export default function Warehouse() {
                                   : opt.id === "CONSUMABLE"
                                     ? inventoryStats.consumableCount
                                     : opt.id === "SPAREPART"
-                                      ? inventory.filter((i) => {
-                                          const code = (i.item_code || "").toUpperCase();
-                                          const cat = (i.category || "").toUpperCase();
-                                          return i.type === "SPAREPART" || cat === "SPAREPART" || code.startsWith("SP - ") || code.startsWith("SP-");
-                                        }).length
+                                      ? inventoryStats.sparepartCount
                                       : opt.id === "TOOL"
-                                        ? inventory.filter((i) => {
-                                            const code = (i.item_code || "").toUpperCase();
-                                            const cat = (i.category || "").toUpperCase();
-                                            return i.type === "TOOL" || cat === "TOOL" || code.startsWith("TL - ") || code.startsWith("TL-");
-                                          }).length
-                                        : inventory.filter((i) => i.type === opt.id)
-                                            .length;
+                                        ? inventoryStats.toolCount
+                                        : 0;
                         return (
                           <button
                             key={opt.id}
                             type="button"
                             onClick={() => {
-                              setSelectedTypeFilter(opt.id);
+                              startTransition(() => setSelectedTypeFilter(opt.id));
                               setIsFilterDropdownOpen(false);
                             }}
                             className={cn(
@@ -1301,13 +1314,15 @@ export default function Warehouse() {
 
       {/* Active Workspace View */}
       {activeTab === "STO" ? (
-        <WarehouseStoTab
-          inventory={inventory}
-          user={user}
-          onRefreshInventory={fetchInventory}
-        />
+        <div className="cv-tab-panel">
+          <WarehouseStoTab
+            inventory={inventory}
+            user={user}
+            onRefreshInventory={fetchInventory}
+          />
+        </div>
       ) : (
-        <div className="bg-white border border-stone-200 rounded-2xl overflow-hidden shadow-2xs">
+        <div className="cv-tab-panel bg-white border border-stone-200 rounded-2xl overflow-hidden shadow-2xs">
           {activeTab === "STOCK" ? (
             <WarehouseStockTable
               isLoading={isLoading}

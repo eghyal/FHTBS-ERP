@@ -378,20 +378,26 @@ export function runTeamDeadlineAndReminderSweep() {
       )
       .all(nowIso, in15MinIso) as any[];
 
-    for (const r of upcomingReminders) {
-      db.prepare("UPDATE meeting_participants SET reminded_15m = 1 WHERE id = ?").run(r.participant_id);
+    if (upcomingReminders.length > 0) {
+      const markReminded = db.prepare("UPDATE meeting_participants SET reminded_15m = 1 WHERE id = ?");
+      db.transaction((rows: any[]) => {
+        for (const r of rows) markReminded.run(r.participant_id);
+      })(upcomingReminders);
+
       if (io) {
-        io.to(`user:${r.username}`).emit("team:notification", {
-          type: "MEETING_REMINDER_15M",
-          title: `Meeting starting soon: ${r.title}`,
-          message: `Starts at ${new Date(r.start_time).toLocaleTimeString("en-US", {
-            hour: "2-digit",
-            minute: "2-digit",
-          })}`,
-          meetingId: r.meeting_id,
-          roomCode: r.room_code,
-          timestamp: nowIso,
-        });
+        for (const r of upcomingReminders) {
+          io.to(`user:${r.username}`).emit("team:notification", {
+            type: "MEETING_REMINDER_15M",
+            title: `Meeting starting soon: ${r.title}`,
+            message: `Starts at ${new Date(r.start_time).toLocaleTimeString("en-US", {
+              hour: "2-digit",
+              minute: "2-digit",
+            })}`,
+            meetingId: r.meeting_id,
+            roomCode: r.room_code,
+            timestamp: nowIso,
+          });
+        }
       }
     }
 
@@ -409,17 +415,23 @@ export function runTeamDeadlineAndReminderSweep() {
       )
       .all(nowIso, in24HoursIso) as any[];
 
-    for (const t of approachingTasks) {
-      db.prepare("UPDATE meeting_action_tasks SET warned_24h = 1 WHERE id = ?").run(t.id);
+    if (approachingTasks.length > 0) {
+      const markWarned = db.prepare("UPDATE meeting_action_tasks SET warned_24h = 1 WHERE id = ?");
+      db.transaction((rows: any[]) => {
+        for (const t of rows) markWarned.run(t.id);
+      })(approachingTasks);
+
       if (io) {
-        io.to(`user:${t.assignee_username}`).emit("team:notification", {
-          type: "TASK_DUE_24H",
-          title: `Task deadline within 24h: ${t.title}`,
-          message: `Priority ${t.priority} · Due ${new Date(t.due_date).toLocaleString("en-US")}`,
-          taskId: t.id,
-          meetingId: t.meeting_id,
-          timestamp: nowIso,
-        });
+        for (const t of approachingTasks) {
+          io.to(`user:${t.assignee_username}`).emit("team:notification", {
+            type: "TASK_DUE_24H",
+            title: `Task deadline within 24h: ${t.title}`,
+            message: `Priority ${t.priority} · Due ${new Date(t.due_date).toLocaleString("en-US")}`,
+            taskId: t.id,
+            meetingId: t.meeting_id,
+            timestamp: nowIso,
+          });
+        }
       }
     }
 
@@ -436,26 +448,32 @@ export function runTeamDeadlineAndReminderSweep() {
       )
       .all(nowIso) as any[];
 
-    for (const t of overdueTasks) {
-      db.prepare("UPDATE meeting_action_tasks SET escalated_overdue = 1 WHERE id = ?").run(t.id);
+    if (overdueTasks.length > 0) {
+      const markEscalated = db.prepare("UPDATE meeting_action_tasks SET escalated_overdue = 1 WHERE id = ?");
+      db.transaction((rows: any[]) => {
+        for (const t of rows) markEscalated.run(t.id);
+      })(overdueTasks);
+
       if (io) {
-        io.to(`user:${t.assignee_username}`).emit("team:notification", {
-          type: "TASK_OVERDUE",
-          title: `Overdue action task: ${t.title}`,
-          message: `Deadline passed (${new Date(t.due_date).toLocaleDateString("en-US")}). Update status or request extension.`,
-          taskId: t.id,
-          meetingId: t.meeting_id,
-          timestamp: nowIso,
-        });
-        if (t.created_by && t.created_by !== t.assignee_username) {
-          io.to(`user:${t.created_by}`).emit("team:notification", {
-            type: "TASK_OVERDUE_ESCALATION",
-            title: `Escalation: @${t.assignee_username}'s task is overdue`,
-            message: `${t.title} (${t.department}) missed its deadline.`,
+        for (const t of overdueTasks) {
+          io.to(`user:${t.assignee_username}`).emit("team:notification", {
+            type: "TASK_OVERDUE",
+            title: `Overdue action task: ${t.title}`,
+            message: `Deadline passed (${new Date(t.due_date).toLocaleDateString("en-US")}). Update status or request extension.`,
             taskId: t.id,
             meetingId: t.meeting_id,
             timestamp: nowIso,
           });
+          if (t.created_by && t.created_by !== t.assignee_username) {
+            io.to(`user:${t.created_by}`).emit("team:notification", {
+              type: "TASK_OVERDUE_ESCALATION",
+              title: `Escalation: @${t.assignee_username}'s task is overdue`,
+              message: `${t.title} (${t.department}) missed its deadline.`,
+              taskId: t.id,
+              meetingId: t.meeting_id,
+              timestamp: nowIso,
+            });
+          }
         }
       }
     }

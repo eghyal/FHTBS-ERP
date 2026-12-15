@@ -69,7 +69,7 @@ export default function Pricing() {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [filterStatus, setFilterStatus] = useState<
-    "ALL" | "NEEDS_PRICE" | "HAS_PRICE"
+    "ALL" | "RFQ_PRIORITY" | "NEEDS_PRICE" | "HAS_PRICE"
   >("ALL");
   const [sortBy, setSortBy] = useState<
     "CODE" | "NAME" | "PRICE_ASC" | "PRICE_DESC" | "QUOTES_DESC"
@@ -362,8 +362,10 @@ export default function Pricing() {
 
         const hasPrices =
           supplierPrices[item.id] && supplierPrices[item.id].length > 0;
+        const hasActiveBom = (item.bom_projects_count || 0) > 0;
         const matchesFilter =
           filterStatus === "ALL" ||
+          (filterStatus === "RFQ_PRIORITY" && !hasPrices && hasActiveBom) ||
           (filterStatus === "NEEDS_PRICE" && !hasPrices) ||
           (filterStatus === "HAS_PRICE" && hasPrices);
         return matchesSearch && matchesFilter;
@@ -393,6 +395,13 @@ export default function Pricing() {
     return items.filter((i) => {
       const hasAnyPrice = supplierPrices[i.id] && supplierPrices[i.id].length > 0;
       return !hasAnyPrice;
+    }).length;
+  }, [items, supplierPrices]);
+
+  const rfqPriorityCount = useMemo(() => {
+    return items.filter((i) => {
+      const hasAnyPrice = supplierPrices[i.id] && supplierPrices[i.id].length > 0;
+      return !hasAnyPrice && (i.bom_projects_count || 0) > 0;
     }).length;
   }, [items, supplierPrices]);
 
@@ -547,6 +556,7 @@ export default function Pricing() {
               className="no-base-style w-full h-9 pl-8 pr-7 bg-stone-50/70 hover:bg-stone-100/60 text-stone-700 text-xs font-semibold rounded-lg border border-stone-200/90 transition-all cursor-pointer outline-none focus:border-stone-400 focus:ring-2 focus:ring-stone-400/15 appearance-none"
             >
               <option value="ALL">ALL ITEMS ({items.length})</option>
+              <option value="RFQ_PRIORITY">RFQ PRIORITY ({rfqPriorityCount})</option>
               <option value="NEEDS_PRICE">NEEDS SOURCING ({itemsNeedingPrice})</option>
               <option value="HAS_PRICE">SOURCED ({sourcedItemsCount})</option>
             </select>
@@ -610,6 +620,24 @@ export default function Pricing() {
           </button>
         </div>
       </div>
+
+      {rfqPriorityCount > 0 && filterStatus !== "RFQ_PRIORITY" && (
+        <div className="bg-amber-50/90 border border-amber-200 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+          <div className="flex items-center gap-2 font-semibold">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              Terdapat {rfqPriorityCount} material aktif di BOM proyek yang berstatus RFQ (belum punya penawaran harga vendor).
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFilterStatus("RFQ_PRIORITY")}
+            className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold transition-colors cursor-pointer"
+          >
+            Tampilkan RFQ Priority
+          </button>
+        </div>
+      )}
 
       {/* Active Filter Helper Bar (if filtered) */}
       {(searchQuery || filterStatus !== "ALL") && (
@@ -713,9 +741,13 @@ export default function Pricing() {
                         <Badge variant="success" size="sm">
                           <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Sourced
                         </Badge>
+                      ) : (item.bom_projects_count || 0) > 0 ? (
+                        <Badge variant="warning" size="sm">
+                          <AlertTriangle className="w-3 h-3 text-amber-600" /> RFQ Priority
+                        </Badge>
                       ) : (
                         <Badge variant="warning" size="sm">
-                          <AlertTriangle className="w-3 h-3 text-amber-600" /> Needs Price
+                          <AlertTriangle className="w-3 h-3 text-amber-600" /> RFQ / Needs Price
                         </Badge>
                       )}
                     </TableCell>
@@ -1151,6 +1183,8 @@ export default function Pricing() {
                             day: "numeric",
                           })
                         }
+                        interval="preserveStartEnd"
+                        minTickGap={24}
                         stroke="#A8A29E"
                         fontSize={10}
                         tickLine={false}
@@ -1176,6 +1210,7 @@ export default function Pricing() {
                         dataKey="lowest_price"
                         stroke="#16a34a"
                         strokeWidth={3}
+                        isAnimationActive={historyModal.history.length <= 500}
                         dot={{
                           r: 4,
                           fill: "#16a34a",

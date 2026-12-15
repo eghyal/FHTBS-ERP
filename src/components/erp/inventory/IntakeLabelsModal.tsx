@@ -1,7 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Download, Printer, Tag, Calendar, UserCheck, Building2, PackageCheck } from "lucide-react";
-import { toPng } from "html-to-image";
 import { useToast } from "@/contexts/ToastContext";
 
 interface WarehouseIntakeLabelsModalProps {
@@ -32,6 +31,7 @@ export const WarehouseIntakeLabelsModal: React.FC<WarehouseIntakeLabelsModalProp
     setIsSubmitting(true);
     try {
       const element = labelsRef.current;
+      const { toPng } = await import("html-to-image");
       const imgData = await toPng(element, {
         pixelRatio: 4,
         style: {

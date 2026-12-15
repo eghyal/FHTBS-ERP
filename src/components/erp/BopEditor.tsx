@@ -51,7 +51,8 @@ import { BopFlowNode } from "@/components/erp/BopFlowNode";
 import { BopNodeInspector } from "./bop/BopNodeInspector";
 import { BopMatrixView } from "./bop/BopMatrixView";
 import { BopModals } from "./bop/BopModals";
-import { buildBopFlowLayout, isGhostProcurementStep } from "./bop/bopLayoutEngine";
+import { isGhostProcurementStep } from "./bop/bopLayoutEngine";
+import { computeBopFlowLayoutAsync } from "./bop/bopLayoutClient";
 import { useBopHistory } from "./bop/useBopHistory";
 import { BopCpmAndValidationStrip } from "./bop/BopCpmAndValidationStrip";
 import { BopPublishVersionModal } from "./bop/BopPublishVersionModal";
@@ -321,23 +322,21 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
     [],
   );
 
-  // Calculate layout coordinates for nodes (delegated to bopLayoutEngine)
-  const calculateAutoLayout = useCallback(
-    (stepsList: BoPStepRow[]): { nodes: Node[]; edges: Edge[] } =>
-      buildBopFlowLayout({
-        stepsList,
-        projectBoms,
-        inventoryItems,
-        stations,
-        machines,
-        selectedStepIds: selectedStepIdsRef.current,
-        cpmAnalysis,
-        validationResult: bopValidation,
-        highlightCpm,
-        onAddChild: stableOnAddChild,
-        onAddParallel: stableOnAddParallel,
-        onDelete: stableOnDelete,
-      }),
+  const buildLayoutOptions = useCallback(
+    (stepsList: BoPStepRow[]) => ({
+      stepsList,
+      projectBoms,
+      inventoryItems,
+      stations,
+      machines,
+      selectedStepIds: selectedStepIdsRef.current,
+      cpmAnalysis,
+      validationResult: bopValidation,
+      highlightCpm,
+      onAddChild: stableOnAddChild,
+      onAddParallel: stableOnAddParallel,
+      onDelete: stableOnDelete,
+    }),
     [
       projectBoms,
       inventoryItems,
@@ -352,17 +351,25 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
     ],
   );
 
-  // Sync React Flow whenever `steps` or diagnostic overlays change
+  // Sync React Flow whenever `steps` or diagnostic overlays change (offloaded to Worker for >8 steps)
   useEffect(() => {
+    let cancelled = false;
     if (steps.length > 0) {
-      const { nodes: newNodes, edges: newEdges } = calculateAutoLayout(steps);
-      setNodes(newNodes);
-      setEdges(newEdges);
+      computeBopFlowLayoutAsync(buildLayoutOptions(steps)).then(
+        ({ nodes: newNodes, edges: newEdges }) => {
+          if (cancelled) return;
+          setNodes(newNodes);
+          setEdges(newEdges);
+        },
+      );
     } else {
       setNodes([]);
       setEdges([]);
     }
-  }, [steps, calculateAutoLayout, setNodes, setEdges]);
+    return () => {
+      cancelled = true;
+    };
+  }, [steps, buildLayoutOptions, setNodes, setEdges]);
 
   // Load Work Centers & BoP data from backend
   const loadBoPData = async () => {
@@ -1745,8 +1752,9 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
 
           <button
             type="button"
-            onClick={() => {
-              const { nodes: newNodes, edges: newEdges } = calculateAutoLayout(steps);
+            onClick={async () => {
+              const { nodes: newNodes, edges: newEdges } =
+                await computeBopFlowLayoutAsync(buildLayoutOptions(steps));
               setNodes(newNodes);
               setEdges(newEdges);
               showToast("Flowchart layout auto-arranged.", "info");
@@ -2056,6 +2064,7 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
               selectionMode={"partial" as any}
               multiSelectionKeyCode="Shift"
               selectionKeyCode="Shift"
+              onlyRenderVisibleElements
               fitView
               minZoom={0.2}
               maxZoom={1.5}

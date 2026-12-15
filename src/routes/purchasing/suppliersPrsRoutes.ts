@@ -12,6 +12,10 @@ import {
 } from "../../utils/autoCoding.ts";
 import { recordWorkflowStepApproval } from "../../services/workflowService.ts";
 import { computeSupplierBatchMetrics } from "./helpers.ts";
+import {
+  findUnpricedRfqItems,
+  resolveSsotPriceFromDb,
+} from "../../services/procurementPlanEngineService.ts";
 
 const ALL_PR_ROLES = [
   "PURCHASING",
@@ -1383,10 +1387,44 @@ export function registerSuppliersPrsRoutes(purchasingRouter: Router) {
         .get(pr_id) as any;
       if (!prDoc) return res.status(404).json({ error: "PR not found" });
 
-      const estRow = db
-        .prepare("SELECT COALESCE(SUM(qty * COALESCE(unit_price, 0)), 0) as total FROM pr_items WHERE pr_id = ?")
-        .get(pr_id) as any;
-      const prAmount = Number(prDoc.total_estimated_cost || estRow?.total || 0);
+      const prLineItems = db
+        .prepare("SELECT id, item_id, qty, preferred_supplier_id FROM pr_items WHERE pr_id = ?")
+        .all(pr_id) as Array<{ id: string; item_id: string; qty: number; preferred_supplier_id?: string | null }>;
+
+      const unpricedItems = findUnpricedRfqItems(
+        prLineItems.map((li) => ({
+          item_id: li.item_id,
+          supplier_id: li.preferred_supplier_id,
+          qty: li.qty,
+        })),
+      );
+      if (unpricedItems.length > 0) {
+        return res.status(400).json({
+          error: `Approval PR diblokir (Status RFQ): ${unpricedItems.length} item (${unpricedItems.slice(0, 3).map((u) => u.item_code).join(", ")}) belum memiliki harga aktif di Pricing & Sourcing. Lengkapi quote supplier terlebih dahulu.`,
+          rfq_blocked: true,
+          rfq_items: unpricedItems.map((u) => ({
+            item_id: u.item_id,
+            item_code: u.item_code,
+            item_name: u.item_name,
+          })),
+        });
+      }
+
+      // Sync live SSOT prices onto pr_items before authorization calculation
+      let syncedTotalCost = 0;
+      for (const li of prLineItems) {
+        const ssot = resolveSsotPriceFromDb(li.item_id, li.preferred_supplier_id, li.qty);
+        db.prepare("UPDATE pr_items SET unit_price = ? WHERE id = ?").run(ssot.unit_price, li.id);
+        syncedTotalCost += Number(li.qty || 0) * ssot.unit_price;
+      }
+      if (syncedTotalCost > 0) {
+        db.prepare("UPDATE purchase_requests SET total_estimated_cost = ? WHERE id = ?").run(
+          Math.round(syncedTotalCost),
+          pr_id,
+        );
+      }
+
+      const prAmount = Number(syncedTotalCost || prDoc.total_estimated_cost || 0);
       const prDept =
         prDoc.department ||
         (prDoc.category === "PRODUCTION"
@@ -1549,11 +1587,11 @@ export function registerSuppliersPrsRoutes(purchasingRouter: Router) {
           pri.qty,
           i.uom,
           COALESCE(
-            NULLIF(pri.unit_price, 0),
-            (SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1),
-            i.unit_price,
+            (SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY CASE WHEN isp.supplier_id = pri.preferred_supplier_id THEN 0 ELSE 1 END ASC, COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1),
             0
           ) as unit_price,
+          CASE WHEN EXISTS (SELECT 1 FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) THEN 0 ELSE 1 END as is_rfq,
+          (SELECT MAX(COALESCE(isp.updated_at, isp.created_at)) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) as price_as_of,
           pr.created_at,
           COALESCE(pri.feasible_delivery_date, pri.expected_delivery_date) as expected_delivery_date,
           pri.feasible_delivery_date,

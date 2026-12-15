@@ -4,6 +4,7 @@ import jwt from "jsonwebtoken";
 import db, { getSqliteWalTelemetry } from "../db/database.ts";
 import { getSupabaseServerStatus } from "../db/postgresBridge.ts";
 import { getPgEngineInfo } from "../db/postgresClient.ts";
+import { queueProductionUpdate } from "../services/socketBatcher.ts";
 import {
   getPostgresMigrationStatus,
   syncAllTablesToPostgres,
@@ -463,7 +464,7 @@ mobileRouter.post("/api/mobile/shopfloor/thread-reply", (req: AuthenticatedReque
         content: String(content).trim(),
         created_at: new Date().toISOString(),
       });
-      io.emit("production:updated", {
+      queueProductionUpdate(io, {
         type: "FLOOR_NOTE",
         project_id: project_id || null,
         wot_id: wot_id || null,
@@ -531,7 +532,7 @@ mobileRouter.post("/api/mobile/shopfloor/quick-action", (req: AuthenticatedReque
       );
 
       if (io) {
-        io.emit("production:updated", {
+        queueProductionUpdate(io, {
           type: "WOT_STATUS",
           project_id,
           wot_id,
@@ -563,7 +564,7 @@ mobileRouter.post("/api/mobile/shopfloor/quick-action", (req: AuthenticatedReque
       );
 
       if (io) {
-        io.emit("production:updated", {
+        queueProductionUpdate(io, {
           type: "FLOOR_REQUEST",
           id: reqId,
           project_id,
@@ -599,7 +600,7 @@ mobileRouter.post("/api/mobile/shopfloor/quick-action", (req: AuthenticatedReque
       }
 
       if (io) {
-        io.emit("production:updated", {
+        queueProductionUpdate(io, {
           type: "REPORT_NDP",
           id: ndpId,
           project_id,
@@ -629,7 +630,7 @@ mobileRouter.post("/api/mobile/shopfloor/quick-action", (req: AuthenticatedReque
       );
 
       if (io) {
-        io.emit("production:updated", {
+        queueProductionUpdate(io, {
           type: "SHIFT_HANDOVER",
           id: hoId,
           actor: username,

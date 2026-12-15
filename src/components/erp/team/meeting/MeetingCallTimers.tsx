@@ -1,6 +1,7 @@
 import React, { useEffect, useState, memo } from "react";
 import { Circle, Mic } from "lucide-react";
 import { cn } from "@/utils/format";
+import { useNowSec } from "@/hooks/useNow";
 import { formatClockDuration } from "../teamTypes";
 
 export class MicLevelEmitter {
@@ -36,23 +37,9 @@ export const CallDurationClock = memo(function CallDurationClock({
   fallbackText?: string;
   className?: string;
 }) {
-  const [elapsedSec, setElapsedSec] = useState(() =>
-    active && startedAtMs ? Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000)) : 0,
-  );
-
-  useEffect(() => {
-    if (!active) {
-      setElapsedSec(0);
-      return;
-    }
-    const baseMs = startedAtMs || Date.now();
-    const update = () => {
-      setElapsedSec(Math.max(0, Math.floor((Date.now() - baseMs) / 1000)));
-    };
-    update();
-    const timer = window.setInterval(update, 1000);
-    return () => window.clearInterval(timer);
-  }, [active, startedAtMs]);
+  const nowSec = useNowSec();
+  const baseSec = startedAtMs ? Math.floor(startedAtMs / 1000) : nowSec;
+  const elapsedSec = active ? Math.max(0, nowSec - baseSec) : 0;
 
   if (!active && fallbackText) {
     return <span className={className}>{fallbackText}</span>;
@@ -70,21 +57,9 @@ export const RecordingTimerBadge = memo(function RecordingTimerBadge({
   startedAtMs: number;
   className?: string;
 }) {
-  const [recordingSec, setRecordingSec] = useState(0);
-
-  useEffect(() => {
-    if (!active) {
-      setRecordingSec(0);
-      return;
-    }
-    const baseMs = startedAtMs || Date.now();
-    const update = () => {
-      setRecordingSec(Math.max(0, Math.floor((Date.now() - baseMs) / 1000)));
-    };
-    update();
-    const timer = window.setInterval(update, 1000);
-    return () => window.clearInterval(timer);
-  }, [active, startedAtMs]);
+  const nowSec = useNowSec();
+  const baseSec = startedAtMs ? Math.floor(startedAtMs / 1000) : nowSec;
+  const recordingSec = active ? Math.max(0, nowSec - baseSec) : 0;
 
   if (!active) return null;
 
@@ -127,10 +102,10 @@ export const LobbyMicMeterBar = memo(function LobbyMicMeterBar({
       <div className="flex-1 h-1.5 bg-stone-100 rounded-full overflow-hidden">
         <div
           className={cn(
-            "h-full transition-all duration-75",
+            "w-full h-full origin-left transition-transform duration-75",
             level > 75 ? "bg-emerald-600" : "bg-stone-800",
           )}
-          style={{ width: `${level}%` }}
+          style={{ transform: `scaleX(${Math.max(0, Math.min(1, level / 100))})` }}
         />
       </div>
       <span className="text-[11px] font-mono tabular-nums text-stone-500 w-8 text-right">
@@ -177,10 +152,12 @@ export const VoiceMicMeterBar = memo(function VoiceMicMeterBar({
       <div className="h-1.5 w-full rounded-full bg-stone-100 overflow-hidden">
         <div
           className={cn(
-            "h-full transition-all duration-75 rounded-full",
+            "w-full h-full origin-left transition-transform duration-75 rounded-full",
             audioEnabled ? "bg-emerald-600" : "bg-stone-300",
           )}
-          style={{ width: `${audioEnabled ? level : 0}%` }}
+          style={{
+            transform: `scaleX(${audioEnabled ? Math.max(0, Math.min(1, level / 100)) : 0})`,
+          }}
         />
       </div>
     </>

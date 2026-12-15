@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useCallback } from "react";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { Clock, MapPin } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { apiFetch } from "@/utils/api";
+import { useVisibilityInterval } from "@/hooks/useNow";
 
 export function AttendanceReminder() {
   const location = useLocation();
@@ -24,79 +25,80 @@ export function AttendanceReminder() {
     location.pathname === "/shop" ||
     location.pathname.startsWith("/shop/");
 
+  const shouldMonitor = Boolean(user && !isAuthChecking && !isPublicOrAuthPath);
+
   useEffect(() => {
-    // Only check attendance on internal ERP and HRIS pages for authenticated users
-    if (!user || isAuthChecking || isPublicOrAuthPath) {
-      if (show) setShow(false);
-      return;
+    if (!shouldMonitor && show) {
+      setShow(false);
     }
+  }, [shouldMonitor, show]);
 
-    const checkAttendance = async () => {
-      try {
-        const d = new Date();
+  const checkAttendance = useCallback(async () => {
+    if (!user || isAuthChecking || isPublicOrAuthPath) return;
+    try {
+      const d = new Date();
 
-        // Get the accurate hour in Asia/Jakarta timezone
-        const formatterHour = new Intl.DateTimeFormat("en-US", {
-          timeZone: "Asia/Jakarta",
-          hour: "numeric",
-          hour12: false,
-        });
-        const hr = parseInt(formatterHour.format(d), 10);
+      // Get the accurate hour in Asia/Jakarta timezone
+      const formatterHour = new Intl.DateTimeFormat("en-US", {
+        timeZone: "Asia/Jakarta",
+        hour: "numeric",
+        hour12: false,
+      });
+      const hr = parseInt(formatterHour.format(d), 10);
 
-        // Cek jika jam 07:00 - 09:00 (Waktunya Clock In)
-        const isClockInTime = hr >= 7 && hr < 9;
-        // Cek jika jam 16:00 - 18:00 (Waktunya Clock Out)
-        const isClockOutTime = hr >= 16 && hr < 18;
+      // Cek jika jam 07:00 - 09:00 (Waktunya Clock In)
+      const isClockInTime = hr >= 7 && hr < 9;
+      // Cek jika jam 16:00 - 18:00 (Waktunya Clock Out)
+      const isClockOutTime = hr >= 16 && hr < 18;
 
-        if (!isClockInTime && !isClockOutTime) return;
+      if (!isClockInTime && !isClockOutTime) return;
 
-        // Get accurate date string for Asia/Jakarta timezone
-        const formatterDate = new Intl.DateTimeFormat("en-US", {
-          timeZone: "Asia/Jakarta",
-          year: "numeric",
-          month: "2-digit",
-          day: "2-digit",
-        });
-        const parts = formatterDate.formatToParts(d);
-        const year = parts.find((p) => p.type === "year")?.value;
-        const month = parts.find((p) => p.type === "month")?.value;
-        const day = parts.find((p) => p.type === "day")?.value;
-        const jakartaDateStr = `${year}-${month}-${day}`;
+      // Get accurate date string for Asia/Jakarta timezone
+      const formatterDate = new Intl.DateTimeFormat("en-US", {
+        timeZone: "Asia/Jakarta",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      });
+      const parts = formatterDate.formatToParts(d);
+      const year = parts.find((p) => p.type === "year")?.value;
+      const month = parts.find((p) => p.type === "month")?.value;
+      const day = parts.find((p) => p.type === "day")?.value;
+      const jakartaDateStr = `${year}-${month}-${day}`;
 
-        // Cek history absen hari ini menggunakan apiFetch yang aman
-        const res = await apiFetch<any[]>("/api/hr/attendances", {
+      // Cek history absen hari ini menggunakan apiFetch yang aman
+      const res = await apiFetch<any[]>(
+        "/api/hr/attendances",
+        {
           method: "GET",
-        }, user.username);
+        },
+        user.username,
+      );
 
-        if (!res.ok || !Array.isArray(res.data)) {
-          return;
-        }
-
-        const todayRecord = res.data.find(
-          (r: any) =>
-            r.employee_username === user.username &&
-            r.date === jakartaDateStr,
-        );
-
-        if (isClockInTime && !todayRecord) {
-          setType("CLOCK_IN");
-          setShow(true);
-        } else if (isClockOutTime && todayRecord && !todayRecord.clock_out) {
-          setType("CLOCK_OUT");
-          setShow(true);
-        }
-      } catch (e) {
-        console.warn("Failed to check attendance status gracefully:", e);
+      if (!res.ok || !Array.isArray(res.data)) {
+        return;
       }
-    };
 
-    // Check once on load
-    checkAttendance();
+      const todayRecord = res.data.find(
+        (r: any) =>
+          r.employee_username === user.username && r.date === jakartaDateStr,
+      );
 
-    // Check every 10 minutes
-    const interval = setInterval(checkAttendance, 10 * 60 * 1000);
-    return () => clearInterval(interval);
+      if (isClockInTime && !todayRecord) {
+        setType("CLOCK_IN");
+        setShow(true);
+      } else if (isClockOutTime && todayRecord && !todayRecord.clock_out) {
+        setType("CLOCK_OUT");
+        setShow(true);
+      }
+    } catch (e) {
+      console.warn("Failed to check attendance status gracefully:", e);
+    }
   }, [user, isAuthChecking, isPublicOrAuthPath]);
+
+  useVisibilityInterval(checkAttendance, shouldMonitor ? 10 * 60 * 1000 : null, {
+    runImmediately: true,
+  });
 
   const getLocation = (): Promise<string | null> => {
     return new Promise((resolve) => {

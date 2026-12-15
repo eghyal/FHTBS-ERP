@@ -120,6 +120,128 @@ export function resolveEffectiveLeadTimeDays(
   return Math.max(1, Math.round(fallbackDays));
 }
 
+export interface SupplierPriceRecord {
+  item_id: string;
+  supplier_id?: string | null;
+  supplier_name?: string | null;
+  unit_price: number;
+  min_qty?: number | null;
+  moq?: number | null;
+  order_multiple?: number | null;
+  lot_sizing_policy?: string | null;
+  lead_time_days?: number | null;
+  supplier_lead_time_days?: number | null;
+  is_preferred?: boolean | number | null;
+  effective_from?: string | null;
+  effective_to?: string | null;
+  updated_at?: string | null;
+  created_at?: string | null;
+}
+
+export interface ResolvedSsotPrice {
+  unit_price: number;
+  is_rfq: boolean;
+  price_source: "SUPPLIER_PRICE_MATRIX" | "RFQ_UNPRICED";
+  price_as_of: string | null;
+  supplier_id: string | null;
+  supplier_name: string | null;
+  lead_time_days: number | null;
+  moq: number;
+  order_multiple: number;
+  lot_sizing_policy: string | null;
+  remark: string | null;
+}
+
+/**
+ * Single Source of Truth (SSOT) Price Resolver.
+ * Resolves unit price exclusively from `item_supplier_prices` (`unit_price > 0`).
+ * Never falls back to legacy `items.unit_price` or arbitrary dummy defaults.
+ * When no active supplier price exists, returns `unit_price: 0` and `is_rfq: true`.
+ */
+export function resolveItemUnitPrice(
+  itemId: string,
+  supplierPrices: SupplierPriceRecord[],
+  supplierId?: string | null,
+  qty?: number | null,
+  asOfDateIso?: string | null,
+): ResolvedSsotPrice {
+  const cleanItemId = String(itemId || "").trim();
+  const checkDate = normalizeIsoDate(asOfDateIso);
+
+  const candidates = (supplierPrices || []).filter((p) => {
+    if (String(p.item_id || "").trim() !== cleanItemId) return false;
+    const price = Number(p.unit_price || 0);
+    if (!Number.isFinite(price) || price <= 0) return false;
+    if (p.effective_from && String(p.effective_from).slice(0, 10) > checkDate) {
+      return false;
+    }
+    if (p.effective_to && String(p.effective_to).slice(0, 10) < checkDate) {
+      return false;
+    }
+    return true;
+  });
+
+  if (candidates.length === 0) {
+    return {
+      unit_price: 0,
+      is_rfq: true,
+      price_source: "RFQ_UNPRICED",
+      price_as_of: null,
+      supplier_id: null,
+      supplier_name: null,
+      lead_time_days: null,
+      moq: 1,
+      order_multiple: 1,
+      lot_sizing_policy: null,
+      remark: "RFQ (Request for Quotation)",
+    };
+  }
+
+  const orderQty = Number(qty || 0);
+  const qtyQualified =
+    orderQty > 0
+      ? candidates.filter((c) => Number(c.min_qty || 0) <= orderQty)
+      : candidates;
+  const pool = qtyQualified.length > 0 ? qtyQualified : candidates;
+
+  const preferredBySup = supplierId
+    ? pool.filter((c) => String(c.supplier_id || "").trim() === String(supplierId).trim())
+    : [];
+  const rankedPool = [...(preferredBySup.length > 0 ? preferredBySup : pool)].sort((a, b) => {
+    const aPref = a.is_preferred === true || Number(a.is_preferred || 0) === 1 ? 1 : 0;
+    const bPref = b.is_preferred === true || Number(b.is_preferred || 0) === 1 ? 1 : 0;
+    if (aPref !== bPref) return bPref - aPref;
+    const minQtyDiff = Number(b.min_qty || 0) - Number(a.min_qty || 0);
+    if (minQtyDiff !== 0) return minQtyDiff;
+    const priceDiff = Number(a.unit_price) - Number(b.unit_price);
+    if (Math.abs(priceDiff) > 1e-6) return priceDiff;
+    return String(b.updated_at || b.created_at || "").localeCompare(
+      String(a.updated_at || a.created_at || ""),
+    );
+  });
+
+  const best = rankedPool[0];
+  const rawLt = best.lead_time_days ?? best.supplier_lead_time_days ?? null;
+  const resolvedLt =
+    rawLt !== null && Number.isFinite(Number(rawLt)) && Number(rawLt) >= 1
+      ? Math.min(180, Math.round(Number(rawLt)))
+      : null;
+
+  return {
+    unit_price: Number(best.unit_price),
+    is_rfq: false,
+    price_source: "SUPPLIER_PRICE_MATRIX",
+    price_as_of: best.updated_at || best.created_at || null,
+    supplier_id: best.supplier_id || null,
+    supplier_name: best.supplier_name || null,
+    lead_time_days: resolvedLt,
+    moq: Math.max(1, Number(best.moq || 1)),
+    order_multiple: Math.max(1, Number(best.order_multiple || 1)),
+    lot_sizing_policy: best.lot_sizing_policy || null,
+    remark: null,
+  };
+}
+
 export interface MoqRoundingResult {
   netQty: number;
   moq: number;
@@ -634,13 +756,33 @@ export function evaluateProcurementReconciliation(
     let balanceReason = "Exact 100% Match";
     let effectiveMoqSurplus = 0;
 
-    if (variance < -0.01) {
+    const uomClass = resolveUomClass(r.uom);
+    const hasFractionalIntegerSplit =
+      uomClass === "INTEGER" &&
+      r.wave_splits.some(
+        (sp) => Math.abs(sp.allocated_qty - Math.round(sp.allocated_qty)) > 0.001,
+      );
+
+    if (hasFractionalIntegerSplit) {
+      isBalanced = false;
+      excessNonMoqCount++;
+      balanceReason = `Non-integer split not allowed for countable UOM (${r.uom})`;
+    } else if (variance < -0.01) {
       isBalanced = false;
       shortfallCount++;
       balanceReason = `Shortfall ${Math.abs(variance).toFixed(2)} ${r.uom}`;
     } else if (Math.abs(variance) <= 0.01) {
       isBalanced = true;
       balanceReason = "Exact 100% Match";
+    } else if (
+      uomClass === "INTEGER" &&
+      variance > 0 &&
+      variance < 1.0 - 1e-6 &&
+      Math.abs(r.total_allocated_qty - Math.ceil(r.baseline_required_qty - 1e-9)) <= 0.01
+    ) {
+      isBalanced = true;
+      effectiveMoqSurplus = variance;
+      balanceReason = `Integer UOM Ceil Rounded (+${variance.toFixed(2)} ${r.uom})`;
     } else if (
       effectiveFactor > 1 &&
       variance <= maxAllowedLotSurplus + 0.01 &&
@@ -691,5 +833,175 @@ export function evaluateProcurementReconciliation(
     totalMoqSurplusQty,
     rows,
     unbalancedRows,
+  };
+}
+
+export type UomClass = "INTEGER" | "DECIMAL";
+
+export function resolveUomClass(
+  uom?: string | null,
+  explicitClass?: string | null,
+): UomClass {
+  if (explicitClass === "DECIMAL") return "DECIMAL";
+  if (explicitClass === "INTEGER") return "INTEGER";
+  const normalized = String(uom || "").trim().toUpperCase();
+  const decimalUoms = [
+    "M",
+    "M2",
+    "M3",
+    "METER",
+    "KG",
+    "KILOGRAM",
+    "L",
+    "LITER",
+    "MM",
+    "CM",
+    "TON",
+    "GRAM",
+  ];
+  if (decimalUoms.includes(normalized)) return "DECIMAL";
+  return "INTEGER"; // Default to countable integer (PCS, SET, UNIT, BOX, ROLL, PAIL, BTG, LBR, etc.)
+}
+
+export function roundQtyByUom(qty: number, uomClass: UomClass): number {
+  if (uomClass === "INTEGER") {
+    return Math.ceil(qty - 1e-9);
+  }
+  return Number(Math.max(0, qty).toFixed(2));
+}
+
+export function splitWaveQuantities(
+  totalQty: number,
+  waveCount: number,
+  uomClass: UomClass,
+): number[] {
+  const safeWaves = Math.max(1, Math.round(waveCount));
+  if (safeWaves <= 1) {
+    return [roundQtyByUom(totalQty, uomClass)];
+  }
+
+  if (uomClass === "DECIMAL") {
+    const base = Number((totalQty / safeWaves).toFixed(2));
+    const splits: number[] = [];
+    let acc = 0;
+    for (let i = 0; i < safeWaves - 1; i++) {
+      splits.push(base);
+      acc += base;
+    }
+    splits.push(Number(Math.max(0, totalQty - acc).toFixed(2)));
+    return splits;
+  }
+
+  // Integer splitting without fractional pieces, sum equals totalQty
+  const totalInt = Math.ceil(totalQty - 1e-9);
+  const base = Math.floor(totalInt / safeWaves);
+  const remainder = totalInt % safeWaves;
+  const splits: number[] = [];
+  for (let i = 0; i < safeWaves; i++) {
+    splits.push(base + (i < remainder ? 1 : 0));
+  }
+  return splits;
+}
+
+export interface WaveOptimizerInput {
+  projectQty: number;
+  masterLotSize: number;
+  totalLeadTimeDays: number;
+  stationCount: number;
+  bomItemsCount: number;
+  hasMoqConstraints?: boolean;
+  workingDaysUntilNeed?: number;
+}
+
+export interface WaveOptimizerResult {
+  optimalWaveCount: number;
+  rationale: string[];
+  strategyMode: "SINGLE_BATCH" | "TACTICAL_TWO_WAVE" | "STAGGERED_MULTI_WAVE";
+  minWaves: number;
+  maxWaves: number;
+}
+
+export function suggestOptimalWaveCount(
+  input: WaveOptimizerInput,
+): WaveOptimizerResult {
+  const {
+    projectQty,
+    masterLotSize,
+    totalLeadTimeDays: _totalLeadTimeDays,
+    stationCount,
+    bomItemsCount,
+    workingDaysUntilNeed = 30,
+  } = input;
+
+  const rationale: string[] = [];
+  let calculatedWaves = 1;
+
+  // 1. Project Quantity & Lot Size Scale
+  const lots = Math.max(
+    1,
+    Math.ceil((projectQty || 1) / Math.max(1, masterLotSize || 10)),
+  );
+  if (lots <= 1) {
+    rationale.push(
+      "Kuantitas proyek berada dalam 1 lot master (pengadaan tunggal)",
+    );
+    calculatedWaves = 1;
+  } else if (lots <= 3) {
+    calculatedWaves = Math.min(2, lots);
+    rationale.push(
+      `Kuantitas proyek terdiri dari ${lots} lot (optimal 2 gelombang kedatangan)`,
+    );
+  } else {
+    calculatedWaves = Math.min(5, Math.ceil(lots / 2));
+    rationale.push(
+      `Kuantitas proyek berskala besar (${lots} sub-lot), disarankan pengadaan bertahap`,
+    );
+  }
+
+  // 2. Lead Time & Working Days Window Consideration
+  if (workingDaysUntilNeed < 10) {
+    calculatedWaves = 1;
+    rationale.push(
+      "Sisa jendela waktu ke tanggal kebutuhan < 10 hari kerja (dipadatkan jadi 1 wave cepat)",
+    );
+  } else if (workingDaysUntilNeed < 20 && calculatedWaves > 2) {
+    calculatedWaves = 2;
+    rationale.push(
+      "Jendela waktu moderat (maksimal 2 wave untuk mitigasi resiko keterlambatan)",
+    );
+  }
+
+  // 3. Station Count & Staggering
+  if (stationCount >= 4 && calculatedWaves >= 2) {
+    rationale.push(
+      `Lintas ${stationCount} stasiun kerja PPIC terdistribusi (staggering Point-of-Use aktif)`,
+    );
+  }
+
+  // 4. Holding Cost & Space Safety
+  if (
+    bomItemsCount > 25 &&
+    calculatedWaves === 1 &&
+    workingDaysUntilNeed >= 20
+  ) {
+    calculatedWaves = 2;
+    rationale.push(
+      `Kerapatan ${bomItemsCount} item BOM tinggi — pengadaan 2 wave menghemat holding cost gudang`,
+    );
+  }
+
+  const finalOptimal = Math.max(1, Math.min(6, calculatedWaves));
+
+  return {
+    optimalWaveCount: finalOptimal,
+    rationale,
+    strategyMode:
+      finalOptimal === 1
+        ? "SINGLE_BATCH"
+        : finalOptimal === 2
+          ? "TACTICAL_TWO_WAVE"
+          : "STAGGERED_MULTI_WAVE",
+    minWaves: 1,
+    maxWaves: Math.max(3, Math.min(6, lots)),
   };
 }

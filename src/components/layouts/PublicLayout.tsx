@@ -457,6 +457,8 @@ export function PublicHeader({
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isOpOpen, setIsOpOpen] = useState(false);
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const opDropdownRef = useRef<HTMLDivElement>(null);
+  const hoverOpenedAtRef = useRef<number>(0);
   const cms = usePublicCmsConfig(cmsOverride);
   const eventActive = isAnnualEventActive(cms);
   const sceneThemeActive = eventActive && cms.event_scene_auto_theme;
@@ -480,10 +482,32 @@ export function PublicHeader({
 
   useEffect(() => {
     setIsMobileMenuOpen(false);
+    setIsOpOpen(false);
   }, [location.pathname]);
+
+  useEffect(() => {
+    if (!isOpOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (opDropdownRef.current && !opDropdownRef.current.contains(e.target as Node)) {
+        setIsOpOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsOpOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleEsc);
+    };
+  }, [isOpOpen]);
 
   const handleMouseEnter = () => {
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    if (!isOpOpen) {
+      hoverOpenedAtRef.current = Date.now();
+    }
     setIsOpOpen(true);
   };
 
@@ -491,6 +515,15 @@ export function PublicHeader({
     timeoutRef.current = setTimeout(() => {
       setIsOpOpen(false);
     }, 300); // 300ms robust delay
+  };
+
+  const handleOpButtonClick = () => {
+    // Prevent mouseenter + immediate click from toggling the newly opened menu closed
+    if (isOpOpen && Date.now() - hoverOpenedAtRef.current < 450) {
+      hoverOpenedAtRef.current = 0;
+      return;
+    }
+    setIsOpOpen((prev) => !prev);
   };
 
   return (
@@ -614,13 +647,14 @@ export function PublicHeader({
           {/* Zone 3: Primary Action + Mobile Trigger */}
           <div className="flex items-center gap-2 shrink-0">
             <div
+              ref={opDropdownRef}
               className="hidden md:block relative"
               onMouseEnter={handleMouseEnter}
               onMouseLeave={handleMouseLeave}
             >
               <button
                 type="button"
-                onClick={() => setIsOpOpen((prev) => !prev)}
+                onClick={handleOpButtonClick}
                 aria-expanded={isOpOpen}
                 aria-haspopup="menu"
                 className={cn(

@@ -12,6 +12,7 @@ import {
   reconcileWaveAndPlanLifecycleByPo,
 } from "./procurementPlanRoutes.ts";
 import { assertPrAuthorizedForPo } from "../../services/isa95GateService.ts";
+import { findUnpricedRfqItems } from "../../services/procurementPlanEngineService.ts";
 
 export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
   purchasingRouter.post(
@@ -167,7 +168,7 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
               }
             }
 
-            // 2. Check vendor-specific price quote
+            // 2. Check vendor-specific or SSOT price matrix quote (no fallback to legacy items.unit_price)
             if (finalUnitPrice === undefined || finalUnitPrice === null) {
               const supplierPriceRow = db
                 .prepare(
@@ -180,20 +181,15 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
               }
             }
 
-            // 3. Check catalog master unit price
+            // 3. Fallback to any active SSOT supplier matrix quote for this item (if supplier quote not yet registered)
             if (finalUnitPrice === undefined || finalUnitPrice === null) {
-              const globalItemPrice = db
-                .prepare("SELECT unit_price FROM items WHERE id = ?")
-                .get(prItemInfo.item_id) as { unit_price: number };
-              if (globalItemPrice?.unit_price && globalItemPrice.unit_price > 0) {
-                finalUnitPrice = globalItemPrice.unit_price;
-              }
-            }
-
-            // 4. Check PR requested price if already validly filled
-            if (finalUnitPrice === undefined || finalUnitPrice === null) {
-              if (prItemInfo.requested_price && Number(prItemInfo.requested_price) > 0) {
-                finalUnitPrice = Number(prItemInfo.requested_price);
+              const ssotAnyRow = db
+                .prepare(
+                  "SELECT unit_price FROM item_supplier_prices WHERE item_id = ? AND unit_price > 0 ORDER BY COALESCE(is_preferred, 0) DESC, unit_price ASC LIMIT 1",
+                )
+                .get(prItemInfo.item_id) as { unit_price: number } | undefined;
+              if (ssotAnyRow?.unit_price && ssotAnyRow.unit_price > 0) {
+                finalUnitPrice = ssotAnyRow.unit_price;
               }
             }
 
@@ -888,6 +884,29 @@ export function registerPurchaseOrdersRoutes(purchasingRouter: Router) {
         .prepare("SELECT * FROM purchase_orders WHERE id = ?")
         .get(po_id) as any;
       if (!po) return res.status(404).json({ error: "PO not found" });
+
+      const poItems = db
+        .prepare("SELECT id, item_id, qty FROM pr_items WHERE po_id = ?")
+        .all(po_id) as Array<{ id: string; item_id: string; qty: number }>;
+
+      const unpricedPoItems = findUnpricedRfqItems(
+        poItems.map((it) => ({
+          item_id: it.item_id,
+          supplier_id: po.supplier_id,
+          qty: it.qty,
+        })),
+      );
+      if (unpricedPoItems.length > 0) {
+        return res.status(400).json({
+          error: `Approval PO diblokir (Status RFQ): ${unpricedPoItems.length} item (${unpricedPoItems.slice(0, 3).map((u) => u.item_code).join(", ")}) belum memiliki harga aktif di Pricing & Sourcing. Daftarkan quote supplier terlebih dahulu.`,
+          rfq_blocked: true,
+          rfq_items: unpricedPoItems.map((u) => ({
+            item_id: u.item_id,
+            item_code: u.item_code,
+            item_name: u.item_name,
+          })),
+        });
+      }
 
       const poAmount = Number(po.grand_total || po.total_amount || 0);
 

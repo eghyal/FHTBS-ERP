@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/utils/format";
 import { UserAvatar } from "@/components/shared/UserAvatar";
+import { useNowSec } from "@/hooks/useNow";
 import type {
   IncomingDirectCall,
   OutgoingDirectCall,
@@ -35,9 +36,9 @@ export const FloatingDirectCallAlert: React.FC<FloatingDirectCallAlertProps> = (
 }) => {
   const activeAlert = incomingCall || outgoingCall;
   const isIncoming = Boolean(incomingCall);
+  const nowSec = useNowSec();
 
   const [ringMuted, setRingMuted] = useState(false);
-  const [secondsLeft, setSecondsLeft] = useState<number>(45);
   const [position, setPosition] = useState<{ x: number; y: number }>(() => {
     const w = typeof window !== "undefined" ? window.innerWidth : 1280;
     return {
@@ -46,27 +47,23 @@ export const FloatingDirectCallAlert: React.FC<FloatingDirectCallAlertProps> = (
     };
   });
   const dragOffsetRef = useRef<{ dx: number; dy: number } | null>(null);
+  const dragRafRef = useRef<number | null>(null);
+  const pendingPosRef = useRef<{ x: number; y: number } | null>(null);
 
-  // Remaining timeout countdown (tabular-nums)
-  useEffect(() => {
-    if (!activeAlert) return;
-    const updateRemaining = () => {
-      const rem = Math.max(0, Math.ceil((activeAlert.expiresAtMs - Date.now()) / 1000));
-      setSecondsLeft(rem);
-    };
-    updateRemaining();
-    const t = window.setInterval(updateRemaining, 500);
-    return () => window.clearInterval(t);
-  }, [activeAlert]);
+  const secondsLeft = activeAlert
+    ? Math.max(0, Math.ceil(activeAlert.expiresAtMs / 1000 - nowSec))
+    : 45;
 
   // Subtle Web Audio API ringtone (incoming) or ringback tone (outgoing)
   useEffect(() => {
     if (!activeAlert || ringMuted) return;
 
     let audioCtx: AudioContext | null = null;
-    let intervalId: number | null = null;
+    let timerId: number | null = null;
+    let cancelled = false;
 
     const playCycle = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       try {
         if (!audioCtx) {
           const Ctx = window.AudioContext || (window as any).webkitAudioContext;
@@ -99,14 +96,48 @@ export const FloatingDirectCallAlert: React.FC<FloatingDirectCallAlertProps> = (
       }
     };
 
+    const delayMs = isIncoming ? 2400 : 3200;
+    const schedule = () => {
+      if (cancelled) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      timerId = window.setTimeout(() => {
+        timerId = null;
+        if (cancelled) return;
+        playCycle();
+        schedule();
+      }, delayMs);
+    };
+
+    const onVis = () => {
+      if (document.hidden) {
+        if (timerId !== null) {
+          window.clearTimeout(timerId);
+          timerId = null;
+        }
+      } else if (timerId === null && !cancelled) {
+        schedule();
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVis);
     playCycle();
-    intervalId = window.setInterval(playCycle, isIncoming ? 2400 : 3200);
+    schedule();
 
     return () => {
-      if (intervalId !== null) window.clearInterval(intervalId);
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVis);
+      if (timerId !== null) window.clearTimeout(timerId);
       audioCtx?.close().catch(() => {});
     };
   }, [activeAlert?.callId, isIncoming, ringMuted]);
+
+  useEffect(() => {
+    return () => {
+      if (dragRafRef.current !== null) {
+        window.cancelAnimationFrame(dragRafRef.current);
+      }
+    };
+  }, []);
 
   if (!activeAlert) return null;
 
@@ -126,10 +157,18 @@ export const FloatingDirectCallAlert: React.FC<FloatingDirectCallAlertProps> = (
     if (!dragOffsetRef.current) return;
     const maxX = Math.max(16, window.innerWidth - 360);
     const maxY = Math.max(16, window.innerHeight - 190);
-    setPosition({
+    pendingPosRef.current = {
       x: Math.min(maxX, Math.max(12, e.clientX - dragOffsetRef.current.dx)),
       y: Math.min(maxY, Math.max(12, e.clientY - dragOffsetRef.current.dy)),
-    });
+    };
+    if (dragRafRef.current === null) {
+      dragRafRef.current = window.requestAnimationFrame(() => {
+        dragRafRef.current = null;
+        if (pendingPosRef.current) {
+          setPosition(pendingPosRef.current);
+        }
+      });
+    }
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {

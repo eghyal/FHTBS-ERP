@@ -36,7 +36,10 @@ import {
   ERP_DEPARTMENT_OPTIONS,
   normalizeDepartmentToRole,
 } from "@/constants/rbac";
-import { resolveMeetingBannerUrl } from "./meetingBanners";
+import {
+  resolveMeetingBannerUrl,
+  resolveMeetingBannerSources,
+} from "./meetingBanners";
 import {
   type TeamMeeting,
   type TeamUserDirectory,
@@ -322,8 +325,10 @@ export const LiveMeetingStudio: React.FC<LiveMeetingStudioProps> = ({
     [meetings],
   );
 
-  const previewBannerSrc = resolveMeetingBannerUrl(newBannerValue);
-  const checkedBannerSrc = resolveMeetingBannerUrl(checkedRoom?.banner_url);
+  const previewBannerSources = resolveMeetingBannerSources(newBannerValue);
+  const previewBannerSrc = previewBannerSources?.src || null;
+  const checkedBannerSources = resolveMeetingBannerSources(checkedRoom?.banner_url);
+  const checkedBannerSrc = checkedBannerSources?.src || null;
 
   const roleBadgeLabel = (role: RoomCheckPreview["verified_role"]) => {
     if (role === "HOST") return "Host";
@@ -482,14 +487,27 @@ export const LiveMeetingStudio: React.FC<LiveMeetingStudioProps> = ({
                 </div>
               </div>
 
-              {previewBannerSrc && (
+              {previewBannerSources && (
                 <div className="relative rounded-xl overflow-hidden border border-stone-200/80 bg-stone-50">
-                  <img
-                    src={previewBannerSrc}
-                    alt="Uploaded room banner"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-28 object-cover"
-                  />
+                  <picture>
+                    {previewBannerSources.srcSetWebp && (
+                      <source
+                        type="image/webp"
+                        srcSet={previewBannerSources.srcSetWebp}
+                        sizes="(max-width: 640px) 100vw, 560px"
+                      />
+                    )}
+                    <img
+                      src={previewBannerSources.fallbackSrc}
+                      alt="Uploaded room banner"
+                      width={1280}
+                      height={714}
+                      loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-28 object-cover"
+                    />
+                  </picture>
                   <div className="px-3 py-1.5 bg-white border-t border-stone-100 flex items-center justify-between text-[11px] text-stone-500">
                     <span className="inline-flex items-center gap-1.5 font-medium text-stone-700">
                       <ImageIcon className="w-3.5 h-3.5 text-stone-400" />
@@ -712,14 +730,27 @@ export const LiveMeetingStudio: React.FC<LiveMeetingStudioProps> = ({
               {/* Verified Room Preview Card */}
               {checkedRoom && checkedMeeting ? (
                 <div className="rounded-xl border border-stone-200 overflow-hidden bg-white">
-                  {checkedBannerSrc ? (
+                  {checkedBannerSources ? (
                     <div className="relative aspect-[16/7] w-full bg-stone-100 overflow-hidden">
-                      <img
-                        src={checkedBannerSrc}
-                        alt={checkedRoom.title}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
+                      <picture>
+                        {checkedBannerSources.srcSetWebp && (
+                          <source
+                            type="image/webp"
+                            srcSet={checkedBannerSources.srcSetWebp}
+                            sizes="(max-width: 640px) 100vw, 560px"
+                          />
+                        )}
+                        <img
+                          src={checkedBannerSources.fallbackSrc}
+                          alt={checkedRoom.title}
+                          width={1280}
+                          height={714}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      </picture>
                     </div>
                   ) : (
                     <div className="h-1 bg-stone-900" />

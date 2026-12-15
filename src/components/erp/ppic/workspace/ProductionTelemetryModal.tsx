@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useState, useEffect } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -9,7 +9,9 @@ import {
   ListChecks,
   ShieldCheck,
   Sliders,
+  ClipboardCheck,
 } from "lucide-react";
+import { apiFetch } from "@/utils/api";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { FilterToolbar } from "@/components/ui/FilterToolbar";
@@ -70,6 +72,21 @@ export const ProductionTelemetryModal: React.FC<
   const [readinessFilter, setReadinessFilter] = useState("ALL");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  const [checklistKpi, setChecklistKpi] = useState<any>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const url = selectedProject?.id
+      ? `/api/production/checklists/summary?project_id=${selectedProject.id}`
+      : "/api/production/checklists/summary";
+    apiFetch(url)
+      .then((res) => {
+        if (res.ok && res.data?.summary) {
+          setChecklistKpi(res.data.summary);
+        }
+      })
+      .catch(() => {});
+  }, [isOpen, selectedProject?.id]);
 
   const filteredOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -302,6 +319,56 @@ export const ProductionTelemetryModal: React.FC<
             ) : (
               <div className="text-xs text-stone-500 dark:text-stone-400 border border-stone-200 dark:border-stone-800 rounded-xl p-4">
                 Takt time metrics will calculate once Engineering BOP routing and master window dates are configured.
+              </div>
+            )}
+
+            {/* SPV Checklist & Shift Compliance KPI */}
+            {checklistKpi && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-xs font-bold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
+                    <ClipboardCheck className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>SPV Checklist &amp; Shift Compliance Rate</span>
+                  </h4>
+                  <span
+                    className={cn(
+                      "font-mono text-xs font-bold px-2 py-0.5 rounded-md",
+                      checklistKpi.compliance_pct >= 90
+                        ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                        : checklistKpi.compliance_pct >= 70
+                        ? "bg-amber-100 text-amber-800 border border-amber-300"
+                        : "bg-rose-100 text-rose-800 border border-rose-300"
+                    )}
+                  >
+                    {checklistKpi.compliance_pct}% Compliance ({checklistKpi.done}/{checklistKpi.total} Verified)
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-stone-200 dark:divide-stone-800 border border-stone-200 dark:border-stone-800 rounded-xl overflow-hidden font-mono tabular-nums">
+                  <div className="p-3 bg-white dark:bg-stone-900">
+                    <div className="text-[11px] font-sans text-stone-500">Total Checklists</div>
+                    <div className="text-sm font-bold text-stone-900 dark:text-stone-100 mt-0.5">
+                      {checklistKpi.total}
+                    </div>
+                  </div>
+                  <div className="p-3 bg-white dark:bg-stone-900">
+                    <div className="text-[11px] font-sans text-stone-500">Verified (Done)</div>
+                    <div className="text-sm font-bold text-emerald-600 mt-0.5">
+                      {checklistKpi.done}
+                    </div>
+                  </div>
+                  <div className="p-3 bg-white dark:bg-stone-900">
+                    <div className="text-[11px] font-sans text-stone-500">Pending / Open</div>
+                    <div className="text-sm font-bold text-blue-600 mt-0.5">
+                      {checklistKpi.open}
+                    </div>
+                  </div>
+                  <div className="p-3 bg-white dark:bg-stone-900">
+                    <div className="text-[11px] font-sans text-stone-500">Missed / Escalated</div>
+                    <div className="text-sm font-bold text-rose-600 mt-0.5">
+                      {checklistKpi.missed}
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
 

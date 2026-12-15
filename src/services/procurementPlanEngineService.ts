@@ -17,6 +17,13 @@ import {
   resolveQcBufferDays,
   getOrderReleaseCohortIso,
   evaluateProcurementReconciliation,
+  resolveItemUnitPrice,
+  resolveUomClass,
+  roundQtyByUom,
+  suggestOptimalWaveCount,
+  type UomClass,
+  type SupplierPriceRecord,
+  type ResolvedSsotPrice,
   type LotSizingPolicy,
 } from "../utils/procurementCalculator.ts";
 import { evaluatePpicTaktAndCapacity } from "../utils/taktTimeCalculator.ts";
@@ -182,6 +189,15 @@ export function ensureProcurementPlanSchema() {
   safeAddColumn("procurement_plans", "revised_by TEXT");
   safeAddColumn("procurement_plans", "revised_at TEXT");
   safeAddColumn("procurement_plans", "partial_delivery_enabled INTEGER DEFAULT 1");
+  safeAddColumn("procurement_plans", "wave_strategy TEXT DEFAULT 'OPTIMAL_WAVE'");
+  safeAddColumn("procurement_plans", "auto_wave_snapshot_json TEXT");
+  safeAddColumn("procurement_plans", "order_deadline TEXT");
+  safeAddColumn("procurement_plans", "schedule_source TEXT DEFAULT 'AUTO_OPTIMIZER'");
+  safeAddColumn("procurement_plans", "schedule_locked_by TEXT");
+  safeAddColumn("procurement_plans", "schedule_locked_at TEXT");
+
+  safeAddColumn("items", "uom_class TEXT DEFAULT 'INTEGER'");
+  safeAddColumn("procurement_plan_items", "uom_class TEXT DEFAULT 'INTEGER'");
 
   safeAddColumn("purchase_requests", "title TEXT");
   safeAddColumn("purchase_requests", "department TEXT");
@@ -339,6 +355,18 @@ export function ensureProcurementPlanSchema() {
   safeAddColumn("pr_items", "is_expedite_required INTEGER DEFAULT 0");
   safeAddColumn("pr_items", "consolidated_sources_json TEXT");
   safeAddColumn("pr_items", "lot_sizing_policy TEXT");
+
+  safeAddColumn(
+    "procurement_plan_items",
+    "price_source TEXT DEFAULT 'SUPPLIER_PRICE_MATRIX'",
+  );
+  safeAddColumn("procurement_plan_items", "price_as_of TEXT");
+  safeAddColumn("procurement_plan_items", "is_rfq INTEGER DEFAULT 0");
+  safeAddColumn("procurement_plan_items", "pre_ssot_snapshot_json TEXT");
+  safeAddColumn("procurement_plans", "rfq_items_count INTEGER DEFAULT 0");
+  safeAddColumn("procurement_plans", "is_budget_final INTEGER DEFAULT 1");
+  safeAddColumn("procurement_plans", "ssot_migrated_at TEXT");
+  safeAddColumn("procurement_plans", "pre_migration_snapshot_json TEXT");
 
   // Automatically reset any legacy Warehouse/Finance Sweetspot plans to 0
   // and unlock their PR items back to the active queue for the Manufacturing Wave engine
@@ -963,6 +991,7 @@ export interface RawCandidateItem {
   dimension: string;
   spec: string;
   uom: string;
+  uom_class?: string;
   qty: number;
   bom_required_qty: number;
   gross_bom_qty?: number;
@@ -972,6 +1001,10 @@ export interface RawCandidateItem {
   net_shortage_qty?: number;
   source_origin?: "PR_QUEUE" | "BOM_MRP";
   unit_price: number;
+  is_rfq?: boolean;
+  price_source?: "SUPPLIER_PRICE_MATRIX" | "RFQ_UNPRICED";
+  price_as_of?: string | null;
+  price_remark?: string | null;
   lead_time_days: number;
   moq?: number;
   lot_sizing_policy?: LotSizingPolicy;
@@ -1014,6 +1047,232 @@ export interface RawCandidateItem {
   source_pr_number: string;
   source_pr_item_id: string;
   expected_delivery_date: string | null;
+}
+
+/**
+ * Queries `item_supplier_prices` for a single item and resolves the authoritative SSOT unit price.
+ * Strictly returns unit_price: 0 and is_rfq: true when no supplier quote > 0 exists.
+ */
+export function resolveSsotPriceFromDb(
+  itemId: string,
+  preferredSupplierId?: string | null,
+  qty?: number | null,
+): ResolvedSsotPrice {
+  const rows = db
+    .prepare(
+      `SELECT isp.item_id, isp.supplier_id, s.name as supplier_name,
+              isp.unit_price, isp.moq, isp.order_multiple, isp.lot_sizing_policy,
+              isp.lead_time_days, s.lead_time_days as supplier_lead_time_days,
+              isp.is_preferred, isp.updated_at, isp.created_at
+       FROM item_supplier_prices isp
+       LEFT JOIN suppliers s ON s.id = isp.supplier_id
+       WHERE isp.item_id = ?`,
+    )
+    .all(itemId) as SupplierPriceRecord[];
+
+  return resolveItemUnitPrice(itemId, rows, preferredSupplierId, qty);
+}
+
+/**
+ * Validates that every item in a PR/PO/Procurement list has an active SSOT quote in `item_supplier_prices`.
+ * Used to hard-block PR/PO authorization when RFQ items exist.
+ */
+export function findUnpricedRfqItems(
+  items: Array<{
+    item_id: string;
+    supplier_id?: string | null;
+    qty?: number | null;
+    item_code?: string | null;
+    item_name?: string | null;
+  }>,
+): Array<{
+  item_id: string;
+  item_code: string;
+  item_name: string;
+  resolved: ResolvedSsotPrice;
+}> {
+  const unpriced: Array<{
+    item_id: string;
+    item_code: string;
+    item_name: string;
+    resolved: ResolvedSsotPrice;
+  }> = [];
+  const seen = new Set<string>();
+
+  for (const row of items) {
+    if (!row.item_id || seen.has(String(row.item_id))) continue;
+    seen.add(String(row.item_id));
+    const resolved = resolveSsotPriceFromDb(row.item_id, row.supplier_id, row.qty);
+    if (resolved.is_rfq || resolved.unit_price <= 0) {
+      let code = row.item_code || "";
+      let name = row.item_name || "";
+      if (!code || !name) {
+        const meta = db
+          .prepare("SELECT item_code, name FROM items WHERE id = ?")
+          .get(row.item_id) as { item_code?: string; name?: string } | undefined;
+        code = code || meta?.item_code || row.item_id;
+        name = name || meta?.name || "Material Item";
+      }
+      unpriced.push({
+        item_id: row.item_id,
+        item_code: code,
+        item_name: name,
+        resolved,
+      });
+    }
+  }
+  return unpriced;
+}
+
+/**
+ * Safe auto-sync for saved Procurement Plans onto live `item_supplier_prices` SSOT.
+ * Captures a pre-migration audit snapshot JSON once before mutating legacy unit prices,
+ * updates RFQ flags & subtotals, and refreshes plan budget roll-ups.
+ */
+export function syncPlanItemsSsotPricingAndAudit(planId: string) {
+  if (!planId) return null;
+  const plan = db
+    .prepare("SELECT * FROM procurement_plans WHERE id = ?")
+    .get(planId) as any;
+  if (!plan || plan.status === "ARCHIVED") return null;
+
+  const planItems = db
+    .prepare("SELECT * FROM procurement_plan_items WHERE plan_id = ?")
+    .all(planId) as any[];
+  const waves = db
+    .prepare("SELECT * FROM procurement_plan_waves WHERE plan_id = ? ORDER BY wave_number ASC")
+    .all(planId) as any[];
+
+  if (planItems.length === 0) return { rfq_items_count: 0, is_budget_final: true };
+
+  const shouldCapturePlanSnapshot = !plan.ssot_migrated_at;
+  const snapshotItems: any[] = [];
+  let changedCount = 0;
+
+  db.transaction(() => {
+    for (const pItem of planItems) {
+      const ssot = resolveSsotPriceFromDb(
+        pItem.item_id,
+        pItem.preferred_supplier_id,
+        pItem.allocated_wave_qty,
+      );
+      const oldPrice = Number(pItem.unit_price || 0);
+      const nextPrice = ssot.is_rfq ? 0 : ssot.unit_price;
+      const nextSubtotal = Math.round(Number(pItem.allocated_wave_qty || 0) * nextPrice);
+      const nextIsRfq = ssot.is_rfq ? 1 : 0;
+
+      if (shouldCapturePlanSnapshot) {
+        snapshotItems.push({
+          id: pItem.id,
+          item_id: pItem.item_id,
+          item_code: pItem.item_code,
+          old_unit_price: oldPrice,
+          old_subtotal_cost: Number(pItem.subtotal_cost || 0),
+          new_unit_price: nextPrice,
+          new_is_rfq: nextIsRfq,
+        });
+      }
+
+      if (
+        Math.abs(oldPrice - nextPrice) > 1e-4 ||
+        Number(pItem.is_rfq || 0) !== nextIsRfq ||
+        String(pItem.price_source || "") !== ssot.price_source
+      ) {
+        changedCount++;
+        const itemSnapJson =
+          pItem.pre_ssot_snapshot_json ||
+          JSON.stringify({
+            unit_price: oldPrice,
+            subtotal_cost: Number(pItem.subtotal_cost || 0),
+            captured_at: new Date().toISOString(),
+          });
+
+        db.prepare(
+          `UPDATE procurement_plan_items
+           SET unit_price = ?,
+               subtotal_cost = ?,
+               price_source = ?,
+               price_as_of = ?,
+               is_rfq = ?,
+               pre_ssot_snapshot_json = ?,
+               preferred_supplier_id = COALESCE(preferred_supplier_id, ?),
+               preferred_supplier_name = COALESCE(preferred_supplier_name, ?)
+           WHERE id = ?`,
+        ).run(
+          nextPrice,
+          nextSubtotal,
+          ssot.price_source,
+          ssot.price_as_of,
+          nextIsRfq,
+          itemSnapJson,
+          ssot.supplier_id,
+          ssot.supplier_name,
+          pItem.id,
+        );
+      }
+    }
+
+    for (const w of waves) {
+      const waveCostRow = db
+        .prepare("SELECT COALESCE(SUM(subtotal_cost), 0) as total_cost FROM procurement_plan_items WHERE wave_id = ?")
+        .get(w.id) as { total_cost: number } | undefined;
+      db.prepare("UPDATE procurement_plan_waves SET estimated_cost = ? WHERE id = ?").run(
+        Math.round(Number(waveCostRow?.total_cost || 0)),
+        w.id,
+      );
+    }
+
+    const planSummaryRow = db
+      .prepare(
+        `SELECT COALESCE(SUM(subtotal_cost), 0) as total_budget,
+                COUNT(DISTINCT CASE WHEN COALESCE(is_rfq, 0) = 1 THEN item_id END) as rfq_count
+         FROM procurement_plan_items WHERE plan_id = ?`,
+      )
+      .get(planId) as { total_budget: number; rfq_count: number } | undefined;
+
+    const totalBudget = Math.round(Number(planSummaryRow?.total_budget || 0));
+    const rfqCount = Number(planSummaryRow?.rfq_count || 0);
+    const isFinal = rfqCount === 0 ? 1 : 0;
+
+    if (shouldCapturePlanSnapshot) {
+      const planSnapshotJson = JSON.stringify({
+        migrated_at: new Date().toISOString(),
+        old_total_estimated_budget: Number(plan.total_estimated_budget || 0),
+        new_total_estimated_budget: totalBudget,
+        changed_items_count: changedCount,
+        items: snapshotItems,
+      });
+      db.prepare(
+        `UPDATE procurement_plans
+         SET total_estimated_budget = ?,
+             rfq_items_count = ?,
+             is_budget_final = ?,
+             ssot_migrated_at = COALESCE(ssot_migrated_at, CURRENT_TIMESTAMP),
+             pre_migration_snapshot_json = COALESCE(pre_migration_snapshot_json, ?)
+         WHERE id = ?`,
+      ).run(totalBudget, rfqCount, isFinal, planSnapshotJson, planId);
+    } else {
+      db.prepare(
+        `UPDATE procurement_plans
+         SET total_estimated_budget = ?,
+             rfq_items_count = ?,
+             is_budget_final = ?
+         WHERE id = ?`,
+      ).run(totalBudget, rfqCount, isFinal, planId);
+    }
+  })();
+
+  if (shouldCapturePlanSnapshot && changedCount > 0) {
+    logAudit(
+      "System SSOT",
+      "AUTO_SYNC_SSOT_PRICING",
+      "PROCUREMENT_PLAN",
+      planId,
+      `Synced ${plan.plan_code} to Pricing & Sourcing SSOT (${changedCount} line(s) updated; snapshot saved).`,
+    );
+  }
+
+  return { planId, changedCount };
 }
 
 /**
@@ -1926,29 +2185,17 @@ export function resolveProjectManufacturingContext(projectId: string): {
     });
   });
 
-  // 4. Resolve Supplier Pricing & Lead Time
+  // 4. Resolve Supplier Pricing (SSOT only — zero fallback to items.unit_price or 15000) & Lead Time
   const fallbackSupplier = db
     .prepare("SELECT id, name FROM suppliers ORDER BY name ASC LIMIT 1")
     .get() as { id: string; name: string } | undefined;
 
-  const getBestSupplier = (itemId: string, fallbackPrice: number) => {
-    const supRow = db
-      .prepare(
-        `SELECT isp.supplier_id, isp.unit_price, isp.lead_time_days as isp_lead_time_days,
-                isp.moq as isp_moq, COALESCE(isp.is_preferred, 0) as isp_is_preferred,
-                isp.order_multiple as isp_order_multiple, isp.lot_sizing_policy as isp_lot_sizing_policy,
-                s.name as supplier_name, s.lead_time_days as supplier_lead_time_days
-         FROM item_supplier_prices isp
-         JOIN suppliers s ON s.id = isp.supplier_id
-         WHERE isp.item_id = ? AND isp.unit_price > 0
-         ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC
-         LIMIT 1`,
-      )
-      .get(itemId) as any;
+  const getBestSupplier = (itemId: string, _legacyFallbackPrice?: number) => {
+    const ssot = resolveSsotPriceFromDb(itemId);
 
     const itemRow = db
       .prepare(
-        `SELECT i.unit_price, i.lead_time_days, i.moq, i.category,
+        `SELECT i.lead_time_days, i.moq, i.category,
                 COALESCE(NULLIF(i.min_stock, 0), inv.min_stock, 0) as min_stock,
                 COALESCE(i.lot_sizing_policy, 'MOQ_MULTIPLE') as lot_sizing_policy,
                 COALESCE(i.order_multiple, 1) as order_multiple,
@@ -1959,31 +2206,30 @@ export function resolveProjectManufacturingContext(projectId: string): {
       )
       .get(itemId) as any;
 
-    const resolvedPrice =
-      Number(supRow?.unit_price) ||
-      Number(fallbackPrice) ||
-      Number(itemRow?.unit_price) ||
-      15000;
     const leadTime = resolveEffectiveLeadTimeDays(
-      supRow?.isp_lead_time_days ?? supRow?.supplier_lead_time_days,
+      ssot.lead_time_days,
       itemRow?.lead_time_days,
       4,
     );
     const resolvedMoq = Math.max(
       1,
-      Number(supRow?.isp_moq) || Number(itemRow?.moq) || 1,
+      Number(ssot.moq) || Number(itemRow?.moq) || 1,
     );
     const resolvedPolicy = normalizeLotSizingPolicy(
-      supRow?.isp_lot_sizing_policy || itemRow?.lot_sizing_policy,
+      ssot.lot_sizing_policy || itemRow?.lot_sizing_policy,
     );
     const resolvedMultiple = Math.max(
       1,
-      Number(supRow?.isp_order_multiple) || Number(itemRow?.order_multiple) || 1,
+      Number(ssot.order_multiple) || Number(itemRow?.order_multiple) || 1,
     );
     const resolvedFixedLot = Math.max(0, Number(itemRow?.fixed_lot_qty) || 0);
 
     return {
-      unit_price: resolvedPrice,
+      unit_price: ssot.is_rfq ? 0 : ssot.unit_price,
+      is_rfq: ssot.is_rfq,
+      price_source: ssot.price_source,
+      price_as_of: ssot.price_as_of,
+      price_remark: ssot.remark,
       lead_time_days: leadTime,
       moq: resolvedMoq,
       lot_sizing_policy: resolvedPolicy,
@@ -1991,8 +2237,10 @@ export function resolveProjectManufacturingContext(projectId: string): {
       fixed_lot_qty: resolvedFixedLot,
       min_stock: Math.max(0, Number(itemRow?.min_stock || 0)),
       category: String(itemRow?.category || "RAW_MATERIAL"),
-      supplier_id: supRow?.supplier_id || fallbackSupplier?.id || null,
-      supplier_name: supRow?.supplier_name || fallbackSupplier?.name || null,
+      supplier_id: ssot.supplier_id || fallbackSupplier?.id || null,
+      supplier_name:
+        ssot.supplier_name ||
+        (ssot.is_rfq ? "RFQ Pending Quote" : fallbackSupplier?.name || null),
     };
   };
 
@@ -2105,7 +2353,10 @@ export function resolveProjectManufacturingContext(projectId: string): {
          COALESCE(pri.spec, i.spec, '') as spec,
          COALESCE(i.uom, 'PCS') as uom,
          pri.qty,
-         COALESCE(pri.unit_price, i.unit_price, 0) as unit_price,
+         COALESCE(
+           (SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1),
+           0
+         ) as unit_price,
          pri.expected_delivery_date
        FROM pr_items pri
        JOIN purchase_requests pr ON pri.pr_id = pr.id
@@ -2442,7 +2693,7 @@ export function resolveProjectManufacturingContext(projectId: string): {
     if (candidateQtyToPlan > 0) {
       const itemMeta = db
         .prepare(
-          "SELECT item_code, name, category, dimension, spec, uom, unit_price FROM items WHERE id = ?",
+          "SELECT item_code, name, category, dimension, spec, uom FROM items WHERE id = ?",
         )
         .get(itemIdStr) as any;
 
@@ -2458,7 +2709,7 @@ export function resolveProjectManufacturingContext(projectId: string): {
         spec: b.spec || itemMeta?.spec || "",
         uom: b.uom || itemMeta?.uom || "PCS",
         qty: candidateQtyToPlan,
-        unit_price: Number(itemMeta?.unit_price || 0),
+        unit_price: 0,
         expected_delivery_date: null,
         source_origin: "BOM_MRP" as const,
       });
@@ -2666,6 +2917,10 @@ export function resolveProjectManufacturingContext(projectId: string): {
         net_shortage_qty: splitQty,
         source_origin: row.source_origin || "PR_QUEUE",
         unit_price: supInfo.unit_price,
+        is_rfq: supInfo.is_rfq,
+        price_source: supInfo.price_source,
+        price_as_of: supInfo.price_as_of,
+        price_remark: supInfo.price_remark,
         lead_time_days: supInfo.lead_time_days,
         moq: supInfo.moq,
         lot_sizing_policy: supInfo.lot_sizing_policy,
@@ -2832,15 +3087,33 @@ export function buildManufacturingWaveSimulation(params: {
   };
 
   const totalWotLots = Math.max(1, masterSchedule.total_wot_lots);
-  const defaultLotsPerWave = Math.max(
+
+  const maxLeadTimeForProject = items.length > 0
+    ? Math.max(...items.map((it) => Number(it.lead_time_days || 4)))
+    : 4;
+
+  const optimalWavePlan = suggestOptimalWaveCount({
+    projectQty: masterSchedule.target_order_qty,
+    masterLotSize: masterSchedule.master_lot_size,
+    totalLeadTimeDays: maxLeadTimeForProject,
+    stationCount: stationClusters.length,
+    bomItemsCount: items.length,
+    workingDaysUntilNeed: workingDaysBetweenIso(
+      todayIsoSim,
+      masterSchedule.master_start_date,
+    ),
+  });
+
+  const optimalWaves = optimalWavePlan.optimalWaveCount;
+  const calculatedLotsPerWave = Math.max(
     1,
-    Math.ceil(totalWotLots / Math.min(3, Math.max(1, totalWotLots))),
+    Math.ceil(totalWotLots / optimalWaves),
   );
   const wotLotsPerWave = Math.max(
     1,
     Math.min(
       totalWotLots,
-      Number(params.wot_lots_per_wave) || defaultLotsPerWave,
+      Number(params.wot_lots_per_wave) || calculatedLotsPerWave,
     ),
   );
 
@@ -2935,6 +3208,7 @@ export function buildManufacturingWaveSimulation(params: {
     );
 
     if (existing) {
+      const uomClass = resolveUomClass(item.uom, item.uom_class);
       const nextNetQty = Number(
         (Number(existing.net_required_qty ?? existing.allocated_wave_qty) + cleanQty).toFixed(4),
       );
@@ -2945,20 +3219,22 @@ export function buildManufacturingWaveSimulation(params: {
         orderMultipleRaw: item.order_multiple,
         fixedLotQtyRaw: item.fixed_lot_qty,
       });
-      existing.net_required_qty = nextNetQty;
+      existing.uom_class = uomClass;
+      existing.net_required_qty = roundQtyByUom(nextNetQty, uomClass);
       existing.moq = Math.max(1, Number(item.moq || 1));
       existing.lot_sizing_policy = lotRes.effectivePolicy;
       existing.order_multiple = Math.max(1, Number(item.order_multiple || 1));
       existing.fixed_lot_qty = Math.max(0, Number(item.fixed_lot_qty || 0));
       existing.moq_surplus_qty = lotRes.surplusQty;
-      existing.allocated_wave_qty = lotRes.orderedQty;
-      existing.subtotal_cost = Math.round(
-        existing.allocated_wave_qty * item.unit_price,
-      );
+      existing.allocated_wave_qty = roundQtyByUom(lotRes.orderedQty, uomClass);
+      existing.subtotal_cost = item.is_rfq
+        ? 0
+        : Math.round(existing.allocated_wave_qty * item.unit_price);
       if (itemNeedDate < existing.station_need_date) {
         existing.station_need_date = itemNeedDate;
       }
     } else {
+      const uomClass = resolveUomClass(item.uom, item.uom_class);
       const lotRes = applyLotSizingRule({
         netQtyRaw: cleanQty,
         policy: item.lot_sizing_policy,
@@ -2966,6 +3242,7 @@ export function buildManufacturingWaveSimulation(params: {
         orderMultipleRaw: item.order_multiple,
         fixedLotQtyRaw: item.fixed_lot_qty,
       });
+      const roundedOrderedQty = roundQtyByUom(lotRes.orderedQty, uomClass);
       bucket.items.push({
         id: `PPI-SIM-${bucket.items.length + 1}-${Math.random().toString(36).substring(2, 6)}`,
         wave_number: 1,
@@ -2976,6 +3253,7 @@ export function buildManufacturingWaveSimulation(params: {
         dimension: item.dimension,
         spec: item.spec,
         uom: item.uom,
+        uom_class: uomClass,
         total_project_qty: item.qty,
         bom_required_qty: item.bom_required_qty,
         gross_bom_qty: item.gross_bom_qty ?? item.bom_required_qty,
@@ -2990,16 +3268,20 @@ export function buildManufacturingWaveSimulation(params: {
         project_allocated_qty: item.project_allocated_qty ?? 0,
         existing_pr_qty: item.existing_pr_qty ?? 0,
         net_shortage_qty: item.net_shortage_qty ?? item.qty,
-        net_required_qty: cleanQty,
+        net_required_qty: roundQtyByUom(cleanQty, uomClass),
         moq: Math.max(1, Number(item.moq || 1)),
         lot_sizing_policy: lotRes.effectivePolicy,
         order_multiple: Math.max(1, Number(item.order_multiple || 1)),
         fixed_lot_qty: Math.max(0, Number(item.fixed_lot_qty || 0)),
         moq_surplus_qty: lotRes.surplusQty,
         source_origin: item.source_origin ?? "PR_QUEUE",
-        allocated_wave_qty: lotRes.orderedQty,
+        allocated_wave_qty: roundedOrderedQty,
         unit_price: item.unit_price,
-        subtotal_cost: Math.round(lotRes.orderedQty * item.unit_price),
+        is_rfq: Boolean(item.is_rfq),
+        price_source: item.price_source || (item.unit_price > 0 ? "SUPPLIER_PRICE_MATRIX" : "RFQ_UNPRICED"),
+        price_as_of: item.price_as_of || null,
+        price_remark: item.price_remark || null,
+        subtotal_cost: item.is_rfq ? 0 : Math.round(roundedOrderedQty * item.unit_price),
         lead_time_days: item.lead_time_days,
         bom_id: item.bom_id,
         product_node_id: allocInfo.product_node_id || item.product_node_id || null,
@@ -3638,6 +3920,16 @@ export function buildManufacturingWaveSimulation(params: {
     gantt_correlation: ganttCorrelation,
     source_type: mrpSummary.source_mode,
     strategy_mode: strategyMode,
+    wave_strategy: optimalWavePlan.strategyMode,
+    wave_optimizer: optimalWavePlan,
+    schedule_source: params.wot_lots_per_wave ? "MANUAL_OVERRIDE" : "AUTO_OPTIMIZER",
+    order_deadline:
+      finalizedWaves.length > 0
+        ? finalizedWaves.reduce(
+            (minD, w) => (w.target_order_date < minD ? w.target_order_date : minD),
+            finalizedWaves[0].target_order_date,
+          )
+        : masterSchedule.master_start_date,
     total_waves: finalizedWaves.length,
     wave_interval_days: avgIntervalDays,
     lead_time_buffer_days: bufferDays,
@@ -3647,6 +3939,10 @@ export function buildManufacturingWaveSimulation(params: {
     supporting_items_count: totalSupportingItems,
     total_lot_qty: totalLotQty,
     total_estimated_budget: totalEstimatedBudget,
+    rfq_items_count: Array.from(
+      new Set(sortedItems.filter((it) => it.is_rfq || Number(it.unit_price || 0) <= 0).map((it) => it.item_id)),
+    ).length,
+    is_budget_final: sortedItems.every((it) => !it.is_rfq && Number(it.unit_price || 0) > 0),
     waves: finalizedWaves,
   };
 }

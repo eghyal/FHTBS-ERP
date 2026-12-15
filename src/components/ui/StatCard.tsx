@@ -64,7 +64,7 @@ export const StatCard = memo(function StatCard({
   return (
     <div
       className={cn(
-        "cv-card rounded-xl sm:rounded-2xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-stone-900 p-3 sm:p-3.5 shadow-2xs transition-all hover:shadow-xs flex flex-col justify-between",
+        "cv-card rounded-xl sm:rounded-2xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-stone-900 p-3 sm:p-3.5 shadow-2xs transition-[transform,opacity,background-color,border-color,box-shadow] hover:shadow-xs flex flex-col justify-between",
         className,
       )}
       {...props}

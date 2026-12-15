@@ -14,41 +14,108 @@ import {
   workingDaysBetweenIso,
 } from "@/utils/procurementCalculator";
 
+const MAX_DATE_CACHE = 4096;
+const epochDayCache = new Map<string, number>();
+const addDaysCache = new Map<string, string>();
+const shortDateCache = new Map<string, string>();
+const weekdayCache = new Map<string, number>();
+
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+function setBounded<K, V>(map: Map<K, V>, key: K, val: V): void {
+  if (map.size >= MAX_DATE_CACHE) {
+    const firstKey = map.keys().next().value;
+    if (firstKey !== undefined) map.delete(firstKey);
+  }
+  map.set(key, val);
+}
+
+/**
+ * Parses an ISO YYYY-MM-DD prefix into UTC epoch days with caching to avoid
+ * repeated `new Date()` allocations inside Gantt math & render loops.
+ */
+export function getEpochDay(iso?: string | null): number {
+  if (!iso) return NaN;
+  const key = String(iso).slice(0, 10);
+  const cached = epochDayCache.get(key);
+  if (cached !== undefined) return cached;
+
+  const parts = key.split("-");
+  if (parts.length === 3) {
+    const y = Number(parts[0]);
+    const m = Number(parts[1]);
+    const d = Number(parts[2]);
+    if (Number.isFinite(y) && Number.isFinite(m) && Number.isFinite(d)) {
+      const epochDay = Math.floor(Date.UTC(y, m - 1, d) / 86400000);
+      setBounded(epochDayCache, key, epochDay);
+      return epochDay;
+    }
+  }
+
+  const parsed = new Date(`${key}T00:00:00Z`);
+  if (isNaN(parsed.getTime())) return NaN;
+  const epochDay = Math.floor(parsed.getTime() / 86400000);
+  setBounded(epochDayCache, key, epochDay);
+  return epochDay;
+}
+
 export function addDays(iso: string, days: number): string {
-  const d = new Date(`${String(iso).slice(0, 10)}T00:00:00Z`);
-  if (isNaN(d.getTime())) return iso;
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().split("T")[0];
+  const baseKey = String(iso).slice(0, 10);
+  const cacheKey = `${baseKey}|${days}`;
+  const cached = addDaysCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+
+  const baseEpochDay = getEpochDay(baseKey);
+  if (!Number.isFinite(baseEpochDay)) return iso;
+  const d = new Date((baseEpochDay + days) * 86400000);
+  const res = d.toISOString().split("T")[0];
+  setBounded(addDaysCache, cacheKey, res);
+  return res;
 }
 
 export function daysDiff(startIso: string, endIso: string): number {
-  const s = new Date(`${String(startIso).slice(0, 10)}T00:00:00Z`);
-  const e = new Date(`${String(endIso).slice(0, 10)}T00:00:00Z`);
-  if (isNaN(s.getTime()) || isNaN(e.getTime())) return 0;
-  return Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24));
+  const s = getEpochDay(startIso);
+  const e = getEpochDay(endIso);
+  if (!Number.isFinite(s) || !Number.isFinite(e)) return 0;
+  return e - s;
 }
 
 export function formatShortDate(iso?: string | null): string {
   if (!iso) return "—";
   const clean = String(iso).slice(0, 10);
+  const cached = shortDateCache.get(clean);
+  if (cached !== undefined) return cached;
+
   const parts = clean.split("-");
   if (parts.length !== 3) return clean;
-  const months = [
-    "Jan",
-    "Feb",
-    "Mar",
-    "Apr",
-    "May",
-    "Jun",
-    "Jul",
-    "Aug",
-    "Sep",
-    "Oct",
-    "Nov",
-    "Dec",
-  ];
   const mIdx = Math.max(0, Math.min(11, Number(parts[1]) - 1));
-  return `${parts[2]} ${months[mIdx]}`;
+  const res = `${parts[2]} ${SHORT_MONTHS[mIdx]}`;
+  setBounded(shortDateCache, clean, res);
+  return res;
+}
+
+function getUtcWeekday(iso: string): number {
+  const cached = weekdayCache.get(iso);
+  if (cached !== undefined) return cached;
+  const ep = getEpochDay(iso);
+  if (!Number.isFinite(ep)) return 1;
+  // 1970-01-01 (epochDay 0) was Thursday (4)
+  const dow = (((ep + 4) % 7) + 7) % 7;
+  setBounded(weekdayCache, iso, dow);
+  return dow;
 }
 
 export function computeTimelineBounds(
@@ -58,39 +125,42 @@ export function computeTimelineBounds(
   masterStartDate?: string | null,
   masterEndDate?: string | null,
 ) {
-  const allDates: string[] = [
-    todayIso,
-    masterStartDate ? String(masterStartDate).slice(0, 10) : todayIso,
-    masterEndDate ? String(masterEndDate).slice(0, 10) : todayIso,
-  ];
+  let minDate = todayIso;
+  let maxDate = addDays(todayIso, 20);
+
+  const consider = (d?: string | null) => {
+    if (!d) return;
+    const clean = String(d).slice(0, 10);
+    if (!clean) return;
+    if (clean < minDate) minDate = clean;
+    if (clean > maxDate) maxDate = clean;
+  };
+
+  if (masterStartDate) consider(masterStartDate);
+  if (masterEndDate) consider(masterEndDate);
 
   waves.forEach((w) => {
     const eff = getEffectiveWaveDates(w);
-    if (eff.orderDate) allDates.push(eff.orderDate);
-    if (eff.arrivalDate) allDates.push(eff.arrivalDate);
-    if (w.qc_ready_date) allDates.push(w.qc_ready_date);
-    if (w.production_need_date) allDates.push(w.production_need_date);
+    if (eff.orderDate) consider(eff.orderDate);
+    if (eff.arrivalDate) consider(eff.arrivalDate);
+    if (w.qc_ready_date) consider(w.qc_ready_date);
+    if (w.production_need_date) consider(w.production_need_date);
     const pEnd =
       w.process_end_date ||
       addDays(
         w.production_need_date || todayIso,
         Number(w.process_duration_days || 3),
       );
-    allDates.push(pEnd);
+    consider(pEnd);
     (w.items || []).forEach((it) => {
       const itemOrder = addDays(
         eff.arrivalDate || todayIso,
         -Number(it.lead_time_days || 4),
       );
-      allDates.push(itemOrder);
-      if (it.station_need_date) allDates.push(it.station_need_date);
+      consider(itemOrder);
+      if (it.station_need_date) consider(it.station_need_date);
     });
   });
-
-  allDates.sort();
-
-  const minDate = allDates[0] || todayIso;
-  const maxDate = allDates[allDates.length - 1] || addDays(todayIso, 20);
 
   const timelineStartIso = addDays(minDate, -2);
   const timelineEndIso = addDays(
@@ -135,20 +205,6 @@ export function computeMonthSpans(
     "November",
     "December",
   ];
-  const shortMonths = [
-    "Jan",
-    "Feb",
-    "Mar",
-    "Apr",
-    "May",
-    "Jun",
-    "Jul",
-    "Aug",
-    "Sep",
-    "Oct",
-    "Nov",
-    "Dec",
-  ];
 
   let currentYear = start.getUTCFullYear();
   let currentMonth = start.getUTCMonth();
@@ -176,7 +232,7 @@ export function computeMonthSpans(
     if (widthPct > 0.4) {
       spans.push({
         label: `${months[currentMonth]} ${currentYear}`,
-        shortLabel: `${shortMonths[currentMonth]} '${String(currentYear).slice(2)}`,
+        shortLabel: `${SHORT_MONTHS[currentMonth]} '${String(currentYear).slice(2)}`,
         startPct,
         widthPct,
       });
@@ -226,8 +282,7 @@ export function computeDayTicks(
   for (let d = 0; d <= totalSpanDays; d += stepDays) {
     const tickIso = addDays(timelineStartIso, d);
     if (tickIso > timelineEndIso) break;
-    const dObj = new Date(`${tickIso}T00:00:00Z`);
-    const dayOfWeek = dObj.getUTCDay();
+    const dayOfWeek = getUtcWeekday(tickIso);
     const parts = tickIso.split("-");
     const dayNum = parts[2] || "01";
 
@@ -331,6 +386,7 @@ export function computeCashflowSummary(
     0,
   );
   let cumulative = 0;
+  let peakWave: CashflowSummaryData["peakWave"] = null;
   const waveOutlays = waves.map((w) => {
     const eff = getEffectiveWaveDates(w);
     const cost = Number(w.estimated_cost || 0);
@@ -338,7 +394,7 @@ export function computeCashflowSummary(
     const sharePct = totalBudget > 0 ? Math.round((cost / totalBudget) * 100) : 0;
     const cumPct =
       totalBudget > 0 ? Math.round((cumulative / totalBudget) * 100) : 0;
-    return {
+    const item = {
       waveNumber: w.wave_number,
       stationFocus: w.station_focus,
       orderDate: eff.orderDate,
@@ -350,7 +406,10 @@ export function computeCashflowSummary(
       orderPct: getPct(eff.orderDate),
       arrivalPct: getPct(eff.arrivalDate),
     };
+    if (!peakWave || item.cost > peakWave.cost) {
+      peakWave = item;
+    }
+    return item;
   });
-  const peakWave = [...waveOutlays].sort((a, b) => b.cost - a.cost)[0] || null;
   return { totalBudget, waveOutlays, peakWave };
 }

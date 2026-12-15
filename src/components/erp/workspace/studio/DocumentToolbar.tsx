@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   FileText,
   Files,
+  Stamp,
   AlignLeft,
   Copy,
   ChevronUp,
@@ -182,6 +183,7 @@ export const StudioToolbar = React.memo(function StudioToolbar({
     performAutosave,
     reloadLatestFromServer,
     forceTakeEditLock,
+    onOpenStampTransfer,
   } = state;
 
   const {
@@ -627,6 +629,24 @@ export const StudioToolbar = React.memo(function StudioToolbar({
               <span>{isExportingPdf ? "PDF…" : "PDF"}</span>
             </button>
           </div>
+
+          {onOpenStampTransfer && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenStampTransfer({
+                  title: docTitle,
+                  content: blocksRef.current,
+                  layout_preset: layoutPreset,
+                });
+              }}
+              className="px-2.5 py-1 rounded-md text-[11px] font-bold text-amber-950 bg-amber-50 border border-amber-300 hover:bg-amber-100 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors shadow-2xs"
+              title="Shift to Stamp it! Studio"
+            >
+              <Stamp className="w-3.5 h-3.5 text-amber-700" />
+              <span className="hidden sm:inline">Stamp it!</span>
+            </button>
+          )}
 
           <div className="h-4 w-px bg-stone-200 hidden sm:block" />
 

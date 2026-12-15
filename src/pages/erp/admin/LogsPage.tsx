@@ -1,5 +1,5 @@
 import { apiFetch } from "@/utils/api";
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useState, useMemo, useDeferredValue } from "react";
 import {
   Search,
   User,
@@ -99,14 +99,16 @@ export default function Logs() {
     };
   }, [logs]);
 
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+
   const filteredLogs = useMemo(
     () =>
       logs.filter((log) => {
         if (resourceFilter !== "ALL" && log.resource_type !== resourceFilter) {
           return false;
         }
-        if (!searchQuery.trim()) return true;
-        const q = searchQuery.toLowerCase();
+        if (!deferredSearchQuery.trim()) return true;
+        const q = deferredSearchQuery.toLowerCase();
         return (
           log.user_email?.toLowerCase().includes(q) ||
           log.action?.toLowerCase().includes(q) ||
@@ -115,12 +117,12 @@ export default function Logs() {
           log.resource_type?.toLowerCase().includes(q)
         );
       }),
-    [logs, searchQuery, resourceFilter],
+    [logs, deferredSearchQuery, resourceFilter],
   );
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, resourceFilter]);
+  }, [deferredSearchQuery, resourceFilter]);
 
   const totalPages = Math.ceil(filteredLogs.length / itemsPerPage);
   const paginatedLogs = useMemo(() => {

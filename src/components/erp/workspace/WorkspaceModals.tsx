@@ -15,6 +15,8 @@ import {
   ShieldAlert,
   ShieldCheck,
   Undo2,
+  Stamp,
+  ExternalLink,
 } from "lucide-react";
 import { Button, Modal } from "@/components/ui";
 import { ConfirmModal } from "@/components/shared/ConfirmModal";
@@ -53,6 +55,7 @@ export interface WorkspaceModalsProps {
   handleArchiveDocument: (doc: WorkspaceDocument) => void;
   handleDownloadDocx: (doc: WorkspaceDocument) => void;
   handleDownloadPdf: (doc: WorkspaceDocument) => void;
+  onStampTransfer?: (doc: WorkspaceDocument) => void;
   isProcessingAction: boolean;
   isExportingPreviewPdf: boolean;
 
@@ -103,6 +106,7 @@ export const WorkspaceModals = React.memo(function WorkspaceModals({
   handleArchiveDocument,
   handleDownloadDocx,
   handleDownloadPdf,
+  onStampTransfer,
   isProcessingAction,
   isExportingPreviewPdf,
   authorizeTargetDoc,
@@ -408,9 +412,10 @@ export const WorkspaceModals = React.memo(function WorkspaceModals({
                     </Button>
                   )}
 
-                {/* Draft / Revision Edit in Studio for Document Creator */}
+                {/* Draft / Revision / Pending Stamp Edit in Studio for Document Creator */}
                 {(previewDoc.status === "DRAFT" ||
-                  previewDoc.status === "REVISION_REQUIRED") &&
+                  previewDoc.status === "REVISION_REQUIRED" ||
+                  previewDoc.status === "PENDING_STAMP") &&
                   isDocOwner(previewDoc) && (
                     <Button
                       variant="primary"
@@ -430,6 +435,33 @@ export const WorkspaceModals = React.memo(function WorkspaceModals({
                           : "Continue in Studio"}
                     </Button>
                   )}
+
+                {/* Unified Stamp it! Studio Handoff & Linked Stamped PDF */}
+                {(previewDoc.stamped_pdf_url || previewDoc.stamped_pdf_asset_id) && (
+                  <a
+                    href={
+                      previewDoc.stamped_pdf_url ||
+                      `/api/media/${previewDoc.stamped_pdf_asset_id}`
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100 text-xs font-bold transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>{isId ? "Lihat PDF Berstempel" : "Stamped PDF"}</span>
+                  </a>
+                )}
+
+                {onStampTransfer && previewDoc.status !== "ARCHIVED" && (
+                  <Button
+                    variant="amber_soft"
+                    size="sm"
+                    onClick={() => onStampTransfer(previewDoc)}
+                    leftIcon={<Stamp className="w-4 h-4" />}
+                  >
+                    {isId ? "Buka di Stamp it!" : "Stamp it! Studio"}
+                  </Button>
+                )}
 
                 {/* Approved Actions: Clone Revision & Archive */}
                 {previewDoc.status === "APPROVED" && isDocOwner(previewDoc) && (

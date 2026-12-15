@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo, startTransition } from "react";
 import { Link } from "react-router-dom";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { ClosingReminderBanner } from "@/components/erp/finance/ClosingReminderBanner";
@@ -32,6 +32,10 @@ import {
   TableCell,
   TableEmpty,
 } from "@/components/ui/Table";
+import {
+  useVirtualTableRows,
+  VirtualSpacerRow,
+} from "@/components/ui/VirtualizedTable";
 
 interface JournalEntry {
   id: string;
@@ -474,9 +478,34 @@ export default function GeneralLedger() {
     }
   };
 
-  const filteredCoa = coaList.filter((item) => {
-    if (coaCategoryFilter === "ALL") return true;
-    return item.category.toUpperCase() === coaCategoryFilter;
+  const filteredCoa = useMemo(
+    () =>
+      coaList.filter((item) => {
+        if (coaCategoryFilter === "ALL") return true;
+        return item.category.toUpperCase() === coaCategoryFilter;
+      }),
+    [coaList, coaCategoryFilter]
+  );
+
+  const journalsVirtual = useVirtualTableRows({
+    count: journals.length,
+    estimateSize: 56,
+    overscan: 8,
+    threshold: 40,
+  });
+
+  const tbVirtual = useVirtualTableRows({
+    count: trialBalance.length,
+    estimateSize: 44,
+    overscan: 8,
+    threshold: 40,
+  });
+
+  const coaVirtual = useVirtualTableRows({
+    count: filteredCoa.length,
+    estimateSize: 48,
+    overscan: 8,
+    threshold: 40,
   });
 
   return (
@@ -518,7 +547,7 @@ export default function GeneralLedger() {
       {/* Navigation Tabs */}
       <div className="flex border-b border-stone-200 space-x-6 text-xs font-bold uppercase tracking-wider overflow-x-auto">
         <button
-          onClick={() => setActiveTab("JOURNALS")}
+          onClick={() => startTransition(() => setActiveTab("JOURNALS"))}
           className={`pb-3 border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
             activeTab === "JOURNALS"
               ? "border-stone-900 text-stone-900"
@@ -533,7 +562,7 @@ export default function GeneralLedger() {
         </button>
 
         <button
-          onClick={() => setActiveTab("TRIAL_BALANCE")}
+          onClick={() => startTransition(() => setActiveTab("TRIAL_BALANCE"))}
           className={`pb-3 border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
             activeTab === "TRIAL_BALANCE"
               ? "border-stone-900 text-stone-900"
@@ -545,7 +574,7 @@ export default function GeneralLedger() {
         </button>
 
         <button
-          onClick={() => setActiveTab("PERIODS")}
+          onClick={() => startTransition(() => setActiveTab("PERIODS"))}
           className={`pb-3 border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
             activeTab === "PERIODS"
               ? "border-stone-900 text-stone-900"
@@ -560,7 +589,7 @@ export default function GeneralLedger() {
         </button>
 
         <button
-          onClick={() => setActiveTab("COA")}
+          onClick={() => startTransition(() => setActiveTab("COA"))}
           className={`pb-3 border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
             activeTab === "COA"
               ? "border-stone-900 text-stone-900"
@@ -577,7 +606,7 @@ export default function GeneralLedger() {
 
       {/* TAB 1: JOURNAL ENTRIES */}
       {activeTab === "JOURNALS" && (
-        <div className="space-y-4">
+        <div className="cv-tab-panel space-y-4">
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white p-4 rounded-xl border border-stone-200 shadow-xs">
             <form
               onSubmit={handleSearchSubmit}
@@ -618,7 +647,11 @@ export default function GeneralLedger() {
           </div>
 
           <div className="bg-white rounded-xl border border-stone-200 shadow-xs overflow-hidden">
-            <Table>
+            <Table
+              wrapperRef={journalsVirtual.isVirtualized ? journalsVirtual.scrollRef : undefined}
+              wrapperClassName={journalsVirtual.isVirtualized ? "max-h-[68vh] overflow-y-auto" : undefined}
+              preventLenis={journalsVirtual.isVirtualized}
+            >
               <TableHeader>
                 <TableRow>
                   <TableHead>Entry Number & Date</TableHead>
@@ -630,12 +663,28 @@ export default function GeneralLedger() {
                   <TableHead className="text-center">Details</TableHead>
                 </TableRow>
               </TableHeader>
-              <TableBody>
+              <TableBody disableRowContainment={journalsVirtual.isVirtualized}>
                 {journals.length === 0 ? (
                   <TableEmpty
                     colSpan={7}
                     message="No journal entries found matching current filter."
                   />
+                ) : journalsVirtual.isVirtualized ? (
+                  <>
+                    <VirtualSpacerRow height={journalsVirtual.paddingTop} colSpan={7} />
+                    {journalsVirtual.virtualItems.map((vRow) => {
+                      const j = journals[vRow.index];
+                      if (!j) return null;
+                      return (
+                        <JournalRow
+                          key={j.id}
+                          journal={j}
+                          onSelect={setSelectedJournal}
+                        />
+                      );
+                    })}
+                    <VirtualSpacerRow height={journalsVirtual.paddingBottom} colSpan={7} />
+                  </>
                 ) : (
                   journals.map((j) => (
                     <JournalRow
@@ -653,7 +702,7 @@ export default function GeneralLedger() {
 
       {/* TAB 2: TRIAL BALANCE */}
       {activeTab === "TRIAL_BALANCE" && (
-        <div className="space-y-4">
+        <div className="cv-tab-panel space-y-4">
           <div className="bg-white p-4 rounded-xl border border-stone-200 shadow-xs flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
             <div>
               <h3 className="font-semibold text-stone-900 text-sm">
@@ -705,7 +754,11 @@ export default function GeneralLedger() {
           </div>
 
           <div className="bg-white rounded-xl border border-stone-200 shadow-xs overflow-hidden">
-            <Table>
+            <Table
+              wrapperRef={tbVirtual.isVirtualized ? tbVirtual.scrollRef : undefined}
+              wrapperClassName={tbVirtual.isVirtualized ? "max-h-[68vh] overflow-y-auto" : undefined}
+              preventLenis={tbVirtual.isVirtualized}
+            >
               <TableHeader>
                 <TableRow>
                   <TableHead>Account Code</TableHead>
@@ -716,12 +769,22 @@ export default function GeneralLedger() {
                   <TableHead className="text-right">Credit Balance</TableHead>
                 </TableRow>
               </TableHeader>
-              <TableBody>
+              <TableBody disableRowContainment={tbVirtual.isVirtualized}>
                 {trialBalance.length === 0 ? (
                   <TableEmpty
                     colSpan={6}
                     message="No balances recorded in current ledger."
                   />
+                ) : tbVirtual.isVirtualized ? (
+                  <>
+                    <VirtualSpacerRow height={tbVirtual.paddingTop} colSpan={6} />
+                    {tbVirtual.virtualItems.map((vRow) => {
+                      const item = trialBalance[vRow.index];
+                      if (!item) return null;
+                      return <TrialBalanceRow key={item.code} item={item} />;
+                    })}
+                    <VirtualSpacerRow height={tbVirtual.paddingBottom} colSpan={6} />
+                  </>
                 ) : (
                   trialBalance.map((item) => (
                     <TrialBalanceRow key={item.code} item={item} />
@@ -735,7 +798,7 @@ export default function GeneralLedger() {
 
       {/* TAB 3: ACCOUNTING PERIODS */}
       {activeTab === "PERIODS" && (
-        <div className="space-y-4">
+        <div className="cv-tab-panel space-y-4">
           <div className="bg-white rounded-xl border border-stone-200 shadow-xs overflow-hidden">
             <Table>
               <TableHeader>
@@ -772,7 +835,7 @@ export default function GeneralLedger() {
 
       {/* TAB 4: CHART OF ACCOUNTS */}
       {activeTab === "COA" && (
-        <div className="space-y-4">
+        <div className="cv-tab-panel space-y-4">
           <div className="flex items-center justify-between bg-white p-3.5 rounded-xl border border-stone-200 shadow-xs">
             <span className="text-xs font-semibold text-stone-700">
               Account Classification
@@ -784,7 +847,7 @@ export default function GeneralLedger() {
                     key={cat}
                     size="xs"
                     variant={coaCategoryFilter === cat ? "primary" : "ghost"}
-                    onClick={() => setCoaCategoryFilter(cat)}
+                    onClick={() => startTransition(() => setCoaCategoryFilter(cat))}
                   >
                     {cat}
                   </Button>
@@ -794,7 +857,11 @@ export default function GeneralLedger() {
           </div>
 
           <div className="bg-white rounded-xl border border-stone-200 shadow-xs overflow-hidden">
-            <Table>
+            <Table
+              wrapperRef={coaVirtual.isVirtualized ? coaVirtual.scrollRef : undefined}
+              wrapperClassName={coaVirtual.isVirtualized ? "max-h-[68vh] overflow-y-auto" : undefined}
+              preventLenis={coaVirtual.isVirtualized}
+            >
               <TableHeader>
                 <TableRow>
                   <TableHead>Account Code</TableHead>
@@ -807,10 +874,22 @@ export default function GeneralLedger() {
                   </TableHead>
                 </TableRow>
               </TableHeader>
-              <TableBody>
-                {filteredCoa.map((a) => (
-                  <CoaRow key={a.id} account={a} />
-                ))}
+              <TableBody disableRowContainment={coaVirtual.isVirtualized}>
+                {coaVirtual.isVirtualized ? (
+                  <>
+                    <VirtualSpacerRow height={coaVirtual.paddingTop} colSpan={6} />
+                    {coaVirtual.virtualItems.map((vRow) => {
+                      const a = filteredCoa[vRow.index];
+                      if (!a) return null;
+                      return <CoaRow key={a.id} account={a} />;
+                    })}
+                    <VirtualSpacerRow height={coaVirtual.paddingBottom} colSpan={6} />
+                  </>
+                ) : (
+                  filteredCoa.map((a) => (
+                    <CoaRow key={a.id} account={a} />
+                  ))
+                )}
               </TableBody>
             </Table>
           </div>

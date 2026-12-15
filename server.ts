@@ -283,12 +283,24 @@ app.get(
   (_req, res) => {
     if (fs.existsSync(logoPath)) {
       res.setHeader("Content-Type", "image/png");
-      res.setHeader("Cache-Control", "public, max-age=86400");
+      res.setHeader("Cache-Control", "public, max-age=604800, stale-while-revalidate=86400");
       return res.sendFile(logoPath);
     }
     res.status(404).end();
   },
 );
+
+const publicAssetsDir = path.join(process.cwd(), "public", "assets");
+if (fs.existsSync(publicAssetsDir)) {
+  app.use(
+    "/assets/aistudio",
+    express.static(path.join(publicAssetsDir, "aistudio"), {
+      maxAge: "30d",
+      immutable: true,
+      fallthrough: true,
+    }),
+  );
+}
 
 app.use(populateUserSession);
 app.use(csrfOriginGuardMiddleware);
@@ -372,18 +384,23 @@ async function startServer() {
 
     app.use(
       express.static(distPath, {
-        maxAge: "1h",
+        maxAge: "1d",
         setHeaders: (res, filePath) => {
           if (
-            filePath.endsWith(".html") ||
             filePath.endsWith("sw.js") ||
             filePath.endsWith("registerSW.js") ||
-            filePath.endsWith(".webmanifest") ||
-            filePath.endsWith(".json")
+            filePath.endsWith(".webmanifest")
           ) {
             res.setHeader(
               "Cache-Control",
               "no-cache, no-store, must-revalidate",
+            );
+          } else if (filePath.endsWith(".html") || filePath.endsWith(".json")) {
+            res.setHeader("Cache-Control", "no-cache, must-revalidate");
+          } else if (/\.(?:webp|png|avif|ico|svg|woff2?)$/i.test(filePath)) {
+            res.setHeader(
+              "Cache-Control",
+              "public, max-age=604800, stale-while-revalidate=86400",
             );
           }
         },
@@ -398,7 +415,7 @@ async function startServer() {
       ) {
         return res.status(404).send("Not Found");
       }
-      res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+      res.setHeader("Cache-Control", "no-cache, must-revalidate");
       res.sendFile(path.join(distPath, "index.html"));
     });
   }

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -11,7 +11,8 @@ import {
 } from "recharts";
 import { formatIDR } from "@/utils/format";
 
-export default function FinanceChart({ chartData }: { chartData: any[] }) {
+const FinanceChart = memo(function FinanceChart({ chartData }: { chartData: any[] }) {
+  const animateSeries = !chartData || chartData.length <= 500;
   return (
     <ResponsiveContainer width="100%" height="100%">
       <AreaChart
@@ -38,6 +39,8 @@ export default function FinanceChart({ chartData }: { chartData: any[] }) {
           axisLine={false}
           tickLine={false}
           tick={{ fontSize: 12, fill: "#78716c" }}
+          interval="preserveStartEnd"
+          minTickGap={24}
           dy={10}
         />
         <YAxis
@@ -65,6 +68,7 @@ export default function FinanceChart({ chartData }: { chartData: any[] }) {
           strokeWidth={3}
           fillOpacity={1}
           fill="url(#colorRev)"
+          isAnimationActive={animateSeries}
         />
         <Area
           type="monotone"
@@ -74,8 +78,11 @@ export default function FinanceChart({ chartData }: { chartData: any[] }) {
           strokeWidth={3}
           fillOpacity={1}
           fill="url(#colorCogs)"
+          isAnimationActive={animateSeries}
         />
       </AreaChart>
     </ResponsiveContainer>
   );
-}
+});
+
+export default FinanceChart;

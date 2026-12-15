@@ -1,4 +1,5 @@
 import { Router } from "express";
+import crypto from "crypto";
 import db from "../../db/database.ts";
 import { outboxService } from "../../services/outboxService.ts";
 import { type AuthenticatedRequest } from "../../middleware/auth.ts";
@@ -80,9 +81,14 @@ const handleSubmitApproval = (req: any, res: any) => {
       return res.status(400).json({ error: `Cannot submit an already ${existing.status} document.` });
     }
 
-    if (existing.status !== "DRAFT" && existing.status !== "REVISION_REQUIRED") {
+    if (
+      existing.status !== "DRAFT" &&
+      existing.status !== "REVISION_REQUIRED" &&
+      existing.status !== "PENDING_STAMP" &&
+      existing.status !== "STAMPED"
+    ) {
       return res.status(400).json({
-        error: `Cannot submit document from status '${existing.status}'. Must be DRAFT or REVISION_REQUIRED.`,
+        error: `Cannot submit document from status '${existing.status}'. Must be DRAFT, REVISION_REQUIRED, PENDING_STAMP, or STAMPED.`,
       });
     }
 
@@ -1763,6 +1769,304 @@ const handleExportPdf = (req: any, res: any) => {
 
 documentWorkflowExportRouter.get("/api/workspace-documents/:id/export/pdf", handleExportPdf);
 documentWorkflowExportRouter.post("/api/workspace-documents/:id/export/pdf", handleExportPdf);
+
+// 19B. Workspace-to-Stamp Studio Handoff Helpers & Endpoints
+function executePrepareStampForDoc(params: {
+  doc: any;
+  authReq: AuthenticatedRequest;
+  titleOverride?: string;
+  layoutPresetOverride?: string;
+  customWidthOverride?: number | null;
+  customHeightOverride?: number | null;
+  contentOverride?: any[];
+  intent?: string;
+  targetRoleOverride?: string;
+  markPendingStamp?: boolean;
+}) {
+  const { doc, authReq } = params;
+  let parsedBlocks: any[] = [];
+  if (Array.isArray(params.contentOverride) && params.contentOverride.length > 0) {
+    parsedBlocks = params.contentOverride;
+  } else {
+    try {
+      parsedBlocks = JSON.parse(doc.content_json || "[]");
+    } catch (_) {}
+  }
+
+  const effectiveTitle = params.titleOverride || doc.title;
+  const effectivePreset = params.layoutPresetOverride || doc.layout_preset || "A4_PORTRAIT";
+  const effectiveCustomW = params.customWidthOverride ?? doc.custom_width_mm;
+  const effectiveCustomH = params.customHeightOverride ?? doc.custom_height_mm;
+
+  const pdfArtifact = generateDeterministicPdfBuffer({
+    id: doc.id,
+    document_code: doc.document_code,
+    title: effectiveTitle,
+    document_type: doc.document_type,
+    department: doc.department,
+    layout_preset: effectivePreset,
+    custom_width_mm: effectiveCustomW,
+    custom_height_mm: effectiveCustomH,
+    status: doc.status,
+    authorization_department: doc.authorization_department,
+    authorization_role: doc.authorization_role,
+    approved_by: doc.approved_by,
+    approved_at: doc.approved_at,
+    blocks: parsedBlocks,
+  });
+
+  const assetId = `MED-${Date.now()}-${crypto.randomBytes(6).toString("hex").toUpperCase()}`;
+  const filename = `${doc.document_code}_clean.pdf`;
+  const createdAt = new Date().toISOString();
+
+  db.prepare(`
+    INSERT INTO media_assets (id, filename, mime_type, size_bytes, data_base64, prefix, created_at)
+    VALUES (?, ?, 'application/pdf', ?, ?, 'stamp_source_pdf', ?)
+  `).run(
+    assetId,
+    filename,
+    pdfArtifact.buffer.length,
+    Buffer.from(pdfArtifact.buffer).toString("base64"),
+    createdAt
+  );
+
+  const actorUserId = authReq.userId || authReq.user?.id || "system";
+  const actorUsername = authReq.username || authReq.user?.username || "system";
+  const actorRole = authReq.userRole || authReq.user?.role || "STAFF";
+  const normalizedIntent = String(params.intent || "STAMP").trim().toUpperCase();
+  const canTransitionToPendingStamp =
+    params.markPendingStamp &&
+    (doc.status === "DRAFT" || doc.status === "REVISION_REQUIRED");
+  const nextStatus = canTransitionToPendingStamp ? "PENDING_STAMP" : doc.status;
+
+  if (canTransitionToPendingStamp || params.intent) {
+    db.prepare(`
+      UPDATE workspace_documents
+      SET status = ?,
+          stamp_intent = ?,
+          updated_at = ?
+      WHERE id = ?
+    `).run(nextStatus, normalizedIntent, createdAt, doc.id);
+  }
+
+  recordDocumentEvent({
+    documentId: doc.id,
+    actorUserId,
+    actorUsername,
+    actorRole,
+    eventType: "SENT_TO_STAMP_STUDIO",
+    fromStatus: doc.status,
+    toStatus: nextStatus,
+    note: `Generated clean PDF (${filename}) and prepared Stamp Studio handoff (Intent: ${normalizedIntent}).`,
+    createdAt,
+  });
+
+  return {
+    assetId,
+    sourcePdfUrl: `/api/media/${assetId}`,
+    sourcePdfFilename: filename,
+    documentId: doc.id,
+    documentCode: doc.document_code,
+    title: effectiveTitle,
+    pageCount: 1,
+    targetRole: params.targetRoleOverride || doc.authorization_role || "FINANCE_MANAGER",
+    targetDept: doc.authorization_department || doc.department || "FINANCE",
+    documentStatus: nextStatus,
+    intent: normalizedIntent,
+  };
+}
+
+documentWorkflowExportRouter.post("/api/workspace-documents/:id/prepare-stamp", (req, res) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const { id } = req.params;
+    const doc: any = db.prepare("SELECT * FROM workspace_documents WHERE id = ?").get(id);
+    if (!doc) {
+      return res.status(404).json({ error: "Workspace document not found" });
+    }
+    if (!canUserReadDocument(doc, authReq)) {
+      return res.status(403).json({ error: "Forbidden: Not authorized to read this document." });
+    }
+
+    const data = executePrepareStampForDoc({
+      doc,
+      authReq,
+      titleOverride: req.body?.title,
+      layoutPresetOverride: req.body?.layout_preset,
+      customWidthOverride: req.body?.custom_width_mm,
+      customHeightOverride: req.body?.custom_height_mm,
+      contentOverride: req.body?.content,
+      intent: req.body?.intent,
+      targetRoleOverride: req.body?.targetRole,
+      markPendingStamp: req.body?.markPendingStamp !== false,
+    });
+
+    res.json({ success: true, data });
+  } catch (err: any) {
+    console.error("Error preparing stamp handoff:", err);
+    res.status(500).json({ error: err.message || "Failed to prepare PDF for Stamp Studio." });
+  }
+});
+
+documentWorkflowExportRouter.post("/api/workspace-documents/:id/handoff-stamp", (req, res) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const { id } = req.params;
+    const doc: any = db.prepare("SELECT * FROM workspace_documents WHERE id = ?").get(id);
+    if (!doc) {
+      return res.status(404).json({ error: "Workspace document not found" });
+    }
+    if (!canUserReadDocument(doc, authReq)) {
+      return res.status(403).json({ error: "Forbidden: Not authorized to hand off this document." });
+    }
+
+    const intent = String(req.body?.intent || "STAMP").trim().toUpperCase();
+    const targetRole = req.body?.targetRole || doc.authorization_role || "FINANCE_MANAGER";
+    const data = executePrepareStampForDoc({
+      doc,
+      authReq,
+      titleOverride: req.body?.title,
+      layoutPresetOverride: req.body?.layout_preset,
+      customWidthOverride: req.body?.custom_width_mm,
+      customHeightOverride: req.body?.custom_height_mm,
+      contentOverride: req.body?.content,
+      intent,
+      targetRoleOverride: targetRole,
+      markPendingStamp: true,
+    });
+
+    const returnUrl =
+      typeof req.body?.returnUrl === "string" && req.body.returnUrl.startsWith("/")
+        ? req.body.returnUrl
+        : "/document-workspace";
+
+    res.json({
+      success: true,
+      data: {
+        ...data,
+        mode:
+          req.body?.mode === "AUTHORIZED" || intent === "APPROVE"
+            ? "AUTHORIZED"
+            : "DIRECT",
+        returnUrl,
+      },
+    });
+  } catch (err: any) {
+    console.error("Error handing off document to Stamp Studio:", err);
+    res.status(500).json({ error: err.message || "Failed to hand off document to Stamp Studio." });
+  }
+});
+
+documentWorkflowExportRouter.post("/api/workspace-documents/batch-handoff-stamp", (req, res) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const documentIds: string[] = Array.isArray(req.body?.documentIds)
+      ? req.body.documentIds.map((d: any) => String(d || "").trim()).filter(Boolean)
+      : [];
+
+    if (documentIds.length === 0 || documentIds.length > 25) {
+      return res.status(400).json({ error: "Select between 1 and 25 documents for batch stamp handoff." });
+    }
+
+    const intent = String(req.body?.intent || "STAMP").trim().toUpperCase();
+    const targetRole = req.body?.targetRole;
+    const requestedMode =
+      req.body?.mode === "AUTHORIZED" || intent === "APPROVE" ? "AUTHORIZED" : "DIRECT";
+
+    const prepared: any[] = [];
+    for (const docId of documentIds) {
+      const doc: any = db.prepare("SELECT * FROM workspace_documents WHERE id = ?").get(docId);
+      if (!doc || !canUserReadDocument(doc, authReq)) continue;
+      const item = executePrepareStampForDoc({
+        doc,
+        authReq,
+        intent,
+        targetRoleOverride: targetRole || doc.authorization_role || "FINANCE_MANAGER",
+        markPendingStamp: true,
+      });
+      prepared.push({
+        ...item,
+        mode: requestedMode,
+      });
+    }
+
+    if (prepared.length === 0) {
+      return res.status(403).json({ error: "No authorized documents were eligible for stamp handoff." });
+    }
+
+    res.json({
+      success: true,
+      count: prepared.length,
+      data: prepared,
+    });
+  } catch (err: any) {
+    console.error("Error executing batch stamp handoff:", err);
+    res.status(500).json({ error: err.message || "Failed to execute batch stamp handoff." });
+  }
+});
+
+documentWorkflowExportRouter.post("/api/workspace-documents/:id/complete-stamp", (req, res) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const { id } = req.params;
+    const doc: any = db.prepare("SELECT * FROM workspace_documents WHERE id = ?").get(id);
+    if (!doc) {
+      return res.status(404).json({ error: "Workspace document not found" });
+    }
+    if (!canUserReadDocument(doc, authReq)) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
+
+    const stampJobId = req.body?.stampJobId || null;
+    const stampDocumentCode = req.body?.stampDocumentCode || null;
+    const assetId = req.body?.assetId || null;
+    const finalPdfUrl =
+      req.body?.finalPdfUrl || (assetId ? `/api/media/${assetId}` : doc.stamped_pdf_url || null);
+    const approved = Boolean(req.body?.approved);
+    const nowIso = new Date().toISOString();
+
+    let nextStatus = doc.status;
+    if (doc.status !== "APPROVED" && doc.status !== "ARCHIVED") {
+      nextStatus = approved ? "APPROVED" : "STAMPED";
+    }
+
+    db.prepare(`
+      UPDATE workspace_documents
+      SET stamp_job_id = COALESCE(?, stamp_job_id),
+          stamped_pdf_asset_id = COALESCE(?, stamped_pdf_asset_id),
+          stamped_pdf_url = COALESCE(?, stamped_pdf_url),
+          status = ?,
+          updated_at = ?
+      WHERE id = ?
+    `).run(stampJobId, assetId, finalPdfUrl, nextStatus, nowIso, id);
+
+    recordDocumentEvent({
+      documentId: id,
+      actorUserId: authReq.userId || authReq.user?.id || "system",
+      actorUsername: authReq.username || authReq.user?.username || "system",
+      actorRole: authReq.userRole || authReq.user?.role || "STAFF",
+      eventType: approved ? "STAMP_QRSIG_AUTHORIZED" : "STAMP_COMPLETED",
+      fromStatus: doc.status,
+      toStatus: nextStatus,
+      note: `Stamp job ${stampDocumentCode || stampJobId || "completed"} synced to workspace document.`,
+      createdAt: nowIso,
+    });
+
+    res.json({
+      success: true,
+      data: {
+        id,
+        status: nextStatus,
+        stamp_job_id: stampJobId,
+        stamped_pdf_asset_id: assetId,
+        stamped_pdf_url: finalPdfUrl,
+      },
+    });
+  } catch (err: any) {
+    console.error("Error completing workspace stamp callback:", err);
+    res.status(500).json({ error: err.message || "Failed to record stamp completion." });
+  }
+});
 
 // 20. Batch Mail Merge Draft Generator (Clone template per selected ERP record)
 documentWorkflowExportRouter.post("/api/workspace-documents/:id/batch-merge", (req, res) => {

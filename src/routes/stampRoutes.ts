@@ -72,8 +72,10 @@ const placementSchema = z.object({
   flipY: z.boolean().optional().default(false),
   pageNumber: z.number().int().min(1).max(500).default(1),
   applyToAll: z.boolean().default(false),
-  pageTargetMode: z.enum(["SINGLE", "ALL", "RANGE", "ODD", "EVEN"]).optional(),
+  pageTargetMode: z.enum(["SINGLE", "ALL", "RANGE", "ODD", "EVEN", "CUSTOM"]).optional(),
   pageRangeSpec: z.string().max(160).optional(),
+  selected_pages: z.array(z.number().int().min(1).max(5000)).optional(),
+  target_checklist: z.record(z.string(), z.any()).optional(),
   locked: z.boolean().optional(),
   hidden: z.boolean().optional(),
   tokenTemplate: z.string().max(240).optional(),
@@ -122,10 +124,18 @@ function ensureStampTables() {
       workflow_total_steps INTEGER DEFAULT 1,
       workflow_current_role TEXT,
       step_started_at DATETIME,
+      source_workspace_doc_id TEXT,
+      source_workspace_doc_code TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
   `);
+  try {
+    db.exec(`ALTER TABLE stamped_documents ADD COLUMN source_workspace_doc_id TEXT`);
+  } catch {}
+  try {
+    db.exec(`ALTER TABLE stamped_documents ADD COLUMN source_workspace_doc_code TEXT`);
+  } catch {}
 }
 
 function saveBinaryToMediaAssets(params: {
@@ -210,6 +220,86 @@ function parsePlacementsJson(raw: string): StampPlacement[] {
     return Array.isArray(arr) ? arr : [];
   } catch {
     return [];
+  }
+}
+
+function syncWorkspaceDocumentFromStamp(params: {
+  workspaceDocId?: string | null;
+  stampId: string;
+  stampDocCode: string;
+  stampStatus: string;
+  finalPdfAssetId?: string | null;
+  actorUsername: string;
+  actorRole: string;
+  nowIso: string;
+}) {
+  if (!params.workspaceDocId) return;
+  try {
+    const wsDoc = db
+      .prepare("SELECT id, status FROM workspace_documents WHERE id = ?")
+      .get(params.workspaceDocId) as { id: string; status: string } | undefined;
+    if (!wsDoc) return;
+
+    const finalPdfUrl = params.finalPdfAssetId ? `/api/media/${params.finalPdfAssetId}` : null;
+    let nextStatus = wsDoc.status;
+    let eventType = "SENT_TO_STAMP_STUDIO";
+    let note = `Linked stamp ${params.stampDocCode} (${params.stampStatus})`;
+
+    if (params.stampStatus === "APPROVED") {
+      if (wsDoc.status !== "ARCHIVED") {
+        nextStatus = "APPROVED";
+      }
+      eventType = "STAMP_QRSIG_AUTHORIZED";
+      note = `Linked stamp ${params.stampDocCode} authorized via Stamp Studio QRSig`;
+    } else if (params.stampStatus === "DIRECT_COMPLETED") {
+      if (wsDoc.status !== "APPROVED" && wsDoc.status !== "ARCHIVED") {
+        nextStatus = "STAMPED";
+      }
+      eventType = "STAMP_COMPLETED";
+      note = `Stamped PDF generated in Stamp Studio (${params.stampDocCode})`;
+    } else if (
+      wsDoc.status === "DRAFT" ||
+      wsDoc.status === "REVISION_REQUIRED"
+    ) {
+      nextStatus = "PENDING_STAMP";
+    }
+
+    db.prepare(`
+      UPDATE workspace_documents
+      SET stamp_job_id = ?,
+          stamped_pdf_asset_id = COALESCE(?, stamped_pdf_asset_id),
+          stamped_pdf_url = COALESCE(?, stamped_pdf_url),
+          status = ?,
+          updated_at = ?
+      WHERE id = ?
+    `).run(
+      params.stampId,
+      params.finalPdfAssetId || null,
+      finalPdfUrl,
+      nextStatus,
+      params.nowIso,
+      wsDoc.id,
+    );
+
+    db.prepare(`
+      INSERT INTO workspace_document_events (
+        id, document_id, actor_user_id, actor_username, actor_role,
+        event_type, from_status, to_status, note, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      crypto.randomUUID(),
+      wsDoc.id,
+      params.actorUsername,
+      params.actorUsername,
+      params.actorRole,
+      eventType,
+      wsDoc.status,
+      nextStatus,
+      note,
+      params.nowIso,
+    );
+  } catch (syncErr) {
+    console.warn("[StampRoutes] Failed to sync workspace document status:", syncErr);
   }
 }
 
@@ -440,6 +530,8 @@ stampRouter.post("/api/stamps/documents", requireAuth, async (req, res) => {
       placements: z.array(placementSchema).min(1),
       target_auth_role: z.string().max(64).optional().default("FINANCE_MANAGER"),
       target_auth_dept: z.string().max(64).optional(),
+      source_workspace_doc_id: z.string().max(120).optional(),
+      source_workspace_doc_code: z.string().max(80).optional(),
     });
 
     const parsed = schema.safeParse(req.body || {});
@@ -492,8 +584,9 @@ stampRouter.post("/api/stamps/documents", requireAuth, async (req, res) => {
         placements_json, target_auth_role, target_auth_dept,
         created_by_username, created_by_name,
         workflow_step_index, workflow_total_steps, workflow_current_role, step_started_at,
+        source_workspace_doc_id, source_workspace_doc_code,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       docCode,
@@ -513,9 +606,24 @@ stampRouter.post("/api/stamps/documents", requireAuth, async (req, res) => {
       1,
       body.stamp_type === "AUTHORIZED" ? targetRole : status === "DRAFT" ? "DRAFT" : "COMPLETED",
       status === "PENDING_APPROVAL" ? nowIso : null,
+      body.source_workspace_doc_id || null,
+      body.source_workspace_doc_code || null,
       nowIso,
       nowIso,
     );
+
+    if (body.source_workspace_doc_id) {
+      syncWorkspaceDocumentFromStamp({
+        workspaceDocId: body.source_workspace_doc_id,
+        stampId: id,
+        stampDocCode: docCode,
+        stampStatus: status,
+        finalPdfAssetId: finalAssetId,
+        actorUsername: actor,
+        actorRole: authReq.userRole || "STAFF",
+        nowIso,
+      });
+    }
 
     if (status === "PENDING_APPROVAL") {
       ensureWorkflowApprovalRecord({
@@ -682,6 +790,19 @@ stampRouter.put("/api/stamps/documents/:id", requireAuth, async (req, res) => {
       ).run(nowIso, existing.id);
     }
 
+    if (existing.source_workspace_doc_id) {
+      syncWorkspaceDocumentFromStamp({
+        workspaceDocId: existing.source_workspace_doc_id,
+        stampId: existing.id,
+        stampDocCode: existing.document_code,
+        stampStatus: nextStatus,
+        finalPdfAssetId: nextFinalAssetId,
+        actorUsername: actor,
+        actorRole: authReq.userRole || "STAFF",
+        nowIso,
+      });
+    }
+
     const updated = db.prepare("SELECT * FROM stamped_documents WHERE id = ?").get(existing.id) as any;
     res.json({
       success: true,
@@ -723,8 +844,9 @@ stampRouter.post("/api/stamps/documents/:id/clone-revision", requireAuth, (req, 
         placements_json, target_auth_role, target_auth_dept,
         created_by_username, created_by_name,
         workflow_step_index, workflow_total_steps, workflow_current_role,
+        source_workspace_doc_id, source_workspace_doc_code,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, 'DRAFT', ?, ?, NULL, ?, ?, ?, ?, ?, ?, 0, 1, 'DRAFT', ?, ?)`,
+      ) VALUES (?, ?, ?, ?, 'DRAFT', ?, ?, NULL, ?, ?, ?, ?, ?, ?, 0, 1, 'DRAFT', ?, ?, ?, ?)`,
     ).run(
       newId,
       newCode,
@@ -738,6 +860,8 @@ stampRouter.post("/api/stamps/documents/:id/clone-revision", requireAuth, (req, 
       existing.target_auth_dept || "FINANCE",
       actor,
       actorName,
+      existing.source_workspace_doc_id || null,
+      existing.source_workspace_doc_code || null,
       nowIso,
       nowIso,
     );
@@ -958,6 +1082,19 @@ export async function finalizeStampedDocumentWithQrSig(params: {
       }),
     );
   })();
+
+  if (doc.source_workspace_doc_id) {
+    syncWorkspaceDocumentFromStamp({
+      workspaceDocId: doc.source_workspace_doc_id,
+      stampId: doc.id,
+      stampDocCode: doc.document_code,
+      stampStatus: "APPROVED",
+      finalPdfAssetId: finalAssetId,
+      actorUsername: params.approverUsername,
+      actorRole: params.approverRole,
+      nowIso,
+    });
+  }
 
   outboxService.enqueue(db, "stamped_documents", doc.id, "UPSERT", {
     document_code: doc.document_code,

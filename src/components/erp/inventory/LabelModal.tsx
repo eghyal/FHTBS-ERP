@@ -2,7 +2,6 @@ import React, { useRef, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { QRCodeSVG } from "qrcode.react";
 import { Download, Printer, QrCode, Tag, Package, Box } from "lucide-react";
-import { toPng } from "html-to-image";
 import { useToast } from "@/contexts/ToastContext";
 
 interface WarehouseLabelModalProps {
@@ -42,6 +41,7 @@ export const WarehouseLabelModal: React.FC<WarehouseLabelModalProps> = ({
     setIsSubmitting(true);
     try {
       const element = labelCardRef.current;
+      const { toPng } = await import("html-to-image");
       const imgData = await toPng(element, {
         pixelRatio: 4,
         style: {

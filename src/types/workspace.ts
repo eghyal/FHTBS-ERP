@@ -1,7 +1,10 @@
 export type WorkspaceStatus =
   | 'DRAFT'
+  | 'PENDING_STAMP'
+  | 'STAMPED'
   | 'PENDING_APPROVAL'
   | 'APPROVED'
+  | 'EXPORTED'
   | 'REVISION_REQUIRED'
   | 'ARCHIVED';
 
@@ -116,6 +119,7 @@ export type DocBlockType =
   | 'COLUMN_BREAK'
   | 'TOC'
   | 'EQUATION'
+  | 'ERP_FIELD'
   | 'DOCUMENT_META';
 
 export type WorkspaceLayoutMode = 'PAGINATED' | 'CONTINUOUS' | 'FOCUS';
@@ -516,6 +520,16 @@ export interface DocBlock {
   footerLeftText?: string;
   footerRightText?: string;
   checklistItems?: Array<{ text: string; checked: boolean }>;
+  erpFieldMeta?: {
+    sourceType?: 'PO' | 'PROJECT' | 'QUOTATION' | 'VENDOR' | 'CUSTOMER' | 'DOC' | string;
+    entityId?: string;
+    entityCode?: string;
+    entityLabel?: string;
+    recordCode?: string;
+    recordLabel?: string;
+    syncedAt?: string;
+    fields: Array<{ key: string; label?: string; value: string }>;
+  };
 }
 
 export interface WorkspaceDocumentVersion {
@@ -560,6 +574,9 @@ export interface WorkspaceDocumentEvent {
     | 'VERSION_RESTORED'
     | 'MIGRATED_TO_DOCX'
     | 'EXPORTED_PDF'
+    | 'SENT_TO_STAMP_STUDIO'
+    | 'STAMP_COMPLETED'
+    | 'STAMP_QRSIG_AUTHORIZED'
     | string;
   eventType?: string;
   from_status?: WorkspaceStatus | null;
@@ -621,7 +638,24 @@ export interface WorkspaceDocument {
   lock_expires_at?: string | null;
   versions?: WorkspaceDocumentVersion[];
   events?: WorkspaceDocumentEvent[];
+  linked_stamps?: LinkedStampSummary[];
+  stamp_job_id?: string | null;
+  stamp_intent?: string | null;
+  stamped_pdf_asset_id?: string | null;
+  stamped_pdf_url?: string | null;
   created_at: string;
+  updated_at: string;
+}
+
+export interface LinkedStampSummary {
+  id: string;
+  document_code: string;
+  title: string;
+  stamp_type: 'DIRECT' | 'AUTHORIZED';
+  status: 'DRAFT' | 'PENDING_APPROVAL' | 'DIRECT_COMPLETED' | 'APPROVED' | 'REVISION_REQUIRED';
+  final_pdf_asset_id?: string | null;
+  final_pdf_url?: string | null;
+  qrsig_kid?: string | null;
   updated_at: string;
 }
 

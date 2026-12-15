@@ -9,6 +9,7 @@ import { isValidDailyAuthKey, verifyFcBodOverride } from "../../utils/auth.ts";
 import { syncProjectGanttTasks } from "../../utils/ganttHelpers.ts";
 import { generateSignedWotQr, verifyAndParseWotQr, signWotPayload } from "../../utils/qrCrypto.ts";
 import { evaluateProjectScmSupplyGate } from "./cuttingRoutes.ts";
+import { resolveSsotPriceFromDb } from "../../services/procurementPlanEngineService.ts";
 
 import {
   emitProductionUpdate,
@@ -391,11 +392,17 @@ const enrichBopStepsWithProcurementSummary = (
               p.pr_number === matchedWave.generated_pr_number),
         ) || prPoRows.find((p) => String(p.item_id) === String(itemId));
 
+      const ssotPrice = itemId ? resolveSsotPriceFromDb(String(itemId)) : null;
+
       return {
         ...a,
         bom_name: a.bom_name || bomRow?.item_name || a.bom_id,
         item_code: bomRow?.item_code || matchedWave?.item_code || null,
         uom: a.uom || bomRow?.uom || "PCS",
+        unit_price: ssotPrice && !ssotPrice.is_rfq ? ssotPrice.unit_price : 0,
+        is_rfq: ssotPrice ? ssotPrice.is_rfq : true,
+        price_source: ssotPrice?.price_source || "RFQ_UNPRICED",
+        price_as_of: ssotPrice?.price_as_of || null,
         wave_number: matchedWave?.wave_number || null,
         plan_code: matchedWave?.plan_code || null,
         target_arrival_date:

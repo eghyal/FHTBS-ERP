@@ -185,7 +185,7 @@ export const Button = memo(function Button({
       disabled={disabled || effectiveLoading}
       onClick={onClick ? handleGuardedClick : undefined}
       className={cn(
-        "transition-all duration-150 whitespace-nowrap shrink-0 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5 select-none cursor-pointer",
+        "transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 whitespace-nowrap shrink-0 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5 select-none cursor-pointer",
         variants[finalVariant],
         sizes[size],
         fullWidth && "w-full",

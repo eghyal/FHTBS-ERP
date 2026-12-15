@@ -3,8 +3,21 @@ import crypto from "crypto";
 import db from "../../db/database.ts";
 import { requireRole, getActor } from "../../middleware/auth.ts";
 import { emitProductionUpdate, invalidatePlanningCache } from "./productionRouteHelpers.ts";
+import { computePlanVsActual } from "../../services/planVsActualService.ts";
 
 export const terminalDailyRecordRouter = Router();
+
+// GET /api/production/plan-vs-actual/:projectId - Unified PPIC Plan vs Shop Floor Actual comparison
+terminalDailyRecordRouter.get("/api/production/plan-vs-actual/:projectId", (req, res) => {
+  try {
+    const { projectId } = req.params;
+    const result = computePlanVsActual(projectId);
+    res.json(result);
+  } catch (err: any) {
+    console.error("Failed to compute plan vs actual:", err);
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
 
 const TERMINAL_ROLES = [
   "PRODUCTION",
@@ -153,6 +166,320 @@ terminalDailyRecordRouter.get(
   },
 );
 
+// GET /api/production/terminal/projects/:projectId/scope-options - Hierarchy nodes for Project -> WOT -> Station -> Process
+terminalDailyRecordRouter.get(
+  "/api/production/terminal/projects/:projectId/scope-options",
+  (req, res) => {
+    try {
+      const { projectId } = req.params;
+      const project = db
+        .prepare("SELECT id, name, spk_number, qty, status FROM projects WHERE id = ?")
+        .get(projectId) as any;
+      if (!project) {
+        return res.status(404).json({ ok: false, error: "Project not found" });
+      }
+
+      const wots = db
+        .prepare(
+          `SELECT id, lot_number, wot_number, COALESCE(NULLIF(wot_number, ''), NULLIF(lot_number, ''), id) AS display_wot_number,
+                  status, qty, current_station_id, current_process_id
+           FROM work_order_tickets
+           WHERE project_id = ? AND COALESCE(UPPER(status), '') NOT IN ('CANCELLED', 'VOID')
+           ORDER BY lot_number ASC, created_at ASC`,
+        )
+        .all(projectId) as any[];
+
+      const stations = db
+        .prepare(
+          `SELECT id, station_code, station_name, station_sequence
+           FROM project_stations
+           WHERE project_id = ?
+           ORDER BY station_sequence ASC, station_name ASC`,
+        )
+        .all(projectId) as any[];
+
+      const processes = db
+        .prepare(
+          `SELECT b.id, b.process_name, b.step_sequence, b.station_id, b.standard_hours, b.status, b.progress,
+                  COALESCE(ps.station_name, b.station_id) AS station_name,
+                  ps.station_code
+           FROM bill_of_processes b
+           LEFT JOIN project_stations ps ON b.station_id = ps.id
+           WHERE b.project_id = ?
+             AND COALESCE(UPPER(b.node_type), 'PROCESS') = 'PROCESS'
+           ORDER BY b.step_sequence ASC`,
+        )
+        .all(projectId) as any[];
+
+      res.json({
+        ok: true,
+        project,
+        wots,
+        stations,
+        processes,
+      });
+    } catch (err: any) {
+      console.error("Failed to fetch scope options:", err);
+      res.status(500).json({ ok: false, error: err.message });
+    }
+  },
+);
+
+// GET /api/production/scope-rollup/:projectId - Compute weighted progress rollup (Process -> Station -> WOT -> Project)
+terminalDailyRecordRouter.get("/api/production/scope-rollup/:projectId", (req, res) => {
+  try {
+    const { projectId } = req.params;
+    const project = db
+      .prepare("SELECT id, name, spk_number, qty, status FROM projects WHERE id = ?")
+      .get(projectId) as any;
+    if (!project) {
+      return res.status(404).json({ ok: false, error: "Project not found" });
+    }
+
+    const processes = db
+      .prepare(
+        `SELECT b.id, b.process_name, b.step_sequence, b.station_id, b.standard_hours, b.status, b.progress,
+                COALESCE(ps.station_name, b.station_id, 'Unassigned Station') AS station_name
+         FROM bill_of_processes b
+         LEFT JOIN project_stations ps ON b.station_id = ps.id
+         WHERE b.project_id = ?
+           AND COALESCE(UPPER(b.node_type), 'PROCESS') = 'PROCESS'
+         ORDER BY b.step_sequence ASC`,
+      )
+      .all(projectId) as any[];
+
+    const stations = db
+      .prepare(
+        `SELECT id, station_code, station_name, station_sequence
+         FROM project_stations
+         WHERE project_id = ?
+         ORDER BY station_sequence ASC, station_name ASC`,
+      )
+      .all(projectId) as any[];
+
+    const wots = db
+      .prepare(
+        `SELECT id, COALESCE(NULLIF(wot_number, ''), NULLIF(lot_number, ''), id) AS display_wot_number,
+                status, qty, good_units, current_station_id, current_process_id
+         FROM work_order_tickets
+         WHERE project_id = ?
+           AND COALESCE(UPPER(status), '') NOT IN ('CANCELLED', 'VOID')
+         ORDER BY lot_number ASC, created_at ASC`,
+      )
+      .all(projectId) as any[];
+
+    const records = db
+      .prepare(
+        `SELECT id, project_id, wot_id, station_id, process_step_id, COALESCE(scope, 'WOT') AS scope,
+                progress_pct, blocker_flag, has_issue, escalated_ndp_id, record_date, created_at
+         FROM wot_daily_records
+         WHERE project_id = ?
+         ORDER BY record_date DESC, created_at DESC`,
+      )
+      .all(projectId) as any[];
+
+    // Latest reported progress & blocker counts per entity
+    const latestProcessProgress = new Map<string, number>();
+    const latestStationProgress = new Map<string, number>();
+    const latestWotProgress = new Map<string, number>();
+    let latestProjectProgress: number | null = null;
+    let activeBlockersCount = 0;
+
+    for (const r of records) {
+      if ((Number(r.blocker_flag) === 1 || Number(r.has_issue) === 1) && !r.escalated_ndp_id) {
+        activeBlockersCount += 1;
+      }
+      const pct =
+        r.progress_pct !== null && r.progress_pct !== undefined && Number.isFinite(Number(r.progress_pct))
+          ? Math.max(0, Math.min(100, Number(r.progress_pct)))
+          : null;
+      if (pct === null) continue;
+      const scope = String(r.scope || "WOT").toUpperCase();
+      if (scope === "PROCESS" && r.process_step_id && !latestProcessProgress.has(r.process_step_id)) {
+        latestProcessProgress.set(r.process_step_id, pct);
+      } else if (scope === "STATION" && r.station_id && !latestStationProgress.has(r.station_id)) {
+        latestStationProgress.set(r.station_id, pct);
+      } else if (scope === "WOT" && r.wot_id && !latestWotProgress.has(r.wot_id)) {
+        latestWotProgress.set(r.wot_id, pct);
+      } else if (scope === "PROJECT" && latestProjectProgress === null) {
+        latestProjectProgress = pct;
+      }
+    }
+
+    const processRollups = processes.map((p) => {
+      const statusUpper = String(p.status || "PENDING").toUpperCase();
+      const fallbackPct = statusUpper === "COMPLETED" ? 100 : Number(p.progress || 0);
+      const progressPct = latestProcessProgress.get(p.id) ?? fallbackPct;
+      const weightHours = Math.max(1, Number(p.standard_hours || 1));
+      const blockers = records.filter(
+        (r) => r.process_step_id === p.id && Number(r.blocker_flag || r.has_issue) === 1 && !r.escalated_ndp_id,
+      ).length;
+      return {
+        process_step_id: p.id,
+        process_name: p.process_name,
+        station_id: p.station_id || null,
+        station_name: p.station_name,
+        weight_hours: weightHours,
+        progress_pct: Number(progressPct.toFixed(1)),
+        blockers_count: blockers,
+      };
+    });
+
+    const stationMap = new Map<string, { id: string; station_code: string | null; station_name: string }>();
+    stations.forEach((s) => stationMap.set(s.id, s));
+    processRollups.forEach((p) => {
+      if (p.station_id && !stationMap.has(p.station_id)) {
+        stationMap.set(p.station_id, { id: p.station_id, station_code: null, station_name: p.station_name });
+      }
+    });
+
+    const stationRollups = Array.from(stationMap.values()).map((st) => {
+      const children = processRollups.filter((p) => p.station_id === st.id);
+      const totalWeight = children.reduce((acc, c) => acc + c.weight_hours, 0);
+      const weightedChildPct =
+        totalWeight > 0
+          ? children.reduce((acc, c) => acc + c.progress_pct * c.weight_hours, 0) / totalWeight
+          : null;
+      const directStationPct = latestStationProgress.get(st.id) ?? null;
+      const effectivePct =
+        weightedChildPct !== null ? weightedChildPct : directStationPct !== null ? directStationPct : 0;
+      const stationBlockers = records.filter(
+        (r) => r.station_id === st.id && Number(r.blocker_flag || r.has_issue) === 1 && !r.escalated_ndp_id,
+      ).length;
+      return {
+        station_id: st.id,
+        station_code: st.station_code,
+        station_name: st.station_name,
+        process_count: children.length,
+        weight_hours: Math.max(1, totalWeight || 1),
+        progress_pct: Number(effectivePct.toFixed(1)),
+        blockers_count: stationBlockers,
+      };
+    });
+
+    const wotRollups = wots.map((w) => {
+      const statusUpper = String(w.status || "").toUpperCase();
+      const done = statusUpper === "COMPLETED" || statusUpper === "FINISHED";
+      const pct = done ? 100 : latestWotProgress.get(w.id) ?? (statusUpper === "RUNNING" ? 50 : 0);
+      return {
+        wot_id: w.id,
+        display_wot_number: w.display_wot_number,
+        status: w.status,
+        qty: Math.max(1, Number(w.qty || 1)),
+        progress_pct: Number(pct.toFixed(1)),
+      };
+    });
+
+    let projectProgressPct = 0;
+    if (stationRollups.length > 0) {
+      const stWeight = stationRollups.reduce((a, s) => a + s.weight_hours, 0);
+      projectProgressPct =
+        stWeight > 0
+          ? stationRollups.reduce((a, s) => a + s.progress_pct * s.weight_hours, 0) / stWeight
+          : 0;
+    } else if (wotRollups.length > 0) {
+      const wotWeight = wotRollups.reduce((a, w) => a + w.qty, 0);
+      projectProgressPct =
+        wotWeight > 0
+          ? wotRollups.reduce((a, w) => a + w.progress_pct * w.qty, 0) / wotWeight
+          : 0;
+    } else if (latestProjectProgress !== null) {
+      projectProgressPct = latestProjectProgress;
+    }
+
+    res.json({
+      ok: true,
+      project_id: project.id,
+      project_name: project.name,
+      project_progress_pct: Number(projectProgressPct.toFixed(1)),
+      direct_project_progress_pct: latestProjectProgress,
+      total_records_count: records.length,
+      active_blockers_count: activeBlockersCount,
+      counts_by_scope: {
+        PROJECT: records.filter((r) => String(r.scope || "WOT").toUpperCase() === "PROJECT").length,
+        WOT: records.filter((r) => String(r.scope || "WOT").toUpperCase() === "WOT").length,
+        STATION: records.filter((r) => String(r.scope || "WOT").toUpperCase() === "STATION").length,
+        PROCESS: records.filter((r) => String(r.scope || "WOT").toUpperCase() === "PROCESS").length,
+      },
+      stations: stationRollups,
+      processes: processRollups,
+      wots: wotRollups,
+    });
+  } catch (err: any) {
+    console.error("Failed to compute hierarchical scope rollup:", err);
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// List Daily Records chronologically for a Project (supports optional scope/wot/station/process filters)
+terminalDailyRecordRouter.get(
+  "/api/production/terminal/projects/:projectId/daily-records",
+  (req, res) => {
+    try {
+      const { projectId } = req.params;
+      const scopeFilter =
+        typeof req.query.scope === "string" && req.query.scope.trim() && req.query.scope !== "ALL"
+          ? req.query.scope.trim().toUpperCase()
+          : null;
+      const wotFilter =
+        typeof req.query.wot_id === "string" && req.query.wot_id.trim()
+          ? req.query.wot_id.trim()
+          : null;
+      const stationFilter =
+        typeof req.query.station_id === "string" && req.query.station_id.trim()
+          ? req.query.station_id.trim()
+          : null;
+      const processFilter =
+        typeof req.query.process_step_id === "string" && req.query.process_step_id.trim()
+          ? req.query.process_step_id.trim()
+          : null;
+
+      const records = db
+        .prepare(
+          `
+          SELECT
+            dr.*,
+            COALESCE(dr.scope, 'WOT') AS scope,
+            COALESCE(ps.station_name, b.station_id) AS station_name,
+            b.process_name AS process_name,
+            COALESCE(NULLIF(w.wot_number, ''), NULLIF(w.lot_number, ''), dr.wot_number) AS display_wot_number,
+            n.ndp_number,
+            n.status AS ndp_status,
+            n.severity AS ndp_severity
+          FROM wot_daily_records dr
+          LEFT JOIN work_order_tickets w ON dr.wot_id = w.id
+          LEFT JOIN bill_of_processes b ON dr.process_step_id = b.id
+          LEFT JOIN project_stations ps ON COALESCE(dr.station_id, b.station_id) = ps.id
+          LEFT JOIN notice_to_down_processes n ON dr.escalated_ndp_id = n.id
+          WHERE dr.project_id = ?
+            AND (? IS NULL OR COALESCE(UPPER(dr.scope), 'WOT') = ?)
+            AND (? IS NULL OR dr.wot_id = ?)
+            AND (? IS NULL OR dr.station_id = ?)
+            AND (? IS NULL OR dr.process_step_id = ?)
+          ORDER BY dr.record_date DESC, dr.created_at DESC
+          LIMIT 150
+          `,
+        )
+        .all(
+          projectId,
+          scopeFilter,
+          scopeFilter,
+          wotFilter,
+          wotFilter,
+          stationFilter,
+          stationFilter,
+          processFilter,
+          processFilter,
+        ) as any[];
+
+      res.json({ ok: true, data: records, records });
+    } catch (err: any) {
+      console.error("Failed to fetch project daily records:", err);
+      res.status(500).json({ error: err.message });
+    }
+  },
+);
+
 // List Daily Records chronologically for a specific WOT
 terminalDailyRecordRouter.get(
   "/api/production/terminal/wots/:wotId/daily-records",
@@ -164,10 +491,15 @@ terminalDailyRecordRouter.get(
           `
           SELECT
             dr.*,
+            COALESCE(dr.scope, 'WOT') AS scope,
+            COALESCE(ps.station_name, b.station_id) AS station_name,
+            b.process_name AS process_name,
             n.ndp_number,
             n.status AS ndp_status,
             n.severity AS ndp_severity
           FROM wot_daily_records dr
+          LEFT JOIN bill_of_processes b ON dr.process_step_id = b.id
+          LEFT JOIN project_stations ps ON COALESCE(dr.station_id, b.station_id) = ps.id
           LEFT JOIN notice_to_down_processes n ON dr.escalated_ndp_id = n.id
           WHERE dr.wot_id = ?
           ORDER BY dr.record_date DESC, dr.created_at DESC
@@ -183,7 +515,7 @@ terminalDailyRecordRouter.get(
   },
 );
 
-// Create a Daily Record for a WOT/WO (saves log only; does NOT alter WOT status)
+// Create a Daily Record across any Scope (PROJECT | WOT | STATION | PROCESS)
 terminalDailyRecordRouter.post(
   "/api/production/terminal/daily-records",
   requireRole(TERMINAL_ROLES),
@@ -209,16 +541,22 @@ terminalDailyRecordRouter.post(
         project_id,
         wot_id,
         wo_number,
+        scope: rawScope,
         record_date,
         activity,
         issue,
         station_id,
+        process_step_id,
+        progress_pct,
+        attachments_json,
+        blocker_flag,
         reported_by,
       } = req.body || {};
 
-      if (!wot_id) {
-        return res.status(400).json({ error: "Please select a WOT before saving a daily record." });
-      }
+      const validScopes = new Set(["PROJECT", "WOT", "STATION", "PROCESS"]);
+      const requestedScope = rawScope ? String(rawScope).trim().toUpperCase() : wot_id ? "WOT" : "PROJECT";
+      const normalizedScope = validScopes.has(requestedScope) ? requestedScope : "WOT";
+
       const cleanDate = String(record_date || "").trim();
       if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
         return res.status(400).json({ error: "Record date must use YYYY-MM-DD format." });
@@ -228,38 +566,80 @@ terminalDailyRecordRouter.post(
         return res.status(400).json({ error: "Activity is required." });
       }
 
-      const wot = db
-        .prepare(
-          `
-          SELECT
-            w.*,
-            p.spk_number,
-            p.name AS project_name,
-            COALESCE(
-              NULLIF((
-                SELECT wo.wo_number FROM work_orders wo
-                WHERE wo.id = w.legacy_wo_id
-                   OR (wo.project_id = w.project_id AND (wo.wo_number = w.wot_number OR wo.wo_number = w.lot_number))
-                LIMIT 1
-              ), ''),
-              NULLIF(p.spk_number, '')
-            ) AS resolved_wo_number
-          FROM work_order_tickets w
-          LEFT JOIN projects p ON w.project_id = p.id
-          WHERE w.id = ?
-          `,
-        )
-        .get(wot_id) as any;
-
-      if (!wot) {
-        return res.status(404).json({ error: "WOT not found." });
+      let wot: any = null;
+      if (wot_id) {
+        wot = db
+          .prepare(
+            `
+            SELECT
+              w.*,
+              p.spk_number,
+              p.name AS project_name,
+              COALESCE(
+                NULLIF((
+                  SELECT wo.wo_number FROM work_orders wo
+                  WHERE wo.id = w.legacy_wo_id
+                     OR (wo.project_id = w.project_id AND (wo.wo_number = w.wot_number OR wo.wo_number = w.lot_number))
+                  LIMIT 1
+                ), ''),
+                NULLIF(p.spk_number, '')
+              ) AS resolved_wo_number
+            FROM work_order_tickets w
+            LEFT JOIN projects p ON w.project_id = p.id
+            WHERE w.id = ?
+            `,
+          )
+          .get(wot_id) as any;
+        if (!wot) {
+          return res.status(404).json({ error: "WOT not found." });
+        }
       }
 
-      const resolvedProjectId = project_id || wot.project_id;
-      const resolvedWotNumber = wot.wot_number || wot.lot_number || wot.id;
-      const resolvedWoNumber = String(wo_number || wot.resolved_wo_number || "").trim() || null;
+      if (normalizedScope === "WOT" && !wot) {
+        return res.status(400).json({ error: "Please select a WOT for WOT-level daily records." });
+      }
+      if (normalizedScope === "STATION" && !station_id) {
+        return res.status(400).json({ error: "Please select a Station for Station-level daily records." });
+      }
+      if (normalizedScope === "PROCESS" && !process_step_id) {
+        return res.status(400).json({ error: "Please select a Process step for Process-level daily records." });
+      }
+
+      const resolvedProjectId = String(project_id || wot?.project_id || "").trim();
+      if (!resolvedProjectId) {
+        return res.status(400).json({ error: "project_id is required." });
+      }
+
+      const projectRow = db
+        .prepare("SELECT id, spk_number FROM projects WHERE id = ?")
+        .get(resolvedProjectId) as any;
+      if (!projectRow) {
+        return res.status(404).json({ error: "Project not found." });
+      }
+
+      let resolvedStationId = station_id || wot?.current_station_id || null;
+      const resolvedProcessStepId = process_step_id || (normalizedScope === "PROCESS" ? wot?.current_process_id || wot?.current_bop_id : null) || null;
+      if (resolvedProcessStepId && !resolvedStationId) {
+        const bopRow = db
+          .prepare("SELECT station_id FROM bill_of_processes WHERE id = ?")
+          .get(resolvedProcessStepId) as { station_id?: string | null } | undefined;
+        if (bopRow?.station_id) resolvedStationId = bopRow.station_id;
+      }
+
+      const resolvedWotNumber = wot ? wot.wot_number || wot.lot_number || wot.id : null;
+      const resolvedWoNumber = String(wo_number || wot?.resolved_wo_number || projectRow.spk_number || "").trim() || null;
       const cleanIssue = typeof issue === "string" && issue.trim() ? issue.trim() : null;
-      const hasIssue = cleanIssue ? 1 : 0;
+      const cleanBlocker = blocker_flag ? 1 : 0;
+      const hasIssue = cleanIssue || cleanBlocker ? 1 : 0;
+      const numericProgress =
+        progress_pct !== undefined && progress_pct !== null && progress_pct !== "" && Number.isFinite(Number(progress_pct))
+          ? Math.max(0, Math.min(100, Number(progress_pct)))
+          : null;
+      const serializedAttachments = Array.isArray(attachments_json)
+        ? JSON.stringify(attachments_json)
+        : typeof attachments_json === "string" && attachments_json.trim()
+          ? attachments_json
+          : "[]";
       const actor = String(reported_by || getActor(req) || "Shop Floor Operator").trim();
       const recordId = `DR-${crypto.randomUUID()}`;
 
@@ -267,23 +647,29 @@ terminalDailyRecordRouter.post(
         db.prepare(
           `
           INSERT INTO wot_daily_records (
-            id, project_id, wot_id, wo_number, wot_number,
+            id, project_id, wot_id, wo_number, wot_number, scope,
             record_date, activity, issue, has_issue,
-            station_id, reported_by, idempotency_key,
+            station_id, process_step_id, progress_pct, attachments_json, blocker_flag,
+            reported_by, idempotency_key,
             created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
           `,
         ).run(
           recordId,
           resolvedProjectId,
-          wot.id,
+          wot ? wot.id : null,
           resolvedWoNumber,
           resolvedWotNumber,
+          normalizedScope,
           cleanDate,
           cleanActivity,
           cleanIssue,
           hasIssue,
-          station_id || wot.current_station_id || null,
+          resolvedStationId,
+          resolvedProcessStepId,
+          numericProgress,
+          serializedAttachments,
+          cleanBlocker,
           actor,
           idempotencyKey,
         );
@@ -298,16 +684,21 @@ terminalDailyRecordRouter.post(
         ).run(
           crypto.randomUUID(),
           resolvedProjectId,
-          wot.id,
-          station_id || wot.current_station_id || null,
-          wot.current_process_id || wot.current_bop_id || null,
-          wot.machine_id || null,
+          wot ? wot.id : null,
+          resolvedStationId,
+          resolvedProcessStepId || wot?.current_process_id || wot?.current_bop_id || null,
+          wot?.machine_id || null,
           actor,
           JSON.stringify({
             record_id: recordId,
+            scope: normalizedScope,
             record_date: cleanDate,
             wot_number: resolvedWotNumber,
             wo_number: resolvedWoNumber,
+            station_id: resolvedStationId,
+            process_step_id: resolvedProcessStepId,
+            progress_pct: numericProgress,
+            blocker_flag: Boolean(cleanBlocker),
             activity: cleanActivity,
             issue: cleanIssue,
             has_issue: Boolean(hasIssue),
@@ -322,8 +713,13 @@ terminalDailyRecordRouter.post(
       emitProductionUpdate("DAILY_RECORD_CREATED", {
         id: recordId,
         project_id: resolvedProjectId,
-        wot_id: wot.id,
+        scope: normalizedScope,
+        wot_id: wot ? wot.id : null,
         wot_number: resolvedWotNumber,
+        station_id: resolvedStationId,
+        process_step_id: resolvedProcessStepId,
+        progress_pct: numericProgress,
+        blocker_flag: Boolean(cleanBlocker),
         has_issue: Boolean(hasIssue),
         record_date: cleanDate,
       });
@@ -332,8 +728,8 @@ terminalDailyRecordRouter.post(
         ok: true,
         success: true,
         message: hasIssue
-          ? `Daily record and issue saved for ${resolvedWotNumber}.`
-          : `Daily record saved for ${resolvedWotNumber}.`,
+          ? `Daily record (${normalizedScope}) and issue/blocker saved.`
+          : `Daily record (${normalizedScope}) saved.`,
         record: created,
         data: created,
       });

@@ -38,6 +38,7 @@ import {
 } from "@/constants/rbac";
 import { TEMPLATE_PRESETS } from "@/components/erp/workspace/workspacePresets";
 import { WorkspaceModals } from "@/components/erp/workspace/WorkspaceModals";
+import { TransferToStampModal } from "@/components/erp/workspace/TransferToStampModal";
 import {
   WorkspaceStatusBadge,
   WorkspaceQuickStartSection,
@@ -146,6 +147,15 @@ export function DocumentWorkspace() {
   const [eventsList, setEventsList] = useState<WorkspaceDocumentEvent[]>([]);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [restoringVersion, setRestoringVersion] = useState<number | null>(null);
+
+  // Batch Selection & Stamp Studio Handoff States
+  const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
+  const [stampTransferDocs, setStampTransferDocs] = useState<WorkspaceDocument[]>([]);
+  const [stampStudioLiveDraft, setStampStudioLiveDraft] = useState<{
+    title: string;
+    content: DocBlock[];
+    layout_preset: LayoutPreset;
+  } | null>(null);
 
   // Fetch Documents from Backend (properly unwrapping { success, data: [...] } envelope)
   const fetchDocs = useCallback(async () => {
@@ -551,7 +561,14 @@ export function DocumentWorkspace() {
       expected_version?: number;
     },
     opts?: { closeAfter?: boolean }
-  ): Promise<{ ok: boolean; version?: number; conflict?: boolean; currentVersion?: number; error?: string }> => {
+  ): Promise<{
+    ok: boolean;
+    version?: number;
+    conflict?: boolean;
+    currentVersion?: number;
+    error?: string;
+    savedDoc?: WorkspaceDocument;
+  }> => {
     const closeAfter = opts?.closeAfter !== false;
     setIsSaving(true);
     try {
@@ -628,6 +645,7 @@ export function DocumentWorkspace() {
         const nextVer = Number(savedDoc.current_version) || 1;
         // Bind the document ID to the active Studio session so subsequent Save Draft or Close & Resume works seamlessly
         setEditingDocId(savedDoc.id);
+        setEditingDocCode(savedDoc.document_code || null);
         setStudioInitialTitle(docData.title);
         setStudioInitialDocType(docData.document_type);
         setStudioInitialDepartment(docData.department);
@@ -664,7 +682,7 @@ export function DocumentWorkspace() {
         );
         if (closeAfter) setIsStudioOpen(false);
         await fetchDocs();
-        return { ok: true, version: nextVer };
+        return { ok: true, version: nextVer, savedDoc: savedDoc as WorkspaceDocument };
       } else {
         showToast(res.error || (isId ? "Gagal menyimpan dokumen" : "Failed to save document"), "error");
         return { ok: false, error: res.error || "save_failed" };
@@ -1117,6 +1135,91 @@ export function DocumentWorkspace() {
     handleLaunchStudio();
   }, [handleLaunchStudio]);
 
+  const handleToggleSelectDoc = useCallback((docId: string) => {
+    setSelectedDocIds((prev) =>
+      prev.includes(docId) ? prev.filter((id) => id !== docId) : [...prev, docId]
+    );
+  }, []);
+
+  const handleClearSelection = useCallback(() => {
+    setSelectedDocIds([]);
+  }, []);
+
+  const handleOpenStampTransfer = useCallback(
+    (doc: WorkspaceDocument) => {
+      if (isPrivateDraftDoc(doc) && !isDocOwner(doc)) {
+        showToast(
+          isId
+            ? "Akses Ditolak: Draft dokumen bersifat privat bagi pembuatnya."
+            : "Access Denied: Draft documents are private to their creator.",
+          "error"
+        );
+        return;
+      }
+      setStampStudioLiveDraft(null);
+      setStampTransferDocs([doc]);
+    },
+    [isDocOwner, isPrivateDraftDoc, isId, showToast]
+  );
+
+  const handleBatchStampTransfer = useCallback(() => {
+    const targets = visibleDocs.filter(
+      (d) => selectedDocIds.includes(d.id) && d.status !== "ARCHIVED"
+    );
+    if (targets.length === 0) {
+      showToast(
+        isId ? "Pilih minimal 1 dokumen aktif untuk di-stamp." : "Select at least 1 active document to stamp.",
+        "warning"
+      );
+      return;
+    }
+    setStampStudioLiveDraft(null);
+    setStampTransferDocs(targets);
+  }, [visibleDocs, selectedDocIds, isId, showToast]);
+
+  const handleStudioOpenStampTransfer = useCallback(
+    async (docData: { title: string; content: DocBlock[]; layout_preset: LayoutPreset }) => {
+      let targetDoc = editingDocId ? docs.find((d) => d.id === editingDocId) || null : null;
+      if (!targetDoc) {
+        const saveRes = await handleSaveFromStudio(
+          {
+            title: docData.title,
+            document_type: studioInitialDocType,
+            department: studioInitialDepartment,
+            content: docData.content,
+            layout_preset: docData.layout_preset,
+            custom_width_mm: studioInitialCustomWidthMm,
+            custom_height_mm: studioInitialCustomHeightMm,
+            authorization_role: studioInitialAuthRole,
+            authorization_department: studioInitialAuthDept,
+            authorization_user_name: studioInitialAuthName,
+            submitForApproval: false,
+            expected_version: studioInitialVersion,
+          },
+          { closeAfter: false }
+        );
+        if (!saveRes.ok || !saveRes.savedDoc) {
+          return;
+        }
+        targetDoc = saveRes.savedDoc;
+      }
+      setStampStudioLiveDraft(docData);
+      setStampTransferDocs([targetDoc]);
+    },
+    [
+      editingDocId,
+      docs,
+      studioInitialDocType,
+      studioInitialDepartment,
+      studioInitialCustomWidthMm,
+      studioInitialCustomHeightMm,
+      studioInitialAuthRole,
+      studioInitialAuthDept,
+      studioInitialAuthName,
+      studioInitialVersion,
+    ]
+  );
+
   return (
     <div className="space-y-4 pb-20 animate-in fade-in duration-300">
       {/* 1. Compact Workspace Top Header */}
@@ -1215,6 +1318,11 @@ export function DocumentWorkspace() {
         onDownloadPdf={handleDownloadPdf}
         onOpenHistory={handleOpenHistory}
         onDelete={setDeleteTarget}
+        selectedDocIds={selectedDocIds}
+        onToggleSelectDoc={handleToggleSelectDoc}
+        onClearSelection={handleClearSelection}
+        onStampTransfer={handleOpenStampTransfer}
+        onBatchStampTransfer={handleBatchStampTransfer}
       />
 
       {/* ======================================================== */}
@@ -1246,6 +1354,7 @@ export function DocumentWorkspace() {
                 handleCloneDocument(currentDoc);
               }
             }}
+            onOpenStampTransfer={handleStudioOpenStampTransfer}
             onSave={handleSaveFromStudio}
             onClose={() => {
               setIsStudioOpen(false);
@@ -1273,6 +1382,7 @@ export function DocumentWorkspace() {
         handleArchiveDocument={handleArchiveDocument}
         handleDownloadDocx={handleDownloadDocx}
         handleDownloadPdf={handleDownloadPdf}
+        onStampTransfer={handleOpenStampTransfer}
         isProcessingAction={isProcessingAction}
         isExportingPreviewPdf={isExportingPreviewPdf}
         authorizeTargetDoc={authorizeTargetDoc}
@@ -1293,6 +1403,24 @@ export function DocumentWorkspace() {
         eventsList={eventsList}
         restoringVersion={restoringVersion}
         handleRestoreVersion={handleRestoreVersion}
+      />
+
+      <TransferToStampModal
+        isOpen={stampTransferDocs.length > 0}
+        onClose={() => {
+          setStampTransferDocs([]);
+          setStampStudioLiveDraft(null);
+        }}
+        document={stampTransferDocs[0] || null}
+        documents={stampTransferDocs.length > 1 ? stampTransferDocs : undefined}
+        liveTitle={stampStudioLiveDraft?.title}
+        liveContent={stampStudioLiveDraft?.content}
+        livePreset={stampStudioLiveDraft?.layout_preset}
+        isId={isId}
+        onSuccessTransfer={() => {
+          setSelectedDocIds([]);
+          fetchDocs();
+        }}
       />
 
       {/* Offscreen Multi-Page Editor Sheet Renderer for direct Document List PDF Export */}

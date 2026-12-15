@@ -1,6 +1,15 @@
-export type PageTargetMode = "SINGLE" | "ALL" | "RANGE" | "ODD" | "EVEN";
+export type PageTargetMode = "SINGLE" | "ALL" | "RANGE" | "ODD" | "EVEN" | "CUSTOM";
 
 export type StampElementCategory = "STAMP" | "SIGNATURE" | "DYNAMIC_TEXT" | "WATERMARK";
+
+export interface TargetChecklistState {
+  all?: boolean;
+  current?: boolean;
+  odd?: boolean;
+  even?: boolean;
+  range?: boolean;
+  custom?: boolean;
+}
 
 export interface DynamicStampMeta {
   label: string;
@@ -41,6 +50,8 @@ export interface StampPlacementBase {
   applyToAll: boolean;
   pageTargetMode?: PageTargetMode;
   pageRangeSpec?: string;
+  selected_pages?: number[];
+  target_checklist?: TargetChecklistState;
   locked?: boolean;
   hidden?: boolean;
   tokenTemplate?: string;
@@ -106,10 +117,63 @@ export function parsePageRangeSpec(spec: string | undefined, totalPages: number)
  * with legacy placements that only specify `applyToAll` + `pageNumber`.
  */
 export function resolveEffectivePageTargetMode(
-  placement: Pick<StampPlacementBase, "pageTargetMode" | "applyToAll">,
+  placement: Pick<StampPlacementBase, "pageTargetMode" | "applyToAll" | "selected_pages">,
 ): PageTargetMode {
   if (placement.pageTargetMode) return placement.pageTargetMode;
+  if (Array.isArray(placement.selected_pages) && placement.selected_pages.length > 0) {
+    return "CUSTOM";
+  }
   return placement.applyToAll ? "ALL" : "SINGLE";
+}
+
+/**
+ * Resolves the concrete list of 1-indexed page numbers targeted by a placement.
+ * Ensures union/checklist calculations, clamps to [1..totalPages], and guarantees >= 1 page.
+ */
+export function resolveEffectiveSelectedPages(
+  placement: Pick<
+    StampPlacementBase,
+    "pageTargetMode" | "applyToAll" | "pageNumber" | "pageRangeSpec" | "selected_pages"
+  >,
+  totalPages: number,
+  currentPage: number = 1,
+): number[] {
+  const maxPage = Math.max(1, Number(totalPages) || 1);
+  const safeCurrent = Math.max(1, Math.min(maxPage, Number(currentPage) || 1));
+
+  // If explicit selected_pages are populated and valid, return sorted unique pages
+  if (Array.isArray(placement.selected_pages) && placement.selected_pages.length > 0) {
+    const valid = Array.from(
+      new Set(
+        placement.selected_pages
+          .map((n) => Number(n))
+          .filter((n) => Number.isInteger(n) && n >= 1 && n <= maxPage),
+      ),
+    ).sort((a, b) => a - b);
+    if (valid.length > 0) return valid;
+  }
+
+  // Fallback to mode-based evaluation
+  const mode = resolveEffectivePageTargetMode(placement);
+  switch (mode) {
+    case "ALL":
+      return Array.from({ length: maxPage }, (_, i) => i + 1);
+    case "ODD":
+      return Array.from({ length: maxPage }, (_, i) => i + 1).filter((p) => p % 2 === 1);
+    case "EVEN":
+      return Array.from({ length: maxPage }, (_, i) => i + 1).filter((p) => p % 2 === 0);
+    case "RANGE": {
+      const parsed = parsePageRangeSpec(placement.pageRangeSpec, maxPage);
+      if (parsed.valid && parsed.pages.length > 0) {
+        return parsed.pages;
+      }
+      return [Math.max(1, Math.min(maxPage, Number(placement.pageNumber) || safeCurrent))];
+    }
+    case "CUSTOM":
+    case "SINGLE":
+    default:
+      return [Math.max(1, Math.min(maxPage, Number(placement.pageNumber) || safeCurrent))];
+  }
 }
 
 /**
@@ -118,33 +182,16 @@ export function resolveEffectivePageTargetMode(
 export function doesPlacementApplyToPage(
   placement: Pick<
     StampPlacementBase,
-    "pageTargetMode" | "applyToAll" | "pageNumber" | "pageRangeSpec" | "hidden"
+    "pageTargetMode" | "applyToAll" | "pageNumber" | "pageRangeSpec" | "selected_pages" | "hidden"
   >,
   pageNum: number,
   totalPages: number,
   includeHidden = false,
 ): boolean {
   if (!includeHidden && placement.hidden) return false;
-  const mode = resolveEffectivePageTargetMode(placement);
   const safePage = Number(pageNum) || 1;
-  switch (mode) {
-    case "ALL":
-      return true;
-    case "ODD":
-      return safePage % 2 === 1;
-    case "EVEN":
-      return safePage % 2 === 0;
-    case "RANGE": {
-      const parsed = parsePageRangeSpec(placement.pageRangeSpec, Math.max(totalPages, safePage));
-      if (!parsed.valid) {
-        return safePage === Number(placement.pageNumber || 1);
-      }
-      return parsed.pages.includes(safePage);
-    }
-    case "SINGLE":
-    default:
-      return safePage === Number(placement.pageNumber || 1);
-  }
+  const pages = resolveEffectiveSelectedPages(placement, totalPages);
+  return pages.includes(safePage);
 }
 
 /**
@@ -153,18 +200,11 @@ export function doesPlacementApplyToPage(
 export function getTargetPageCount(
   placement: Pick<
     StampPlacementBase,
-    "pageTargetMode" | "applyToAll" | "pageNumber" | "pageRangeSpec"
+    "pageTargetMode" | "applyToAll" | "pageNumber" | "pageRangeSpec" | "selected_pages"
   >,
   totalPages: number,
 ): number {
-  const maxPage = Math.max(1, Number(totalPages) || 1);
-  let count = 0;
-  for (let p = 1; p <= maxPage; p++) {
-    if (doesPlacementApplyToPage(placement, p, maxPage, true)) {
-      count++;
-    }
-  }
-  return count;
+  return resolveEffectiveSelectedPages(placement, totalPages).length;
 }
 
 /**
@@ -173,24 +213,21 @@ export function getTargetPageCount(
 export function describePageTarget(
   placement: Pick<
     StampPlacementBase,
-    "pageTargetMode" | "applyToAll" | "pageNumber" | "pageRangeSpec"
+    "pageTargetMode" | "applyToAll" | "pageNumber" | "pageRangeSpec" | "selected_pages"
   >,
   totalPages: number,
 ): string {
-  const mode = resolveEffectivePageTargetMode(placement);
-  switch (mode) {
-    case "ALL":
-      return totalPages > 1 ? `All (${totalPages} pg)` : "All Pages";
-    case "ODD":
-      return "Odd Pages";
-    case "EVEN":
-      return "Even Pages";
-    case "RANGE":
-      return placement.pageRangeSpec?.trim() ? `Pg ${placement.pageRangeSpec.trim()}` : `Page ${placement.pageNumber}`;
-    case "SINGLE":
-    default:
-      return `Page ${placement.pageNumber || 1}`;
-  }
+  const maxPage = Math.max(1, Number(totalPages) || 1);
+  const pages = resolveEffectiveSelectedPages(placement, maxPage);
+  if (pages.length === 0) return "No Pages";
+  if (pages.length === maxPage && maxPage > 1) return `All (${maxPage} pg)`;
+  if (pages.length === 1) return `Page ${pages[0]}`;
+  const allOdd = pages.every((p) => p % 2 === 1) && pages.length === Math.ceil(maxPage / 2);
+  if (allOdd && maxPage > 1) return `Odd Pages (${pages.length} pg)`;
+  const allEven = pages.every((p) => p % 2 === 0) && pages.length === Math.floor(maxPage / 2);
+  if (allEven && maxPage > 1) return `Even Pages (${pages.length} pg)`;
+  if (pages.length <= 4) return `Pg ${pages.join(", ")}`;
+  return `${pages.length} Pages (${pages.slice(0, 3).join(", ")}…)`;
 }
 
 export interface TokenContext {

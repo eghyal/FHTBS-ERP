@@ -13,6 +13,8 @@ export interface BomRow {
   unit: string;
   unit_price: string;
   matrix_unit_price?: string;
+  is_rfq?: boolean;
+  price_as_of?: string | null;
   reference: string;
   target_project_id?: string;
   item_id?: string;
@@ -211,34 +213,60 @@ export const BomItemRowEditor = memo(function BomItemRowEditor({
 
         {/* Row 3: Financials & Reference */}
         <div className="grid grid-cols-12 gap-5 px-1">
-          <div className="col-span-4 space-y-1.5 opacity-80">
-            <label className="text-[9px] font-bold text-stone-400 uppercase tracking-[0.15em] px-1 flex justify-between">
-              Matrix Unit Price (IDR)
-              {row.item_id &&
-                row.matrix_unit_price &&
-                row.unit_price !== row.matrix_unit_price && (
-                  <span className="text-amber-600 lowercase font-bold tracking-normal italic flex items-center gap-1.5 font-mono">
-                    <AlertTriangle className="w-3.5 h-3.5" /> Out of Sync
-                  </span>
-                )}
-            </label>
-            <div
-              className={cn(
-                "w-full bg-stone-50 border border-stone-200 rounded-xl px-4 py-3 text-sm font-bold text-stone-900 flex items-center justify-between",
-                row.item_id &&
-                  row.matrix_unit_price &&
-                  row.unit_price !== row.matrix_unit_price &&
-                  "border-amber-300 bg-amber-50/50",
-              )}
-            >
-              <span>{formatNumberWithDots(Number(row.unit_price || 0))}</span>
-              {row.item_id && (
-                <span className="text-[8px] text-stone-400 font-bold uppercase tracking-widest bg-white px-2 py-1 rounded-lg border border-stone-100">
-                  Fixed Matrix
-                </span>
-              )}
-            </div>
-          </div>
+          {(() => {
+            const unitPriceNum = Number(row.unit_price || 0);
+            const matrixPriceNum = Number(row.matrix_unit_price ?? row.unit_price ?? 0);
+            const isRfq = Boolean(row.item_id) && (Boolean(row.is_rfq) || matrixPriceNum <= 0);
+            const isOutOfSync =
+              Boolean(row.item_id) &&
+              row.matrix_unit_price !== undefined &&
+              unitPriceNum !== matrixPriceNum;
+            return (
+              <div className="col-span-4 space-y-1.5 opacity-90">
+                <label className="text-[9px] font-bold text-stone-400 uppercase tracking-[0.15em] px-1 flex justify-between">
+                  <span>SSOT Pricing Matrix (IDR)</span>
+                  {isOutOfSync && (
+                    <span className="text-amber-600 lowercase font-bold tracking-normal italic flex items-center gap-1.5 font-mono">
+                      <AlertTriangle className="w-3.5 h-3.5" /> Out of Sync
+                    </span>
+                  )}
+                </label>
+                <div
+                  className={cn(
+                    "w-full bg-stone-50 border border-stone-200 rounded-xl px-4 py-3 text-sm font-bold text-stone-900 flex items-center justify-between gap-2",
+                    isRfq && "border-amber-300 bg-amber-50/70 text-amber-900",
+                    !isRfq && isOutOfSync && "border-amber-300 bg-amber-50/50",
+                  )}
+                >
+                  {isRfq ? (
+                    <>
+                      <span className="font-mono tabular-nums text-amber-800">0</span>
+                      <span
+                        className="text-[9px] text-amber-800 font-extrabold uppercase tracking-wider bg-amber-100 px-2 py-1 rounded-lg border border-amber-300"
+                        title="Belum ada quote aktif di Pricing & Sourcing — wajib RFQ sebelum approval PR/PO"
+                      >
+                        RFQ (Request for Quotation)
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="font-mono tabular-nums">
+                        {formatNumberWithDots(unitPriceNum)}
+                      </span>
+                      {row.item_id && (
+                        <span
+                          className="text-[8px] text-stone-500 font-bold uppercase tracking-widest bg-white px-2 py-1 rounded-lg border border-stone-100"
+                          title={row.price_as_of ? `As of ${String(row.price_as_of).slice(0, 10)}` : "Pricing & Sourcing SSOT"}
+                        >
+                          SSOT Matrix
+                        </span>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
           {isCategoryProject ? (
             <>
               <div className="col-span-4 space-y-1.5">

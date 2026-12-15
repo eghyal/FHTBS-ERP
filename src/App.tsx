@@ -214,10 +214,10 @@ function PageWrapper({
 }) {
   return (
     <motion.div
-      initial={{ opacity: 0, y: 10 }}
+      layout={false}
+      initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.98 }}
-      transition={{ duration: 0.2, ease: "easeOut" }}
+      transition={{ duration: 0.18, ease: "easeOut" }}
       className={
         fullHeight ? "w-full flex-1 min-h-0 flex flex-col h-full" : "w-full"
       }
@@ -380,7 +380,7 @@ function AnimatedRoutes() {
               <Layout>
                 <ErrorBoundary>
                   <Suspense fallback={<Loader text="Loading Module..." />}>
-                    <AnimatePresence mode="wait">
+                    <AnimatePresence mode="sync" initial={false}>
                       <Routes location={location} key={location.pathname}>
                       <Route
                         path="/erp"
@@ -1050,6 +1050,52 @@ function AnimatedRoutes() {
   );
 }
 
+function IdleRoutePrefetcher() {
+  const location = useLocation();
+  const { user } = useAuth();
+
+  useEffect(() => {
+    if (!user || typeof window === "undefined") return;
+    const prefetched = new Set<string>();
+    const path = location.pathname;
+
+    const scheduleIdle = (fn: () => void): (() => void) => {
+      const w = window as any;
+      if (typeof w.requestIdleCallback === "function") {
+        const id = w.requestIdleCallback(fn, { timeout: 2500 });
+        return () => w.cancelIdleCallback?.(id);
+      }
+      const id = window.setTimeout(fn, 1200);
+      return () => window.clearTimeout(id);
+    };
+
+    const runPrefetch = (key: string, loader: () => Promise<any>) => {
+      if (prefetched.has(key)) return;
+      prefetched.add(key);
+      loader().catch(() => {});
+    };
+
+    return scheduleIdle(() => {
+      if (path === "/erp" || path === "/overview") {
+        runPrefetch("warehouse", () => import("./pages/erp/inventory/WarehousePage"));
+        runPrefetch("procurement-plan", () => import("./pages/erp/procurement/ProcurementPlanPage"));
+        runPrefetch("finance", () => import("./pages/erp/finance/FinancePage"));
+        runPrefetch("stamp", () => import("./pages/erp/general/StampItPage"));
+      } else if (path.startsWith("/procurement")) {
+        runPrefetch("procurement-plan", () => import("./pages/erp/procurement/ProcurementPlanPage"));
+        runPrefetch("vendors", () => import("./pages/erp/procurement/VendorsPage"));
+      } else if (path.startsWith("/production")) {
+        runPrefetch("bop", () => import("./pages/erp/production/BopPage"));
+        runPrefetch("ppic", () => import("./pages/erp/ppic/PpicPlanningHubPage"));
+      } else if (path.startsWith("/workspace")) {
+        runPrefetch("stamp", () => import("./pages/erp/general/StampItPage"));
+      }
+    });
+  }, [location.pathname, user]);
+
+  return null;
+}
+
 function PageTitleManager() {
   const location = useLocation();
 
@@ -1125,7 +1171,10 @@ export default function App() {
         <LanguageProvider>
           <NotificationProvider>
             <ToastProvider>
-              <MotionConfig reducedMotion="user">
+              <MotionConfig
+                reducedMotion="user"
+                transition={{ duration: 0.2, ease: "easeOut" }}
+              >
                 <BrowserRouter>
                   <ThemeProvider>
                     <MobileMonitoringProvider>
@@ -1133,6 +1182,7 @@ export default function App() {
                         <MusicPlayerProvider>
                           <ShareProvider>
                             <PageTitleManager />
+                            <IdleRoutePrefetcher />
                             <OfflineSyncManager />
                             <AnimatedRoutes />
                             <AttendanceReminder />

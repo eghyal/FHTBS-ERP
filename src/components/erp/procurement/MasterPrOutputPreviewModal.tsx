@@ -44,6 +44,9 @@ export interface MasterPrPreviewLine {
   baseline_required_qty?: number;
   unit_price: number;
   subtotal_cost: number;
+  is_rfq?: boolean;
+  price_source?: string;
+  price_as_of?: string | null;
   line_status:
     | "UNSYNCED"
     | "PR_DRAFTED"
@@ -64,6 +67,9 @@ export interface ConsolidatedPrLine {
   total_qty: number;
   unit_price: number;
   subtotal_cost: number;
+  is_rfq?: boolean;
+  price_source?: string;
+  price_as_of?: string | null;
   expected_delivery_date: string;
   target_arrival_date?: string | null;
   station_need_date?: string | null;

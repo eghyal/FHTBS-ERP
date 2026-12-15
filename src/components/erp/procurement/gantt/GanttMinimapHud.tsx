@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useMemo, useRef, memo } from "react";
 import type { WaveBottleneckMetric } from "../WaveBottleneckInsightPanel";
 import type { EffectiveWaveDates, WaveGanttRow } from "./ganttTypes";
 
@@ -13,7 +13,7 @@ interface GanttMinimapHudProps {
   onJumpToRatio: (clickRatio: number) => void;
 }
 
-export const GanttMinimapHud: React.FC<GanttMinimapHudProps> = ({
+export const GanttMinimapHud: React.FC<GanttMinimapHudProps> = memo(({
   waves,
   liveMetrics,
   selectedWaveNumbers,
@@ -23,6 +23,94 @@ export const GanttMinimapHud: React.FC<GanttMinimapHudProps> = ({
   getPct,
   onJumpToRatio,
 }) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const metricsByWave = useMemo(() => {
+    const m = new Map<number, WaveBottleneckMetric>();
+    for (let i = 0; i < liveMetrics.length; i++) {
+      m.set(liveMetrics[i].waveNumber, liveMetrics[i]);
+    }
+    return m;
+  }, [liveMetrics]);
+
+  const selectedSet = useMemo(() => new Set(selectedWaveNumbers), [selectedWaveNumbers]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || waves.length === 0) return;
+
+    const cssWidth = Math.max(160, canvas.clientWidth || 190);
+    const cssHeight = Math.max(40, canvas.clientHeight || 48);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetW = Math.round(cssWidth * dpr);
+    const targetH = Math.round(cssHeight * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const isDark =
+      typeof document !== "undefined" &&
+      document.documentElement.classList.contains("dark");
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, cssWidth, cssHeight);
+
+    const barH = 6;
+    const count = waves.length;
+    for (let idx = 0; idx < count; idx++) {
+      const w = waves[idx];
+      const eff = getEffectiveWaveDates(w);
+      const sPct = getPct(eff.orderDate);
+      const ePct = getPct(eff.arrivalDate);
+      const wPct = Math.max(4, ePct - sPct);
+      const bopStartPct = getPct(w.production_need_date || eff.arrivalDate);
+      const topPct = (idx / count) * 84 + 6;
+
+      const x = (sPct / 100) * cssWidth;
+      const bw = Math.max(3, (wPct / 100) * cssWidth);
+      const y = (topPct / 100) * cssHeight;
+
+      const metric = metricsByWave.get(w.wave_number);
+      const isSel = selectedSet.has(w.wave_number);
+
+      if (isSel) {
+        ctx.fillStyle = isDark ? "#f5f5f4" : "#1c1917";
+      } else if (metric?.severity === "CRITICAL") {
+        ctx.fillStyle = "#f43f5e";
+      } else if (metric?.severity === "WARNING") {
+        ctx.fillStyle = "#f59e0b";
+      } else {
+        ctx.fillStyle = "#10b981";
+      }
+
+      ctx.beginPath();
+      if (typeof ctx.roundRect === "function") {
+        ctx.roundRect(x, y, bw, barH, 1.5);
+      } else {
+        ctx.rect(x, y, bw, barH);
+      }
+      ctx.fill();
+
+      // Tiny BOP need marker
+      const bx = (bopStartPct / 100) * cssWidth;
+      ctx.fillStyle = isDark ? "#d6d3d1" : "#44403c";
+      ctx.beginPath();
+      if (typeof ctx.roundRect === "function") {
+        ctx.roundRect(bx, y, 4, barH, 1);
+      } else {
+        ctx.rect(bx, y, 4, barH);
+      }
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }, [waves, metricsByWave, selectedSet, getEffectiveWaveDates, getPct]);
+
   if (waves.length === 0) return null;
 
   return (
@@ -45,47 +133,11 @@ export const GanttMinimapHud: React.FC<GanttMinimapHudProps> = ({
         <span>{zoomLevel}%</span>
       </div>
       <div className="relative h-12 bg-stone-100 dark:bg-stone-850 rounded border border-stone-200 dark:border-stone-800 overflow-hidden">
-        {waves.map((w, idx) => {
-          const eff = getEffectiveWaveDates(w);
-          const sPct = getPct(eff.orderDate);
-          const ePct = getPct(eff.arrivalDate);
-          const wPct = Math.max(4, ePct - sPct);
-          const bopStartPct = getPct(w.production_need_date || eff.arrivalDate);
-          const topPct =
-            waves.length > 0 ? (idx / waves.length) * 84 + 6 : 10;
-          const metric = liveMetrics.find(
-            (m) => m.waveNumber === w.wave_number,
-          );
-          const isSel = selectedWaveNumbers.includes(w.wave_number);
-          return (
-            <React.Fragment key={`mini-${w.wave_number}`}>
-              <div
-                style={{
-                  left: `${sPct}%`,
-                  width: `${wPct}%`,
-                  top: `${topPct}%`,
-                }}
-                className={`absolute h-1.5 rounded-xs ${
-                  isSel
-                    ? "bg-stone-900 dark:bg-stone-100"
-                    : metric?.severity === "CRITICAL"
-                      ? "bg-rose-500"
-                      : metric?.severity === "WARNING"
-                        ? "bg-amber-500"
-                        : "bg-emerald-500"
-                }`}
-              />
-              {/* Tiny BOP need marker */}
-              <div
-                style={{
-                  left: `${bopStartPct}%`,
-                  top: `${topPct}%`,
-                }}
-                className="absolute w-1 h-1.5 rounded-xs bg-stone-700 dark:bg-stone-300"
-              />
-            </React.Fragment>
-          );
-        })}
+        <canvas
+          ref={canvasRef}
+          aria-hidden="true"
+          className="absolute inset-0 w-full h-full block pointer-events-none"
+        />
 
         {/* Viewport Indicator Box */}
         <div
@@ -98,4 +150,4 @@ export const GanttMinimapHud: React.FC<GanttMinimapHudProps> = ({
       </div>
     </div>
   );
-};
+});

@@ -2345,10 +2345,10 @@ function renderBlockOpenXml(block: DocBlock, ctx?: OpenXmlRenderContext): string
     )}</w:t></w:r></w:p>`;
   }
 
-  if (type === 'METADATA_GRID' || type === 'metadata') {
+  if (type === 'METADATA_GRID' || type === 'metadata' || type === 'ERP_FIELD') {
     const rawMeta = Array.isArray(block.metaData)
       ? block.metaData
-      : block.metadataRows || (block.metaData as any)?.items || [];
+      : block.metadataRows || (block.metaData as any)?.items || block.erpFieldMeta?.fields || [];
     const titleXml = block.title
       ? `<w:p><w:pPr><w:jc w:val="${jcVal}"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>${escapeXml(block.title)}</w:t></w:r></w:p>`
       : '';
@@ -3209,11 +3209,11 @@ export function generateDeterministicPdfBuffer(doc: {
         size: 9,
         align: block.type === 'DUAL_SIGNATURE' ? 'CENTER' : bAlign,
       });
-    } else if (block.type === 'METADATA_GRID' || block.type === 'metadata') {
+    } else if (block.type === 'METADATA_GRID' || block.type === 'metadata' || block.type === 'ERP_FIELD') {
       if (block.title) lines.push({ text: `[Metadata] ${block.title}`, bold: true, size: 10, align: bAlign });
       const rows = Array.isArray(block.metaData)
         ? block.metaData
-        : block.metadataRows || (block.metaData as any)?.items || [];
+        : block.metadataRows || (block.metaData as any)?.items || block.erpFieldMeta?.fields || [];
       for (const item of rows) {
         lines.push({ text: `${(item as any).key || (item as any).label || ''}: ${item.value}`, size: 9, align: bAlign });
       }

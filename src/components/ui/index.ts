@@ -9,6 +9,7 @@ export * from "./Input";
 export * from "./Modal";
 export * from "./SectionCard";
 export * from "./Select";
+export * from "./Skeleton";
 export * from "./StatCard";
 export * from "./StatusStateCard";
 export * from "./Table";

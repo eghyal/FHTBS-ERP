@@ -1384,14 +1384,19 @@ export function runProductionAndMesMigrations(db: any) {
       CREATE TABLE IF NOT EXISTS wot_daily_records (
         id TEXT PRIMARY KEY,
         project_id TEXT NOT NULL,
-        wot_id TEXT NOT NULL,
+        wot_id TEXT,
         wo_number TEXT,
         wot_number TEXT,
+        scope TEXT DEFAULT 'WOT',
         record_date TEXT NOT NULL,
         activity TEXT NOT NULL,
         issue TEXT,
         has_issue INTEGER DEFAULT 0,
         station_id TEXT,
+        process_step_id TEXT,
+        progress_pct REAL,
+        attachments_json TEXT DEFAULT '[]',
+        blocker_flag INTEGER DEFAULT 0,
         reported_by TEXT,
         escalated_ndp_id TEXT,
         idempotency_key TEXT UNIQUE,
@@ -1400,7 +1405,94 @@ export function runProductionAndMesMigrations(db: any) {
         FOREIGN KEY (project_id) REFERENCES projects(id),
         FOREIGN KEY (wot_id) REFERENCES work_order_tickets(id)
       );
+    `);
+
+    try {
+      const cols = db.prepare("PRAGMA table_info('wot_daily_records')").all() as any[];
+      const wotCol = cols.find((c) => c.name === "wot_id");
+      const hasScope = cols.some((c) => c.name === "scope");
+      if (wotCol && Number(wotCol.notnull) === 1) {
+        db.exec(`
+          CREATE TABLE wot_daily_records_v2 (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL,
+            wot_id TEXT,
+            wo_number TEXT,
+            wot_number TEXT,
+            scope TEXT DEFAULT 'WOT',
+            record_date TEXT NOT NULL,
+            activity TEXT NOT NULL,
+            issue TEXT,
+            has_issue INTEGER DEFAULT 0,
+            station_id TEXT,
+            process_step_id TEXT,
+            progress_pct REAL,
+            attachments_json TEXT DEFAULT '[]',
+            blocker_flag INTEGER DEFAULT 0,
+            reported_by TEXT,
+            escalated_ndp_id TEXT,
+            idempotency_key TEXT UNIQUE,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (project_id) REFERENCES projects(id),
+            FOREIGN KEY (wot_id) REFERENCES work_order_tickets(id)
+          );
+          INSERT INTO wot_daily_records_v2 (
+            id, project_id, wot_id, wo_number, wot_number, scope, record_date, activity, issue, has_issue,
+            station_id, reported_by, escalated_ndp_id, idempotency_key, created_at, updated_at
+          )
+          SELECT
+            id, project_id, wot_id, wo_number, wot_number, 'WOT', record_date, activity, issue, has_issue,
+            station_id, reported_by, escalated_ndp_id, idempotency_key, created_at, updated_at
+          FROM wot_daily_records;
+          DROP TABLE wot_daily_records;
+          ALTER TABLE wot_daily_records_v2 RENAME TO wot_daily_records;
+        `);
+      } else if (!hasScope) {
+        safeExec(db, "ALTER TABLE wot_daily_records ADD COLUMN scope TEXT DEFAULT 'WOT';");
+        safeExec(db, "ALTER TABLE wot_daily_records ADD COLUMN process_step_id TEXT;");
+        safeExec(db, "ALTER TABLE wot_daily_records ADD COLUMN progress_pct REAL;");
+        safeExec(db, "ALTER TABLE wot_daily_records ADD COLUMN attachments_json TEXT DEFAULT '[]';");
+        safeExec(db, "ALTER TABLE wot_daily_records ADD COLUMN blocker_flag INTEGER DEFAULT 0;");
+      }
+    } catch (_e) {}
+
+    safeExec(db, `
       CREATE INDEX IF NOT EXISTS idx_wot_daily_proj_wot ON wot_daily_records(project_id, wot_id, record_date DESC, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_wot_daily_issue ON wot_daily_records(has_issue, record_date DESC);
+      CREATE INDEX IF NOT EXISTS idx_wot_daily_scope ON wot_daily_records(project_id, scope, record_date DESC, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_wot_daily_step ON wot_daily_records(process_step_id, station_id);
+
+      CREATE TABLE IF NOT EXISTS daily_checklists (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        description TEXT,
+        project_id TEXT,
+        wot_id TEXT,
+        station_id TEXT,
+        process_step_id TEXT,
+        scope TEXT DEFAULT 'PROCESS',
+        assigned_to TEXT,
+        assigned_role TEXT DEFAULT 'ALL',
+        created_by TEXT NOT NULL,
+        due_at DATETIME,
+        shift TEXT DEFAULT 'SHIFT_1',
+        frequency TEXT DEFAULT 'DAILY',
+        target_date TEXT,
+        priority TEXT DEFAULT 'NORMAL',
+        status TEXT DEFAULT 'OPEN',
+        completed_at DATETIME,
+        completed_by TEXT,
+        notes TEXT,
+        escalated_at DATETIME,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (project_id) REFERENCES projects(id),
+        FOREIGN KEY (wot_id) REFERENCES work_order_tickets(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_daily_checklists_status_date ON daily_checklists(status, target_date DESC);
+      CREATE INDEX IF NOT EXISTS idx_daily_checklists_proj ON daily_checklists(project_id, wot_id, station_id);
+      CREATE INDEX IF NOT EXISTS idx_daily_checklists_assigned ON daily_checklists(assigned_to, assigned_role);
+      CREATE INDEX IF NOT EXISTS idx_daily_checklists_due ON daily_checklists(due_at);
     `);
 }

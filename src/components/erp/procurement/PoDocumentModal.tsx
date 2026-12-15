@@ -1,4 +1,5 @@
 import React, { memo } from "react";
+import { useNavigate } from "react-router-dom";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { useAuth } from "@/contexts/AuthContext";
@@ -6,7 +7,7 @@ import { canViewDocFinancials } from "@/utils/rbacFinancials";
 import { ConfidentialBadge } from "@/components/shared/ConfidentialBadge";
 import { PdfPreviewWrapper } from "@/components/shared/PdfPreviewWrapper";
 import { PrintTemplate } from "@/components/erp/PrintTemplate";
-import { Download } from "lucide-react";
+import { Download, Stamp } from "lucide-react";
 import { QrSigStampCard } from "@/components/shared/QrSigBadge";
 import { SignatureIdentityBlock } from "@/components/shared/SignatureIdentityBlock";
 import {
@@ -42,6 +43,7 @@ export const PoDocumentModal = memo(function PoDocumentModal({
   isPrintModeHidden,
   maskFinancials,
 }: PoDocumentModalProps) {
+  const navigate = useNavigate();
   const { user } = useAuth();
   const directory = useUserDirectory();
   const canViewPrices =
@@ -408,6 +410,18 @@ export const PoDocumentModal = memo(function PoDocumentModal({
     );
   }
 
+  const handleOpenInStampStudio = () => {
+    const poRef = selectedPoDetails.po_number || selectedPoDetails.id || "PO";
+    const params = new URLSearchParams();
+    params.set("title", `Purchase Order ${poRef}`);
+    params.set("filename", `${String(poRef).replace(/[^a-zA-Z0-9-_]/g, "_")}.pdf`);
+    params.set("intent", "STAMP");
+    params.set("mode", isPoApproved ? "DIRECT" : "AUTHORIZED");
+    params.set("returnUrl", "/procurement");
+    onClose();
+    navigate(`/stamp-it?${params.toString()}`);
+  };
+
   return (
     <Modal
       isOpen={isOpen}
@@ -416,22 +430,55 @@ export const PoDocumentModal = memo(function PoDocumentModal({
       maxWidth="6xl"
       contentClassName="p-0 flex flex-col min-h-0 bg-stone-100 dark:bg-stone-950"
       footer={
-        <div className="w-full flex flex-wrap items-center justify-end gap-2.5">
-          <Button variant="secondary" size="sm" onClick={onClose}>
-            Close
-          </Button>
-          <Button
-            variant="dark"
-            size="sm"
-            onClick={exportPoPdf}
-            isLoading={isSubmitting}
-            leftIcon={!isSubmitting ? <Download className="w-4 h-4" /> : undefined}
-          >
-            {isSubmitting ? "Generating..." : "Export PDF (A4)"}
-          </Button>
+        <div className="w-full flex flex-wrap items-center justify-between gap-2.5">
+          <div className="text-[11px] text-stone-500 hidden sm:block">
+            {language === "ID"
+              ? "Ekspor PDF lalu bubuhkan stempel/QRSig di Stamp it! Studio."
+              : "Export PDF or continue signing & sealing inside Stamp it! Studio."}
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2.5 ml-auto">
+            <Button variant="secondary" size="sm" onClick={onClose}>
+              {language === "ID" ? "Tutup" : "Close"}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleOpenInStampStudio}
+              leftIcon={<Stamp className="w-4 h-4 text-amber-700" />}
+              className="border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100"
+            >
+              {language === "ID" ? "Buka Stamp it! Studio" : "Open Stamp it! Studio"}
+            </Button>
+            <Button
+              variant="dark"
+              size="sm"
+              onClick={exportPoPdf}
+              isLoading={isSubmitting}
+              leftIcon={!isSubmitting ? <Download className="w-4 h-4" /> : undefined}
+            >
+              {isSubmitting ? "Generating..." : "Export PDF (A4)"}
+            </Button>
+          </div>
         </div>
       }
     >
+      <div className="px-4 py-2.5 bg-amber-50 border-b border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <Stamp className="w-4 h-4 text-amber-700 shrink-0" />
+          <span className="truncate">
+            {language === "ID"
+              ? "Mode Migrasi Stempel: Pemberian stempel perusahaan & QRSig terpusat di Stamp it! Studio."
+              : "Unified Stamping Migration: Export clean PO PDF and apply wet seals or Ed25519 QRSig in Stamp it! Studio."}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={handleOpenInStampStudio}
+          className="text-[11px] font-bold text-amber-900 underline underline-offset-2 hover:text-stone-950 cursor-pointer shrink-0"
+        >
+          {language === "ID" ? "Ke Stamp it! Studio →" : "Go to Stamp it! Studio →"}
+        </button>
+      </div>
       <div className="flex-1 min-h-0 w-full bg-stone-100/80 dark:bg-stone-950/80 p-3 sm:p-6 custom-scrollbar overflow-y-auto">
         {printContent}
       </div>

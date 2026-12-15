@@ -36,6 +36,10 @@ import {
   Lock,
   History,
   Download,
+  Stamp,
+  CheckSquare,
+  Square,
+  X,
 } from "lucide-react";
 import { DEPARTMENT_ROUTING_CONFIG } from "@/components/erp/workspace/StudioEditor";
 import { TargetDepartment, WorkspaceDocument } from "@/types/workspace";
@@ -271,6 +275,7 @@ export interface WorkspaceDocActionsProps {
   onEdit: (doc: WorkspaceDocument) => void;
   onDownloadPdf: (doc: WorkspaceDocument) => void;
   onOpenHistory: (doc: WorkspaceDocument) => void;
+  onStampTransfer?: (doc: WorkspaceDocument) => void;
   onDelete: (doc: WorkspaceDocument) => void;
 }
 
@@ -288,13 +293,18 @@ export const WorkspaceDocActions = memo(function WorkspaceDocActions({
   onEdit,
   onDownloadPdf,
   onOpenHistory,
+  onStampTransfer,
   onDelete,
 }: WorkspaceDocActionsProps) {
   const isApproved = doc.status === "APPROVED";
   const isArchived = doc.status === "ARCHIVED";
   const isPending = doc.status === "PENDING_APPROVAL";
-  const isDraftOrRevision = doc.status === "DRAFT" || doc.status === "REVISION_REQUIRED";
-  const canDelete = isDraftOrRevision && owner;
+  const isDraftOrRevision =
+    doc.status === "DRAFT" ||
+    doc.status === "REVISION_REQUIRED" ||
+    doc.status === "PENDING_STAMP";
+  const canDelete =
+    (doc.status === "DRAFT" || doc.status === "REVISION_REQUIRED") && owner;
 
   return (
     <div className="flex items-center gap-1.5">
@@ -417,6 +427,21 @@ export const WorkspaceDocActions = memo(function WorkspaceDocActions({
         <History className="w-3.5 h-3.5" />
       </button>
 
+      {onStampTransfer && !isArchived && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onStampTransfer(doc);
+          }}
+          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[10.5px] font-bold bg-amber-50 border border-amber-300 text-amber-950 hover:bg-amber-100 cursor-pointer transition-colors"
+          title={isId ? "Kirim ke Stamp it! Studio" : "Shift to Stamp it! Studio"}
+        >
+          <Stamp className="w-3.5 h-3.5 text-amber-700" />
+          {!compact && <span>Stamp</span>}
+        </button>
+      )}
+
       {canDelete && (
         <Button
           type="button"
@@ -468,6 +493,11 @@ export interface WorkspaceLibrarySectionProps {
   onDownloadPdf: (doc: WorkspaceDocument) => void;
   onOpenHistory: (doc: WorkspaceDocument) => void;
   onDelete: (doc: WorkspaceDocument) => void;
+  selectedDocIds?: string[];
+  onToggleSelectDoc?: (docId: string) => void;
+  onClearSelection?: () => void;
+  onStampTransfer?: (doc: WorkspaceDocument) => void;
+  onBatchStampTransfer?: () => void;
 }
 
 export const WorkspaceLibrarySection = memo(function WorkspaceLibrarySection({
@@ -503,6 +533,11 @@ export const WorkspaceLibrarySection = memo(function WorkspaceLibrarySection({
   onDownloadPdf,
   onOpenHistory,
   onDelete,
+  selectedDocIds = [],
+  onToggleSelectDoc,
+  onClearSelection,
+  onStampTransfer,
+  onBatchStampTransfer,
 }: WorkspaceLibrarySectionProps) {
   return (
     <div className="bg-white border border-stone-200 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-4 overflow-hidden">
@@ -550,6 +585,8 @@ export const WorkspaceLibrarySection = memo(function WorkspaceLibrarySection({
             >
               <option value="ALL">All Statuses</option>
               <option value="DRAFT">Draft</option>
+              <option value="PENDING_STAMP">Pending Stamp</option>
+              <option value="STAMPED">Stamped PDF</option>
               <option value="PENDING_APPROVAL">Pending Approval</option>
               <option value="REVISION_REQUIRED">Needs Revision</option>
               <option value="APPROVED">Approved</option>
@@ -625,6 +662,39 @@ export const WorkspaceLibrarySection = memo(function WorkspaceLibrarySection({
         </div>
       </div>
 
+      {/* Batch Stamp Selection Toolbar */}
+      {selectedDocIds.length > 0 && onBatchStampTransfer && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950">
+          <div className="flex items-center gap-2 font-bold">
+            <Stamp className="w-4 h-4 text-amber-700" />
+            <span>
+              {selectedDocIds.length} document{selectedDocIds.length > 1 ? "s" : ""} selected for stamping
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {onClearSelection && (
+              <button
+                type="button"
+                onClick={onClearSelection}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-amber-200 text-stone-700 hover:bg-stone-50 font-semibold cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+                <span>Clear</span>
+              </button>
+            )}
+            <Button
+              type="button"
+              size="xs"
+              variant="primary"
+              onClick={onBatchStampTransfer}
+              leftIcon={<Stamp className="w-3.5 h-3.5" />}
+            >
+              Stamp Selected ({selectedDocIds.length})
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Content */}
       {isLoading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -679,17 +749,59 @@ export const WorkspaceLibrarySection = memo(function WorkspaceLibrarySection({
             const deptConfig = DEPARTMENT_ROUTING_CONFIG[targetDept] || DEPARTMENT_ROUTING_CONFIG.FC;
             const owner = isDocOwner(doc);
             const userHasApproveRight = canApproveDoc(doc);
+            const isSelected = selectedDocIds.includes(doc.id);
+            const stampedPdfLink =
+              doc.stamped_pdf_url ||
+              (doc.stamped_pdf_asset_id ? `/api/media/${doc.stamped_pdf_asset_id}` : null);
+
             return (
               <div
                 key={doc.id}
                 onClick={() => onOpenPreview(doc)}
-                className="group p-4 rounded-xl border border-stone-200 bg-white hover:border-stone-400 transition-colors cursor-pointer flex flex-col gap-2.5"
+                className={cn(
+                  "group p-4 rounded-xl border bg-white hover:border-stone-400 transition-colors cursor-pointer flex flex-col gap-2.5",
+                  isSelected ? "border-amber-500 ring-1 ring-amber-300" : "border-stone-200"
+                )}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono tabular-nums text-[11px] font-bold text-stone-500 truncate">
-                    {doc.document_code}
-                  </span>
-                  <WorkspaceStatusBadge status={doc.status} isId={isId} />
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    {onToggleSelectDoc && doc.status !== "ARCHIVED" && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleSelectDoc(doc.id);
+                        }}
+                        className="text-stone-400 hover:text-stone-900 cursor-pointer shrink-0"
+                        title="Select for batch Stamp it!"
+                      >
+                        {isSelected ? (
+                          <CheckSquare className="w-4 h-4 text-amber-700" />
+                        ) : (
+                          <Square className="w-4 h-4" />
+                        )}
+                      </button>
+                    )}
+                    <span className="font-mono tabular-nums text-[11px] font-bold text-stone-500 truncate">
+                      {doc.document_code}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {stampedPdfLink && (
+                      <a
+                        href={stampedPdfLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9.5px] font-bold hover:bg-emerald-100"
+                        title="Open Stamped PDF"
+                      >
+                        <Stamp className="w-2.5 h-2.5" />
+                        <span>PDF</span>
+                      </a>
+                    )}
+                    <WorkspaceStatusBadge status={doc.status} isId={isId} />
+                  </div>
                 </div>
 
                 <div>
@@ -735,6 +847,7 @@ export const WorkspaceLibrarySection = memo(function WorkspaceLibrarySection({
                     onEdit={onEdit}
                     onDownloadPdf={onDownloadPdf}
                     onOpenHistory={onOpenHistory}
+                    onStampTransfer={onStampTransfer}
                     onDelete={onDelete}
                   />
                 </div>
@@ -759,20 +872,52 @@ export const WorkspaceLibrarySection = memo(function WorkspaceLibrarySection({
               const deptConfig = DEPARTMENT_ROUTING_CONFIG[targetDept] || DEPARTMENT_ROUTING_CONFIG.FC;
               const owner = isDocOwner(doc);
               const userHasApproveRight = canApproveDoc(doc);
+              const isSelected = selectedDocIds.includes(doc.id);
+              const stampedPdfLink =
+                doc.stamped_pdf_url ||
+                (doc.stamped_pdf_asset_id ? `/api/media/${doc.stamped_pdf_asset_id}` : null);
               return (
                 <TableRow
                   key={doc.id}
                   onClick={() => onOpenPreview(doc)}
-                  className="cursor-pointer"
+                  className={cn("cursor-pointer", isSelected && "bg-amber-50/40")}
                 >
                   <TableCell className="pl-4">
                     <div className="flex items-center gap-2">
+                      {onToggleSelectDoc && doc.status !== "ARCHIVED" && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleSelectDoc(doc.id);
+                          }}
+                          className="text-stone-400 hover:text-stone-900 cursor-pointer shrink-0"
+                        >
+                          {isSelected ? (
+                            <CheckSquare className="w-4 h-4 text-amber-700" />
+                          ) : (
+                            <Square className="w-4 h-4" />
+                          )}
+                        </button>
+                      )}
                       <span className="font-mono tabular-nums font-bold text-stone-900 text-xs">
                         {doc.document_code}
                       </span>
                       <span className="text-[10px] text-stone-400 font-mono">
                         {doc.layout_preset}
                       </span>
+                      {stampedPdfLink && (
+                        <a
+                          href={stampedPdfLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9.5px] font-bold hover:bg-emerald-100"
+                        >
+                          <Stamp className="w-2.5 h-2.5" />
+                          <span>Stamped PDF</span>
+                        </a>
+                      )}
                     </div>
                     <div className="font-bold text-stone-800 text-xs mt-0.5 line-clamp-1">
                       {doc.title}
@@ -814,6 +959,7 @@ export const WorkspaceLibrarySection = memo(function WorkspaceLibrarySection({
                         onEdit={onEdit}
                         onDownloadPdf={onDownloadPdf}
                         onOpenHistory={onOpenHistory}
+                        onStampTransfer={onStampTransfer}
                         onDelete={onDelete}
                       />
                     </div>

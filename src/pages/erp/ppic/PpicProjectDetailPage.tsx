@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { ProductionSetupAndMaster } from "@/pages/erp/production/hub/ProductionSetupPage";
-import { io } from "socket.io-client";
+import { acquireAppSocket, releaseAppSocket } from "@/utils/appSocket";
 import { useProductionHubStore } from "@/stores/productionHubStore";
 import {
   ArrowLeft,
@@ -347,20 +347,40 @@ export default function PpicProjectDetail() {
   ]);
 
   useEffect(() => {
-    const socket = io();
-    socket.on("production:updated", (data) => {
-      if (!data.project_id || data.project_id === id) {
+    const socket = acquireAppSocket();
+    let pendingHiddenRefresh = false;
+
+    const handleProductionUpdated = (data: any) => {
+      if (!data?.project_id || data.project_id === id) {
+        if (typeof document !== "undefined" && document.hidden) {
+          pendingHiddenRefresh = true;
+          return;
+        }
         if (fetchDataTimeoutRef.current)
           clearTimeout(fetchDataTimeoutRef.current);
         fetchDataTimeoutRef.current = setTimeout(() => {
           fetchProjectData(true);
         }, 300);
       }
-    });
+    };
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden && pendingHiddenRefresh) {
+        pendingHiddenRefresh = false;
+        fetchProjectData(true);
+      }
+    };
+
+    socket.off("production:updated", handleProductionUpdated);
+    socket.on("production:updated", handleProductionUpdated);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
     return () => {
       if (fetchDataTimeoutRef.current)
         clearTimeout(fetchDataTimeoutRef.current);
-      socket.disconnect();
+      socket.off("production:updated", handleProductionUpdated);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      releaseAppSocket();
     };
   }, [id]);
 

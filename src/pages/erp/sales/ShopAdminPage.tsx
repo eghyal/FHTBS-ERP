@@ -46,6 +46,7 @@ import {
   TableCell,
   TableEmpty,
 } from "@/components/ui/Table";
+import { TableSkeletonRows } from "@/components/ui/Skeleton";
 import { useToast } from "@/contexts/ToastContext";
 import { ShopOrder } from "@/types/shop";
 import { ProductImageUploader } from "@/components/shared/ProductImageUploader";
@@ -678,7 +679,7 @@ export default function ShopManagement() {
               </TableHeader>
               <TableBody>
                 {isLoading ? (
-                  <TableEmpty colSpan={5} message="Loading catalog data..." />
+                  <TableSkeletonRows colSpan={5} columns={5} rows={5} />
                 ) : filteredCatalog.length === 0 ? (
                   <TableEmpty
                     colSpan={5}
@@ -910,7 +911,7 @@ export default function ShopManagement() {
               </TableHeader>
               <TableBody>
                 {isLoading ? (
-                  <TableEmpty colSpan={7} message="Loading retail orders..." />
+                  <TableSkeletonRows colSpan={7} columns={7} rows={5} />
                 ) : orders.length === 0 ? (
                   <TableEmpty
                     colSpan={7}

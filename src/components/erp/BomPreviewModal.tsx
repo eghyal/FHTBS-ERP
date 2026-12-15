@@ -58,6 +58,9 @@ export const BomPreviewModal: React.FC<BomPreviewModalProps> = ({
   const activeRows = bomRows.filter(
     (r) => r.item_code && r.item_code.trim() !== "",
   );
+  const rfqRowsCount = activeRows.filter(
+    (r) => Boolean(r.is_rfq) || Number(r.matrix_unit_price ?? r.unit_price ?? 0) <= 0,
+  ).length;
 
   return (
     <Modal
@@ -222,10 +225,22 @@ export const BomPreviewModal: React.FC<BomPreviewModalProps> = ({
                         {row.unit || row.uom || "PCS"}
                       </td>
                       <td className="py-3 px-3 text-right font-mono text-stone-650 text-sm">
-                        {formatIDR(price)}
+                        {Boolean(row.is_rfq) || price <= 0 ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-800 text-[10px] font-sans font-bold uppercase tracking-wide">
+                            RFQ
+                          </span>
+                        ) : (
+                          formatIDR(price)
+                        )}
                       </td>
                       <td className="py-3 px-3 text-right font-mono font-bold text-stone-900 text-sm">
-                        {formatIDR(qty * price)}
+                        {Boolean(row.is_rfq) || price <= 0 ? (
+                          <span className="text-amber-700 text-xs font-semibold">
+                            0 (RFQ)
+                          </span>
+                        ) : (
+                          formatIDR(qty * price)
+                        )}
                       </td>
                     </tr>
                   );
@@ -242,6 +257,12 @@ export const BomPreviewModal: React.FC<BomPreviewModalProps> = ({
                 )}
               </tbody>
             </table>
+
+            {rfqRowsCount > 0 && (
+              <div className="mt-4 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold">
+                Terdapat {rfqRowsCount} item berstatus RFQ (Request for Quotation) — estimasi total biaya belum final hingga harga vendor aktif tersedia di Pricing &amp; Sourcing.
+              </div>
+            )}
 
             <div className="mt-4 flex justify-end">
               <div className="w-[400px] space-y-2">
@@ -266,7 +287,7 @@ export const BomPreviewModal: React.FC<BomPreviewModalProps> = ({
                 </div>
                 <div className="flex justify-between items-center bg-white text-stone-900 p-3 rounded-xl border border-stone-200 mt-1.5 shadow-xs gap-3">
                   <span className="text-xs font-black uppercase tracking-wider text-stone-900 whitespace-nowrap">
-                    Est. Grand Total
+                    {rfqRowsCount > 0 ? "Est. Grand Total (Parsial)" : "Est. Grand Total"}
                   </span>
                   <span className="text-sm font-black tracking-tight font-mono text-stone-900 whitespace-nowrap">
                     {formatIDR(totalCost)}

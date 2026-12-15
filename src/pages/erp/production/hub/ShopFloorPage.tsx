@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Play,
   Pause,
@@ -17,6 +18,7 @@ import {
   Cpu,
   FastForward,
   Boxes,
+  ClipboardCheck,
 } from "lucide-react";
 import { apiFetch } from "@/utils/api";
 import { useToast } from "@/contexts/ToastContext";
@@ -34,6 +36,7 @@ import { ShopFloorCommunicateSection } from "@/components/erp/production/shopflo
 import { ShopFloorViewSection } from "@/components/erp/production/shopfloor/ViewSection";
 import { ShopFloorControlSection } from "@/components/erp/production/shopfloor/ControlSection";
 import { ShopFloorScmModals } from "@/components/erp/production/shopfloor/ScmModals";
+import { useNow } from "@/hooks/useNow";
 import { cn } from "@/utils/format";
 import type {
   ProductionShopFloorProps,
@@ -55,20 +58,38 @@ export const ProductionShopFloor: React.FC<ProductionShopFloorProps> = ({
   onNavigateToSetup,
   user,
 }) => {
+  const navigate = useNavigate();
   const { showToast } = useToast();
 
   // Clean tabbed workspace showing one focused section at a time
   const [activeSection, setActiveSection] = useState<"VIEW" | "CONTROL" | "COMMUNICATE">("VIEW");
 
+  // SPV Checklist Summary & Guidance Alert State
+  const [projectChecklistSummary, setProjectChecklistSummary] = useState<any>(null);
+
+  const fetchProjectChecklists = useCallback(async () => {
+    if (!projectId) return;
+    try {
+      const res = await apiFetch(
+        `/api/production/checklists/summary?project_id=${projectId}`,
+        {},
+        user?.username
+      );
+      if (res.ok && res.data) {
+        setProjectChecklistSummary(res.data);
+      }
+    } catch (e) {}
+  }, [projectId, user?.username]);
+
+  useEffect(() => {
+    fetchProjectChecklists();
+  }, [fetchProjectChecklists]);
+
   // Autonomous Orchestra Engine (Always-On) tracking ref
   const autoTriggeredSetRef = useRef<Set<string>>(new Set());
 
-  // Live clock for real-time ETA countdowns
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+  // Live clock for real-time ETA countdowns (shared global clock store, pauses when tab hidden)
+  const nowMs = useNow();
 
   // Ongoing Concurrent Projects Load (Duet with Orchestra Engine)
   const [concurrentProjects, setConcurrentProjects] = useState<any[]>([]);
@@ -1274,6 +1295,65 @@ export const ProductionShopFloor: React.FC<ProductionShopFloorProps> = ({
           </div>
         </div>
       )}
+
+      {/* SPV GUIDANCE & CHECKLIST ALERT BANNER */}
+      {projectChecklistSummary &&
+        projectChecklistSummary.summary &&
+        (projectChecklistSummary.summary.open > 0 || projectChecklistSummary.summary.missed > 0) && (
+          <div
+            className={cn(
+              "p-4 rounded-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-3 text-xs shadow-2xs border",
+              projectChecklistSummary.summary.missed > 0
+                ? "bg-rose-50 border-rose-200 text-rose-950"
+                : "bg-indigo-50/80 border-indigo-200 text-indigo-950"
+            )}
+          >
+            <div className="flex items-start md:items-center gap-3">
+              <div
+                className={cn(
+                  "w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 md:mt-0",
+                  projectChecklistSummary.summary.missed > 0
+                    ? "bg-rose-100 text-rose-700"
+                    : "bg-indigo-100 text-indigo-700"
+                )}
+              >
+                <ClipboardCheck className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <strong className="font-bold">
+                    Panduan &amp; Checklist SPV Proyek: {projectChecklistSummary.summary.open} Pending
+                    {projectChecklistSummary.summary.missed > 0
+                      ? ` · ${projectChecklistSummary.summary.missed} Terlewat (Missed)`
+                      : ""}
+                  </strong>
+                  <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-white/70 border border-current">
+                    {projectChecklistSummary.summary.compliance_pct}% Kepatuhan (
+                    {projectChecklistSummary.summary.done}/{projectChecklistSummary.summary.total} Selesai)
+                  </span>
+                </div>
+                <p className="text-xs text-slate-700 mt-0.5">
+                  Pastikan instruksi keselamatan kerja, parameter mesin, dan toleransi produk telah diverifikasi operator sesuai panduan SPV.
+                </p>
+              </div>
+            </div>
+
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => navigate("/production/execution")}
+              className={cn(
+                "shrink-0 text-xs font-semibold gap-1.5",
+                projectChecklistSummary.summary.missed > 0
+                  ? "bg-rose-600 hover:bg-rose-700 text-white"
+                  : "bg-indigo-600 hover:bg-indigo-700 text-white"
+              )}
+            >
+              <ClipboardCheck className="w-3.5 h-3.5" />
+              <span>Lihat Checklist SPV</span>
+            </Button>
+          </div>
+        )}
 
       {/* TOP SHOP FLOOR WORKSPACE NAVIGATION BAR */}
       <div className="bg-white border border-stone-200 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">

@@ -105,7 +105,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  if (url.origin === self.location.origin && /\\.(?:css|png|ico|svg|woff2?)$/i.test(url.pathname)) {
+  if (
+    url.origin === self.location.origin &&
+    (
+      /^\\/assets\\/.*\\.(?:js|css|png|webp|avif|svg|woff2?)$/i.test(url.pathname) ||
+      /\\.(?:css|png|webp|avif|ico|svg|woff2?)$/i.test(url.pathname)
+    )
+  ) {
     event.respondWith(
       caches.open(ASSET_CACHE).then((cache) =>
         cache.match(req).then((cached) => {

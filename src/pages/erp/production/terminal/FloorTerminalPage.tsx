@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Activity,
   AlertOctagon,
@@ -58,6 +59,7 @@ function unwrapArray(val: any, fallbackKey?: string): any[] {
 }
 
 export function ShopFloorTerminal() {
+  const navigate = useNavigate();
   const { user } = useAuth();
   const { showToast } = useToast();
   const operatorName = user?.name || user?.username || "Operator Terminal";
@@ -80,6 +82,9 @@ export function ShopFloorTerminal() {
   const [projectWots, setProjectWots] = useState<TerminalWot[]>([]);
   const [loadingWots, setLoadingWots] = useState(false);
   const [selectedWotId, setSelectedWotId] = useState<string>("");
+  const [scopeStations, setScopeStations] = useState<any[]>([]);
+  const [scopeProcesses, setScopeProcesses] = useState<any[]>([]);
+  const [scopeRollup, setScopeRollup] = useState<any | null>(null);
 
   const [wotRecords, setWotRecords] = useState<DailyRecordEntry[]>([]);
   const [loadingRecords, setLoadingRecords] = useState(false);
@@ -146,11 +151,16 @@ export function ShopFloorTerminal() {
     };
   }, [setOfflineStatus, showToast, loadQueue]);
 
-  // Load WOTs for Selected Project
+  // Load WOTs + Scope hierarchy + Rollup for Selected Project
   const loadProjectWots = useCallback(
     async (projectId: string) => {
       if (!projectId || isOffline) {
-        if (!projectId) setProjectWots([]);
+        if (!projectId) {
+          setProjectWots([]);
+          setScopeStations([]);
+          setScopeProcesses([]);
+          setScopeRollup(null);
+        }
         return;
       }
       try {
@@ -158,11 +168,27 @@ export function ShopFloorTerminal() {
         const query = terminalStationId
           ? `?station_id=${encodeURIComponent(terminalStationId)}`
           : "";
-        const res: any = await apiFetch(
-          `/api/production/terminal/projects/${encodeURIComponent(projectId)}/wots${query}`,
-        );
+        const [res, scopeRes, rollRes]: any = await Promise.all([
+          apiFetch(
+            `/api/production/terminal/projects/${encodeURIComponent(projectId)}/wots${query}`,
+          ),
+          apiFetch(
+            `/api/production/terminal/projects/${encodeURIComponent(projectId)}/scope-options`,
+          ),
+          apiFetch(
+            `/api/production/scope-rollup/${encodeURIComponent(projectId)}`,
+          ),
+        ]);
         if (res?.ok) {
           setProjectWots(unwrapArray(res, "wots"));
+        }
+        if (scopeRes?.ok) {
+          const scopeData = scopeRes.data || scopeRes;
+          setScopeStations(Array.isArray(scopeData.stations) ? scopeData.stations : []);
+          setScopeProcesses(Array.isArray(scopeData.processes) ? scopeData.processes : []);
+        }
+        if (rollRes?.ok) {
+          setScopeRollup(rollRes.data || rollRes);
         }
       } catch (err) {
         console.error("Failed loading project WOTs:", err);
@@ -173,18 +199,20 @@ export function ShopFloorTerminal() {
     [terminalStationId, isOffline],
   );
 
-  // Load Daily Records for Selected WOT
+  // Load Daily Records for Selected Project or WOT
   const loadWotRecords = useCallback(
-    async (wotId: string) => {
-      if (!wotId || isOffline) {
-        if (!wotId) setWotRecords([]);
+    async (wotId: string, projIdOverride?: string) => {
+      const targetProjId = projIdOverride || selectedProjectId;
+      if ((!wotId && !targetProjId) || isOffline) {
+        if (!wotId && !targetProjId) setWotRecords([]);
         return;
       }
       try {
         setLoadingRecords(true);
-        const res: any = await apiFetch(
-          `/api/production/terminal/wots/${encodeURIComponent(wotId)}/daily-records`,
-        );
+        const url = wotId
+          ? `/api/production/terminal/wots/${encodeURIComponent(wotId)}/daily-records`
+          : `/api/production/terminal/projects/${encodeURIComponent(targetProjId)}/daily-records`;
+        const res: any = await apiFetch(url);
         if (res?.ok) {
           setWotRecords(unwrapArray(res, "records"));
         }
@@ -194,7 +222,7 @@ export function ShopFloorTerminal() {
         setLoadingRecords(false);
       }
     },
-    [isOffline],
+    [isOffline, selectedProjectId],
   );
 
   // Load Master Terminal Datasets (Projects, Daily Issues, FR, NDP, Machines, Stations)
@@ -253,12 +281,12 @@ export function ShopFloorTerminal() {
   }, [selectedProjectId, loadProjectWots]);
 
   useEffect(() => {
-    if (selectedWotId) {
-      loadWotRecords(selectedWotId);
+    if (selectedWotId || selectedProjectId) {
+      loadWotRecords(selectedWotId, selectedProjectId);
     } else {
       setWotRecords([]);
     }
-  }, [selectedWotId, loadWotRecords]);
+  }, [selectedWotId, selectedProjectId, loadWotRecords]);
 
   const handleSelectProject = (projectId: string) => {
     setSelectedProjectId(projectId);
@@ -308,29 +336,48 @@ export function ShopFloorTerminal() {
       .reverse();
   }, [syncQueue, selectedWotId, selectedWotObj, operatorName]);
 
-  // Submit Daily Record (Date, Activity, Optional Issue)
+  // Submit Daily Record across hierarchical scopes (PROJECT | WOT | STATION | PROCESS)
   const handleSubmitDailyRecord = async ({
+    scope = "WOT",
+    station_id,
+    process_step_id,
+    progress_pct,
+    blocker_flag,
     record_date,
     activity,
     issue,
   }: {
+    scope?: "PROJECT" | "WOT" | "STATION" | "PROCESS";
+    station_id?: string | null;
+    process_step_id?: string | null;
+    progress_pct?: number | null;
+    blocker_flag?: boolean;
     record_date: string;
     activity: string;
     issue: string;
   }): Promise<boolean> => {
-    if (!selectedWotObj) {
-      showToast("Select a Project and WOT first.", "error");
+    const resolvedProjectId = selectedWotObj?.project_id || selectedProjectId;
+    if (!resolvedProjectId) {
+      showToast("Select a Project first.", "error");
+      return false;
+    }
+    if (scope === "WOT" && !selectedWotObj) {
+      showToast("Select a WOT for WOT-level daily record.", "error");
       return false;
     }
 
     const payload = {
-      project_id: selectedWotObj.project_id,
-      wot_id: selectedWotObj.id,
-      wo_number: selectedWotObj.wo_number || null,
+      scope,
+      project_id: resolvedProjectId,
+      wot_id: scope === "WOT" ? selectedWotObj?.id : selectedWotObj?.id || null,
+      wo_number: selectedWotObj?.wo_number || null,
+      station_id: station_id || terminalStationId || selectedWotObj?.current_station_id || null,
+      process_step_id: process_step_id || null,
+      progress_pct: progress_pct ?? null,
+      blocker_flag: Boolean(blocker_flag || issue?.trim()),
       record_date,
       activity,
       issue: issue || null,
-      station_id: terminalStationId || selectedWotObj.current_station_id || null,
       reported_by: operatorName,
     };
 
@@ -351,12 +398,12 @@ export function ShopFloorTerminal() {
         showToast(
           bodyData?.message ||
             res?.message ||
-            `Daily record saved for ${selectedWotObj.display_wot_number}.`,
+            `Daily record (${scope}) saved.`,
           "success",
         );
         await Promise.all([
-          loadWotRecords(selectedWotObj.id),
-          loadProjectWots(selectedWotObj.project_id),
+          loadWotRecords(selectedWotObj?.id || "", resolvedProjectId),
+          loadProjectWots(resolvedProjectId),
           loadTerminalData(),
         ]);
         return true;
@@ -716,6 +763,37 @@ export function ShopFloorTerminal() {
         }
       />
 
+      {/* Migration / Quick Mode Transition Announcement Banner */}
+      <div className="p-4 bg-indigo-50 border border-indigo-200 rounded-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-3 text-xs text-indigo-950 shadow-2xs">
+        <div className="flex items-start md:items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-indigo-100 flex items-center justify-center text-indigo-700 shrink-0 mt-0.5 md:mt-0">
+            <Activity className="w-4 h-4" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <strong className="font-bold text-slate-900">
+                Transisi Layar: Shop Floor Terminal terintegrasi ke Shop Floor Execution
+              </strong>
+              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-200 text-indigo-800 uppercase">
+                Mode Cepat QR Aktif
+              </span>
+            </div>
+            <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+              Untuk pemantauan komparasi jadwal PPIC vs realisasi aktual berdampingan serta checklist SPV harian, silakan beralih ke modul <strong>Shop Floor Execution</strong>. Layar ini tetap dapat digunakan untuk scan &amp; input cepat.
+            </p>
+          </div>
+        </div>
+
+        <Button
+          type="button"
+          size="sm"
+          onClick={() => navigate("/production/execution")}
+          className="shrink-0 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs gap-1.5"
+        >
+          <span>Buka Shop Floor Execution</span>
+        </Button>
+      </div>
+
       {/* 4-Column ERP KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <StatCard
@@ -793,6 +871,9 @@ export function ShopFloorTerminal() {
           loadingWots={loadingWots}
           selectedWotId={selectedWotId}
           onSelectWot={handleSelectWot}
+          scopeStations={scopeStations}
+          scopeProcesses={scopeProcesses}
+          scopeRollup={scopeRollup}
           records={wotRecords}
           loadingRecords={loadingRecords}
           pendingOfflineRecords={pendingOfflineRecordsForWot}

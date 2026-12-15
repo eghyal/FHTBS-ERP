@@ -224,34 +224,75 @@ export const PdfStampCanvas: React.FC<PdfStampCanvasProps> = ({
         }
         setPdfDoc(activeDoc);
         setNumPages(activeDoc.numPages);
+        setLoadingPdf(false);
         onPageCountDetected?.(activeDoc.numPages);
 
-        const maxThumbs = Math.min(activeDoc.numPages, 24);
-        const nextThumbs: { page: number; dataUrl: string }[] = [];
-        for (let p = 1; p <= maxThumbs; p++) {
-          if (cancelled) break;
-          const pg = await activeDoc.getPage(p);
+        const renderThumb = async (pageNum: number) => {
+          const pg = await activeDoc!.getPage(pageNum);
+          if (cancelled) return null;
           const vp = pg.getViewport({ scale: 0.22 });
           const c = document.createElement("canvas");
           c.width = Math.max(40, Math.round(vp.width));
           c.height = Math.max(56, Math.round(vp.height));
           const cctx = c.getContext("2d");
+          let dataUrl: string | null = null;
           if (cctx) {
             await pg.render({ canvasContext: cctx, viewport: vp, canvas: c }).promise;
-            nextThumbs.push({ page: p, dataUrl: c.toDataURL("image/png") });
+            if (!cancelled) {
+              dataUrl = c.toDataURL("image/png");
+            }
+          }
+          c.width = 0;
+          c.height = 0;
+          return dataUrl ? { page: pageNum, dataUrl } : null;
+        };
+
+        const waitForIdle = () =>
+          new Promise<void>((resolve) => {
+            const w = window as any;
+            if (typeof w.requestIdleCallback === "function") {
+              w.requestIdleCallback(() => resolve(), { timeout: 120 });
+            } else {
+              window.setTimeout(resolve, 16);
+            }
+          });
+
+        const maxThumbs = Math.min(activeDoc.numPages, 24);
+        const collected: { page: number; dataUrl: string }[] = [];
+        setThumbs([]);
+
+        // Render page 1 immediately so sidebar preview appears promptly
+        if (maxThumbs >= 1 && !cancelled) {
+          const first = await renderThumb(1);
+          if (first && !cancelled) {
+            collected.push(first);
+            setThumbs([...collected]);
           }
         }
-        if (!cancelled) {
-          setThumbs(nextThumbs);
+
+        // Queue remaining thumbnails lazily during idle windows without stalling main canvas
+        for (let p = 2; p <= maxThumbs; p++) {
+          if (cancelled) break;
+          await waitForIdle();
+          if (cancelled) break;
+          const thumb = await renderThumb(p);
+          if (thumb && !cancelled) {
+            collected.push(thumb);
+            if (p === maxThumbs || collected.length % 3 === 0) {
+              setThumbs([...collected]);
+            }
+          }
+        }
+        if (!cancelled && collected.length > 0) {
+          setThumbs([...collected]);
         }
       } catch (err: any) {
         if (!cancelled) {
           console.error("[PdfStampCanvas] Failed to load PDF:", err);
           setPdfError(err?.message || "Unable to parse PDF file.");
           setPdfDoc(null);
+          setLoadingPdf(false);
         }
-      } finally {
-        if (!cancelled) setLoadingPdf(false);
       }
     };
 
@@ -434,7 +475,10 @@ export const PdfStampCanvas: React.FC<PdfStampCanvasProps> = ({
       const origYPct = p.yPct;
       onBeginGesture?.();
 
-      const onMove = (moveEvent: PointerEvent) => {
+      let rafId: number | null = null;
+      let latestEvent: PointerEvent | null = null;
+
+      const applyDragMove = (moveEvent: PointerEvent) => {
         const dxPct = (moveEvent.clientX - startX) / Math.max(1, rect.width);
         const dyPct = (moveEvent.clientY - startY) / Math.max(1, rect.height);
         let nextX = Math.max(0, Math.min(1 - p.widthPct, origXPct + dxPct));
@@ -476,7 +520,29 @@ export const PdfStampCanvas: React.FC<PdfStampCanvasProps> = ({
         onUpdatePlacement(p.id, { xPct: nextX, yPct: nextY }, { recordHistory: false });
       };
 
+      const onMove = (moveEvent: PointerEvent) => {
+        latestEvent = moveEvent;
+        if (rafId !== null) return;
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          if (latestEvent) {
+            const ev = latestEvent;
+            latestEvent = null;
+            applyDragMove(ev);
+          }
+        });
+      };
+
       const onUp = () => {
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        if (latestEvent) {
+          const ev = latestEvent;
+          latestEvent = null;
+          applyDragMove(ev);
+        }
         setSnapGuide({ xGuide: null, yGuide: null });
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
@@ -513,7 +579,10 @@ export const PdfStampCanvas: React.FC<PdfStampCanvasProps> = ({
       const isCorner = dir === "nw" || dir === "ne" || dir === "se" || dir === "sw";
       onBeginGesture?.();
 
-      const onMove = (moveEvent: PointerEvent) => {
+      let rafId: number | null = null;
+      let latestEvent: PointerEvent | null = null;
+
+      const applyResizeMove = (moveEvent: PointerEvent) => {
         const dxPct = (moveEvent.clientX - startX) / Math.max(1, rect.width);
         const dyPct = (moveEvent.clientY - startY) / Math.max(1, rect.height);
         const keepRatio = lockAspectRatio && !moveEvent.altKey;
@@ -640,7 +709,29 @@ export const PdfStampCanvas: React.FC<PdfStampCanvasProps> = ({
         );
       };
 
+      const onMove = (moveEvent: PointerEvent) => {
+        latestEvent = moveEvent;
+        if (rafId !== null) return;
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          if (latestEvent) {
+            const ev = latestEvent;
+            latestEvent = null;
+            applyResizeMove(ev);
+          }
+        });
+      };
+
       const onUp = () => {
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        if (latestEvent) {
+          const ev = latestEvent;
+          latestEvent = null;
+          applyResizeMove(ev);
+        }
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
       };
@@ -665,7 +756,10 @@ export const PdfStampCanvas: React.FC<PdfStampCanvasProps> = ({
       const cy = rect.top + (p.yPct + p.heightPct / 2) * rect.height;
       onBeginGesture?.();
 
-      const onMove = (moveEvent: PointerEvent) => {
+      let rafId: number | null = null;
+      let latestEvent: PointerEvent | null = null;
+
+      const applyRotateMove = (moveEvent: PointerEvent) => {
         const rad = Math.atan2(moveEvent.clientY - cy, moveEvent.clientX - cx);
         // Top handle sits at -90deg relative to horizontal axis
         let deg = Math.round((rad * 180) / Math.PI + 90);
@@ -678,7 +772,29 @@ export const PdfStampCanvas: React.FC<PdfStampCanvasProps> = ({
         onUpdatePlacement(p.id, { rotation: deg }, { recordHistory: false });
       };
 
+      const onMove = (moveEvent: PointerEvent) => {
+        latestEvent = moveEvent;
+        if (rafId !== null) return;
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          if (latestEvent) {
+            const ev = latestEvent;
+            latestEvent = null;
+            applyRotateMove(ev);
+          }
+        });
+      };
+
       const onUp = () => {
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        if (latestEvent) {
+          const ev = latestEvent;
+          latestEvent = null;
+          applyRotateMove(ev);
+        }
         setActiveRotationReadout(null);
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
@@ -1150,12 +1266,17 @@ export const PdfStampCanvas: React.FC<PdfStampCanvasProps> = ({
             {/* Apply to All Pages Quick Toggle */}
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                const nextAll = !(selectedPlacement.applyToAll || selectedPlacement.pageTargetMode === "ALL");
+                const nextPages = nextAll
+                  ? Array.from({ length: Math.max(1, numPages) }, (_, i) => i + 1)
+                  : [currentPage];
                 onUpdatePlacement(selectedPlacement.id, {
-                  applyToAll: !selectedPlacement.applyToAll,
-                  pageTargetMode: !selectedPlacement.applyToAll ? "ALL" : "SINGLE",
-                })
-              }
+                  applyToAll: nextAll,
+                  pageTargetMode: nextAll ? "ALL" : "SINGLE",
+                  selected_pages: nextPages,
+                });
+              }}
               className={cn(
                 "h-7 px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap",
                 selectedPlacement.applyToAll || selectedPlacement.pageTargetMode === "ALL"

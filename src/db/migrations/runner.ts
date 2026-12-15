@@ -748,6 +748,17 @@ export function runAllMigrations(db: any) {
       CREATE INDEX IF NOT EXISTS idx_pri_project_item ON pr_items(project_id, item_id);
       CREATE INDEX IF NOT EXISTS idx_vis_act_customer_created ON visitor_activities(customer_id, created_at);
       CREATE INDEX IF NOT EXISTS idx_pnl_step_proj ON product_node_lifecycle(bop_step_id, project_id);
+      CREATE INDEX IF NOT EXISTS idx_audit_created_desc ON audit_trail(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_audit_user_created ON audit_trail(user_email, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_forum_posts_created ON forum_posts(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_forum_posts_cat_created ON forum_posts(category, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_chat_messages_thread_created ON chat_messages(thread_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_stock_movements_created ON stock_movements(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_stock_movements_proj_created ON stock_movements(project_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_inventory_free_stock ON inventory(free_stock);
+      CREATE INDEX IF NOT EXISTS idx_pr_status_urgency_created ON purchase_requests(status, urgency, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_delivery_notes_status_created ON delivery_notes(status, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_stamped_docs_status_updated ON stamped_documents(status, updated_at DESC);
 
   `);
   runPostTableMigrations(db);

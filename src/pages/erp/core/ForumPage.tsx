@@ -4,7 +4,7 @@
  * Quoted Replies, Pinned Messages, ERP Doc Picker, and Department/Unread Filters.
  */
 import { apiFetch } from "@/utils/api";
-import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo, useDeferredValue } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useShare } from "@/contexts/ShareContext";
 import { useSmoothScroll } from "@/contexts/SmoothScrollContext";
@@ -63,8 +63,10 @@ export default function Forum({
   const { refreshScrollTrigger } = useSmoothScroll();
 
   const [threads, setThreads] = useState<Thread[]>([]);
+  const [loadingThreads, setLoadingThreads] = useState(true);
   const [selectedThread, setSelectedThread] = useState<Thread | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [loadingMessages, setLoadingMessages] = useState(false);
   const [unreadBySender, setUnreadBySender] = useState<Record<string, number>>({});
 
   const [directory, setDirectory] = useState<UserDirectory[]>([]);
@@ -160,6 +162,7 @@ export default function Forum({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messageRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const scrollToMessageHandlerRef = useRef<((msgId: string) => void) | null>(null);
   const selectedThreadIdRef = useRef<string | null>(selectedThread?.id || null);
   selectedThreadIdRef.current = selectedThread?.id || null;
 
@@ -205,10 +208,14 @@ export default function Forum({
     }
   }, [user?.username]);
 
-  const fetchUnreadStats = useCallback(async () => {
+  const fetchUnreadStats = useCallback(async (isBackground = false) => {
     if (!user?.username) return;
     try {
-      const res = await apiFetch("/api/chat/unread", {}, user.username);
+      const res = await apiFetch(
+        "/api/chat/unread",
+        { silent: isBackground },
+        user.username,
+      );
       if (res.ok && res.data) {
         setUnreadBySender(res.data.unread_by_sender || {});
       }
@@ -273,9 +280,13 @@ export default function Forum({
     [getPeerUser, user?.username],
   );
 
-  const fetchThreads = useCallback(async () => {
+  const fetchThreads = useCallback(async (isBackground = false) => {
     try {
-      const res = await apiFetch("/api/chat/threads", {}, user?.username);
+      const res = await apiFetch(
+        "/api/chat/threads",
+        { silent: isBackground },
+        user?.username,
+      );
       if (res.ok) {
         const data = Array.isArray(res.data) ? res.data : [];
         setThreads((prev) => {
@@ -309,16 +320,21 @@ export default function Forum({
       }
     } catch (e) {
       console.error(e);
+    } finally {
+      setLoadingThreads(false);
     }
   }, [user?.username, showToast, getThreadTitle]);
 
   const fetchMessages = useCallback(
-    async (threadId: string, shouldScroll = false) => {
+    async (threadId: string, shouldScroll = false, isBackground = false) => {
       if (!threadId) return;
+      if (!isBackground) {
+        setLoadingMessages(true);
+      }
       try {
         const res = await apiFetch(
           `/api/chat/threads/${threadId}/messages`,
-          {},
+          { silent: isBackground },
           user?.username,
         );
         if (res.ok && Array.isArray(res.data)) {
@@ -360,6 +376,10 @@ export default function Forum({
         }
       } catch (e) {
         console.error(e);
+      } finally {
+        if (!isBackground && threadId === selectedThreadIdRef.current) {
+          setLoadingMessages(false);
+        }
       }
     },
     [user?.username, fetchUnreadStats],
@@ -377,13 +397,13 @@ export default function Forum({
   }, [threads.length, selectedThread?.id, refreshScrollTrigger]);
 
   useInterval(() => {
-    fetchThreads();
-    fetchUnreadStats();
+    fetchThreads(true);
+    fetchUnreadStats(true);
   }, 5000);
 
   const fetchMessagesPolling = useCallback(() => {
     if (selectedThread?.id) {
-      fetchMessages(selectedThread.id, false);
+      fetchMessages(selectedThread.id, false, true);
     }
   }, [selectedThread?.id, fetchMessages]);
 
@@ -392,10 +412,10 @@ export default function Forum({
   useEffect(() => {
     const handleChatRefresh = (event: Event) => {
       const detail = (event as CustomEvent<{ threadId?: string }>).detail;
-      fetchThreads();
-      fetchUnreadStats();
+      fetchThreads(true);
+      fetchUnreadStats(true);
       if (selectedThread?.id && (!detail?.threadId || detail.threadId === selectedThread.id)) {
-        fetchMessages(selectedThread.id, false);
+        fetchMessages(selectedThread.id, false, true);
       }
     };
     window.addEventListener("team:chat_refresh", handleChatRefresh as EventListener);
@@ -424,6 +444,9 @@ export default function Forum({
     return ["ALL", ...ERP_DEPARTMENT_OPTIONS.map((d) => d.value)];
   }, []);
 
+  const deferredSidebarSearch = useDeferredValue(sidebarSearch);
+  const deferredInChatSearch = useDeferredValue(inChatSearch);
+
   // Filtered Threads for Sidebar
   const filteredThreads = useMemo(() => {
     return threads.filter((t) => {
@@ -431,8 +454,8 @@ export default function Forum({
       const peer = getPeerUser(t);
       const lastMsg = (t.last_message || "").toLowerCase();
 
-      if (sidebarSearch.trim()) {
-        const q = sidebarSearch.toLowerCase();
+      if (deferredSidebarSearch.trim()) {
+        const q = deferredSidebarSearch.toLowerCase();
         const matchTitle = title.includes(q);
         const matchMsg = lastMsg.includes(q);
         const matchRole = (peer?.role || "").toLowerCase().includes(q);
@@ -458,7 +481,7 @@ export default function Forum({
       }
       return true;
     });
-  }, [threads, sidebarSearch, sidebarFilter, selectedDeptFilter, getThreadTitle, getPeerUser, directory]);
+  }, [threads, deferredSidebarSearch, sidebarFilter, selectedDeptFilter, getThreadTitle, getPeerUser, directory]);
 
   // Pinned messages in current thread
   const pinnedMessages = useMemo(
@@ -468,8 +491,8 @@ export default function Forum({
 
   // Filtered messages in current thread
   const displayedMessages = useMemo(() => {
-    if (!inChatSearch.trim()) return messages;
-    const q = inChatSearch.toLowerCase();
+    if (!deferredInChatSearch.trim()) return messages;
+    const q = deferredInChatSearch.toLowerCase();
     return messages.filter(
       (m) =>
         !m.is_deleted &&
@@ -477,9 +500,13 @@ export default function Forum({
           (m.file_name || "").toLowerCase().includes(q) ||
           m.sender_username.toLowerCase().includes(q)),
     );
-  }, [messages, inChatSearch]);
+  }, [messages, deferredInChatSearch]);
 
   const scrollToMessage = useCallback((msgId: string) => {
+    if (scrollToMessageHandlerRef.current) {
+      scrollToMessageHandlerRef.current(msgId);
+      return;
+    }
     const el = messageRefs.current[msgId];
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -1008,6 +1035,7 @@ export default function Forum({
         <ForumSidebar
           selectedThread={selectedThread}
           setSelectedThread={setSelectedThread}
+          isLoading={loadingThreads}
           totalUnreadChats={totalUnreadChats}
           setSearchQuery={setSearchQuery}
           setNewChatDeptFilter={setNewChatDeptFilter}
@@ -1061,6 +1089,7 @@ export default function Forum({
 
               <ForumMessageStream
                 displayedMessages={displayedMessages}
+                isLoading={loadingMessages}
                 inChatSearch={inChatSearch}
                 user={user}
                 directory={directory}
@@ -1071,6 +1100,7 @@ export default function Forum({
                 messageRefs={messageRefs}
                 messagesEndRef={messagesEndRef}
                 scrollToMessage={scrollToMessage}
+                scrollToMessageHandlerRef={scrollToMessageHandlerRef}
                 setLightboxZoom={setLightboxZoom}
                 setLightboxData={setLightboxData}
                 handleOpenNtpModal={handleOpenNtpModal}
