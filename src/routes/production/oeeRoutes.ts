@@ -1,6 +1,5 @@
 import { Router } from "express";
 import db from "../../db/database.ts";
-import { syncCollectionToFirestore, deleteDocFromFirestore } from "../../db/firebaseSync.ts";
 import crypto from "crypto";
 import QRCode from "qrcode";
 import { requireRole, getActor } from "../../middleware/auth.ts";
@@ -43,6 +42,7 @@ import {
   syncProcurementWavesAndFlagDrift,
   type MasterDiffEntry,
 } from "../../services/masterSetupPlanningService.ts";
+import { runFiniteCapacitySchedulerV2 } from "../../services/production/productionSchedulerV2.ts";
 
 
 oeeRouter.get(
@@ -1282,6 +1282,20 @@ oeeRouter.post("/api/production/projects/:id/authorize-plan", async (req, res) =
     })();
 
     const wotResult = await syncWotsWithProtection(project, id, effectiveLotSize);
+    let committedScheduleV2: any = null;
+    try {
+      committedScheduleV2 = runFiniteCapacitySchedulerV2({
+        projectId: id,
+        startDateOverride: effectiveStartDate,
+        lotSizeOverride: effectiveLotSize,
+        shiftHoursOverride: effectiveShiftHours,
+        factoryFactorOverride: effectiveFf,
+        persistMode: "COMMITTED",
+        actor,
+      });
+    } catch (schedErr) {
+      console.warn("[SchedulerV2] Non-fatal master commit schedule warning:", schedErr);
+    }
     const { procurementWaveSync } = syncProcurementWavesAndFlagDrift(id, actor);
 
     logAudit(
@@ -1561,6 +1575,19 @@ oeeRouter.post("/api/production/projects/:id/commit-plan", async (req, res) => {
 
     // 2. Partial WOT Recalculation — Protect Running/Completed WOTs, Regenerate ONLY Unstarted Remaining Qty
     const wotResult = await syncWotsWithProtection(project, id, effectiveLotSize);
+    try {
+      runFiniteCapacitySchedulerV2({
+        projectId: id,
+        startDateOverride: effectiveStartDate,
+        lotSizeOverride: effectiveLotSize,
+        shiftHoursOverride: effectiveShiftHours,
+        factoryFactorOverride: effectiveFf,
+        persistMode: "COMMITTED",
+        actor,
+      });
+    } catch (schedErr) {
+      console.warn("[SchedulerV2] Non-fatal PCO reschedule warning:", schedErr);
+    }
 
     // 3. Auto-Sync PLANNED Procurement Waves & Flag Drift on Locked PO/PR Waves
     const scheduleOrLotChanged = changesDiff.some((d) =>

@@ -1,6 +1,5 @@
 import { Router } from "express";
 import db from "../../db/database.ts";
-import { syncCollectionToFirestore, deleteDocFromFirestore } from "../../db/firebaseSync.ts";
 import crypto from "crypto";
 import QRCode from "qrcode";
 import { requireRole, getActor } from "../../middleware/auth.ts";

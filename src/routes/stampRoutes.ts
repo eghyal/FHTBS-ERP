@@ -3,7 +3,7 @@ import crypto from "crypto";
 import multer from "multer";
 import { z } from "zod";
 import db from "../db/database.ts";
-import { hybridDb } from "../db/firestoreAdapter.ts";
+import { hybridDb } from "../db/hybridDbAdapter.ts";
 import { scheduleImmediateWriteThrough, outboxService } from "../services/outboxService.ts";
 import { requireAuth, getActor, type AuthenticatedRequest } from "../middleware/auth.ts";
 import { canUserApproveDepartment, normalizeDepartmentToRole } from "../constants/rbac.ts";

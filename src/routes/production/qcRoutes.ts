@@ -1,6 +1,5 @@
 import { Router } from "express";
 import db from "../../db/database.ts";
-import { syncCollectionToFirestore, deleteDocFromFirestore } from "../../db/firebaseSync.ts";
 import crypto from "crypto";
 import QRCode from "qrcode";
 import { requireRole, getActor } from "../../middleware/auth.ts";
@@ -22,6 +21,14 @@ import {
 
 import { evaluateProjectScmSupplyGate, backflushBomConsumptionForUnits } from "./cuttingRoutes.ts";
 import { resolveStepStationKey, runStationAutoOrchestration } from "./assemblyRoutes.ts";
+import {
+  ProductionExecutionError,
+  confirmWipTransfer,
+  ensureCanonicalWotsAndExecutions,
+  recordOperationOutput,
+  syncBopDependencyEdges,
+} from "../../services/production/wipTransferService.ts";
+import { startOperationExecution } from "../../services/production/executionService.ts";
 
 export const qcRouter = Router();
 import { processQcRouter, ensureQcProcessTables } from "./processQcRoutes.ts";
@@ -1851,7 +1858,10 @@ qcRouter.post(
       const deltaScrap = Math.max(0, Number(scrap_delta) || 0);
       const forceFullWot = Boolean(force_inter_station_transfer || complete_full_wot);
 
-      // GATE 3: Engineering Predecessor DAG & Mass-Balance Conservation Interlock
+      ensureCanonicalWotsAndExecutions(id, db);
+      syncBopDependencyEdges(id, db);
+
+      // GATE 3: Engineering Predecessor DAG & Mass-Balance Conservation Interlock (FULL_WOT default incl. intra-station + explicit tail)
       const currentStationId = resolveStepStationKey(step, projectStations);
       let stepPredIds: string[] = [];
       try {
@@ -1872,22 +1882,29 @@ qcRouter.post(
           ? [allSteps[stepIdxInRoute - 1]]
           : [];
 
+      const isTailLot = Number(targetWot.is_tail || 0) === 1;
+
       for (const upStep of upstreamSteps) {
         const upDone = Number(upStep.completed_qty) || 0;
         const upStationId = resolveStepStationKey(upStep, projectStations);
         const isSameStation = upStationId === currentStationId;
+        const edgeRow = db.prepare(
+          `SELECT * FROM bop_dependency_edges WHERE project_id = ? AND from_bop_id = ? AND to_bop_id = ?`
+        ).get(id, upStep.id, step.id) as any;
+        const transferMode = String(edgeRow?.transfer_mode || step.transfer_mode || "FULL_WOT").toUpperCase();
+        const requiredEdgeThreshold =
+          transferMode === "PIECE_FLOW"
+            ? 1
+            : transferMode === "FIXED_BATCH"
+            ? Math.max(1, Number(edgeRow?.fixed_batch_qty || step.transfer_batch_qty || 1))
+            : isTailLot
+            ? wotQty
+            : Math.min(wotQty, maxProducibleAtStep);
 
-        if (isSameStation && upDone < 1 && upStep.status !== "COMPLETED") {
+        if (upDone < requiredEdgeThreshold && upStep.status !== "COMPLETED") {
           return res.status(409).json({
-            code: "PREDECESSOR_STARVED",
-            error: `Interlock Engineering (Rule 11.1 Intra-Station): Proses hulu [${upStep.process_name}] belum menyelesaikan minimal 1 unit (Output: ${upDone} pcs).`,
-          });
-        }
-        const effectiveInterStationLotGate = Math.min(wotQty, maxProducibleAtStep);
-        if (!isSameStation && upDone < effectiveInterStationLotGate && upStep.status !== "COMPLETED") {
-          return res.status(409).json({
-            code: "INTER_STATION_GATE_LOCKED",
-            error: `Interlock Engineering (Rule 11.2 Inter-Station): Stasiun hulu [${upStep.process_name}] belum menyelesaikan kuota Lot WOT (${upDone}/${effectiveInterStationLotGate} pcs).`,
+            code: isSameStation && transferMode !== "PIECE_FLOW" ? "FULL_WOT_HANDOFF_REQUIRED" : "INTER_STATION_GATE_LOCKED",
+            error: `Interlock Engineering (${isSameStation ? "Intra-Station" : "Inter-Station"}, mode=${transferMode}): Proses hulu [${upStep.process_name}] belum menyelesaikan kuota WOT (${upDone}/${requiredEdgeThreshold} pcs${isTailLot ? " [tail lot]" : ""}).`,
           });
         }
       }
@@ -1933,19 +1950,22 @@ qcRouter.post(
       const isStepFullyCompletedForProject = newStepCompletedQty >= totalProjectQty;
       const isWotFinishedAtThisStep = nextWotStepUnits >= Math.min(wotQty, maxProducibleAtStep);
 
-      // Identify downstream processes in SAME station (Rule 11.1) vs NEXT station (Rule 11.2)
-      const downstreamSteps = allSteps.filter((s) => {
-        let preds: string[] = [];
-        try {
-          preds = typeof s.predecessor_ids === "string" ? JSON.parse(s.predecessor_ids || "[]") : (s.predecessor_ids || []);
-        } catch (e) {}
-        return preds.includes(step.id) || (!preds.length && s.step_sequence === step.step_sequence + 1);
-      });
+      const downstreamEdges = db.prepare(
+        `SELECT e.*, ds.id as ds_id, ds.process_name as ds_name, ds.station_id as ds_station_id, ds.status as ds_status, ds.is_manual_pause as ds_manual_pause
+         FROM bop_dependency_edges e
+         JOIN bill_of_processes ds ON ds.id = e.to_bop_id
+         WHERE e.project_id = ? AND e.from_bop_id = ?`
+      ).all(id, step.id) as any[];
 
       const unlockedIntraStationSteps: string[] = [];
       const transferredToNextStationSteps: string[] = [];
       let orchestrationEvents: any[] = [];
       let backflushedItems: any[] = [];
+
+      // Ensure canonical operation execution row is RUNNING if started via pipeline advance
+      const execRow = db.prepare(
+        `SELECT * FROM operation_executions WHERE project_id = ? AND wot_id = ? AND bop_id = ?`
+      ).get(id, targetWot.id, step.id) as any;
 
       db.transaction(() => {
         const pct = Math.min(100, Math.round((newStepCompletedQty / totalProjectQty) * 100));
@@ -1959,6 +1979,34 @@ qcRouter.post(
           WHERE id = ?
         `).run(newStepCompletedQty, pct, pct, pct, step.id);
 
+        if (execRow) {
+          db.prepare(`
+            INSERT INTO operation_output_events (
+              id, operation_execution_id, project_id, wot_id, bop_id,
+              output_type, qty, qc_disposition, actor, notes
+            ) VALUES (?, ?, ?, ?, ?, 'GOOD', ?, 'NOT_REQUIRED', ?, 'Pipeline unit progress')
+          `).run(
+            `OOE-${crypto.randomUUID()}`,
+            execRow.id,
+            id,
+            targetWot.id,
+            step.id,
+            actualUnitDelta,
+            actor
+          );
+
+          db.prepare(`
+            UPDATE operation_executions
+            SET good_qty = MIN(planned_qty, COALESCE(good_qty, 0) + ?),
+                scrap_qty = COALESCE(scrap_qty, 0) + ?,
+                status = CASE WHEN COALESCE(good_qty, 0) + ? >= planned_qty THEN 'COMPLETED' ELSE 'RUNNING' END,
+                started_at = COALESCE(started_at, CURRENT_TIMESTAMP),
+                completed_at = CASE WHEN COALESCE(good_qty, 0) + ? >= planned_qty THEN COALESCE(completed_at, CURRENT_TIMESTAMP) ELSE completed_at END,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+          `).run(actualUnitDelta, deltaScrap, actualUnitDelta, actualUnitDelta, execRow.id);
+        }
+
         // GATE 4: Real-Time BOM Backflush & Scrap Accounting
         backflushedItems = backflushBomConsumptionForUnits(
           id,
@@ -1969,53 +2017,68 @@ qcRouter.post(
           actor
         );
 
-        // Rule 11.1: Intra-Station 1-Piece Pipeline — Unlock downstream process in SAME station as soon as >= 1 unit completed!
-        if (nextWotStepUnits >= 1) {
-          for (const ds of downstreamSteps) {
-            const dsStation = resolveStepStationKey(ds, projectStations);
-            if (dsStation === currentStationId && ds.status !== "COMPLETED" && ds.status !== "RUNNING" && !ds.is_manual_pause) {
+        let nextWotStatus = targetWot.status === "PENDING" ? "IN_PROGRESS" : targetWot.status;
+        let nextBopId = step.id;
+        let nextStationId = currentStationId;
+
+        for (const edge of downstreamEdges) {
+          const dsStation = resolveStepStationKey({ station_id: edge.ds_station_id }, projectStations);
+          const isSameStation = dsStation === currentStationId;
+          const mode = String(edge.transfer_mode || "FULL_WOT").toUpperCase();
+          const canRelease =
+            mode === "PIECE_FLOW"
+              ? nextWotStepUnits >= 1
+              : mode === "FIXED_BATCH"
+              ? nextWotStepUnits >= Math.max(1, Number(edge.fixed_batch_qty || 1))
+              : isWotFinishedAtThisStep;
+
+          if (canRelease) {
+            db.prepare(`
+              INSERT INTO wip_transfer_events (
+                id, project_id, wot_id, from_bop_id, to_bop_id,
+                from_station_id, to_station_id, edge_kind, transfer_mode,
+                transfer_qty, status, actor, command_id, notes
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CONFIRMED', ?, ?, ?)
+            `).run(
+              `WTE-${crypto.randomUUID()}`,
+              id,
+              targetWot.id,
+              step.id,
+              edge.ds_id,
+              currentStationId,
+              dsStation,
+              isSameStation ? "INTRA_STATION" : "INTER_STATION",
+              mode,
+              isSameStation && mode === "PIECE_FLOW" ? actualUnitDelta : wotQty,
+              actor,
+              `PIPE-${targetWot.id}-${step.id}-${edge.ds_id}-${Date.now()}`,
+              `Auto-transfer (${mode})`
+            );
+
+            if (isSameStation) {
+              unlockedIntraStationSteps.push(edge.ds_name);
+              nextBopId = edge.ds_id;
+            } else {
+              nextWotStatus = "TRANSFERRED";
+              nextBopId = edge.ds_id;
+              nextStationId = dsStation;
+              const dsStMeta = projectStations.find((ps) => ps.id === dsStation || ps.station_code === dsStation);
+              transferredToNextStationSteps.push(`${edge.ds_name} (${dsStMeta?.station_code || dsStation})`);
+            }
+
+            if (edge.ds_status !== "COMPLETED" && edge.ds_status !== "RUNNING" && !edge.ds_manual_pause) {
               db.prepare(`
                 UPDATE bill_of_processes
                 SET status = 'RUNNING',
                     actual_start_date = COALESCE(actual_start_date, CURRENT_TIMESTAMP)
                 WHERE id = ?
-              `).run(ds.id);
-              unlockedIntraStationSteps.push(ds.process_name);
+              `).run(edge.ds_id);
             }
           }
         }
 
-        // Rule 11.2: Inter-Station Minimum 1 WOT Auto-Transfer Gate
-        let nextWotStatus = targetWot.status === "PENDING" ? "IN_PROGRESS" : targetWot.status;
-        let nextBopId = step.id;
-        let nextStationId = currentStationId;
-
-        if (isWotFinishedAtThisStep) {
-          for (const ds of downstreamSteps) {
-            const dsStation = resolveStepStationKey(ds, projectStations);
-            if (dsStation !== currentStationId) {
-              nextWotStatus = "TRANSFERRED";
-              nextBopId = ds.id;
-              nextStationId = dsStation;
-              const dsStMeta = projectStations.find((ps) => ps.id === dsStation || ps.station_code === dsStation);
-              transferredToNextStationSteps.push(`${ds.process_name} (${dsStMeta?.station_code || dsStation})`);
-
-              if (ds.status !== "COMPLETED" && !ds.is_manual_pause) {
-                db.prepare(`
-                  UPDATE bill_of_processes
-                  SET status = 'RUNNING',
-                      actual_start_date = COALESCE(actual_start_date, CURRENT_TIMESTAMP)
-                  WHERE id = ?
-                `).run(ds.id);
-              }
-            } else {
-              nextBopId = ds.id;
-            }
-          }
-
-          if (downstreamSteps.length === 0) {
-            nextWotStatus = "COMPLETED";
-          }
+        if (isWotFinishedAtThisStep && downstreamEdges.length === 0) {
+          nextWotStatus = "COMPLETED";
         }
 
         db.prepare(`
@@ -2057,7 +2120,7 @@ qcRouter.post(
             transferredToNextStationSteps.length > 0
               ? "INTER_STATION_TRANSFER"
               : unlockedIntraStationSteps.length > 0
-              ? "INTRA_STATION_1PC_FLOW"
+              ? "INTRA_STATION_WOT_TRANSFER"
               : "UNIT_PROGRESS",
             currentStationId,
             step.id,
@@ -2066,6 +2129,7 @@ qcRouter.post(
             JSON.stringify({
               wot_units_completed: nextWotStepUnits,
               wot_target_qty: wotQty,
+              is_tail: isTailLot,
               unlocked_intra_station: unlockedIntraStationSteps,
               transferred_inter_station: transferredToNextStationSteps,
             })

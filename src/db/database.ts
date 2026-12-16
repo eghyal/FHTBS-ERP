@@ -294,6 +294,9 @@ export function resetFactoryData() {
       };
 
       // 1. Clear Shop & E-Commerce Data
+      safeResetRun("DELETE FROM shop_customer_otps");
+      safeResetRun("DELETE FROM shop_customer_sessions");
+      safeResetRun("DELETE FROM shop_customers");
       safeResetRun("DELETE FROM shop_orders");
       safeResetRun("DELETE FROM shop_order_items");
       safeResetRun("DELETE FROM potential_customers");
@@ -372,6 +375,20 @@ export function resetFactoryData() {
       safeResetRun("DELETE FROM lean_tpm_logs");
       safeResetRun("DELETE FROM lean_smed_sessions");
       safeResetRun("DELETE FROM lean_kaizen_8d");
+      safeResetRun("DELETE FROM shopfloor_material_claims");
+      safeResetRun("DELETE FROM shopfloor_material_events");
+      safeResetRun("DELETE FROM project_floor_balance");
+      safeResetRun("DELETE FROM wip_input_claims");
+      safeResetRun("DELETE FROM wip_transfer_events");
+      safeResetRun("DELETE FROM operation_output_events");
+      safeResetRun("DELETE FROM operation_executions");
+      safeResetRun("DELETE FROM bop_dependency_edges");
+      safeResetRun("DELETE FROM operation_material_needs");
+      safeResetRun("DELETE FROM operation_wot_schedule");
+      safeResetRun("DELETE FROM resource_reservations");
+      safeResetRun("DELETE FROM manufacturing_plan_versions");
+      safeResetRun("DELETE FROM domain_command_receipts");
+      safeResetRun("DELETE FROM legacy_reconciliation_queue");
 
       // 4. Clear Projects & Tasks
       safeResetRun("DELETE FROM project_tasks");

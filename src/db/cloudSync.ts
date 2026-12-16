@@ -12,12 +12,10 @@ let lastSyncTimestamp: string | null = null;
 let lastSyncError: string | null = null;
 
 /**
- * Curated 2-Engine Architecture (Local SQLite + Supabase Cloud PostgreSQL).
- * Legacy Firestore NoSQL synchronization has been retired.
- * All calls to syncCollectionToFirestore now replicate directly to Supabase PostgreSQL
- * (`public.erp_sync_records`) without the legacy early-return bug.
+ * Curated 2-Engine Architecture (Local SQLite WAL + Supabase Cloud PostgreSQL).
+ * Replicates ERP records directly to Supabase PostgreSQL (`public.erp_sync_records`).
  */
-export async function syncCollectionToFirestore(
+export async function syncCollectionToCloud(
   collectionName: string,
   docId: string,
   data: any,
@@ -38,7 +36,7 @@ export async function syncCollectionToFirestore(
   }
 }
 
-export async function deleteDocFromFirestore(
+export async function deleteDocFromCloud(
   collectionName: string,
   docId: string,
 ): Promise<boolean> {
@@ -264,7 +262,7 @@ export async function purgeNonCoreUserProfilesAll(): Promise<{
   };
 }
 
-export function getFirestoreSyncStatus() {
+export function getCloudSyncStatus() {
   const pgStats = getPostgresBridgeStats();
   return {
     connected: true,

@@ -252,7 +252,7 @@ export default function PublicCmsAdmin() {
           return;
         }
 
-        // Compress / normalize large raster uploads onto a max 1920px wide canvas so Firestore payload stays lightweight
+        // Compress / normalize large raster uploads onto a max 1920px wide canvas so Cloud SSOT payload stays lightweight
         let finalDataUrl = rawDataUrl;
         try {
           const paletteInfo = await extractScenePaletteFromImage(rawDataUrl);

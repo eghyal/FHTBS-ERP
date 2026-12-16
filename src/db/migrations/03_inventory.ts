@@ -15,10 +15,17 @@ export function runInventoryAndScmMigrations(db: any) {
       CREATE TABLE IF NOT EXISTS material_dispatches (
         id TEXT PRIMARY KEY,
         project_id TEXT NOT NULL,
+        bop_step_id TEXT,
+        product_node_id TEXT,
+        bom_id TEXT,
         item_id TEXT NOT NULL,
         station_id TEXT,
         dispatch_qty REAL NOT NULL,
-        status TEXT DEFAULT 'RECEIVED',
+        dispatched_by TEXT,
+        dispatched_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        received_by_production TEXT,
+        received_at DATETIME,
+        status TEXT DEFAULT 'DISPATCHED',
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       );
       CREATE TABLE IF NOT EXISTS items (
@@ -329,20 +336,6 @@ export function runInventoryAndScmMigrations(db: any) {
         source_wave_id TEXT,
         status TEXT DEFAULT 'PENDING',
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-      );
-      CREATE TABLE IF NOT EXISTS material_dispatches (
-        id TEXT PRIMARY KEY,
-        project_id TEXT NOT NULL,
-        bop_step_id TEXT,
-        product_node_id TEXT,
-        bom_id TEXT,
-        item_id TEXT NOT NULL,
-        dispatch_qty REAL NOT NULL,
-        dispatched_by TEXT,
-        dispatched_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        received_by_production TEXT,
-        received_at DATETIME,
-        status TEXT DEFAULT 'DISPATCHED'
       );
       CREATE TABLE IF NOT EXISTS procurement_plans (
         id TEXT PRIMARY KEY,

@@ -1,6 +1,6 @@
 import { Router } from "express";
 import db from "../../db/database.ts";
-import { syncCollectionToFirestore, deleteDocFromFirestore } from "../../db/firebaseSync.ts";
+import { syncCollectionToCloud } from "../../db/cloudSync.ts";
 import crypto from "crypto";
 import QRCode from "qrcode";
 import { requireRole } from "../../middleware/auth.ts";
@@ -8,6 +8,16 @@ import { logAudit } from "../../utils/audit.ts";
 import { isValidDailyAuthKey } from "../../utils/auth.ts";
 import { syncProjectGanttTasks } from "../../utils/ganttHelpers.ts";
 import { generateSignedWotQr, verifyAndParseWotQr, signWotPayload } from "../../utils/qrCrypto.ts";
+import {
+  getActualShopFloorSupply,
+  onProjectMaterialChanged,
+} from "../../services/production/materialReadinessService.ts";
+import { toMinorUnits } from "../../domain/manufacturing/index.ts";
+import { confirmProjectMaterialIssue } from "../../services/warehouse/materialIssueService.ts";
+import {
+  getWipEdgeBalancesForOperation,
+  syncBopDependencyEdges,
+} from "../../services/production/wipTransferService.ts";
 
 export const computeNdpRippleAnalysis = (machineId: string, estimatedDownHours: number = 48) => {
       if (!machineId) return null;
@@ -738,8 +748,23 @@ export function getAvailableInputWipForBop(targetId: string, projectId: string):
 
       const targetStep = bopMap.get(targetId);
       if (!targetStep) {
-        return { availableQty: 999999, isStarved: false, bottleneckProcess: "", minInputProduced: 999999, currentConsumed: 0, inputBreakdown: [] };
+        return {
+          availableQty: 0,
+          isStarved: true,
+          bottleneckProcess: "BOP process step not found in project",
+          minInputProduced: 0,
+          currentConsumed: 0,
+          inputBreakdown: []
+        };
       }
+
+      // Canonical floor material readiness (strictly from Warehouse Terminal physical issue events)
+      const bomCountRow = db.prepare(`SELECT COUNT(*) as count FROM boms WHERE project_id = ?`).get(projectId) as any;
+      const hasBomItems = Number(bomCountRow?.count || 0) > 0;
+      const actualFloor = getActualShopFloorSupply(projectId, db);
+      const hasAnyFloorMaterial =
+        !hasBomItems ||
+        actualFloor.itemBalances.some((b) => b.freeFloorMinor > 0 || b.activeClaimedMinor > 0 || b.consumedMinor > 0);
 
       let predIds: string[] = [];
       try {
@@ -750,61 +775,45 @@ export function getAvailableInputWipForBop(targetId: string, projectId: string):
         predIds = [];
       }
 
-      const projectObj = db.prepare(`SELECT qty FROM projects WHERE id = ?`).get(projectId) as any;
-      const targetProjectQty = projectObj?.qty || 1;
+      const projectObj = db.prepare(`SELECT qty, lot_size FROM projects WHERE id = ?`).get(projectId) as any;
+      const targetProjectQty = Math.max(1, Number(projectObj?.qty) || 1);
+      const defaultLotSize = Math.max(1, Number(projectObj?.lot_size) || Math.min(10, targetProjectQty));
 
-      // Check if project has any physically issued/dispatched material from Warehouse to Shop Floor WIP
-      const bomCountRow = db.prepare(`SELECT COUNT(*) as count FROM boms WHERE project_id = ?`).get(projectId) as any;
-      const hasBomItems = Number(bomCountRow?.count || 0) > 0;
-      const labelCount = db.prepare(`SELECT COUNT(*) as count FROM inventory_labels WHERE project_id = ?`).get(projectId) as any;
-      const movementCount = db.prepare(`SELECT COUNT(*) as count FROM stock_movements WHERE project_id = ? AND type IN ('CONSUMPTION', 'RELEASE', 'TRANSFER', 'ISSUE_TO_WIP')`).get(projectId) as any;
-      const issuedResCount = db.prepare(`SELECT COUNT(*) as count FROM inventory_reservations WHERE project_id = ? AND status IN ('ISSUED', 'SUPPLIED', 'CONSUMED')`).get(projectId) as any;
-      const consumptionCount = db.prepare(`SELECT COUNT(*) as count FROM bom_item_consumption bic JOIN boms b ON bic.bom_id = b.id WHERE b.project_id = ?`).get(projectId) as any;
-      const bomReceived = db.prepare(`SELECT SUM(received_by_production) as total FROM boms WHERE project_id = ?`).get(projectId) as any;
-      const dispatches = db.prepare(`
-        SELECT SUM(dispatch_qty) as total FROM material_dispatches 
-        WHERE project_id = ? AND status IN ('RECEIVED', 'RECEIVED_BY_PRODUCTION', 'ISSUED', 'SUPPLIED')
-      `).get(projectId) as any;
-      const pnl = db.prepare(`
-        SELECT SUM(qty) as total FROM product_node_lifecycle 
-        WHERE project_id = ? AND status IN ('AVAILABLE', 'PRODUCED', 'ALLOCATED')
-      `).get(projectId) as any;
-      const prodNodes = db.prepare(`
-        SELECT SUM(completed_qty) as total FROM bill_of_processes 
-        WHERE project_id = ? AND node_type = 'PRODUCT' AND (status = 'COMPLETED' OR completed_qty > 0)
-      `).get(projectId) as any;
-
-      const totalMaterialCount = (Number(bomReceived?.total) || 0) + (Number(dispatches?.total) || 0) + (Number(issuedResCount?.count) || 0) + (Number(pnl?.total) || 0) + (Number(prodNodes?.total) || 0) + (labelCount?.count || 0) + (movementCount?.count || 0) + (consumptionCount?.count || 0);
-      const isMaterialAvailableAtFloor = !hasBomItems || totalMaterialCount >= 1;
-
-      // Root process (no predecessors) requires minimal 1 material
+      // Root process (no predecessors) requires physical floor issue
       if (predIds.length === 0) {
         const consumed = Number(targetStep.completed_qty || 0);
-        if (!isMaterialAvailableAtFloor) {
+        if (!hasAnyFloorMaterial) {
           return {
             availableQty: 0,
             isStarved: true,
-            bottleneckProcess: "Material belum siap olah (Minimal 1 material harus tersedia di lantai produksi)",
+            bottleneckProcess: "Material belum di-Issue ke lantai produksi melalui Terminal Gudang",
             minInputProduced: 0,
             currentConsumed: consumed,
             inputBreakdown: []
           };
         }
-        return { 
-          availableQty: Math.max(0, targetProjectQty - consumed), 
-          isStarved: false, 
-          bottleneckProcess: "", 
-          minInputProduced: targetProjectQty, 
-          currentConsumed: consumed, 
-          inputBreakdown: [] 
+        return {
+          availableQty: Math.max(0, targetProjectQty - consumed),
+          isStarved: false,
+          bottleneckProcess: "",
+          minInputProduced: targetProjectQty,
+          currentConsumed: consumed,
+          inputBreakdown: []
         };
       }
 
-      // Determine project lot size for inter-station transfer rule (Rule 2)
-      const firstLot = db.prepare(`SELECT target_qty FROM production_lots WHERE project_id = ? ORDER BY lot_number ASC LIMIT 1`).get(projectId) as any;
-      const projectLotSize = Math.max(1, Number(firstLot?.target_qty || 10));
+      // Sync canonical dependency edges so FULL_WOT (incl. intra-station) & explicit opt-in modes apply
+      try {
+        syncBopDependencyEdges(projectId, db);
+      } catch (_) {}
 
-      const inputBreakdown: Array<{ predId: string; predName: string; completedQty: number; targetQty: number; isSameStation: boolean; requiredLotSize: number }> = [];
+      const projectWots = db.prepare(
+        `SELECT * FROM work_order_tickets WHERE project_id = ? ORDER BY created_at ASC, lot_number ASC`
+      ).all(projectId) as any[];
+      const firstWot = projectWots[0] || null;
+      const effectiveLotSize = Math.max(1, Number(firstWot?.qty) || defaultLotSize);
+
+      const inputBreakdown: Array<{ predId: string; predName: string; completedQty: number; targetQty: number; isSameStation: boolean; requiredLotSize: number; transferMode: string }> = [];
       let minInputProduced = Infinity;
       let bottleneckProcess = "";
 
@@ -812,13 +821,12 @@ export function getAvailableInputWipForBop(targetId: string, projectId: string):
         const predStep = bopMap.get(predId);
         if (!predStep) continue;
 
-        let predCompletedQty = 0;
+        let predCompletedQty = Number(predStep.completed_qty || 0);
         const predTargetQty = Number(predStep.target_qty || targetProjectQty);
         const lifecycle = lifecycleMap.get(predId);
         const lifecycleStatus = lifecycle ? lifecycle.status : 'PLANNED';
 
         if (predStep.node_type === 'PRODUCT') {
-          // Check if this PRODUCT node has its own upstream predecessors (intermediate Product Node)
           let upstreamPredIds: string[] = [];
           try {
             upstreamPredIds = Array.isArray(predStep.predecessor_ids)
@@ -829,93 +837,72 @@ export function getAvailableInputWipForBop(targetId: string, projectId: string):
           }
 
           if (upstreamPredIds.length > 0) {
-            // Intermediate Product Node: available qty comes from upstream process steps
-            let minUpstreamQty = Infinity;
+            let minUpQty = Infinity;
             for (const upId of upstreamPredIds) {
               const upStep = bopMap.get(upId);
               if (upStep) {
-                const upQty = Number(upStep.completed_qty || 0);
-                if (upQty < minUpstreamQty) minUpstreamQty = upQty;
+                minUpQty = Math.min(minUpQty, Number(upStep.completed_qty || 0));
               }
             }
-            if (minUpstreamQty === Infinity) minUpstreamQty = 0;
-
-            const isProdCompleted = predStep.status === 'COMPLETED' || lifecycleStatus === 'PRODUCED' || lifecycleStatus === 'AVAILABLE';
-            
-            if (isProdCompleted) {
-              predCompletedQty = Math.max(Number(predStep.completed_qty || 0), predTargetQty, lifecycle?.qty || 0);
-            } else {
-              predCompletedQty = Math.max(Number(predStep.completed_qty || 0), minUpstreamQty);
-            }
+            if (minUpQty === Infinity) minUpQty = 0;
+            const isProdDone = predStep.status === 'COMPLETED' || lifecycleStatus === 'PRODUCED';
+            predCompletedQty = isProdDone ? Math.max(predCompletedQty, predTargetQty, lifecycle?.qty || 0) : Math.max(predCompletedQty, minUpQty);
           } else {
-            // Initial Raw Material / Component Product Node (from Warehouse / BOM)
-            const isAvailable = lifecycleStatus === 'AVAILABLE' || 
-                              lifecycleStatus === 'PRODUCED' || 
-                              predStep.status === 'COMPLETED' || 
-                              Number(predStep.completed_qty || 0) > 0 || 
-                              isMaterialAvailableAtFloor;
-
-            if (isAvailable) {
-              predCompletedQty = Math.max(Number(predStep.completed_qty || 0), predTargetQty, lifecycle?.qty || 0, isMaterialAvailableAtFloor ? 1 : 0);
-            } else {
-              predCompletedQty = Number(predStep.completed_qty || 0);
-            }
+            const isAvailable =
+              lifecycleStatus === 'AVAILABLE' ||
+              lifecycleStatus === 'PRODUCED' ||
+              predStep.status === 'COMPLETED' ||
+              hasAnyFloorMaterial;
+            predCompletedQty = isAvailable
+              ? Math.max(predCompletedQty, hasAnyFloorMaterial ? targetProjectQty : 0)
+              : 0;
           }
-        } else {
-          // Normal PROCESS node predecessor
-          predCompletedQty = Number(predStep.completed_qty || 0);
         }
 
-        // =========================================================================
-        // PRODUCTION ROUTING RULES:
-        // Rule 1: Intra-station => Harus minimal 1 material & proses sebelumnya yang selesai.
-        // Rule 2: Inter-station => Harus minimal 1 material & WOT station sebelumnya yang selesai.
-        // =========================================================================
         const isSameStation = Boolean(
           (predStep.station_id && targetStep.station_id && predStep.station_id === targetStep.station_id) ||
           (!predStep.station_id && !targetStep.station_id)
         );
 
+        const edgeConfig = db.prepare(
+          `SELECT * FROM bop_dependency_edges WHERE project_id = ? AND from_bop_id = ? AND to_bop_id = ?`
+        ).get(projectId, predStep.id, targetId) as any;
+        const transferMode = String(edgeConfig?.transfer_mode || targetStep.transfer_mode || "FULL_WOT").toUpperCase();
+        const requiredThreshold =
+          transferMode === "PIECE_FLOW"
+            ? 1
+            : transferMode === "FIXED_BATCH"
+            ? Math.max(1, Number(edgeConfig?.fixed_batch_qty || targetStep.transfer_batch_qty || 1))
+            : effectiveLotSize;
+
+        // Also sum canonical confirmed WIP transfers for this edge if present
+        const wteRow = db.prepare(
+          `SELECT COALESCE(SUM(transfer_qty), 0) as total
+           FROM wip_transfer_events
+           WHERE project_id = ? AND from_bop_id = ? AND to_bop_id = ? AND status = 'CONFIRMED'`
+        ).get(projectId, predStep.id, targetId) as { total: number } | undefined;
+        const confirmedTransferTotal = Number(wteRow?.total || 0);
+
         let effectiveProducedForDownstream = predCompletedQty;
-
-        if (isSameStation && predStep.node_type !== 'PRODUCT') {
-          // Intra-station Gate: Harus minimal 1 material & proses sebelumnya yang selesai
-          if (!isMaterialAvailableAtFloor) {
+        if (predStep.node_type !== 'PRODUCT') {
+          if (!hasAnyFloorMaterial) {
             effectiveProducedForDownstream = 0;
-            bottleneckProcess = "Material belum siap olah (Minimal 1 material harus tersedia)";
-          } else if (predCompletedQty < 1) {
-            effectiveProducedForDownstream = 0;
-            bottleneckProcess = `${predStep.process_name || `Step ${predStep.step_sequence}`} (Menunggu proses sebelumnya selesai: minimal 1 unit)`;
-          }
-        } else if (!isSameStation && predStep.node_type !== 'PRODUCT') {
-          // Inter-station Gate: Harus minimal 1 material & WOT station sebelumnya yang selesai
-          let upstreamWotCompletedCount = 0;
-          if (predStep.station_id) {
-            const wotRes = db.prepare(`
-              SELECT COUNT(*) as c FROM work_order_tickets 
-              WHERE (current_station_id = ? OR source_station_id = ?) 
-                AND status IN ('COMPLETED', 'TRANSFERRED')
-            `).get(predStep.station_id, predStep.station_id) as any;
-            upstreamWotCompletedCount = Number(wotRes?.c || 0);
-          }
-
-          const hasCompletedUpstreamWot = upstreamWotCompletedCount >= 1 || (predCompletedQty >= projectLotSize);
-
-          if (!isMaterialAvailableAtFloor) {
-            effectiveProducedForDownstream = 0;
-            bottleneckProcess = "Material belum siap olah (Minimal 1 material harus tersedia di lantai produksi)";
-          } else if (!hasCompletedUpstreamWot) {
-            effectiveProducedForDownstream = 0;
-            bottleneckProcess = `${predStep.process_name || `Step ${predStep.step_sequence}`} (Menunggu stasiun sebelumnya menyelesaikan minimal 1 WOT)`;
+            bottleneckProcess = "Material belum di-Issue ke lantai produksi melalui Terminal Gudang";
+          } else if (confirmedTransferTotal > 0) {
+            effectiveProducedForDownstream = confirmedTransferTotal;
+          } else if (transferMode === "PIECE_FLOW") {
+            effectiveProducedForDownstream = predCompletedQty;
           } else {
-            // Cross-station transfer requires minimum 1 full lot WOT
-            const completedLotsCount = Math.floor(predCompletedQty / projectLotSize);
-            effectiveProducedForDownstream = Math.max(
-              completedLotsCount * projectLotSize, 
-              upstreamWotCompletedCount > 0 ? predCompletedQty : 0
-            );
-            if (targetProjectQty <= projectLotSize && predCompletedQty >= targetProjectQty) {
-              effectiveProducedForDownstream = targetProjectQty;
+            // Mandatory FULL_WOT (including intra-station + explicit tail flush when step completes)
+            const releasedLots = Math.floor(predCompletedQty / requiredThreshold) * requiredThreshold;
+            effectiveProducedForDownstream =
+              predStep.status === "COMPLETED" && predCompletedQty >= targetProjectQty
+                ? targetProjectQty
+                : releasedLots;
+            if (effectiveProducedForDownstream <= Number(targetStep.completed_qty || 0)) {
+              const firstIncompleteWot = projectWots.find(w => (Number(w.good_units || 0) < Number(w.qty || 1)));
+              const targetLotNeed = Number(firstIncompleteWot?.qty || requiredThreshold);
+              bottleneckProcess = `${predStep.process_name || `Step ${predStep.step_sequence}`} (Menunggu 1 Full WOT [${predCompletedQty % requiredThreshold}/${targetLotNeed} pcs]${firstIncompleteWot?.is_tail ? ' tail lot' : ''})`;
             }
           }
         }
@@ -926,17 +913,13 @@ export function getAvailableInputWipForBop(targetId: string, projectId: string):
           completedQty: predCompletedQty,
           targetQty: predTargetQty,
           isSameStation,
-          requiredLotSize: isSameStation ? 1 : projectLotSize
+          requiredLotSize: requiredThreshold,
+          transferMode
         });
 
         if (effectiveProducedForDownstream < minInputProduced) {
           minInputProduced = effectiveProducedForDownstream;
-          const remainingUnitsForLot = projectLotSize - (predCompletedQty % projectLotSize);
-          if (!isSameStation && predCompletedQty < projectLotSize) {
-            bottleneckProcess = `${predStep.process_name || `Step ${predStep.step_sequence}`} (Menunggu 1 Lot WOT: ${predCompletedQty}/${projectLotSize} pcs)`;
-          } else if (!isSameStation && predCompletedQty % projectLotSize > 0) {
-            bottleneckProcess = `${predStep.process_name || `Step ${predStep.step_sequence}`} (Menunggu batch lot berikutnya: butuh ${remainingUnitsForLot} pcs lagi)`;
-          } else {
+          if (!bottleneckProcess) {
             bottleneckProcess = predStep.process_name || `Step ${predStep.step_sequence}`;
           }
         }
@@ -959,142 +942,41 @@ export function getAvailableInputWipForBop(targetId: string, projectId: string):
     }
 
 export function checkPredecessorsReadyForPipelining(targetId: string, projectId: string): { isReady: boolean; incompleteNodeNames: string[] } {
-      const allBopSteps = db.prepare(`SELECT * FROM bill_of_processes WHERE project_id = ?`).all(projectId) as any[];
-      const bopMap = new Map<string, any>();
-      allBopSteps.forEach(s => bopMap.set(s.id, s));
-
-      const lifecycles = db.prepare(`SELECT * FROM product_node_lifecycle WHERE project_id = ?`).all(projectId) as any[];
-      const lifecycleMap = new Map<string, any>();
-      lifecycles.forEach(l => lifecycleMap.set(l.bop_step_id, l));
-
-      const targetStep = bopMap.get(targetId);
-      if (!targetStep) return { isReady: true, incompleteNodeNames: [] };
-
-      const firstLot = db.prepare(`SELECT target_qty FROM production_lots WHERE project_id = ? ORDER BY lot_number ASC LIMIT 1`).get(projectId) as any;
-      const projectLotSize = Math.max(1, Number(firstLot?.target_qty || 10));
-
-      let predIds: string[] = [];
-      try {
-        predIds = Array.isArray(targetStep.predecessor_ids)
-          ? targetStep.predecessor_ids
-          : JSON.parse(targetStep.predecessor_ids || "[]");
-      } catch (e) {
-        predIds = [];
-      }
-
-      // Check if project has warehouse material physically issued to shop floor
-      const bomCountRow = db.prepare(`SELECT COUNT(*) as count FROM boms WHERE project_id = ?`).get(projectId) as any;
-      const hasBomItems = Number(bomCountRow?.count || 0) > 0;
-      const labelCount = db.prepare(`SELECT COUNT(*) as count FROM inventory_labels WHERE project_id = ?`).get(projectId) as any;
-      const movementCount = db.prepare(`SELECT COUNT(*) as count FROM stock_movements WHERE project_id = ? AND type IN ('CONSUMPTION', 'RELEASE', 'TRANSFER', 'ISSUE_TO_WIP')`).get(projectId) as any;
-      const issuedResCount = db.prepare(`SELECT COUNT(*) as count FROM inventory_reservations WHERE project_id = ? AND status IN ('ISSUED', 'SUPPLIED', 'CONSUMED')`).get(projectId) as any;
-      const dispatchCount = db.prepare(`SELECT COUNT(*) as count FROM material_dispatches WHERE project_id = ? AND status IN ('RECEIVED', 'RECEIVED_BY_PRODUCTION', 'ISSUED', 'SUPPLIED')`).get(projectId) as any;
-      const consumptionCount = db.prepare(`SELECT COUNT(*) as count FROM bom_item_consumption bic JOIN boms b ON bic.bom_id = b.id WHERE b.project_id = ?`).get(projectId) as any;
-      const projectHasWarehouseMaterial = !hasBomItems || (labelCount?.count || 0) > 0 || (movementCount?.count || 0) > 0 || (issuedResCount?.count || 0) > 0 || (dispatchCount?.count || 0) > 0 || (consumptionCount?.count || 0) > 0;
-
-      if (predIds.length === 0) {
-        if (!projectHasWarehouseMaterial) {
-          return {
-            isReady: false,
-            incompleteNodeNames: ["Gudang belum melakukan Supply / Issue Material BOM ke Lantai Produksi (SCM Gate Locked)"]
-          };
-        }
+      const wipInfo = getAvailableInputWipForBop(targetId, projectId);
+      if (!wipInfo.isStarved && wipInfo.availableQty > 0) {
         return { isReady: true, incompleteNodeNames: [] };
       }
 
-      const incompleteNodeNames: string[] = [];
+      const allBopSteps = db.prepare(`SELECT * FROM bill_of_processes WHERE project_id = ?`).all(projectId) as any[];
+      const targetStep = allBopSteps.find(s => s.id === targetId);
+      if (!targetStep) return { isReady: false, incompleteNodeNames: ["BOP step not found"] };
 
-      for (const predId of predIds) {
-        const predStep = bopMap.get(predId);
-        if (!predStep) continue;
-
-        const isSameStation = Boolean(
-          (predStep.station_id && targetStep.station_id && predStep.station_id === targetStep.station_id) ||
-          (!predStep.station_id && !targetStep.station_id)
-        );
-
-        if (predStep.node_type === 'PRODUCT') {
-          const lifecycle = lifecycleMap.get(predId);
-          const lifecycleStatus = lifecycle ? lifecycle.status : 'PLANNED';
-          
-          const isProductReady = lifecycleStatus === 'AVAILABLE' || 
-                                lifecycleStatus === 'PRODUCED' || 
-                                predStep.status === 'COMPLETED' || 
-                                Number(predStep.completed_qty || 0) >= 1 || 
-                                projectHasWarehouseMaterial;
-          if (!isProductReady) {
-            incompleteNodeNames.push(predStep.process_name || `Step ${predStep.step_sequence}`);
-          }
-        } else {
-          // Rule 1: Same station => requires >= 1 unit completed
-          // Rule 2: Different station => requires >= 1 full lot WOT completed
-          const requiredMinQty = isSameStation ? 1 : projectLotSize;
-          const completedQty = Number(predStep.completed_qty || 0);
-          const isStepDone = predStep.status === 'COMPLETED';
-          const hasSufficientQty = completedQty >= requiredMinQty || (isStepDone && completedQty > 0);
-
-          if (!hasSufficientQty) {
-            const reason = isSameStation 
-              ? `${predStep.process_name || `Step ${predStep.step_sequence}`} (butuh min. 1 unit selesai)` 
-              : `${predStep.process_name || `Step ${predStep.step_sequence}`} (butuh min. 1 Lot WOT [${completedQty}/${projectLotSize} pcs])`;
-            incompleteNodeNames.push(reason);
+      const wots = db.prepare(`SELECT * FROM work_order_tickets WHERE project_id = ? ORDER BY created_at ASC`).all(projectId) as any[];
+      if (wots.length > 0) {
+        for (const wot of wots) {
+          const edges = getWipEdgeBalancesForOperation(projectId, targetId, wot.id, db);
+          if (edges.length > 0 && edges.every(e => e.satisfied)) {
+            return { isReady: true, incompleteNodeNames: [] };
           }
         }
       }
 
-      const uniqueIncomplete = Array.from(new Set(incompleteNodeNames));
       return {
-        isReady: uniqueIncomplete.length === 0,
-        incompleteNodeNames: uniqueIncomplete
+        isReady: false,
+        incompleteNodeNames: [wipInfo.bottleneckProcess || `${targetStep.process_name || "Predecessor"} (WIP / Material belum memenuhi batas WOT)`]
       };
     }
 
 export function syncProjectMaterialAndWakeProcesses(projectId: string, operatorName: string) {
       if (!projectId) return;
 
-      // 1. Mark any active material dispatches for this project as officially received on the production floor
       try {
-        db.prepare(`
-          UPDATE material_dispatches 
-          SET status = 'RECEIVED_BY_PRODUCTION'
-          WHERE project_id = ? AND status = 'IN_TRANSIT'
-        `).run(projectId);
-      } catch (e) {}
-
-      // 2. Auto-resolve any active material shortage NDPs on this project since stock is officially on the floor
-      try {
-        const activeMaterialNdps = db.prepare(`
-          SELECT * FROM notice_to_down_processes 
-          WHERE project_id = ? AND (reason_category = 'MATERIAL_SHORTAGE' OR status = 'BLOCKED_PENDING_PROCUREMENT' OR status = 'ACTIVE')
-        `).all(projectId) as any[];
-
-        for (const ndp of activeMaterialNdps) {
-          db.prepare(`
-            UPDATE notice_to_down_processes 
-            SET status = 'RESOLVED', resolved_at = CURRENT_TIMESTAMP, resolved_by = ?,
-                reason_detail = COALESCE(reason_detail, '') || ' [Auto-resolved: Dispatched from Warehouse Terminal Ops]'
-            WHERE id = ?
-          `).run(operatorName || 'WAREHOUSE_TERMINAL_OPS', ndp.id);
-
-          const stepId = ndp.bop_id || ndp.bop_step_id;
-          if (stepId) {
-            db.prepare("UPDATE bill_of_processes SET is_manual_pause = 0, process_status = 'RUNNING' WHERE id = ?").run(stepId);
-            db.prepare("UPDATE work_order_tickets SET status = 'QUEUED', updated_at = CURRENT_TIMESTAMP WHERE current_process_id = ? AND status = 'BLOCKED'").run(stepId);
-          }
-          if (ndp.station_id) {
-            db.prepare("UPDATE project_stations SET status = 'RUNNING' WHERE id = ?").run(ndp.station_id);
-          }
-        }
+        onProjectMaterialChanged(projectId, [], operatorName || "WAREHOUSE_TERMINAL_OPS", db);
       } catch (e) {
-        console.error("Error auto-resolving material NDPs in syncProjectMaterialAndWakeProcesses:", e);
+        console.error("Error in targeted onProjectMaterialChanged:", e);
       }
 
-      // 3. Auto-resolve downstream product nodes and awaken downstream process steps
       autoResolveDownstreamProductNodes(projectId, operatorName);
-      autoStartDownstreamProcesses(projectId, operatorName);
-      try {
-        
-      } catch (e) {}
       emitProductionUpdate("BOP_STATUS_CHANGED", { projectId });
     }
 
@@ -1102,6 +984,10 @@ export function autoResolveDownstreamProductNodes(projectId: string, operatorNam
       if (!projectId) return;
       const allBopSteps = db.prepare(`SELECT * FROM bill_of_processes WHERE project_id = ?`).all(projectId) as any[];
       const productNodes = allBopSteps.filter(s => s.node_type === 'PRODUCT');
+      const projectRow = db.prepare(`SELECT qty FROM projects WHERE id = ?`).get(projectId) as any;
+      const totalProjectQty = Math.max(1, Number(projectRow?.qty) || 1);
+      const actualFloorSupply = getActualShopFloorSupply(projectId, db);
+      const floorByItem = new Map(actualFloorSupply.itemBalances.map(b => [b.itemId, b]));
 
       const nowIso = new Date().toISOString();
 
@@ -1122,11 +1008,38 @@ export function autoResolveDownstreamProductNodes(projectId: string, operatorNam
         });
 
         if (Array.isArray(allocs) && allocs.length > 0) {
-          // Raw Material / Component Node with BOM allocations -> Procurement Pipeline
+          // Raw Material / Component Node with BOM allocations -> Requires canonical Terminal physical issue to reach 100%
           const pipe = getBomProcurementPipelineStatus(projectId, prodNode.bom_allocations);
-          
+          let allAllocsIssuedToFloor = true;
+          let minFloorCoverageRatio = 1;
+
+          for (const alloc of allocs) {
+            const bomId = alloc.bom_id || alloc.id;
+            const bomRow = bomId ? (db.prepare(`SELECT item_id, required_qty FROM boms WHERE id = ?`).get(bomId) as any) : null;
+            const itemId = alloc.item_id || bomRow?.item_id;
+            if (!itemId) {
+              allAllocsIssuedToFloor = false;
+              minFloorCoverageRatio = 0;
+              continue;
+            }
+            const bal = floorByItem.get(itemId);
+            const issuedMinor = bal ? bal.issuedMinor - bal.returnedMinor : 0;
+            const reqUnitQty = Math.max(0, Number(bomRow?.required_qty ?? alloc.qty ?? 1));
+            const uom = bal?.uom || "PCS";
+            const reqTotalMinor = toMinorUnits(reqUnitQty * totalProjectQty, uom);
+            if (reqTotalMinor > 0) {
+              if (issuedMinor < reqTotalMinor) {
+                allAllocsIssuedToFloor = false;
+              }
+              minFloorCoverageRatio = Math.min(minFloorCoverageRatio, Math.max(0, issuedMinor / reqTotalMinor));
+            }
+          }
+
           const targetQty = Number(prodNode.target_qty || 1);
-          const completedQty = pipe.status === 'COMPLETED' ? targetQty : 0;
+          const resolvedStatus = allAllocsIssuedToFloor ? 'COMPLETED' : (pipe.status === 'COMPLETED' ? 'IN_PROGRESS' : pipe.status);
+          const resolvedProgress = allAllocsIssuedToFloor ? 100 : Math.min(85, Math.max(pipe.progress === 100 ? 80 : pipe.progress, Math.round(minFloorCoverageRatio * 100)));
+          const resolvedLifecycle = allAllocsIssuedToFloor ? 'Issued to Floor' : (pipe.status === 'COMPLETED' ? 'In Warehouse (Awaiting Terminal Issue)' : pipe.lifecycle_status);
+          const completedQty = allAllocsIssuedToFloor ? targetQty : Number((targetQty * Math.min(0.99, minFloorCoverageRatio)).toFixed(4));
 
           db.prepare(`
             UPDATE bill_of_processes
@@ -1136,7 +1049,7 @@ export function autoResolveDownstreamProductNodes(projectId: string, operatorNam
                 completed_qty = ?,
                 actual_end_date = CASE WHEN ? = 'COMPLETED' THEN COALESCE(actual_end_date, ?) ELSE NULL END
             WHERE id = ?
-          `).run(pipe.status, pipe.progress, pipe.lifecycle_status, completedQty, pipe.status, nowIso, prodNode.id);
+          `).run(resolvedStatus, resolvedProgress, resolvedLifecycle, completedQty, resolvedStatus, nowIso, prodNode.id);
 
           db.prepare(`
             UPDATE project_tasks
@@ -1144,22 +1057,22 @@ export function autoResolveDownstreamProductNodes(projectId: string, operatorNam
                 progress = ?,
                 actual_end_date = CASE WHEN ? = 'COMPLETED' THEN COALESCE(actual_end_date, ?) ELSE NULL END
             WHERE id = ?
-          `).run(pipe.status, pipe.progress, pipe.status, nowIso, prodNode.id);
+          `).run(resolvedStatus, resolvedProgress, resolvedStatus, nowIso, prodNode.id);
 
           try {
             db.prepare(`
               UPDATE product_node_lifecycle
               SET status = ?, qty = ?, updated_at = CURRENT_TIMESTAMP
               WHERE bop_step_id = ?
-            `).run(pipe.lifecycle_status.toUpperCase(), completedQty, prodNode.id);
+            `).run(allAllocsIssuedToFloor ? 'AVAILABLE' : resolvedLifecycle.toUpperCase(), completedQty, prodNode.id);
           } catch(e){}
 
-          syncCollectionToFirestore("bill_of_processes", prodNode.id, {
+          syncCollectionToCloud("bill_of_processes", prodNode.id, {
             id: prodNode.id,
             project_id: projectId,
-            status: pipe.status,
-            progress: pipe.progress,
-            lifecycle_status: pipe.lifecycle_status
+            status: resolvedStatus,
+            progress: resolvedProgress,
+            lifecycle_status: resolvedLifecycle
           });
 
         } else if (hasUpstreamProcessPreds) {
@@ -1199,7 +1112,7 @@ export function autoResolveDownstreamProductNodes(projectId: string, operatorNam
               `).run(targetQty, prodNode.id);
             } catch(e){}
 
-            syncCollectionToFirestore("bill_of_processes", prodNode.id, { id: prodNode.id, project_id: projectId, status: "COMPLETED", progress: 100, lifecycle_status: "Produced" });
+            syncCollectionToCloud("bill_of_processes", prodNode.id, { id: prodNode.id, project_id: projectId, status: "COMPLETED", progress: 100, lifecycle_status: "Produced" });
           } else {
             const prog = targetQty > 0 ? Math.min(99, Math.round((minPredCompleted / targetQty) * 100)) : 0;
             const newStatus = minPredCompleted > 0 ? 'IN_PROGRESS' : 'PENDING';
@@ -1292,7 +1205,7 @@ export function preemptiveAutoPauseConflictingSteps(targetBopId: string, project
           `Auto-paused step '${conflictBop.process_name}' due to operator starting or switching to '${targetBop.process_name}'`
         );
         emitProductionUpdate("BOP_STATUS_CHANGED", { bopId: conflictBop.id, status: "PAUSED", projectId: conflictBop.project_id, reason: "PREEMPTIVE" });
-        syncCollectionToFirestore("bill_of_processes", conflictBop.id, { id: conflictBop.id, project_id: conflictBop.project_id, status: "PAUSED" });
+        syncCollectionToCloud("bill_of_processes", conflictBop.id, { id: conflictBop.id, project_id: conflictBop.project_id, status: "PAUSED" });
       }
     }
 
@@ -1580,12 +1493,36 @@ export const handleAcknowledgeFr = (req: any, res: any) => {
 export const handleFulfillFr = (req: any, res: any) => {
       try {
         const { id } = req.params;
-        const { user_id = "Warehouse Lead", fulfillment_notes, fulfillment_photo_urls } = req.body || {};
+        const { user_id = "Warehouse Lead", fulfillment_notes, fulfillment_photo_urls, terminal_id = "WH-FR-01", command_id } = req.body || {};
 
         const fr = db.prepare("SELECT * FROM floor_requests WHERE id = ?").get(id) as any;
         if (!fr) return res.status(404).json({ error: "Floor request not found" });
 
         const photoPayload = fulfillment_photo_urls ? JSON.stringify(Array.isArray(fulfillment_photo_urls) ? fulfillment_photo_urls : [fulfillment_photo_urls]) : null;
+        const itemId = fr.bom_item_id || fr.tool_item_id;
+        const qtyRequired = Number(fr.qty_required) || 0;
+        const isMaterialIssue = (fr.type === 'MATERIAL' || fr.type === 'MATERIAL_REQUEST') && itemId && qtyRequired > 0 && fr.project_id;
+
+        if (isMaterialIssue) {
+          confirmProjectMaterialIssue(
+            {
+              project_id: fr.project_id,
+              terminal_id,
+              actor: user_id,
+              command_id: command_id || `FR-FULFILL-${id}`,
+              notes: fulfillment_notes || `Fulfill Floor Request ${fr.request_code}`,
+              lines: [
+                {
+                  item_id: itemId,
+                  qty: qtyRequired,
+                  bop_id: fr.process_id || null,
+                  station_id: fr.station_id || null,
+                },
+              ],
+            },
+            db,
+          );
+        }
 
         db.transaction(() => {
           db.prepare(`
@@ -1599,7 +1536,7 @@ export const handleFulfillFr = (req: any, res: any) => {
             WHERE id = ?
           `).run(user_id, fulfillment_notes || "Items/services delivered to floor", photoPayload, id);
 
-          const logId = require('crypto').randomUUID();
+          const logId = crypto.randomUUID();
           db.prepare(`
             INSERT INTO production_logs 
             (id, log_type, project_id, wot_id, station_id, process_id, user_role, details, timestamp)
@@ -1610,64 +1547,12 @@ export const handleFulfillFr = (req: any, res: any) => {
             fulfillment_notes,
             has_photo_proof: Boolean(photoPayload)
           }));
-
-          // Deduct from inventory if it's a material request with a specific item
-          if (fr.type === 'MATERIAL' || fr.type === 'MATERIAL_REQUEST') {
-            const itemId = fr.bom_item_id || fr.tool_item_id;
-            const qtyRequired = Number(fr.qty_required) || 0;
-            
-            if (itemId && qtyRequired > 0) {
-              const inv = db.prepare("SELECT physical_qty FROM inventory WHERE item_id = ?").get(itemId) as any;
-              
-              if (inv) {
-                // Deduct stock from the inventory table
-                db.prepare(`
-                  UPDATE inventory 
-                  SET physical_qty = MAX(0, COALESCE(physical_qty, 0) - ?),
-                      free_stock = MAX(0, COALESCE(free_stock, 0) - ?)
-                  WHERE item_id = ?
-                `).run(qtyRequired, qtyRequired, itemId);
-
-                // Insert into stock movements
-                db.prepare(`
-                  INSERT INTO stock_movements (id, item_id, type, qty, reference_id, project_id, recorded_by)
-                  VALUES (?, ?, 'ISSUE_TO_WIP', ?, ?, ?, ?)
-                `).run(
-                  require('crypto').randomUUID(),
-                  itemId,
-                  qtyRequired,
-                  id, // reference floor request ID
-                  fr.project_id || null,
-                  user_id
-                );
-
-                // Also record official Warehouse-to-Floor Material Dispatch & update reservation status
-                try {
-                  db.prepare(`
-                    INSERT INTO material_dispatches (id, project_id, item_id, station_id, dispatch_qty, status)
-                    VALUES (?, ?, ?, ?, ?, 'RECEIVED_BY_PRODUCTION')
-                  `).run(
-                    `MDSP-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                    fr.project_id || 'GENERAL',
-                    itemId,
-                    fr.station_id || null,
-                    qtyRequired
-                  );
-                  db.prepare(`
-                    UPDATE inventory_reservations
-                    SET status = 'ISSUED'
-                    WHERE project_id = ? AND item_id = ? AND status = 'ACTIVE'
-                  `).run(fr.project_id || '', itemId);
-                } catch (e) {}
-              }
-            }
-          }
         })();
 
         emitProductionUpdate("FLOOR_REQUEST_UPDATED", { id, status: 'FULFILLED', request_code: fr.request_code });
         res.json({ ok: true, success: true, id, status: 'FULFILLED', message: `Request ${fr.request_code} fulfilled.` });
       } catch (err: any) {
-        res.status(500).json({ error: err.message });
+        res.status(err?.status || 500).json({ error: err.message, code: err?.code });
       }
     };
 

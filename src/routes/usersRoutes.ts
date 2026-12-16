@@ -3,7 +3,7 @@ import bcrypt from "bcrypt";
 import db from "../db/database.ts";
 import { requireRole, getActor } from "../middleware/auth.ts";
 import { logAudit } from "../utils/audit.ts";
-import { deleteDocFromFirestore } from "../db/firebaseSync.ts";
+import { deleteDocFromCloud } from "../db/cloudSync.ts";
 
 export const usersRouter = Router();
 
@@ -153,8 +153,8 @@ usersRouter.delete("/api/users/:id", requireRole(["FC"]), async (req, res) => {
 
     // Sync deletion to Cloud PostgreSQL SSOT
     await Promise.allSettled([
-      deleteDocFromFirestore("users", req.params.id),
-      ...linkedManpower.map((mp) => deleteDocFromFirestore("production_manpower", mp.id)),
+      deleteDocFromCloud("users", req.params.id),
+      ...linkedManpower.map((mp) => deleteDocFromCloud("production_manpower", mp.id)),
     ]);
 
     logAudit(

@@ -3,7 +3,7 @@ import {
   clearAllCloudData,
   clearHrCloudData,
   purgeNonCoreUserProfilesAll,
-} from "../db/firebaseSync.ts";
+} from "../db/cloudSync.ts";
 import { Router } from "express";
 import db from "../db/database.ts";
 import { requireRole, getActor } from "../middleware/auth.ts";

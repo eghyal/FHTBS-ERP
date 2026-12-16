@@ -133,8 +133,6 @@ export function createSecurityHeadersMiddleware(): express.RequestHandler[] {
       "'wasm-unsafe-eval'",
       "blob:",
       "https://cdn.jsdelivr.net",
-      "https://www.gstatic.com",
-      "https://accounts.google.com/gsi/client",
       "https://www.youtube.com",
       "https://s.ytimg.com",
     ],
@@ -150,7 +148,6 @@ export function createSecurityHeadersMiddleware(): express.RequestHandler[] {
     connectSrc: ["'self'", "https:", "wss:", "ws:", "blob:", "data:"],
     frameSrc: [
       "'self'",
-      "https://accounts.google.com",
       "https://www.youtube.com",
       "https://www.youtube-nocookie.com",
     ],
@@ -220,7 +217,7 @@ export function csrfOriginGuardMiddleware(
     return next();
   }
 
-  const hasAuthCookie = Boolean(req.cookies?.auth_token);
+  const hasAuthCookie = Boolean(req.cookies?.auth_token || req.cookies?.shop_customer_token);
   if (!hasAuthCookie) {
     return next();
   }

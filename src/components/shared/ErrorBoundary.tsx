@@ -31,6 +31,9 @@ export class ErrorBoundary extends Component<Props, State> {
       msg.includes("failed to load module script") ||
       msg.includes("outdated optimize dep") ||
       msg.includes("loading chunk") ||
+      msg.includes("invalid hook call") ||
+      msg.includes("rules of hooks") ||
+      msg.includes("more than one copy of react") ||
       error?.name === "ChunkLoadError";
 
     if (isChunkLoadError) {
@@ -40,7 +43,7 @@ export class ErrorBoundary extends Component<Props, State> {
       
       // Auto reload at most once every 60s to prevent reload storms under rate limits
       try {
-        if (!lastReload || now - Number(lastReload) > 60000) {
+        if (!lastReload || now - Number(lastReload) > 30000) {
           sessionStorage.setItem(reloadKey, String(now));
           window.location.reload();
           return;

@@ -4,7 +4,7 @@ import db from "../db/database.ts";
 import { requireRole, getActor, type AuthenticatedRequest } from "../middleware/auth.ts";
 import { isValidDailyAuthKey } from "../utils/auth.ts";
 import { logAudit } from "../utils/audit.ts";
-import { syncCollectionToFirestore } from "../db/firebaseSync.ts";
+import { syncCollectionToCloud } from "../db/cloudSync.ts";
 import {
   evaluateClosingWindow,
   assertClosingWindowOpen,
@@ -165,7 +165,7 @@ closingRouter.post(
       );
 
       const saved = getAllChecklistSyncRow(id);
-      if (saved) syncCollectionToFirestore("closing_required_items", id, saved);
+      if (saved) syncCollectionToCloud("closing_required_items", id, saved);
 
       logAudit(
         getActor(req),
@@ -433,7 +433,7 @@ closingRouter.put(
       );
 
       const updated = getAllChecklistSyncRow(item.id);
-      if (updated) syncCollectionToFirestore("closing_required_items", item.id, updated);
+      if (updated) syncCollectionToCloud("closing_required_items", item.id, updated);
 
       logAudit(
         actor,
@@ -522,7 +522,7 @@ closingRouter.put(
       }
 
       const updated = getAllChecklistSyncRow(item.id);
-      if (updated) syncCollectionToFirestore("closing_required_items", item.id, updated);
+      if (updated) syncCollectionToCloud("closing_required_items", item.id, updated);
 
       logAudit(
         actor,
@@ -573,7 +573,7 @@ closingRouter.post(
       `).run(actor, nowIso, req.body.notes || null, period.id);
 
       const updatedPeriod = db.prepare("SELECT * FROM accounting_periods WHERE id = ?").get(period.id) as any;
-      if (updatedPeriod) syncCollectionToFirestore("accounting_periods", period.id, updatedPeriod);
+      if (updatedPeriod) syncCollectionToCloud("accounting_periods", period.id, updatedPeriod);
 
       logAudit(actor, "SOFT_LOCK_PERIOD", "ACCOUNTING_PERIOD", period.id, `Soft-locked period ${periodKey}`);
       res.json({ success: true, period: updatedPeriod });
@@ -643,8 +643,8 @@ closingRouter.post(
 
       const sealedPeriod = db.prepare("SELECT * FROM accounting_periods WHERE period_key = ?").get(periodKey) as any;
       const sealedSnap = db.prepare("SELECT * FROM closing_snapshots WHERE id = ?").get(snapshotMeta.id) as any;
-      if (sealedPeriod) syncCollectionToFirestore("accounting_periods", sealedPeriod.id, sealedPeriod);
-      if (sealedSnap) syncCollectionToFirestore("closing_snapshots", sealedSnap.id, sealedSnap);
+      if (sealedPeriod) syncCollectionToCloud("accounting_periods", sealedPeriod.id, sealedPeriod);
+      if (sealedSnap) syncCollectionToCloud("closing_snapshots", sealedSnap.id, sealedSnap);
 
       logAudit(
         actor,
@@ -715,7 +715,7 @@ closingRouter.post(
       `).run(actor, nowIso, cleanReason, period.id);
 
       const updatedPeriod = db.prepare("SELECT * FROM accounting_periods WHERE id = ?").get(period.id) as any;
-      if (updatedPeriod) syncCollectionToFirestore("accounting_periods", period.id, updatedPeriod);
+      if (updatedPeriod) syncCollectionToCloud("accounting_periods", period.id, updatedPeriod);
 
       logAudit(
         actor,

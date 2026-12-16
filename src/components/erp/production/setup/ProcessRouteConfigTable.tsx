@@ -271,8 +271,8 @@ export const ProcessRouteConfigTable: React.FC<ProcessRouteConfigTableProps> = R
                                 }
                               >
                                 {scheduleInsight.stepTransferModeMap[row.id] === "INTRA_STATION"
-                                  ? "1-Pc Flow (Rule 11.1)"
-                                  : `1-WOT Gate (+${interStationBufferMins}m)`}
+                                  ? "1-Pc Flow (Opt-In)"
+                                  : `Full WOT Gate (+${interStationBufferMins}m)`}
                               </button>
                             )}
                           </>

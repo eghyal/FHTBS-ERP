@@ -122,6 +122,9 @@ export const ProductionSetupAndMaster: React.FC<ProductionSetupAndMasterProps> =
   const [committedWots, setCommittedWots] = useState<any[]>([]);
   const [procSyncStatus, setProcSyncStatus] = useState<any | null>(null);
   const [isSyncingProcDates, setIsSyncingProcDates] = useState<boolean>(false);
+  const [scheduleV2, setScheduleV2] = useState<any | null>(null);
+  const [isSimulatingV2, setIsSimulatingV2] = useState<boolean>(false);
+  const [isCommittingV2, setIsCommittingV2] = useState<boolean>(false);
 
   const [activeSubView, setActiveSubView] = useState<"SETUP" | "PCO_HISTORY">("SETUP");
   const [pcoMeta, setPcoMeta] = useState<{
@@ -383,10 +386,11 @@ export const ProductionSetupAndMaster: React.FC<ProductionSetupAndMasterProps> =
   const fetchScheduleAndWma = useCallback(async () => {
     setIsLoadingSchedule(true);
     try {
-      const [schedRes, wmaRes, procRes] = await Promise.all([
+      const [schedRes, wmaRes, procRes, v2Res] = await Promise.all([
         apiFetch(`/api/production/cross-project-schedule?exclude_project_id=${projectId}`, {}, user?.username),
         apiFetch(`/api/production/factory-factor-wma`, {}, user?.username),
         apiFetch(`/api/purchasing/procurement-plans/project-status/${projectId}`, {}, user?.username),
+        apiFetch(`/api/production/projects/${projectId}/schedule-v2`, {}, user?.username).catch(() => ({ ok: false, data: null })),
       ]);
       if (schedRes.ok && schedRes.data) {
         setConcurrentProjects(
@@ -405,6 +409,9 @@ export const ProductionSetupAndMaster: React.FC<ProductionSetupAndMasterProps> =
       if (procRes.ok && procRes.data) {
         setProcSyncStatus(procRes.data);
       }
+      if (v2Res?.ok && v2Res.data?.schedule) {
+        setScheduleV2(v2Res.data.schedule);
+      }
     } catch (e) {
       console.error("Failed to fetch cross-project schedule:", e);
     } finally {
@@ -418,6 +425,81 @@ export const ProductionSetupAndMaster: React.FC<ProductionSetupAndMasterProps> =
       fetchPcoHistory();
     }
   }, [projectId, fetchScheduleAndWma, fetchPcoHistory]);
+
+  const handleSimulateScheduleV2 = useCallback(async () => {
+    if (!projectId) return;
+    setIsSimulatingV2(true);
+    try {
+      const res = await apiFetch(
+        `/api/production/projects/${projectId}/schedule-v2/simulate`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            start_date: startDate,
+            lot_size: lotSize,
+            shift_hours: shiftHours,
+            factory_factor: factoryFactor,
+            persist: false,
+          }),
+        },
+        user?.username
+      );
+      if (res.ok && res.data?.schedule) {
+        setScheduleV2(res.data.schedule);
+        showToast(
+          `Scheduler V2 simulated (${res.data.schedule.total_wots} WOTs, makespan ${res.data.schedule.makespan_working_hours}h WIB)`,
+          "success"
+        );
+      } else {
+        showToast(res.error || res.data?.error || "Scheduler V2 simulation failed", "error");
+      }
+    } catch (err: any) {
+      showToast(err.message || "Scheduler V2 simulation error", "error");
+    } finally {
+      setIsSimulatingV2(false);
+    }
+  }, [projectId, startDate, lotSize, shiftHours, factoryFactor, user?.username, showToast]);
+
+  const handleCommitScheduleV2 = useCallback(async () => {
+    if (!projectId) return;
+    setIsCommittingV2(true);
+    try {
+      const res = await apiFetch(
+        `/api/production/projects/${projectId}/schedule-v2/commit`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            start_date: startDate,
+            lot_size: lotSize,
+            shift_hours: shiftHours,
+            factory_factor: factoryFactor,
+            expected_input_hash: scheduleV2?.input_hash || undefined,
+          }),
+        },
+        user?.username
+      );
+      if (res.ok && res.data?.schedule) {
+        setScheduleV2(res.data.schedule);
+        showToast(
+          `Scheduler V2 v${res.data.schedule.version_number} committed with resource reservations`,
+          "success"
+        );
+        onRefresh(true);
+      } else if (res.data?.stale_schedule_conflict) {
+        showToast(
+          res.data?.error || "Input hash changed since last simulation. Re-simulating...",
+          "error"
+        );
+        await handleSimulateScheduleV2();
+      } else {
+        showToast(res.error || res.data?.error || "Failed to commit Scheduler V2", "error");
+      }
+    } catch (err: any) {
+      showToast(err.message || "Error committing Scheduler V2", "error");
+    } finally {
+      setIsCommittingV2(false);
+    }
+  }, [projectId, startDate, lotSize, shiftHours, factoryFactor, scheduleV2?.input_hash, user?.username, showToast, onRefresh, handleSimulateScheduleV2]);
 
   // Add or clear machines on a process row
   const handleAddMachineToProcess = (stepId: string, machineId: string) => {
@@ -2475,6 +2557,85 @@ export const ProductionSetupAndMaster: React.FC<ProductionSetupAndMasterProps> =
                   )}
               </div>
             )}
+          </div>
+        )}
+      </div>
+      {/* FINITE-CAPACITY SCHEDULER V2 (WIB + RESOURCE RESERVATIONS + REPLAN) */}
+      <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-2xl p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-200 dark:border-stone-800 pb-3">
+          <div>
+            <h3 className="text-xs font-bold text-stone-900 dark:text-stone-100 uppercase tracking-wider flex items-center gap-2">
+              <Cpu className="w-4 h-4 text-stone-700 dark:text-stone-300" />
+              <span>Finite-Capacity Scheduler V2 (Asia/Jakarta WIB &amp; Full WOT Tail)</span>
+            </h3>
+            <p className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">
+              Discrete-event machine &amp; station scheduling across WOT + tail lots with NDP downtime &amp; open PO feedback.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={handleSimulateScheduleV2}
+              isLoading={isSimulatingV2}
+              data-testid="scheduler_v2_simulate_button"
+            >
+              <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+              Simulate V2
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              onClick={handleCommitScheduleV2}
+              isLoading={isCommittingV2}
+              disabled={!scheduleV2}
+              data-testid="scheduler_v2_commit_button"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 mr-1.5" />
+              Commit V2
+            </Button>
+          </div>
+        </div>
+
+        {scheduleV2 ? (
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs font-mono tabular-nums">
+            <div className="p-3 rounded-xl bg-stone-50 dark:bg-stone-950 border border-stone-200 dark:border-stone-800">
+              <div className="text-[10px] uppercase text-stone-500 font-sans font-bold">Planned Window (WIB)</div>
+              <div className="font-bold text-stone-900 dark:text-stone-100 mt-1">
+                {scheduleV2.planned_start_date} → {scheduleV2.planned_end_date}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-stone-50 dark:bg-stone-950 border border-stone-200 dark:border-stone-800">
+              <div className="text-[10px] uppercase text-stone-500 font-sans font-bold">Makespan &amp; WOTs</div>
+              <div className="font-bold text-stone-900 dark:text-stone-100 mt-1">
+                {scheduleV2.makespan_working_hours}h · {scheduleV2.total_wots} WOT
+                {Array.isArray(scheduleV2.wots) && scheduleV2.wots.some((w: any) => w.isTail || w.is_tail) ? " (+Tail)" : ""}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-stone-50 dark:bg-stone-950 border border-stone-200 dark:border-stone-800">
+              <div className="text-[10px] uppercase text-stone-500 font-sans font-bold">Contention / NDP</div>
+              <div className="font-bold text-stone-900 dark:text-stone-100 mt-1">
+                {scheduleV2.machine_contentions_avoided ?? 0} queued · {scheduleV2.downtime_shifts_applied ?? 0} NDP shift
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-stone-50 dark:bg-stone-950 border border-stone-200 dark:border-stone-800">
+              <div className="text-[10px] uppercase text-stone-500 font-sans font-bold">Material Replan</div>
+              <div className={cn("font-bold mt-1", scheduleV2.has_material_delays ? "text-amber-700" : "text-emerald-700")}>
+                {scheduleV2.replan_iterations ?? 1} iter · {scheduleV2.converged ? "Converged" : "Open"}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-stone-50 dark:bg-stone-950 border border-stone-200 dark:border-stone-800">
+              <div className="text-[10px] uppercase text-stone-500 font-sans font-bold">Version &amp; Lock</div>
+              <div className="font-bold text-stone-900 dark:text-stone-100 mt-1">
+                v{scheduleV2.version_number ?? 1} · {scheduleV2.status || "SIMULATED"}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="text-xs text-stone-500 font-mono">
+            Click &quot;Simulate V2&quot; to compute discrete-event finite-capacity timings across machines, stations, and WOT tail lots.
           </div>
         )}
       </div>

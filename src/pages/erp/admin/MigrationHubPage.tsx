@@ -73,7 +73,7 @@ type DomainCategory =
   | "FINANCE_HR"
   | "GOVERNANCE";
 
-type EngineMode = "HYBRID_SYNC" | "FIRESTORE_PRIMARY" | "SQLITE_FALLBACK";
+type EngineMode = "HYBRID_SYNC" | "CLOUD_PRIMARY" | "SQLITE_FALLBACK";
 
 interface DomainConfig {
   id: DomainCategory;
@@ -117,8 +117,8 @@ export default function CloudMigrationHub() {
   >(null);
 
   const normalizeDbMode = (raw?: string): EngineMode => {
-    if (raw === "FIRESTORE_PRIMARY" || raw === "FIRESTORE_ONLY") {
-      return "FIRESTORE_PRIMARY";
+    if (raw === "CLOUD_PRIMARY") {
+      return "CLOUD_PRIMARY";
     }
     if (raw === "SQLITE_FALLBACK") {
       return "SQLITE_FALLBACK";
@@ -688,7 +688,7 @@ export default function CloudMigrationHub() {
             {(
               [
                 { id: "HYBRID_SYNC", label: "Write-Through" },
-                { id: "FIRESTORE_PRIMARY", label: "Cloud Primary" },
+                { id: "CLOUD_PRIMARY", label: "Cloud Primary" },
                 { id: "SQLITE_FALLBACK", label: "Local Edge" },
               ] as const
             ).map((m) => (

@@ -1,6 +1,6 @@
 import { Router } from "express";
 import db from "../../db/database.ts";
-import { syncCollectionToFirestore, deleteDocFromFirestore } from "../../db/firebaseSync.ts";
+import { deleteDocFromCloud } from "../../db/cloudSync.ts";
 import crypto from "crypto";
 import QRCode from "qrcode";
 import { requireRole } from "../../middleware/auth.ts";
@@ -93,10 +93,10 @@ manpowerRouter.post("/api/production/manpower/reset-defaults", async (req, res) 
         tx();
 
         for (const a of existingAssignments) {
-          deleteDocFromFirestore("production_manpower_assignments", a.id).catch(() => {});
+          deleteDocFromCloud("production_manpower_assignments", a.id).catch(() => {});
         }
         for (const m of existingMp) {
-          deleteDocFromFirestore("production_manpower", m.id).catch(() => {});
+          deleteDocFromCloud("production_manpower", m.id).catch(() => {});
         }
 
         res.json({

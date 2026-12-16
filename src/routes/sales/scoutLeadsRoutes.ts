@@ -908,6 +908,7 @@ export function registerScoutLeadsRoutes(salesRouter: Router) {
         }
 
         const deleteTx = db.transaction(() => {
+          db.prepare("UPDATE shop_customers SET potential_customer_id = NULL WHERE potential_customer_id = ?").run(targetId);
           db.prepare("DELETE FROM outreach_activities WHERE customer_id = ?").run(targetId);
           db.prepare("DELETE FROM customer_consents WHERE customer_id = ?").run(targetId);
           db.prepare("DELETE FROM ai_feedback WHERE customer_id = ?").run(targetId);
@@ -938,6 +939,7 @@ export function registerScoutLeadsRoutes(salesRouter: Router) {
         }
 
         const bulkDeleteTx = db.transaction((ids: string[]) => {
+          const unlinkShopCustomer = db.prepare("UPDATE shop_customers SET potential_customer_id = NULL WHERE potential_customer_id = ?");
           const delOutreach = db.prepare("DELETE FROM outreach_activities WHERE customer_id = ?");
           const delConsents = db.prepare("DELETE FROM customer_consents WHERE customer_id = ?");
           const delFeedback = db.prepare("DELETE FROM ai_feedback WHERE customer_id = ?");
@@ -946,6 +948,7 @@ export function registerScoutLeadsRoutes(salesRouter: Router) {
 
           let deletedCount = 0;
           for (const id of ids) {
+            unlinkShopCustomer.run(id);
             delOutreach.run(id);
             delConsents.run(id);
             delFeedback.run(id);

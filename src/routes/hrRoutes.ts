@@ -4,7 +4,7 @@ import { Router } from "express";
 import db from "../db/database.ts";
 import { requireRole, getActor } from "../middleware/auth.ts";
 import { logAudit } from "../utils/audit.ts";
-import { syncCollectionToFirestore } from "../db/firebaseSync.ts";
+import { syncCollectionToCloud } from "../db/cloudSync.ts";
 import { parseCandidateBankInfo } from "./hr/helpers.ts";
 
 export const hrRouter = Router();
@@ -692,9 +692,9 @@ export const hrRouter = Router();
             pageKey,
             `Updated CMS configuration for page: ${pageKey}`,
           );
-          // Only sync to Firestore if payload is under 850KB (Firestore 1MB doc limit)
+          // Only sync to Cloud SSOT if payload is under 850KB to keep sync payloads lightweight
           if (serializedPayload.length < 850_000) {
-            syncCollectionToFirestore("cms_settings", pageKey, {
+            syncCollectionToCloud("cms_settings", pageKey, {
               page: pageKey,
               content_json: serializedPayload,
             });
@@ -2457,7 +2457,7 @@ export const hrRouter = Router();
           managerNote,
         );
 
-        syncCollectionToFirestore("hr_leaves", id, {
+        syncCollectionToCloud("hr_leaves", id, {
           id,
           employee_username,
           leave_type,
@@ -2523,7 +2523,7 @@ export const hrRouter = Router();
           // ignore if user not in manpower
         }
 
-        syncCollectionToFirestore("hr_leaves", req.params.id, {
+        syncCollectionToCloud("hr_leaves", req.params.id, {
           id: req.params.id,
           status,
           approved_by,
@@ -2654,7 +2654,7 @@ export const hrRouter = Router();
           );
 
           const nowIso = new Date().toISOString();
-          syncCollectionToFirestore("hr_payslips", id, {
+          syncCollectionToCloud("hr_payslips", id, {
             id,
             employee_username,
             period_month,
@@ -2665,7 +2665,7 @@ export const hrRouter = Router();
             status: 'PUBLISHED',
             created_at: nowIso
           });
-          syncCollectionToFirestore("finance_payroll", payrollId, {
+          syncCollectionToCloud("finance_payroll", payrollId, {
             id: payrollId,
             period_name: `Ad-hoc ${period_month} (${empName})`,
             total_amount: net_salary,

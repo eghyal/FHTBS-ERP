@@ -1,11 +1,10 @@
 import { Router } from "express";
 import db from "../../db/database.ts";
-import { requireRole } from "../../middleware/auth.ts";
+import { requireRole, getActor } from "../../middleware/auth.ts";
 import { hasUserDailyPin, isValidDailyAuthKey } from "../../utils/auth.ts";
 import { logAudit } from "../../utils/audit.ts";
 import { syncProcurementTaskGantt } from "../../utils/ganttHelpers.ts";
 import { postGoodsReceiptJournal, assertAccountingPeriodOpen, resolveOpexCoaMeta } from "../../utils/accountingBridge.ts";
-import { syncProjectMaterialAndWakeProcesses } from "../production/productionRouteHelpers.ts";
 import { cacheService } from "../../services/cacheService.ts";
 import { outboxService } from "../../services/outboxService.ts";
 import { reconcileWaveAndPlanLifecycleByPo } from "./procurementPlanRoutes.ts";
@@ -18,6 +17,11 @@ import {
   consumeStockWithLocation,
 } from "../../services/warehouse/ledgerLocationService.ts";
 import { WarehouseDomainError } from "../../services/warehouse/locationService.ts";
+import {
+  confirmProjectMaterialIssue,
+  confirmProjectMaterialReturn,
+} from "../../services/warehouse/materialIssueService.ts";
+import { IdempotencyConflictError } from "../../services/production/commandReceiptService.ts";
 
 export function registerGrnInventoryRoutes(purchasingRouter: Router) {
   const ensureGrnItemSplitColumns = () => {
@@ -306,14 +310,6 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
             .all(po_id) as { pr_id: string }[];
           for (const { pr_id } of prs) {
             syncProcurementTaskGantt(pr_id);
-            
-            const reqData = db.prepare("SELECT project_id FROM purchase_requests WHERE id = ?").get(pr_id) as any;
-            if (reqData && reqData.project_id && iqcVerified === 1) {
-              syncProjectMaterialAndWakeProcesses(
-                reqData.project_id, 
-                (req.headers["x-user-email"] as string) || "SYSTEM_GRN"
-              );
-            }
           }
         } catch (err) {
           console.error("Post-GRN Gantt sync failed:", err);
@@ -564,15 +560,6 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
 
         if (grn.po_id) {
           reconcileWaveAndPlanLifecycleByPo(grn.po_id);
-          try {
-            const prs = db.prepare("SELECT DISTINCT pr_id FROM pr_items WHERE po_id = ?").all(grn.po_id) as { pr_id: string }[];
-            for (const { pr_id } of prs) {
-              const reqData = db.prepare("SELECT project_id FROM purchase_requests WHERE id = ?").get(pr_id) as any;
-              if (reqData?.project_id) {
-                syncProjectMaterialAndWakeProcesses(reqData.project_id, inspector);
-              }
-            }
-          } catch (_) {}
         }
 
         logAudit(
@@ -712,14 +699,7 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
           };
         });
 
-        try {
-          const projectIds = Array.from(new Set(createdLabels.map(l => l.project_id).filter(Boolean)));
-          for (const pid of projectIds) {
-            syncProjectMaterialAndWakeProcesses(pid, (req.headers["x-user-email"] as string) || "WAREHOUSE_INTAKE");
-          }
-        } catch (syncErr) {
-          console.error("Error syncing project material wake after GRN intake:", syncErr);
-        }
+        // Warehouse putaway increments storage stock only; floor readiness waits for explicit Terminal Issue.
 
         outboxService.enqueue(
           db,
@@ -803,6 +783,96 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
     },
   );
 
+  // Canonical Warehouse Terminal Issue to Project (ISSUE_TO_PROJECT)
+  purchasingRouter.post(
+    "/api/warehouse/project-material-issues",
+    requireRole(["WAREHOUSE", "FC", "ADMIN", "SUPERADMIN"]),
+    (req, res) => {
+      try {
+        assertAccountingPeriodOpen(db);
+        const { project_id, terminal_id, command_id, lines, notes, allow_excess_concession } = req.body || {};
+        const actor = getActor(req) || (req.headers["x-user-email"] as string) || "WAREHOUSE_TERMINAL";
+
+        const result = confirmProjectMaterialIssue(
+          {
+            project_id,
+            terminal_id,
+            actor,
+            command_id: command_id || (req.headers["idempotency-key"] as string),
+            lines,
+            notes,
+            allow_excess_concession: Boolean(allow_excess_concession),
+          },
+          db,
+        );
+
+        cacheService.invalidateNamespace("items");
+        logAudit(
+          actor,
+          "WAREHOUSE_TERMINAL_ISSUE_TO_PROJECT",
+          "PROJECT",
+          project_id,
+          `Terminal ${terminal_id} confirmed physical material issue (${result.issued_lines?.length || 0} lines) for project ${project_id}.`,
+        );
+        res.json(result);
+      } catch (error: any) {
+        if (error instanceof IdempotencyConflictError) {
+          return res.status(409).json({ error: error.message, code: error.code });
+        }
+        if (error instanceof WarehouseDomainError) {
+          return res.status(error.status).json({ error: error.message, code: error.code });
+        }
+        console.error("Error in warehouse project-material-issues:", error);
+        res.status(400).json({ error: error?.message || "Failed to confirm project material issue" });
+      }
+    },
+  );
+
+  // Canonical Warehouse Terminal Return from Project (RETURN_FROM_PROJECT)
+  purchasingRouter.post(
+    "/api/warehouse/project-material-returns",
+    requireRole(["WAREHOUSE", "PRODUCTION", "PPIC", "FC", "ADMIN", "SUPERADMIN"]),
+    (req, res) => {
+      try {
+        const { project_id, terminal_id, command_id, item_id, qty, uom, to_location_id, notes } = req.body || {};
+        const actor = getActor(req) || (req.headers["x-user-email"] as string) || "WAREHOUSE_TERMINAL";
+
+        const result = confirmProjectMaterialReturn(
+          {
+            project_id,
+            terminal_id: terminal_id || "WH-TERM-RET",
+            actor,
+            command_id: command_id || (req.headers["idempotency-key"] as string),
+            item_id,
+            qty: Number(qty),
+            uom,
+            to_location_id,
+            notes,
+          },
+          db,
+        );
+
+        cacheService.invalidateNamespace("items");
+        logAudit(
+          actor,
+          "WAREHOUSE_TERMINAL_RETURN_FROM_PROJECT",
+          "PROJECT",
+          project_id,
+          `Returned ${qty} of ${item_id} from shop floor back to warehouse storage.`,
+        );
+        res.json(result);
+      } catch (error: any) {
+        if (error instanceof IdempotencyConflictError) {
+          return res.status(409).json({ error: error.message, code: error.code });
+        }
+        if (error instanceof WarehouseDomainError) {
+          return res.status(error.status).json({ error: error.message, code: error.code });
+        }
+        res.status(400).json({ error: error?.message || "Failed to return material from project" });
+      }
+    },
+  );
+
   purchasingRouter.post(
     "/api/inventory/return",
     requireRole(["PRODUCTION", "PPIC", "WAREHOUSE", "QA_QC", "FC", "ADMIN"]),
@@ -816,14 +886,38 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
           from_location_id,
           to_location_id,
           reason_code,
+          terminal_id,
+          command_id,
         } = req.body;
+        const actor = recorded_by || getActor(req) || "WAREHOUSE";
+        const isMfgProj =
+          Boolean(project_id) &&
+          !["GENERAL", "CONSUMABLE", "TRANSPORTATION", "OTHERS"].includes(String(project_id).toUpperCase());
+
+        if (isMfgProj) {
+          const retResult = confirmProjectMaterialReturn(
+            {
+              project_id,
+              terminal_id: terminal_id || "WH-TERM-RET",
+              actor,
+              command_id: command_id || (req.headers["idempotency-key"] as string),
+              item_id,
+              qty: Number(qty),
+              to_location_id,
+              notes: reason_code || "Inventory return to warehouse",
+            },
+            db,
+          );
+          cacheService.invalidateNamespace("items");
+          return res.json({ success: true, ...retResult });
+        }
 
         returnStockWithLocation(
           {
             item_id,
             qty: Number(qty),
             project_id,
-            recorded_by,
+            recorded_by: actor,
             from_location_id,
             to_location_id,
             reason_code,
@@ -855,14 +949,62 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
           from_location_id,
           to_location_id,
           reason_code,
+          terminal_id,
+          command_id,
+          lot_label_id,
+          consumption_mode,
         } = req.body;
+        const actor = recorded_by || getActor(req) || (req.headers["x-user-email"] as string) || "WAREHOUSE_STAFF";
+        const userRole = String((req as any).userRole || (req as any).user?.role || "").toUpperCase();
+        const isMfgProj =
+          Boolean(project_id) &&
+          !["GENERAL", "CONSUMABLE", "TRANSPORTATION", "OTHERS"].includes(String(project_id).toUpperCase());
+
+        if (isMfgProj || consumption_mode === "PROJECT_TERMINAL_ISSUE") {
+          const allowedWhRoles = ["WAREHOUSE", "FC", "ADMIN", "SUPERADMIN"];
+          if (userRole && !allowedWhRoles.includes(userRole)) {
+            return res.status(403).json({
+              code: "WAREHOUSE_TERMINAL_ROLE_REQUIRED",
+              error: "Pengeluaran material ke proyek manufaktur hanya boleh dikonfirmasi oleh operator Warehouse melalui Terminal Gudang (ISSUE_TO_PROJECT).",
+            });
+          }
+
+          const issueResult = confirmProjectMaterialIssue(
+            {
+              project_id,
+              terminal_id: terminal_id || "WH-TERM-MAIN",
+              actor,
+              command_id: command_id || (req.headers["idempotency-key"] as string),
+              notes: reason_code,
+              lines: [
+                {
+                  item_id,
+                  qty: Number(qty),
+                  lot_label_id: lot_label_id || null,
+                  source_location_id: from_location_id || null,
+                  floor_location_id: to_location_id || null,
+                },
+              ],
+            },
+            db,
+          );
+          cacheService.invalidateNamespace("items");
+          logAudit(
+            actor,
+            "CONSUME_STOCK_PROJECT_ISSUE",
+            "ITEM",
+            item_id,
+            `Terminal ${terminal_id || "WH-TERM-MAIN"} issued ${qty} to project ${project_id}`,
+          );
+          return res.json({ success: true, ...issueResult });
+        }
 
         consumeStockWithLocation(
           {
             item_id,
             qty: Number(qty),
             project_id,
-            recorded_by,
+            recorded_by: actor,
             from_location_id,
             to_location_id,
             reason_code,
@@ -871,22 +1013,18 @@ export function registerGrnInventoryRoutes(purchasingRouter: Router) {
         );
 
         cacheService.invalidateNamespace("items");
-        if (project_id) {
-          try {
-            syncProjectMaterialAndWakeProcesses(project_id, recorded_by || (req.headers["x-user-email"] as string) || "WAREHOUSE_STAFF");
-          } catch (e) {
-            console.error("Error in syncProjectMaterialAndWakeProcesses on consume:", e);
-          }
-        }
         logAudit(
-          req.headers["x-user-email"] as string,
+          actor,
           "CONSUME_STOCK",
           "ITEM",
           item_id,
-          `Consumed ${qty} for project ${project_id || "OTHERS"}. Recorded by ${recorded_by}`,
+          `Consumed ${qty} for ${project_id || "GENERAL_OVERHEAD"}. Recorded by ${actor}`,
         );
         res.json({ success: true });
       } catch (error: any) {
+        if (error instanceof IdempotencyConflictError) {
+          return res.status(409).json({ error: error.message, code: error.code });
+        }
         console.error(error);
         res
           .status(error instanceof WarehouseDomainError ? error.status : 400)

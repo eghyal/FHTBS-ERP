@@ -6,8 +6,8 @@ import {
   getMigrationState,
   MIGRATABLE_TABLES,
 } from "../db/migrator.ts";
-import { getDbMode, setDbMode, type DbMode } from "../db/firestoreAdapter.ts";
-import { getFirestoreSyncStatus } from "../db/firebaseSync.ts";
+import { getDbMode, setDbMode, type DbMode } from "../db/hybridDbAdapter.ts";
+import { getCloudSyncStatus } from "../db/cloudSync.ts";
 import {
   syncAllTablesToPostgres,
   syncSingleTableToPostgres,
@@ -35,7 +35,7 @@ router.use(
 );
 
 const mapInternalModeToUi = (mode: DbMode): string => {
-  if (mode === "FIRESTORE_FIRST") return "FIRESTORE_PRIMARY";
+  if (mode === "CLOUD_PRIMARY") return "CLOUD_PRIMARY";
   if (mode === "SQLITE_ONLY") return "SQLITE_FALLBACK";
   return "HYBRID_SYNC";
 };
@@ -48,7 +48,7 @@ router.get("/migration/status", async (_req, res) => {
   try {
     const tableStats = getSQLiteTableStats();
     const state = getMigrationState();
-    const syncStats = getFirestoreSyncStatus();
+    const syncStats = getCloudSyncStatus();
     const pgStats = getPostgresBridgeStats();
     const totalSQLiteRecords = tableStats.reduce((sum, t) => sum + t.rowCount, 0);
 
@@ -119,17 +119,16 @@ router.post("/migration/table/:tableName", async (req, res) => {
 router.post("/migration/mode", (req, res) => {
   const { mode } = req.body;
   const modeMap: Record<string, DbMode> = {
-    FIRESTORE_FIRST: "FIRESTORE_FIRST",
+    CLOUD_PRIMARY: "CLOUD_PRIMARY",
     DUAL_SYNC: "DUAL_SYNC",
     SQLITE_ONLY: "SQLITE_ONLY",
-    FIRESTORE_PRIMARY: "FIRESTORE_FIRST",
     HYBRID_SYNC: "DUAL_SYNC",
     SQLITE_FALLBACK: "SQLITE_ONLY",
   };
   const resolvedMode = modeMap[String(mode || "")];
   if (!resolvedMode) {
     return res.status(400).json({
-      error: "Invalid mode. Allowed: HYBRID_SYNC, FIRESTORE_PRIMARY, SQLITE_FALLBACK",
+      error: "Invalid mode. Allowed: HYBRID_SYNC, CLOUD_PRIMARY, SQLITE_FALLBACK",
     });
   }
 

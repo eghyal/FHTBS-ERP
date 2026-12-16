@@ -1,6 +1,5 @@
 import { Router } from "express";
 import db from "../../db/database.ts";
-import { syncCollectionToFirestore, deleteDocFromFirestore } from "../../db/firebaseSync.ts";
 import crypto from "crypto";
 import QRCode from "qrcode";
 import { requireRole, getActor } from "../../middleware/auth.ts";
@@ -15,6 +14,18 @@ import { calculateWotCycleEstimation, computeStationManpowerBalancing } from "..
 import { emitProductionUpdate, invalidatePlanningCache } from "./productionRouteHelpers.ts";
 
 import { evaluateProjectScmSupplyGate } from "./cuttingRoutes.ts";
+import {
+  ProductionExecutionError,
+  confirmWipTransfer,
+  ensureCanonicalWotsAndExecutions,
+  getWipEdgeBalancesForOperation,
+  recordOperationOutput,
+  syncBopDependencyEdges,
+} from "../../services/production/wipTransferService.ts";
+import {
+  evaluateExecutionStartReadiness,
+  startOperationExecution,
+} from "../../services/production/executionService.ts";
 
 export const assemblyRouter = Router();
 
@@ -1308,16 +1319,22 @@ assemblyRouter.post("/api/wots/confirm-completion", requireRole(["PRODUCTION", "
         let nextProcessId = null;
 
         if (nextProcess) {
+          syncBopDependencyEdges(wot.project_id, db);
+          const edge = db.prepare(
+            `SELECT * FROM bop_dependency_edges WHERE project_id = ? AND from_bop_id = ? AND to_bop_id = ?`
+          ).get(wot.project_id, process?.id || "__NONE__", nextProcess.id) as any;
+          const transferMode = String(edge?.transfer_mode || nextProcess.transfer_mode || "FULL_WOT").toUpperCase();
+          const isPieceFlow = transferMode === "PIECE_FLOW";
           const isSameStation = process && process.station_id === nextProcess.station_id;
-          if (isSameStation) {
-            // Intra-station transfer: piece flow / instant advance to next process
+
+          if (isSameStation && isPieceFlow) {
             gateStatus = "INTRA_STATION_ADVANCED";
             newStatus = "RUNNING";
             nextStationId = process.station_id;
             nextProcessId = nextProcess.id;
           } else {
-            // Inter-station transfer: gate rule minimal 1 WOT completed
-            gateStatus = "TRANSFER_GATE_OPEN";
+            // Mandatory Full WOT (plus tail) transfer gate for both inter-station and intra-station FULL_WOT edges
+            gateStatus = isSameStation ? "INTRA_STATION_WOT_TRANSFERRED" : "TRANSFER_GATE_OPEN";
             newStatus = "TRANSFERRED";
             nextStationId = nextProcess.station_id;
             nextProcessId = nextProcess.id;
@@ -1665,156 +1682,77 @@ assemblyRouter.post("/api/production/wot/scan-transition", requireRole(["PRODUCT
       });
     }
 
-    const bomCheckRows = db.prepare(`
-      SELECT b.item_id, (b.required_qty * COALESCE(p.qty, 1)) as required_qty, i.item_code, i.name as item_name,
-             COALESCE(inv.free_stock, inv.available_qty, 0) as free_stock,
-             (SELECT COALESCE(SUM(ir.qty), 0) FROM inventory_reservations ir WHERE ir.project_id = b.project_id AND ir.item_id = b.item_id AND ir.status IN ('ACTIVE', 'ISSUED', 'SUPPLIED', 'CONSUMED')) as reserved_qty
-      FROM boms b
-      JOIN projects p ON b.project_id = p.id
-      JOIN items i ON b.item_id = i.id
-      LEFT JOIN inventory inv ON b.item_id = inv.item_id
-      WHERE b.project_id = ?
-    `).all(effectiveProjectId) as any[];
-    const unreservedItems = bomCheckRows.filter(
-      (r) => Number(r.reserved_qty || 0) + Number(r.free_stock || 0) < Number(r.required_qty || 0)
+    // Enforce Canonical Operation Start & Predecessor WIP Gate (NO upstream auto-completion or WH reserve bypass!)
+    ensureCanonicalWotsAndExecutions(effectiveProjectId, db);
+    const readiness = evaluateExecutionStartReadiness(
+      {
+        project_id: effectiveProjectId,
+        bop_id: targetStep.id,
+        wot_id: wot.id,
+        machine_id: targetStep.assigned_machine_id || targetStep.machine_id || wot.machine_id || null,
+      },
+      db
     );
 
-    const completedPreviousSteps: string[] = [];
-    const rawWotBatchQty = Number(good_qty) > 0 ? Number(good_qty) : (Number(wot.qty) || 1);
-    const remainingQuotaAtTarget = stepQuota
-      ? Math.max(1, stepQuota.max_producible_qty - (Number(targetStep.completed_qty) || 0))
-      : rawWotBatchQty;
-    const wotBatchQty = Math.min(rawWotBatchQty, remainingQuotaAtTarget);
+    if (!readiness.allowed) {
+      const wipBlocker = readiness.blockers.find(
+        (b) =>
+          b.code === "PREDECESSOR_WOT_NOT_COMPLETED" ||
+          b.code === "PREDECESSOR_QC_HOLD" ||
+          b.code === "PREDECESSOR_NOT_TRANSFERRED" ||
+          b.code === "TAIL_LOT_MISMATCH" ||
+          b.code === "CONCURRENT_WIP_ALREADY_CLAIMED" ||
+          (b.code as string) === "DOWNSTREAM_WIP_LOCKED" ||
+          (b.code as string) === "QC_HOLD_PENDING"
+      );
+      if (wipBlocker) {
+        return res.status(409).json({
+          code: "PREDECESSOR_WIP_NOT_TRANSFERRED",
+          error: `Interlock WOT QR Scan [${targetStep.process_name}]: ${wipBlocker.message}`,
+          blockers: readiness.blockers,
+          wip_edges: readiness.wip_edges,
+        });
+      }
+      return res.status(409).json({
+        code: readiness.blockers[0]?.code || "START_GATE_BLOCKED",
+        error: readiness.blockers.map((b) => b.message).join(" | "),
+        blockers: readiness.blockers,
+        shortages: readiness.shortages,
+      });
+    }
+
+    const wotBatchQty = Math.max(1, Number(wot.qty) || 1);
     const scrapUnits = Math.max(0, Number(scrap_qty) || 0);
     let orchestrationEvents: any[] = [];
 
+    const startRes = startOperationExecution(
+      {
+        project_id: effectiveProjectId,
+        bop_id: targetStep.id,
+        wot_id: wot.id,
+        actor,
+        machine_id: targetStep.assigned_machine_id || targetStep.machine_id || null,
+        command_id: `SCAN-${wot.id}-${targetStep.id}-${Date.now()}`,
+      },
+      db
+    );
+
     db.transaction(() => {
-      // 1. Ensure Project is marked IN_PROGRESS upon first QR scan
-      db.prepare(`
-        UPDATE projects
-        SET status = CASE WHEN status IN ('DRAFT', 'PLANNED', 'PENDING') THEN 'IN_PROGRESS' ELSE status END,
-            start_date = COALESCE(start_date, date('now'))
-        WHERE id = ?
-      `).run(effectiveProjectId);
-
-      // 1B. Auto-reserve any newly arrived Free Stock for BOM items that were not yet fully reserved
-      for (const row of bomCheckRows) {
-        const deficit = Math.max(0, Number(row.required_qty || 0) - Number(row.reserved_qty || 0));
-        const availFree = Math.max(0, Number(row.free_stock || 0));
-        if (deficit > 0 && availFree > 0) {
-          const takeQty = Math.min(deficit, availFree);
-          db.prepare(`
-            UPDATE inventory
-            SET free_stock = MAX(0, COALESCE(free_stock, 0) - ?),
-                available_qty = MAX(0, COALESCE(available_qty, 0) - ?),
-                allocated_stock = COALESCE(allocated_stock, 0) + ?,
-                reserved_qty = COALESCE(reserved_qty, 0) + ?
-            WHERE item_id = ?
-          `).run(takeQty, takeQty, takeQty, takeQty, row.item_id);
-
-          db.prepare(`
-            INSERT INTO inventory_reservations (id, item_id, project_id, spk_id, qty, status)
-            VALUES (?, ?, ?, ?, ?, 'ACTIVE')
-          `).run(
-            `RES-WOT-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`,
-            row.item_id,
-            effectiveProjectId,
-            wot.wot_number,
-            takeQty
-          );
-        }
-      }
-
-      // 2. Automatically complete all predecessor steps before targetIdx
-      for (let i = 0; i < targetIdx; i++) {
-        const prevStep = allSteps[i];
-        if (prevStep.status !== "COMPLETED") {
-          const newCompletedQty = Math.min(
-            Number(prevStep.target_qty) || 999999,
-            (Number(prevStep.completed_qty) || 0) + wotBatchQty
-          );
-          db.prepare(`
-            UPDATE bill_of_processes
-            SET status = 'COMPLETED',
-                progress = 100,
-                completed_qty = CASE WHEN completed_qty < ? THEN ? ELSE completed_qty END,
-                actual_start_date = COALESCE(actual_start_date, CURRENT_TIMESTAMP),
-                actual_end_date = CURRENT_TIMESTAMP
-            WHERE id = ?
-          `).run(wotBatchQty, newCompletedQty, prevStep.id);
-
-          completedPreviousSteps.push(prevStep.process_name);
-
-          try {
-            db.prepare(`
-              INSERT INTO wot_history (id, wot_id, project_id, process_id, station_id, operator_name, completed_at, qty, scrap_qty, notes)
-              VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?, ?)
-            `).run(
-              crypto.randomUUID(),
-              wot.id,
-              effectiveProjectId,
-              prevStep.id,
-              prevStep.station_id || null,
-              actor,
-              wotBatchQty,
-              scrapUnits,
-              `Auto-completed via downstream WOT QR scan at ${targetStep.process_name}`
-            );
-          } catch (e) {}
-        }
-      }
-
-      // 3. Start the Target Step via QR Scan
       db.prepare(`
         UPDATE bill_of_processes
-        SET status = 'RUNNING',
-            actual_start_date = COALESCE(actual_start_date, CURRENT_TIMESTAMP),
-            last_scanned_wot_id = ?,
+        SET last_scanned_wot_id = ?,
             last_scanned_at = CURRENT_TIMESTAMP
         WHERE id = ?
       `).run(wot.id, targetStep.id);
 
-      // 4. Update the WOT record
-      let progressMap: Record<string, number> = {};
-      try {
-        progressMap = wot.process_progress_json ? JSON.parse(wot.process_progress_json) : {};
-      } catch (e) {
-        progressMap = {};
-      }
-      for (let i = 0; i < targetIdx; i++) {
-        progressMap[allSteps[i].id] = wotBatchQty;
-      }
-
       db.prepare(`
         UPDATE work_order_tickets
-        SET current_bop_id = ?,
-            bop_id = ?,
-            station_id = COALESCE(?, station_id),
-            current_station_id = COALESCE(?, current_station_id),
-            machine_id = COALESCE(?, machine_id),
-            status = 'IN_PROGRESS',
-            process_progress_json = ?,
-            good_units = ?,
-            reject_units = COALESCE(reject_units, 0) + ?,
-            last_scanned_at = CURRENT_TIMESTAMP,
+        SET last_scanned_at = CURRENT_TIMESTAMP,
             last_scanned_by = ?,
-            started_at = COALESCE(started_at, CURRENT_TIMESTAMP),
             updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
-      `).run(
-        targetStep.id,
-        targetStep.id,
-        targetStep.station_id || null,
-        targetStep.station_id || null,
-        targetStep.assigned_machine_id || null,
-        JSON.stringify(progressMap),
-        wotBatchQty,
-        scrapUnits,
-        actor,
-        wot.id
-      );
+      `).run(actor, wot.id);
 
-      // 5. Log to wot_travel_logs
       try {
         db.prepare(`
           INSERT INTO wot_travel_logs (
@@ -1831,14 +1769,12 @@ assemblyRouter.post("/api/production/wot/scan-transition", requireRole(["PRODUCT
             project_id: effectiveProjectId,
             qty_good: wotBatchQty,
             qty_ng: scrapUnits,
-            notes: notes || (completedPreviousSteps.length > 0
-              ? `QR Scan started "${targetStep.process_name}" & completed predecessor: ${completedPreviousSteps.join(", ")}`
-              : `QR Scan started initial process "${targetStep.process_name}"`)
+            execution_id: (startRes as any).execution_id,
+            notes: notes || `QR Scan started "${targetStep.process_name}"`
           })
         );
       } catch (e) {}
 
-      // 6. Execute 3-Phase Station Operator Auto-Orchestration upon QR scan
       try {
         orchestrationEvents = runStationAutoOrchestration(effectiveProjectId, targetStep.station_id || undefined, actor);
       } catch (e) {}
@@ -1850,7 +1786,7 @@ assemblyRouter.post("/api/production/wot/scan-transition", requireRole(["PRODUCT
       wot_number: wot.wot_number,
       target_bop_id: targetStep.id,
       target_process_name: targetStep.process_name,
-      completed_previous_steps: completedPreviousSteps,
+      completed_previous_steps: [],
       orchestration_events: orchestrationEvents,
       operator: actor,
     });
@@ -1859,22 +1795,21 @@ assemblyRouter.post("/api/production/wot/scan-transition", requireRole(["PRODUCT
       ok: true,
       wot_id: wot.id,
       wot_number: wot.wot_number,
+      execution_id: (startRes as any).execution_id,
       started_process: {
         id: targetStep.id,
         name: targetStep.process_name,
         step_sequence: targetStep.step_sequence,
       },
-      completed_previous_steps: completedPreviousSteps,
+      completed_previous_steps: [],
       orchestration_events: orchestrationEvents,
-      reservation_warning:
-        unreservedItems.length > 0
-          ? `${unreservedItems.length} BOM item(s) have active procurement shortages.`
-          : null,
-      message: completedPreviousSteps.length > 0
-        ? `WOT ${wot.wot_number} scanned: Completed [${completedPreviousSteps.join(", ")}] & started [${targetStep.process_name}].`
-        : `WOT ${wot.wot_number} scanned: Project & process [${targetStep.process_name}] started!`,
+      reservation_warning: null,
+      message: `WOT ${wot.wot_number} scanned: Project & process [${targetStep.process_name}] started via canonical start gate!`,
     });
   } catch (err: any) {
+    if (err instanceof ProductionExecutionError) {
+      return res.status(err.status).json({ error: err.message, code: err.code, details: err.details });
+    }
     console.error("Error in WOT QR scan transition:", err);
     res.status(500).json({ error: err.message || "Failed to process WOT QR scan" });
   }
@@ -2013,9 +1948,19 @@ export function runStationAutoOrchestration(projectId: string, stationId?: strin
         for (const pid of preds) {
           const predStep = allSteps.find((ps) => ps.id === pid);
           if (!predStep) continue;
-          const sameStation = resolveStepStationKey(predStep, projectStations) === stId;
           const predDone = Number(predStep.completed_qty) || 0;
           const wotLotSize = Number(wots[0]?.qty) || 10;
+
+          const edgeConfig = db.prepare(
+            `SELECT * FROM bop_dependency_edges WHERE project_id = ? AND from_bop_id = ? AND to_bop_id = ?`
+          ).get(projectId, predStep.id, s.id) as any;
+          const transferMode = String(edgeConfig?.transfer_mode || s.transfer_mode || "FULL_WOT").toUpperCase();
+          const requiredThreshold =
+            transferMode === "PIECE_FLOW"
+              ? 1
+              : transferMode === "FIXED_BATCH"
+              ? Math.max(1, Number(edgeConfig?.fixed_batch_qty || s.transfer_batch_qty || 1))
+              : wotLotSize;
 
           let predHasMandatoryQcGate = String(predStep.node_type || "").toUpperCase() === "PRODUCT";
           if (!predHasMandatoryQcGate && predStep.qc_parameters_json) {
@@ -2027,34 +1972,45 @@ export function runStationAutoOrchestration(projectId: string, stationId?: strin
             } catch (_) {}
           }
 
+          const confirmedEdgeRow = db.prepare(
+            `SELECT COALESCE(SUM(transfer_qty), 0) as total
+             FROM wip_transfer_events
+             WHERE project_id = ? AND from_bop_id = ? AND to_bop_id = ? AND status = 'CONFIRMED'`
+          ).get(projectId, predStep.id, s.id) as { total: number } | undefined;
+          const confirmedTransferQty = Number(confirmedEdgeRow?.total || 0);
+
           if (predHasMandatoryQcGate) {
-            // Mandatory IPQC / FQC Hold Gate: Downstream process is strictly locked until QC inspection is COMPLETED
-            if (predStep.status !== "COMPLETED") {
+            if (predStep.status !== "COMPLETED" && confirmedTransferQty <= 0) {
               allPredsSatisfied = false;
             }
             minAvailableFromPreds = Math.min(
               minAvailableFromPreds,
-              predStep.status === "COMPLETED" ? Math.max(wotLotSize, predDone) : 0
+              confirmedTransferQty > 0
+                ? confirmedTransferQty
+                : predStep.status === "COMPLETED"
+                  ? Math.max(wotLotSize, predDone)
+                  : 0
             );
-          } else if (sameStation) {
-            if (predDone < 1 && predStep.status !== "COMPLETED") {
-              allPredsSatisfied = false;
-            }
-            minAvailableFromPreds = Math.min(minAvailableFromPreds, predDone);
           } else {
-            const hasTransferredWot =
-              predDone >= wotLotSize ||
-              predStep.status === "COMPLETED" ||
-              wots.some((w) => w.status === "TRANSFERRED" || w.status === "COMPLETED" || w.current_bop_id === s.id);
-            if (!hasTransferredWot) {
+            // Mandatory FULL_WOT across ALL edges (incl. intra-station) unless explicit PIECE_FLOW/FIXED_BATCH configured
+            const unlockedQty =
+              confirmedTransferQty > 0
+                ? confirmedTransferQty
+                : transferMode === "PIECE_FLOW"
+                  ? predDone
+                  : predStep.status === "COMPLETED"
+                    ? predDone
+                    : Math.floor(predDone / requiredThreshold) * requiredThreshold;
+
+            if (unlockedQty < requiredThreshold && predStep.status !== "COMPLETED") {
               allPredsSatisfied = false;
             }
-            minAvailableFromPreds = Math.min(minAvailableFromPreds, predDone);
+            minAvailableFromPreds = Math.min(minAvailableFromPreds, unlockedQty);
           }
         }
 
         const myDone = Number(s.completed_qty) || 0;
-        const availBacklog = Math.max(0, (minAvailableFromPreds === Infinity ? 10 : minAvailableFromPreds) - myDone);
+        const availBacklog = Math.max(0, (minAvailableFromPreds === Infinity ? 0 : minAvailableFromPreds) - myDone);
         stepWipReady[s.id] = {
           ready: allPredsSatisfied && availBacklog > 0,
           isMerge,

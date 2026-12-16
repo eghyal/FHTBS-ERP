@@ -106,6 +106,7 @@ app.use(cookieParser());
 // Tiered Rate Limiters
 app.use("/api/auth/login", authRateLimiter);
 app.use("/api/auth/register", authRateLimiter);
+app.use("/api/shop/auth", authRateLimiter);
 app.use("/api/mobile/auth/login", authRateLimiter);
 app.use("/api/upload", sensitiveWriteRateLimiter);
 app.use("/api/supabase", sensitiveWriteRateLimiter);

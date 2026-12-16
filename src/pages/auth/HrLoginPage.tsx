@@ -1,5 +1,5 @@
 import { apiFetch } from "@/utils/api";
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { ArrowRight, Lock, Unlock, User, Globe } from "lucide-react";
 import { Input } from "@/components/ui/Input";
@@ -7,7 +7,7 @@ import { useNavigate } from "react-router-dom";
 
 import { hasGodMode } from "@/utils/permissions";
 import { useTheme } from "@/contexts/ThemeContext";
-import { gsap, useGSAP } from "@/utils/gsapSetup";
+import { gsap } from "@/utils/gsapSetup";
 
 export default function HrLogin() {
   const { appLogo } = useTheme();
@@ -20,8 +20,8 @@ export default function HrLogin() {
   const navigate = useNavigate();
   const pageRef = useRef<HTMLDivElement>(null);
 
-  useGSAP(
-    () => {
+  useEffect(() => {
+    const ctx = gsap.context(() => {
       const mm = gsap.matchMedia();
       mm.add("(prefers-reduced-motion: no-preference)", () => {
         const tl = gsap.timeline({ defaults: { ease: "power3.out" } });
@@ -43,10 +43,10 @@ export default function HrLogin() {
           "-=0.35",
         );
       });
-      return () => mm.revert();
-    },
-    { scope: pageRef },
-  );
+    }, pageRef);
+
+    return () => ctx.revert();
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -10,6 +10,8 @@ import { runMusicPlayerMigrations } from "./09_music_player.ts";
 import { runCalendarNotesMigrations } from "./10_calendar_notes.ts";
 import { runWarehouseLocationsMigrations } from "./11_warehouse_locations.ts";
 import { runWarehouseLayoutsMigrations } from "./12_warehouse_layouts.ts";
+import { runManufacturingIntegrityV2Migrations } from "./13_manufacturing_integrity_v2.ts";
+import { runShopCustomerAuthOtpMigrations } from "./14_shop_customer_auth_otp.ts";
 
 // Helper to safely execute schema migrations without noisy error logs for duplicate columns/indexes
 export const safeExec = (targetDb: any, sql: string) => {
@@ -768,4 +770,6 @@ export function runAllMigrations(db: any) {
   runCalendarNotesMigrations(db);
   runWarehouseLocationsMigrations(db);
   runWarehouseLayoutsMigrations(db);
+  runManufacturingIntegrityV2Migrations(db);
+  runShopCustomerAuthOtpMigrations(db);
 }

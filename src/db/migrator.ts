@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import sqliteDb from "./database.ts";
-import { hybridDb, setDbMode } from "./firestoreAdapter.ts";
+import { hybridDb, setDbMode } from "./hybridDbAdapter.ts";
 
 export interface TableMigrationResult {
   tableName: string;

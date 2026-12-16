@@ -1,6 +1,6 @@
 import { Router } from "express";
 import db from "../../db/database.ts";
-import { syncCollectionToFirestore, deleteDocFromFirestore } from "../../db/firebaseSync.ts";
+import { syncCollectionToCloud } from "../../db/cloudSync.ts";
 import crypto from "crypto";
 import QRCode from "qrcode";
 import { requireRole, getActor } from "../../middleware/auth.ts";
@@ -105,12 +105,12 @@ ndpRouter.post("/api/production/ndp/:id/resume", (req, res) => {
           db.prepare(`UPDATE bill_of_processes SET status = 'RUNNING', is_manual_pause = 0, pause_type = 'NONE' WHERE id = ?`).run(ndp.bop_id);
           db.prepare(`UPDATE project_tasks SET status = 'RUNNING', is_manual_pause = 0, pause_type = 'NONE' WHERE id = ?`).run(ndp.bop_id);
 
-          // Dual-write to Firestore
+          // Dual-write to Cloud SSOT
           const nowIso = new Date().toISOString();
-          syncCollectionToFirestore("notice_to_down_processes", id, {
+          syncCollectionToCloud("notice_to_down_processes", id, {
              id, status: 'RESOLVED', resumed_at: nowIso, actual_down_minutes: downMinutes
           });
-          syncCollectionToFirestore("bill_of_processes", ndp.bop_id, {
+          syncCollectionToCloud("bill_of_processes", ndp.bop_id, {
              id: ndp.bop_id, project_id: ndp.project_id, status: 'RUNNING', is_manual_pause: 0, pause_type: 'NONE'
           });
 

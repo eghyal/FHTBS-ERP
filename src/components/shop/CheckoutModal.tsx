@@ -297,7 +297,11 @@ export function CheckoutModal({
 
       const res = await fetch("/api/shop/checkout", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+        },
         body: JSON.stringify(payload),
       });
 

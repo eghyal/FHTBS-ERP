@@ -6,7 +6,7 @@ import { validateBody } from "../../middleware/validate.ts";
 import { CreateJournalEntrySchema, COAAccountSchema, InvoicePaymentSchema } from "../../schemas/index.ts";
 import { financeService } from "../../services/financeService.ts";
 import { logAudit } from "../../utils/audit.ts";
-import { syncCollectionToFirestore } from "../../db/firebaseSync.ts";
+import { syncCollectionToCloud } from "../../db/cloudSync.ts";
 import { normalizeDepartmentToRole } from "../../constants/rbac.ts";
 import {
   postInvoicePaymentJournal,
@@ -327,7 +327,7 @@ export const financeLedgerPeriodsRouter = Router();
             `).run(userEmail, nowIso, cleanReason, req.params.id);
 
             const updated = db.prepare("SELECT * FROM accounting_periods WHERE id = ?").get(req.params.id) as any;
-            if (updated) syncCollectionToFirestore("accounting_periods", req.params.id, updated);
+            if (updated) syncCollectionToCloud("accounting_periods", req.params.id, updated);
 
             logAudit(
               userEmail,
@@ -403,10 +403,10 @@ export const financeLedgerPeriodsRouter = Router();
           })();
 
           const updatedPeriod = db.prepare("SELECT * FROM accounting_periods WHERE id = ?").get(req.params.id) as any;
-          if (updatedPeriod) syncCollectionToFirestore("accounting_periods", req.params.id, updatedPeriod);
+          if (updatedPeriod) syncCollectionToCloud("accounting_periods", req.params.id, updatedPeriod);
           if (snapshotMeta) {
             const snap = db.prepare("SELECT * FROM closing_snapshots WHERE id = ?").get(snapshotMeta.id) as any;
-            if (snap) syncCollectionToFirestore("closing_snapshots", snapshotMeta.id, snap);
+            if (snap) syncCollectionToCloud("closing_snapshots", snapshotMeta.id, snap);
           }
 
           logAudit(

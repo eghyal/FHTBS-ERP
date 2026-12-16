@@ -44,6 +44,22 @@ export interface ScmReadinessItem {
   max_producible_units?: number;
   scm_stage: string;
   uom: string;
+  actual_floor_balance?: {
+    issued_qty: number;
+    returned_qty: number;
+    consumed_qty: number;
+    scrapped_qty: number;
+    physical_on_hand_qty: number;
+    active_claimed_qty: number;
+    free_floor_qty: number;
+    last_terminal_issue_at?: string | null;
+  };
+  planned_warehouse_supply?: {
+    active_reserved_qty: number;
+    free_stock: number;
+    pr_ordered_qty: number;
+    available_in_warehouse_to_issue: number;
+  };
 }
 
 export interface ProcessProducibleQuota {
@@ -75,6 +91,14 @@ export interface ScmReadinessState {
   total_bom_items: number;
   supplied_count: number;
   partial_supplied_count?: number;
+  shortage_items_count?: number;
+  pending_legacy_reconciliation_count?: number;
+  actual_floor_readiness?: any;
+  planned_procurement_supply?: {
+    warehouseFreeStock?: Record<string, number>;
+    openPoQty?: Record<string, number>;
+    expectedEtaDate?: Record<string, string>;
+  };
   fgr_gate_ready?: boolean;
   open_deferred_fitments?: any[];
   process_producible_quotas?: Record<string, ProcessProducibleQuota>;

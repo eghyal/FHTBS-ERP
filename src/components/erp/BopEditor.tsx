@@ -1389,7 +1389,7 @@ export const BopEngineeringEditor: React.FC<BopEngineeringEditorProps> = ({
         localStorage.setItem(`bop_unsaved_${projectId}`, "true");
       } catch (e) {}
 
-      // Automatically sync draft to backend database (SQLite + Firestore) immediately
+      // Automatically sync draft to backend database (SQLite + Cloud SSOT) immediately
       try {
         const payload: any = {
           is_draft: true,

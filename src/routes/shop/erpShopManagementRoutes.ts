@@ -3,7 +3,7 @@ import db from "../../db/database.ts";
 import { requireRole } from "../../middleware/auth.ts";
 import crypto from "crypto";
 import { cacheService } from "../../services/cacheService.ts";
-import { hybridDb } from "../../db/firestoreAdapter.ts";
+import { hybridDb } from "../../db/hybridDbAdapter.ts";
 import { scheduleImmediateWriteThrough } from "../../services/outboxService.ts";
 import {
   postJournalEntry,

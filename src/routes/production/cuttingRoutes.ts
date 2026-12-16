@@ -1,6 +1,6 @@
 import { Router } from "express";
 import db from "../../db/database.ts";
-import { syncCollectionToFirestore, deleteDocFromFirestore } from "../../db/firebaseSync.ts";
+import { syncCollectionToCloud, deleteDocFromCloud } from "../../db/cloudSync.ts";
 import crypto from "crypto";
 import QRCode from "qrcode";
 import { requireRole, getActor } from "../../middleware/auth.ts";
@@ -16,12 +16,26 @@ import { topologicalSortBopSteps, validateBopRouting } from "../../utils/bopGrap
 
 import {
   emitProductionUpdate,
-  syncProjectMaterialAndWakeProcesses,
   handleAcknowledgeFr,
   handleFulfillFr,
   handleRejectFr,
   handleCloseFr,
 } from "./productionRouteHelpers.ts";
+import {
+  evaluateProjectMaterialReadiness,
+  getActualShopFloorSupply,
+  getPlannedSupplySnapshot,
+  onProjectMaterialChanged,
+} from "../../services/production/materialReadinessService.ts";
+import {
+  reconcileLegacyProjectEvidence,
+  resolveLegacyQueueEntry,
+  recomputeProjectFloorBalanceForItem,
+} from "../../services/production/legacyReconciliationService.ts";
+import { toMinorUnits } from "../../domain/manufacturing/index.ts";
+import { confirmProjectMaterialIssue } from "../../services/warehouse/materialIssueService.ts";
+import { WarehouseDomainError } from "../../services/warehouse/locationService.ts";
+import { IdempotencyConflictError } from "../../services/production/commandReceiptService.ts";
 
 
 export const cuttingRouter = Router();
@@ -166,13 +180,7 @@ cuttingRouter.post("/api/work-orders/:id/release", requireRole(["PRODUCTION", "P
         });
 
         transaction();
-        if (wo.project_id) {
-          try {
-            syncProjectMaterialAndWakeProcesses(wo.project_id, getActor(req));
-          } catch (e) {
-            console.error("Error in syncProjectMaterialAndWakeProcesses on WO release:", e);
-          }
-        }
+        // Work Order release allocates warehouse stock only; shop floor readiness requires Terminal Issue.
         res.json({ success: true });
       } catch (error: any) {
         console.error(error);
@@ -820,7 +828,7 @@ cuttingRouter.post(["/api/production/bop", "/api/production/bop/sync"], requireR
           db.pragma("foreign_keys = ON;");
         }
 
-        // --- COMPREHENSIVE DUAL-WRITE & FIRESTORE SYNC ---
+        // --- COMPREHENSIVE DUAL-WRITE & CLOUD SSOT SYNC ---
         const currentSavedRows = db.prepare("SELECT * FROM bill_of_processes WHERE project_id = ? ORDER BY step_sequence ASC").all(project_id) as any[];
         const currentSavedIds = new Set(currentSavedRows.map(r => r.id));
 
@@ -849,22 +857,22 @@ cuttingRouter.post(["/api/production/bop", "/api/production/bop/sync"], requireR
           }
         }
 
-        // 1. Delete removed steps from Firestore
+        // 1. Delete removed steps from Cloud SSOT
         for (const oldId of existingIdsBefore) {
           if (!currentSavedIds.has(oldId)) {
-            deleteDocFromFirestore("bill_of_processes", oldId);
+            deleteDocFromCloud("bill_of_processes", oldId);
           }
         }
 
-        // 2. Sync all current saved steps to Firestore
+        // 2. Sync all current saved steps to Cloud SSOT
         for (const bopRow of currentSavedRows) {
-          syncCollectionToFirestore("bill_of_processes", bopRow.id, bopRow);
+          syncCollectionToCloud("bill_of_processes", bopRow.id, bopRow);
         }
 
-        // 3. Sync project record to Firestore
+        // 3. Sync project record to Cloud SSOT
         const projRow = db.prepare("SELECT * FROM projects WHERE id = ?").get(project_id) as any;
         if (projRow) {
-          syncCollectionToFirestore("projects", project_id, projRow);
+          syncCollectionToCloud("projects", project_id, projRow);
         }
 
         // 4. Recalculate Gantt Tasks based on updated BOP DAG Precedence Graph
@@ -1018,7 +1026,7 @@ cuttingRouter.post(
 
           const updatedProject = db.prepare("SELECT * FROM projects WHERE id = ?").get(projectId) as any;
           try {
-            syncCollectionToFirestore("projects", projectId, updatedProject);
+            syncCollectionToCloud("projects", projectId, updatedProject);
           } catch (e) {}
 
           res.json({
@@ -1403,437 +1411,76 @@ cuttingRouter.patch("/api/floor-requests/:id/:action", (req, res) => {
       res.status(400).json({ error: `Unknown action: ${action}` });
     });
 
-cuttingRouter.post("/api/warehouse/scan-to-production", (req, res) => {
+cuttingRouter.post("/api/warehouse/scan-to-production", requireRole(["WAREHOUSE", "FC", "ADMIN", "SUPERADMIN"]), (req, res) => {
       try {
-        const { qr_code } = req.body;
-        // In a real scenario, this would parse the QR to find a specific dispatch or GRN ID.
-        // For now, we simulate receiving the material and automatically resolving pending procurement NDPs.
-        
-        // Find all NDPs that are pending procurement
-        const pendingNdps = db.prepare(`
-          SELECT * FROM notice_to_down_processes 
-          WHERE status = 'BLOCKED_PENDING_PROCUREMENT'
-        `).all() as any[];
-
-        let resolvedCount = 0;
-        const now = new Date().toISOString();
-
-        for (const ndp of pendingNdps) {
-           db.prepare(`
-             UPDATE notice_to_down_processes 
-             SET status = 'RESOLVED', resolved_by = 'SYSTEM_AUTO', resolved_at = ?
-             WHERE id = ?
-           `).run(now, ndp.id);
-           resolvedCount++;
-           
-           // Optionally, also resume the related BOP if needed.
+        const { qr_code, project_id, station_id, terminal_id = "WH-SCAN-01", command_id } = req.body || {};
+        if (!qr_code) {
+          return res.status(400).json({ error: "qr_code is required for Warehouse scan-to-production." });
         }
 
-        res.json({ ok: true, message: `Material Received. ${resolvedCount} pending NDPs resolved automatically.` });
+        const actor = getActor(req) || "WAREHOUSE_SCAN";
+        const label = db.prepare(`SELECT * FROM inventory_labels WHERE qr_code = ? OR id = ?`).get(qr_code, qr_code) as any;
+        if (!label) {
+          return res.status(404).json({ error: `Inventory label/QR '${qr_code}' not found.` });
+        }
+
+        const resolvedProjectId = project_id || label.project_id;
+        if (!resolvedProjectId) {
+          return res.status(400).json({ error: "Target project_id is required when issuing stock via QR scan." });
+        }
+
+        const issueRes = confirmProjectMaterialIssue(
+          {
+            project_id: resolvedProjectId,
+            terminal_id,
+            actor,
+            command_id: command_id || (req.headers["idempotency-key"] as string) || `SCAN-${label.id}-${resolvedProjectId}`,
+            notes: `QR Scan Handover (${label.qr_code || label.id})`,
+            lines: [
+              {
+                item_id: label.item_id,
+                qty: Number(label.qty || 1),
+                station_id: station_id || null,
+                lot_label_id: label.id,
+              },
+            ],
+          },
+          db,
+        );
+
+        emitProductionUpdate("SCM_MATERIAL_ISSUED_TO_FLOOR", {
+          project_id: resolvedProjectId,
+          issued_by: actor,
+          issued_items: issueRes.issued_lines,
+        });
+
+        res.json({
+          ok: true,
+          command_id: issueRes.command_id,
+          project_id: resolvedProjectId,
+          issued_lines: issueRes.issued_lines,
+          resolved_ndps: issueRes.resolved_ndps,
+          message: `QR Handover confirmed from Warehouse Terminal (${terminal_id}).`,
+        });
       } catch (err: any) {
+        if (err instanceof IdempotencyConflictError) {
+          return res.status(409).json({ error: err.message, code: err.code });
+        }
+        if (err instanceof WarehouseDomainError) {
+          return res.status(err.status).json({ error: err.message, code: err.code });
+        }
         console.error("Error in scan-to-production:", err);
         res.status(500).json({ error: err.message });
       }
     });
 
 
-// Helper: Evaluate Engineering & SCM Shop Floor Material Supply Gate (Gate 1 — Adaptive Staggered SCM & Wave Orchestra)
+// Helper: Evaluate Engineering & SCM Shop Floor Material Supply Gate (Canonical Ledger)
 export function evaluateProjectScmSupplyGate(projectId: string) {
-  try {
-    db.prepare(`
-      CREATE TABLE IF NOT EXISTS bom_item_consumption (
-        id TEXT PRIMARY KEY,
-        bom_id TEXT NOT NULL,
-        project_id TEXT,
-        bop_id TEXT,
-        wot_id TEXT,
-        item_id TEXT,
-        qty_consumed REAL DEFAULT 0,
-        scrap_qty REAL DEFAULT 0,
-        recorded_by TEXT,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-      )
-    `).run();
-    const alterCols = [
-      "ALTER TABLE boms ADD COLUMN bop_process_id TEXT",
-      "ALTER TABLE boms ADD COLUMN station_id TEXT",
-      "ALTER TABLE boms ADD COLUMN engineering_concession_type TEXT DEFAULT 'NONE'",
-      "ALTER TABLE boms ADD COLUMN substitute_item_id TEXT",
-      "ALTER TABLE boms ADD COLUMN substitute_item_code TEXT",
-      "ALTER TABLE boms ADD COLUMN substitute_item_name TEXT",
-      "ALTER TABLE boms ADD COLUMN substitute_qty_supplied REAL DEFAULT 0",
-      "ALTER TABLE boms ADD COLUMN deferred_status TEXT DEFAULT 'NONE'",
-      "ALTER TABLE boms ADD COLUMN concession_notes TEXT",
-      "ALTER TABLE boms ADD COLUMN concession_authorized_by TEXT",
-      "ALTER TABLE boms ADD COLUMN concession_authorized_at DATETIME",
-      "ALTER TABLE bill_of_processes ADD COLUMN material_allocations TEXT DEFAULT '[]'",
-      "ALTER TABLE bill_of_processes ADD COLUMN bom_allocations TEXT DEFAULT '[]'",
-    ];
-    for (const sql of alterCols) {
-      try {
-        db.prepare(sql).run();
-      } catch (e) {}
-    }
-  } catch (e) {}
-
-  const projectRow = db.prepare(`SELECT qty, lot_size, spk_number FROM projects WHERE id = ?`).get(projectId) as any;
-  const totalProjectQty = Math.max(1, Number(projectRow?.qty) || 100);
-  const defaultLotSize = Math.max(1, Number(projectRow?.lot_size) || Math.min(10, totalProjectQty));
-
-  const allSteps = db.prepare(`
-    SELECT id, process_name, step_sequence, station_id, completed_qty, status,
-           COALESCE(NULLIF(material_allocations, '[]'), bom_allocations, '[]') as material_allocations,
-           bom_allocations
-    FROM bill_of_processes
-    WHERE project_id = ? AND (node_type IS NULL OR UPPER(node_type) NOT IN ('PRODUCT', 'START', 'END'))
-    ORDER BY step_sequence ASC
-  `).all(projectId) as any[];
-
-  const firstBopStep = allSteps[0] || null;
-
-  const bomItems = db.prepare(`
-    SELECT b.id as bom_id, b.item_id, b.required_qty, b.dimension, b.spec,
-           COALESCE(b.received_by_production, 0) as received_by_production,
-           b.bop_process_id, b.station_id,
-           COALESCE(b.engineering_concession_type, 'NONE') as engineering_concession_type,
-           b.substitute_item_id, b.substitute_item_code, b.substitute_item_name,
-           COALESCE(b.substitute_qty_supplied, 0) as substitute_qty_supplied,
-           COALESCE(b.deferred_status, 'NONE') as deferred_status,
-           b.concession_notes, b.concession_authorized_by, b.concession_authorized_at,
-           i.item_code, i.name as item_name, i.uom,
-           COALESCE(inv.free_stock, inv.available_qty, 0) as free_stock,
-           COALESCE(inv.allocated_stock, inv.reserved_qty, 0) as allocated_stock,
-           COALESCE(inv.physical_qty, COALESCE(inv.free_stock, 0) + COALESCE(inv.allocated_stock, 0), 0) as physical_qty
-    FROM boms b
-    JOIN items i ON b.item_id = i.id
-    LEFT JOIN inventory inv ON b.item_id = inv.item_id
-    WHERE b.project_id = ?
-    ORDER BY i.item_code ASC
-  `).all(projectId) as any[];
-
-  const itemsStatus = bomItems.map((b) => {
-    const unitReqQty = Math.max(0, Number(b.required_qty) || 0);
-    const reqQty = Number((unitReqQty * totalProjectQty).toFixed(4));
-
-    // Resolve Point-of-Use (POU) BOP Step for this BOM item
-    let pouStep = b.bop_process_id ? allSteps.find((s) => s.id === b.bop_process_id) : null;
-    if (!pouStep && allSteps.length > 0) {
-      // Check if any BOP step references this item in material_allocations or bom_allocations
-      const matchedByAlloc = allSteps.find((s) => {
-        const allocSource = s.material_allocations || s.bom_allocations;
-        if (!allocSource) return false;
-        const raw = String(allocSource).toUpperCase();
-        return (
-          (b.item_id && raw.includes(String(b.item_id).toUpperCase())) ||
-          (b.item_code && raw.includes(String(b.item_code).toUpperCase())) ||
-          (b.bom_id && raw.includes(String(b.bom_id).toUpperCase()))
-        );
-      });
-      pouStep = matchedByAlloc || firstBopStep;
-    }
-
-    const pouBopId = pouStep?.id || b.bop_process_id || null;
-    const pouProcessName = pouStep?.process_name || "Step #01 (Primary Fabrication)";
-    const pouStepSequence = Number(pouStep?.step_sequence) || 1;
-    const pouStationId = b.station_id || pouStep?.station_id || null;
-
-    // 1. Warehouse Reserved Stock (ACTIVE + ISSUED + SUPPLIED + CONSUMED)
-    const resRow = db.prepare(`
-      SELECT 
-        COALESCE(SUM(qty), 0) as reserved_qty,
-        COALESCE(SUM(CASE WHEN status IN ('ISSUED', 'SUPPLIED', 'CONSUMED') THEN qty ELSE 0 END), 0) as issued_res_qty
-      FROM inventory_reservations
-      WHERE project_id = ? AND item_id = ? AND status IN ('ACTIVE', 'ISSUED', 'SUPPLIED', 'CONSUMED')
-    `).get(projectId, b.item_id) as any;
-
-    // 2. Physical Dispatches from Warehouse to Shop Floor WIP
-    const dispRow = db.prepare(`
-      SELECT COALESCE(SUM(dispatch_qty), 0) as dispatched_qty
-      FROM material_dispatches
-      WHERE project_id = ? AND item_id = ? AND status IN ('RECEIVED', 'RECEIVED_BY_PRODUCTION', 'ISSUED', 'SUPPLIED')
-    `).get(projectId, b.item_id) as any;
-
-    // 3. Stock Movements of type ISSUE_TO_WIP / CONSUMPTION / RELEASE / TRANSFER
-    const movRow = db.prepare(`
-      SELECT COALESCE(SUM(qty), 0) as moved_qty
-      FROM stock_movements
-      WHERE project_id = ? AND item_id = ? AND type IN ('ISSUE_TO_WIP', 'CONSUMPTION', 'RELEASE', 'TRANSFER')
-    `).get(projectId, b.item_id) as any;
-
-    // 4. BOM Backflush Consumption recorded on Shop Floor
-    let backflushQty = 0;
-    try {
-      const bfRow = db.prepare(`
-        SELECT COALESCE(SUM(qty_consumed), 0) as consumed_qty
-        FROM bom_item_consumption
-        WHERE bom_id = ?
-      `).get(b.bom_id) as any;
-      backflushQty = Number(bfRow?.consumed_qty || 0);
-    } catch (e) {}
-
-    // 5. Open Procurement PRs
-    const prRow = db.prepare(`
-      SELECT COALESCE(SUM(pri.qty), 0) as pr_qty,
-             GROUP_CONCAT(DISTINCT pr.pr_number) as pr_numbers
-      FROM pr_items pri
-      JOIN purchase_requests pr ON pri.pr_id = pr.id
-      WHERE pr.project_id = ? AND pri.item_id = ? AND pr.status NOT IN ('CANCELLED', 'REJECTED')
-    `).get(projectId, b.item_id) as any;
-
-    const reservedQty = Number(resRow?.reserved_qty || 0);
-    const issuedResQty = Number(resRow?.issued_res_qty || 0);
-    const dispatchedQty = Number(dispRow?.dispatched_qty || 0);
-    const movedQty = Number(movRow?.moved_qty || 0);
-    const receivedByProd = Number(b.received_by_production || 0);
-    const substituteQtySupplied = Math.max(0, Number(b.substitute_qty_supplied) || 0);
-
-    const suppliedToFloorQty = Math.max(issuedResQty, dispatchedQty, movedQty, receivedByProd, backflushQty);
-    const effectiveSuppliedQty = Number((suppliedToFloorQty + substituteQtySupplied).toFixed(4));
-    const prQty = Number(prRow?.pr_qty || 0);
-    const freeStock = Math.max(0, Number(b.free_stock || 0));
-
-    // Available physical stock in warehouse that has NOT yet been issued to floor
-    const unissuedReservedInWh = Math.max(0, reservedQty - suppliedToFloorQty);
-    const totalAvailableInWarehouseNow = unissuedReservedInWh + freeStock;
-    const totalWarehouseCoverage = effectiveSuppliedQty + totalAvailableInWarehouseNow;
-    const uncoveredShortage = Math.max(0, reqQty - Math.max(effectiveSuppliedQty, reservedQty + substituteQtySupplied));
-    const netDeficitAfterFree = Math.max(0, reqQty - totalWarehouseCoverage);
-    const unsuppliedToFloorQty = Math.max(0, Number((reqQty - effectiveSuppliedQty).toFixed(4)));
-    const availableInWarehouseToIssue = Math.min(unsuppliedToFloorQty, totalAvailableInWarehouseNow);
-
-    const concessionType = String(b.engineering_concession_type || "NONE").toUpperCase();
-    const deferredStatus = String(b.deferred_status || "NONE").toUpperCase();
-    const isDeferredOpen = concessionType === "DEFERRED_FITMENT" && deferredStatus === "OPEN_DEBT";
-    const isDeferredVerified = concessionType === "DEFERRED_FITMENT" && deferredStatus === "INSTALLED_VERIFIED";
-
-    // Producible Wave Quota Ceiling for this BOM item:
-    // Otomatis batasi plafon qty WOT sesuai stok terkirim (atau penuh jika Deferred Fitment aktif)
-    const rawProducibleUnits =
-      reqQty <= 0
-        ? totalProjectQty
-        : Math.min(totalProjectQty, Math.floor(((effectiveSuppliedQty + 1e-6) / reqQty) * totalProjectQty));
-
-    const effectiveStepProducibleUnits =
-      isDeferredOpen || isDeferredVerified ? totalProjectQty : rawProducibleUnits;
-
-    const waveCoveragePct =
-      reqQty <= 0 ? 100 : Math.min(100, Math.round((effectiveSuppliedQty / reqQty) * 100));
-
-    const scmStage:
-      | "SUPPLIED_TO_FLOOR"
-      | "PARTIAL_WAVE_SUPPLIED"
-      | "DEFERRED_BYPASS_ACTIVE"
-      | "READY_IN_WAREHOUSE_TO_ISSUE"
-      | "AWAITING_PROCUREMENT_GRN" =
-      reqQty <= 0 || effectiveSuppliedQty >= reqQty || isDeferredVerified
-        ? "SUPPLIED_TO_FLOOR"
-        : isDeferredOpen
-        ? "DEFERRED_BYPASS_ACTIVE"
-        : effectiveSuppliedQty > 0
-        ? "PARTIAL_WAVE_SUPPLIED"
-        : totalWarehouseCoverage >= reqQty || availableInWarehouseToIssue > 0
-        ? "READY_IN_WAREHOUSE_TO_ISSUE"
-        : "AWAITING_PROCUREMENT_GRN";
-
-    return {
-      bom_id: b.bom_id,
-      item_id: b.item_id,
-      item_code: b.item_code,
-      item_name: b.item_name,
-      uom: b.uom || "PCS",
-      required_qty: reqQty,
-      reserved_qty: Math.max(reservedQty, suppliedToFloorQty),
-      supplied_to_floor_qty: suppliedToFloorQty,
-      substitute_item_id: b.substitute_item_id || null,
-      substitute_item_code: b.substitute_item_code || null,
-      substitute_item_name: b.substitute_item_name || null,
-      substitute_qty_supplied: substituteQtySupplied,
-      effective_supplied_qty: effectiveSuppliedQty,
-      unsupplied_to_floor_qty: unsuppliedToFloorQty,
-      available_in_warehouse_to_issue: Number(availableInWarehouseToIssue.toFixed(4)),
-      available_stock: Number(totalAvailableInWarehouseNow.toFixed(4)),
-      shortage_to_floor_qty: unsuppliedToFloorQty,
-      consumed_backflush_qty: Number(backflushQty.toFixed(2)),
-      remaining_wip_floor_qty: Number(Math.max(0, effectiveSuppliedQty - backflushQty).toFixed(2)),
-      free_stock: freeStock,
-      pr_ordered_qty: prQty,
-      pr_numbers: prRow?.pr_numbers || null,
-      uncovered_shortage: uncoveredShortage,
-      net_deficit_to_procure: Math.max(0, netDeficitAfterFree - prQty),
-      bop_process_id: pouBopId,
-      bop_process_name: pouProcessName,
-      bop_step_sequence: pouStepSequence,
-      station_id: pouStationId,
-      engineering_concession_type: concessionType,
-      deferred_status: deferredStatus,
-      concession_notes: b.concession_notes || null,
-      concession_authorized_by: b.concession_authorized_by || null,
-      concession_authorized_at: b.concession_authorized_at || null,
-      wave_coverage_pct: waveCoveragePct,
-      raw_producible_units: rawProducibleUnits,
-      max_producible_units: effectiveStepProducibleUnits,
-      scm_stage: scmStage,
-      status:
-        scmStage === "SUPPLIED_TO_FLOOR"
-          ? "SUPPLIED_TO_FLOOR"
-          : scmStage === "DEFERRED_BYPASS_ACTIVE"
-          ? "DEFERRED_FITMENT_OPEN"
-          : scmStage === "PARTIAL_WAVE_SUPPLIED"
-          ? "PARTIAL_WAVE_SUPPLIED"
-          : reservedQty >= reqQty
-          ? "RESERVED_READY"
-          : totalWarehouseCoverage >= reqQty
-          ? "AVAILABLE_TO_RESERVE"
-          : prQty >= netDeficitAfterFree
-          ? "PR_IN_PROCUREMENT"
-          : "SHORTAGE_UNCOVERED",
-    };
-  });
-
-  // Compute Point-of-Use (POU) & Wave Quota Ceilings per BOP Process Step
-  const processProducibleQuotas: Record<
-    string,
-    {
-      bop_id: string;
-      process_name: string;
-      step_sequence: number;
-      completed_qty: number;
-      target_qty: number;
-      max_producible_qty: number;
-      remaining_producible_under_wave: number;
-      is_pou_unlocked: boolean;
-      wave_ceiling_active: boolean;
-      pou_direct_items_count: number;
-      blocking_items: any[];
-      deferred_items: any[];
-    }
-  > = {};
-
-  allSteps.forEach((step, idx) => {
-    const stepSeq = Number(step.step_sequence) || idx + 1;
-    const stepCompletedQty = Number(step.completed_qty) || 0;
-    // A process at sequence `stepSeq` is governed by BOM items whose Point-of-Use is at or upstream of `stepSeq`
-    const governingItems = itemsStatus.filter((it) => (Number(it.bop_step_sequence) || 1) <= stepSeq);
-    const directItems = itemsStatus.filter(
-      (it) => it.bop_process_id === step.id || (!it.bop_process_id && idx === 0)
-    );
-
-    const maxProdQty =
-      governingItems.length === 0
-        ? totalProjectQty
-        : Math.min(totalProjectQty, ...governingItems.map((it) => it.max_producible_units));
-
-    const blockingItems = governingItems.filter(
-      (it) => it.max_producible_units <= stepCompletedQty && stepCompletedQty < totalProjectQty
-    );
-    const deferredItems = governingItems.filter(
-      (it) => it.engineering_concession_type === "DEFERRED_FITMENT" && it.deferred_status === "OPEN_DEBT"
-    );
-
-    processProducibleQuotas[step.id] = {
-      bop_id: step.id,
-      process_name: step.process_name,
-      step_sequence: stepSeq,
-      completed_qty: stepCompletedQty,
-      target_qty: totalProjectQty,
-      max_producible_qty: maxProdQty,
-      remaining_producible_under_wave: Math.max(0, maxProdQty - stepCompletedQty),
-      is_pou_unlocked: maxProdQty > stepCompletedQty || stepCompletedQty >= totalProjectQty || step.status === "COMPLETED",
-      wave_ceiling_active: maxProdQty < totalProjectQty,
-      pou_direct_items_count: directItems.length,
-      blocking_items: blockingItems,
-      deferred_items: deferredItems,
-    };
-  });
-
-  const suppliedCount = itemsStatus.filter((it) => it.scm_stage === "SUPPLIED_TO_FLOOR").length;
-  const partialSuppliedCount = itemsStatus.filter((it) => it.scm_stage === "PARTIAL_WAVE_SUPPLIED").length;
-  const openDeferredFitments = itemsStatus.filter(
-    (it) => it.engineering_concession_type === "DEFERRED_FITMENT" && it.deferred_status === "OPEN_DEBT"
-  );
-
-  const allStrictlySupplied =
-    itemsStatus.length === 0 || itemsStatus.every((it) => it.scm_stage === "SUPPLIED_TO_FLOOR");
-
-  // Shop floor can execute if all items are supplied OR if active/next process is unlocked via Point-of-Use, Partial Wave, Substitution, or Deferred Fitment
-  const activeOrNextStep =
-    allSteps.find((s) => s.status === "RUNNING" || s.status === "IN_PROGRESS") ||
-    allSteps.find((s) => s.status !== "COMPLETED") ||
-    allSteps[0];
-  const activeStepQuota = activeOrNextStep ? processProducibleQuotas[activeOrNextStep.id] : null;
-  const anyStepUnlocked =
-    itemsStatus.length === 0 ||
-    Object.values(processProducibleQuotas).some((q) => q.is_pou_unlocked && q.completed_qty < q.target_qty);
-
-  const allReservedReady =
-    itemsStatus.length === 0 ||
-    itemsStatus.every(
-      (it) =>
-        it.scm_stage === "SUPPLIED_TO_FLOOR" ||
-        it.scm_stage === "READY_IN_WAREHOUSE_TO_ISSUE" ||
-        it.available_in_warehouse_to_issue >= it.unsupplied_to_floor_qty
-    );
-
-  const canPartialWaveIssue = itemsStatus.some((it) => it.available_in_warehouse_to_issue > 0);
-  const canIssueFromWarehouse =
-    itemsStatus.length > 0 &&
-    !allStrictlySupplied &&
-    itemsStatus.every(
-      (it) =>
-        it.scm_stage === "SUPPLIED_TO_FLOOR" ||
-        it.scm_stage === "DEFERRED_BYPASS_ACTIVE" ||
-        it.available_in_warehouse_to_issue >= it.unsupplied_to_floor_qty
-    );
-
-  const hasWarehouseShortage = itemsStatus.some(
-    (it) =>
-      it.unsupplied_to_floor_qty > it.available_in_warehouse_to_issue &&
-      it.scm_stage !== "DEFERRED_BYPASS_ACTIVE"
-  );
-  const unsuppliedItemsCount = itemsStatus.filter((it) => it.scm_stage !== "SUPPLIED_TO_FLOOR").length;
-  const shortageCount = itemsStatus.filter((it) => it.scm_stage === "AWAITING_PROCUREMENT_GRN").length;
-
-  const projectProducibleCeiling =
-    itemsStatus.length === 0
-      ? totalProjectQty
-      : Math.min(totalProjectQty, ...itemsStatus.map((it) => it.max_producible_units));
-
-  const fgrGateReady =
-    openDeferredFitments.length === 0 &&
-    itemsStatus.every(
-      (it) => it.effective_supplied_qty >= it.required_qty || it.deferred_status === "INSTALLED_VERIFIED"
-    );
-
-  return {
-    ok: true,
-    project_id: projectId,
-    target_project_qty: totalProjectQty,
-    default_lot_size: defaultLotSize,
-    total_bom_items: itemsStatus.length,
-    supplied_count: suppliedCount,
-    partial_supplied_count: partialSuppliedCount,
-    all_ready: allStrictlySupplied,
-    all_supplied_to_floor: allStrictlySupplied,
-    any_step_unlocked: anyStepUnlocked,
-    active_step_unlocked: activeStepQuota ? activeStepQuota.is_pou_unlocked : anyStepUnlocked,
-    active_step_producible_ceiling: activeStepQuota
-      ? activeStepQuota.max_producible_qty
-      : projectProducibleCeiling,
-    project_producible_ceiling: projectProducibleCeiling,
-    all_reserved_ready: allReservedReady,
-    can_issue_from_warehouse: canIssueFromWarehouse,
-    can_partial_wave_issue: canPartialWaveIssue,
-    has_warehouse_shortage: hasWarehouseShortage,
-    unsupplied_items_count: unsuppliedItemsCount,
-    shortage_items_count: shortageCount,
-    open_deferred_fitments: openDeferredFitments,
-    fgr_gate_ready: fgrGateReady,
-    process_producible_quotas: processProducibleQuotas,
-    items: itemsStatus,
-  };
+  return evaluateProjectMaterialReadiness(projectId, db);
 }
 
-// Helper: Gate 4 — Automatic BOM Backflush & Scrap Accounting upon WOT Step Progress (Point-of-Use Aware)
+// Helper: Gate 4 — Automatic BOM Backflush & Scrap Accounting upon WOT Step Progress (Point-of-Use Aware + Canonical Floor Ledger)
 export function backflushBomConsumptionForUnits(
   projectId: string,
   bopId: string,
@@ -1858,15 +1505,17 @@ export function backflushBomConsumptionForUnits(
     const isPrimaryFabricationStep = allSteps.length === 0 || allSteps[0].id === bopId;
 
     const bomItems = db.prepare(`
-      SELECT id as bom_id, item_id, required_qty, bop_process_id, substitute_item_id,
-             COALESCE(substitute_qty_supplied, 0) as substitute_qty_supplied
-      FROM boms WHERE project_id = ?
+      SELECT b.id as bom_id, b.item_id, b.required_qty, b.bop_process_id, b.substitute_item_id,
+             COALESCE(b.substitute_qty_supplied, 0) as substitute_qty_supplied,
+             COALESCE(i.uom, 'PCS') as uom
+      FROM boms b
+      LEFT JOIN items i ON i.id = b.item_id
+      WHERE b.project_id = ?
     `).all(projectId) as any[];
 
     const backflushed: Array<{ bom_id: string; item_id: string; qty_consumed: number }> = [];
 
     for (const bom of bomItems) {
-      // Backflush at the item's Point-of-Use BOP step (or at the primary step if unassigned)
       const matchesPou = bom.bop_process_id
         ? bom.bop_process_id === bopId
         : isPrimaryFabricationStep;
@@ -1888,21 +1537,96 @@ export function backflushBomConsumptionForUnits(
       const cappedConsume = Math.max(0, Math.min(qtyToBackflush, totalReqQty - alreadyConsumed));
 
       if (cappedConsume > 0) {
+        const effectiveItemId = bom.substitute_item_id && Number(bom.substitute_qty_supplied) > 0 ? bom.substitute_item_id : bom.item_id;
+        const scrapComponentQty = Number((unitBomRatio * Math.max(0, deltaScrapUnits)).toFixed(4));
+        const bicId = `BIC-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
         db.prepare(`
           INSERT INTO bom_item_consumption (
             id, bom_id, project_id, bop_id, wot_id, item_id, qty_consumed, scrap_qty, recorded_by
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
-          `BIC-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          bicId,
           bom.bom_id,
           projectId,
           bopId,
           wotId,
-          bom.substitute_item_id && Number(bom.substitute_qty_supplied) > 0 ? bom.substitute_item_id : bom.item_id,
+          effectiveItemId,
           cappedConsume,
-          Number((unitBomRatio * Math.max(0, deltaScrapUnits)).toFixed(4)),
+          scrapComponentQty,
           actor
         );
+
+        // Append canonical CONSUMED / SCRAPPED events into shopfloor_material_events if floor balance tracks this item
+        const uom = bom.uom || "PCS";
+        const floorBal = db.prepare(
+          `SELECT issued_minor FROM project_floor_balance WHERE project_id = ? AND item_id = ?`
+        ).get(projectId, effectiveItemId) as any;
+
+        if (floorBal && Number(floorBal.issued_minor || 0) > 0) {
+          const goodConsumeQty = Math.max(0, Number((cappedConsume - scrapComponentQty).toFixed(4)));
+          const goodMinor = toMinorUnits(goodConsumeQty, uom);
+          const scrapMinor = toMinorUnits(scrapComponentQty, uom);
+
+          if (goodMinor > 0) {
+            db.prepare(`
+              INSERT INTO shopfloor_material_events (
+                id, project_id, item_id, bom_id, bop_id, wot_id, event_type, uom,
+                quantity_minor, qty, terminal_id, source_command_id, source_line_no,
+                evidence_class, actor, notes
+              ) VALUES (?, ?, ?, ?, ?, ?, 'CONSUMED', ?, ?, ?, 'FLOOR_BACKFLUSH', ?, 1, 'CANONICAL_EXECUTION', ?, 'Automatic WOT BOM backflush')
+            `).run(
+              `SFME-${crypto.randomUUID()}`,
+              projectId,
+              effectiveItemId,
+              bom.bom_id,
+              bopId,
+              wotId,
+              uom,
+              goodMinor,
+              goodConsumeQty,
+              `BF-GOOD-${bicId}`,
+              actor
+            );
+          }
+
+          if (scrapMinor > 0) {
+            db.prepare(`
+              INSERT INTO shopfloor_material_events (
+                id, project_id, item_id, bom_id, bop_id, wot_id, event_type, uom,
+                quantity_minor, qty, terminal_id, source_command_id, source_line_no,
+                evidence_class, actor, notes
+              ) VALUES (?, ?, ?, ?, ?, ?, 'SCRAPPED', ?, ?, ?, 'FLOOR_BACKFLUSH', ?, 2, 'CANONICAL_EXECUTION', ?, 'Automatic WOT BOM scrap backflush')
+            `).run(
+              `SFME-${crypto.randomUUID()}`,
+              projectId,
+              effectiveItemId,
+              bom.bom_id,
+              bopId,
+              wotId,
+              uom,
+              scrapMinor,
+              scrapComponentQty,
+              `BF-SCRAP-${bicId}`,
+              actor
+            );
+          }
+
+          // Reconcile active claims for this operation/WOT/item
+          const consumeTotalMinor = goodMinor + scrapMinor;
+          if (consumeTotalMinor > 0) {
+            db.prepare(`
+              UPDATE shopfloor_material_claims
+              SET consumed_minor = MIN(claimed_minor, consumed_minor + ?),
+                  status = CASE WHEN consumed_minor + ? >= claimed_minor THEN 'CONSUMED' ELSE status END,
+                  updated_at = CURRENT_TIMESTAMP
+              WHERE project_id = ? AND item_id = ? AND (wot_id = ? OR bop_id = ?) AND status = 'ACTIVE'
+            `).run(consumeTotalMinor, consumeTotalMinor, projectId, effectiveItemId, wotId, bopId);
+          }
+
+          recomputeProjectFloorBalanceForItem(db, projectId, effectiveItemId, uom);
+        }
+
         backflushed.push({ bom_id: bom.bom_id, item_id: bom.item_id, qty_consumed: cappedConsume });
       }
     }
@@ -1918,260 +1642,168 @@ cuttingRouter.get("/api/production/projects/:id/material-readiness", (req, res) 
   try {
     const { id } = req.params;
     const gate = evaluateProjectScmSupplyGate(id);
-    res.json(gate);
+    const actualSupply = getActualShopFloorSupply(id, db);
+    const plannedSupply = getPlannedSupplySnapshot(id, db);
+    res.json({
+      ...gate,
+      actual_floor_readiness: actualSupply,
+      planned_procurement_supply: plannedSupply,
+    });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// Official SCM Action: Issue / Supply BOM Materials from Warehouse to Shop Floor WIP (Full or Partial Wave)
-cuttingRouter.post("/api/production/projects/:id/scm-issue-to-floor", (req, res) => {
+// Legacy Cutover Audit & Quarantine Queue Inspection / Execution
+cuttingRouter.get("/api/production/projects/:id/reconciliation", (req, res) => {
   try {
     const { id } = req.params;
-    const { station_id, notes, issue_mode, bom_id, custom_quantities } = req.body || {};
-    const actor = getActor(req) || "Warehouse & SCM Officer";
+    const rows = db
+      .prepare(
+        `SELECT lrq.*, i.item_code, i.name as item_name, bp.process_name
+         FROM legacy_reconciliation_queue lrq
+         LEFT JOIN items i ON i.id = lrq.item_id
+         LEFT JOIN bill_of_processes bp ON bp.id = lrq.bop_id
+         WHERE lrq.project_id = ?
+         ORDER BY CASE WHEN lrq.status = 'PENDING_OPERATOR_VERIFICATION' THEN 0 ELSE 1 END, lrq.created_at DESC`,
+      )
+      .all(id);
+    res.json({
+      ok: true,
+      project_id: id,
+      pending_count: (rows as any[]).filter((r) => r.status === "PENDING_OPERATOR_VERIFICATION").length,
+      items: rows,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
 
-    const project = db.prepare(`SELECT * FROM projects WHERE id = ?`).get(id) as any;
-    if (!project) return res.status(404).json({ error: "Project not found" });
+cuttingRouter.post("/api/production/projects/:id/reconciliation/audit", requireRole(["WAREHOUSE", "PPIC", "PRODUCTION", "FC", "ADMIN", "SUPERADMIN"]), (req, res) => {
+  try {
+    const { id } = req.params;
+    const result = reconcileLegacyProjectEvidence(id, db);
+    const gate = evaluateProjectScmSupplyGate(id);
+    emitProductionUpdate("LEGACY_RECONCILIATION_AUDITED", { project_id: id, ...result });
+    res.json({ ok: true, audit: result, scm_gate: gate });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+cuttingRouter.post("/api/production/reconciliation/:queueId/resolve", requireRole(["WAREHOUSE", "PRODUCTION", "PPIC", "FC", "BOD", "ADMIN", "SUPERADMIN"]), (req, res) => {
+  try {
+    const { queueId } = req.params;
+    const { action, notes } = req.body || {};
+    if (action !== "APPROVE" && action !== "REJECT") {
+      return res.status(400).json({ error: "action must be 'APPROVE' or 'REJECT'." });
+    }
+    const actor = getActor(req) || "SUPERVISOR";
+    const resolved = resolveLegacyQueueEntry({ queueId, action, actor, notes, db });
+    const projectId = (resolved.item as any)?.project_id;
+    const itemId = (resolved.item as any)?.item_id;
+    if (projectId) {
+      onProjectMaterialChanged(projectId, itemId ? [String(itemId)] : [], actor, db);
+      emitProductionUpdate("LEGACY_RECONCILIATION_RESOLVED", { project_id: projectId, queue_id: queueId, action });
+    }
+    res.json(resolved);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Official SCM Action: Delegated STRICTLY to Warehouse Terminal ISSUE_TO_PROJECT (blocks production self-issue bypass)
+cuttingRouter.post("/api/production/projects/:id/scm-issue-to-floor", requireRole(["WAREHOUSE", "FC", "ADMIN", "SUPERADMIN"]), (req, res) => {
+  try {
+    const { id } = req.params;
+    const { station_id, notes, issue_mode, bom_id, custom_quantities, terminal_id = "WH-TERM-SCM", command_id } = req.body || {};
+    const actor = getActor(req) || "WAREHOUSE_TERMINAL";
 
     const gateBefore = evaluateProjectScmSupplyGate(id);
     if (gateBefore.all_supplied_to_floor && !bom_id) {
       return res.json({
         ok: true,
         already_supplied: true,
-        message: "All BOM materials have already been 100% supplied to the Shop Floor (WIP).",
+        message: "All BOM materials have already been 100% supplied to the Shop Floor via Warehouse Terminal.",
         scm_gate: gateBefore,
       });
     }
 
-    // Determine whether we are executing FULL issue or PARTIAL_WAVE issue
     const effectiveMode =
       issue_mode === "PARTIAL_WAVE" || bom_id || custom_quantities || gateBefore.has_warehouse_shortage
         ? "PARTIAL_WAVE"
         : "FULL";
 
     const targetItems = bom_id
-      ? gateBefore.items.filter((it) => it.bom_id === bom_id || it.item_id === bom_id)
+      ? gateBefore.items.filter((it: any) => it.bom_id === bom_id || it.item_id === bom_id)
       : gateBefore.items;
 
-    // Check if there is any physical stock available in Warehouse to issue in this wave
-    const issuableItems = targetItems.filter((it) => {
-      const requestedCustom =
-        custom_quantities && custom_quantities[it.bom_id] !== undefined
-          ? Number(custom_quantities[it.bom_id])
-          : it.available_in_warehouse_to_issue;
-      return Math.min(it.available_in_warehouse_to_issue, requestedCustom) > 0;
-    });
+    const linesToIssue = targetItems
+      .map((it: any) => {
+        const needed = Math.max(0, Number(it.unsupplied_to_floor_qty || 0));
+        const requestedCustom =
+          custom_quantities && custom_quantities[it.bom_id] !== undefined
+            ? Math.max(0, Number(custom_quantities[it.bom_id]) || 0)
+            : needed;
+        const qtyToIssue = Number(
+          Math.min(needed, Number(it.available_in_warehouse_to_issue || 0), requestedCustom).toFixed(4),
+        );
+        return { item: it, qtyToIssue };
+      })
+      .filter((x) => x.qtyToIssue > 0);
 
-    if (issuableItems.length === 0) {
-      const shortageItems = targetItems.filter((it) => it.unsupplied_to_floor_qty > 0);
-      const shortageText = shortageItems
-        .map(
-          (s) =>
-            `${s.item_code} (${s.item_name}): Requires ${s.unsupplied_to_floor_qty} ${s.uom} more, Ready in Warehouse: 0 ${s.uom}${
-              s.pr_numbers ? ` [PR: ${s.pr_numbers}]` : ""
-            }`
-        )
-        .join("; ");
+    if (linesToIssue.length === 0) {
+      const shortageItems = targetItems.filter((it: any) => it.unsupplied_to_floor_qty > 0);
       return res.status(409).json({
         code: "WAREHOUSE_STOCK_SHORTAGE",
-        error: `No physical stock in Warehouse is currently ready to issue for [${shortageText}]. Use 'Material Substitution' or 'Deferred Fitment' so shop floor execution can proceed while awaiting Procurement GRN.`,
+        error: "Tidak ada stok fisik di gudang yang siap dikeluarkan saat ini untuk item yang dipilih.",
         scm_gate: gateBefore,
         shortages: shortageItems,
       });
     }
 
-    const issuedItemsSummary: string[] = [];
-    let totalIssuedCost = 0;
-
-    db.transaction(() => {
-      for (const item of issuableItems) {
-        const neededToFloor = Math.max(0, item.unsupplied_to_floor_qty);
-        if (neededToFloor <= 0) continue;
-
-        const requestedCustom =
-          custom_quantities && custom_quantities[item.bom_id] !== undefined
-            ? Math.max(0, Number(custom_quantities[item.bom_id]) || 0)
-            : neededToFloor;
-
-        const qtyToIssueNow = Number(
-          Math.min(neededToFloor, item.available_in_warehouse_to_issue, requestedCustom).toFixed(4)
-        );
-        if (qtyToIssueNow <= 0) continue;
-
-        // Check how much is currently in ACTIVE reservation vs Free Stock
-        const activeResRows = db.prepare(`
-          SELECT id, qty FROM inventory_reservations
-          WHERE project_id = ? AND item_id = ? AND status = 'ACTIVE'
-          ORDER BY rowid ASC
-        `).all(id, item.item_id) as any[];
-
-        const activeReservedSum = activeResRows.reduce((s, r) => s + (Number(r.qty) || 0), 0);
-        const takeFromReserved = Math.min(qtyToIssueNow, activeReservedSum);
-        const takeFromFree = Math.max(0, Number((qtyToIssueNow - takeFromReserved).toFixed(4)));
-
-        // Deduct physical_qty & allocated_stock (and free_stock if unreserved portion was taken)
-        db.prepare(`
-          UPDATE inventory
-          SET physical_qty = MAX(0, COALESCE(physical_qty, 0) - ?),
-              allocated_stock = MAX(0, COALESCE(allocated_stock, 0) - ?),
-              reserved_qty = MAX(0, COALESCE(reserved_qty, 0) - ?),
-              free_stock = MAX(0, COALESCE(free_stock, 0) - ?),
-              available_qty = MAX(0, COALESCE(available_qty, 0) - ?)
-          WHERE item_id = ?
-        `).run(qtyToIssueNow, takeFromReserved, takeFromReserved, takeFromFree, takeFromFree, item.item_id);
-
-        // Update or split ACTIVE reservations proportionally to qtyToIssueNow
-        let remainingToMarkIssued = takeFromReserved;
-        for (const rRow of activeResRows) {
-          if (remainingToMarkIssued <= 0) break;
-          const rQty = Number(rRow.qty) || 0;
-          if (rQty <= remainingToMarkIssued + 1e-6) {
-            db.prepare(`UPDATE inventory_reservations SET status = 'ISSUED' WHERE id = ?`).run(rRow.id);
-            remainingToMarkIssued -= rQty;
-          } else {
-            // Partial wave from an active reservation: reduce ACTIVE row and insert ISSUED row
-            db.prepare(`UPDATE inventory_reservations SET qty = ? WHERE id = ?`).run(
-              Number((rQty - remainingToMarkIssued).toFixed(4)),
-              rRow.id
-            );
-            db.prepare(`
-              INSERT INTO inventory_reservations (id, item_id, project_id, spk_id, qty, status)
-              VALUES (?, ?, ?, ?, ?, 'ISSUED')
-            `).run(
-              `RES-WAV-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`,
-              item.item_id,
-              id,
-              project.spk_number || id,
-              Number(remainingToMarkIssued.toFixed(4))
-            );
-            remainingToMarkIssued = 0;
-          }
-        }
-
-        if (takeFromFree > 0) {
-          db.prepare(`
-            INSERT INTO inventory_reservations (id, item_id, project_id, spk_id, qty, status)
-            VALUES (?, ?, ?, ?, ?, 'ISSUED')
-          `).run(
-            `RES-ISS-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`,
-            item.item_id,
-            id,
-            project.spk_number || id,
-            takeFromFree
-          );
-        }
-
-        // Insert official Warehouse-to-Floor Dispatch record
-        db.prepare(`
-          INSERT INTO material_dispatches (id, project_id, item_id, station_id, dispatch_qty, status)
-          VALUES (?, ?, ?, ?, ?, 'RECEIVED_BY_PRODUCTION')
-        `).run(
-          `MDSP-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
-          id,
-          item.item_id,
-          station_id || item.station_id || null,
-          qtyToIssueNow
-        );
-
-        // Insert immutable Stock Movement (ISSUE_TO_WIP)
-        db.prepare(`
-          INSERT INTO stock_movements (id, item_id, project_id, type, qty, recorded_by, reference_id)
-          VALUES (?, ?, ?, 'ISSUE_TO_WIP', ?, ?, ?)
-        `).run(
-          `SMV-WIP-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
-          item.item_id,
-          id,
-          qtyToIssueNow,
-          actor,
-          `SCM-${effectiveMode}-${project.spk_number || id}`
-        );
-
-        try {
-          const newReceived = Number((item.supplied_to_floor_qty + qtyToIssueNow).toFixed(4));
-          db.prepare(`
-            UPDATE boms SET received_by_production = ? WHERE id = ?
-          `).run(newReceived, item.bom_id);
-        } catch (e) {}
-
-        const newTotalForItem = Number((item.effective_supplied_qty + qtyToIssueNow).toFixed(2));
-        issuedItemsSummary.push(
-          `${item.item_code} (+${qtyToIssueNow} ${item.uom} → Floor Total: ${newTotalForItem}/${item.required_qty} ${item.uom})`
-        );
-
-        try {
-          const priceRow = db
-            .prepare("SELECT COALESCE(unit_price, 0) as unit_price FROM items WHERE id = ? OR item_code = ?")
-            .get(item.item_id, item.item_code) as { unit_price: number } | undefined;
-          const unitCost = Number(priceRow?.unit_price) || 0;
-          totalIssuedCost += qtyToIssueNow * unitCost;
-        } catch (e) {}
-      }
-
-      // Post Automated WIP Material Issuance GL Journal (Dr 1105 WIP / Cr 1104 Raw Materials)
-      if (totalIssuedCost > 0) {
-        try {
-          postMaterialIssuanceJournal(db, {
-            project_id: id,
-            spk_number: project.spk_number || id,
-            material_cost: Math.round(totalIssuedCost),
-            reference_id: `SCM-WIP-${id}-${Date.now()}`,
-            item_summary: issuedItemsSummary.join(", ").slice(0, 120),
-            user: actor,
-          });
-        } catch (jeErr: any) {
-          if (String(jeErr?.message || "").includes("PERIOD")) throw jeErr;
-          console.warn("Automated WIP Material Issue GL journal warning:", jeErr);
-        }
-      }
-
-      // Auto-fulfill pending material floor_requests if fully supplied
-      try {
-        db.prepare(`
-          UPDATE floor_requests
-          SET status = 'FULFILLED',
-              fulfilled_by = ?,
-              fulfilled_at = CURRENT_TIMESTAMP,
-              fulfillment_notes = 'Fulfilled via SCM Warehouse Wave Material Issue to Shop Floor WIP'
-          WHERE project_id = ? AND status IN ('PENDING', 'ACKNOWLEDGED', 'IN_PROGRESS')
-            AND UPPER(COALESCE(type, '')) LIKE '%MATERIAL%'
-        `).run(actor, id);
-      } catch (e) {}
-
-      // Post audit trail to Shop Floor Communication Thread
-      try {
-        db.prepare(`
-          INSERT INTO production_process_threads (
-            id, project_id, process_name, author, role, message, is_pinned
-          ) VALUES (?, ?, 'SCM Warehouse Gate', ?, 'WAREHOUSE_SCM', ?, 1)
-        `).run(
-          `TH-SCM-${Date.now()}`,
-          id,
-          actor,
-          `[SCM ${effectiveMode === "PARTIAL_WAVE" ? "PARTIAL WAVE SUPPLY" : "FULL MATERIAL ISSUE"}] Material supplied from Warehouse to Shop Floor (WIP): ${issuedItemsSummary.join(", ")}. ${notes ? `Notes: ${notes}` : "WOT Producible Ceiling updated automatically."}`
-        );
-      } catch (e) {}
-    })();
+    const issueRes = confirmProjectMaterialIssue(
+      {
+        project_id: id,
+        terminal_id,
+        actor,
+        command_id: command_id || (req.headers["idempotency-key"] as string),
+        notes,
+        lines: linesToIssue.map(({ item, qtyToIssue }) => ({
+          item_id: item.item_id,
+          qty: qtyToIssue,
+          uom: item.uom,
+          bom_id: item.bom_id,
+          bop_id: item.bop_process_id || null,
+          station_id: station_id || item.station_id || null,
+        })),
+      },
+      db,
+    );
 
     const gateAfter = evaluateProjectScmSupplyGate(id);
     emitProductionUpdate("SCM_MATERIAL_ISSUED_TO_FLOOR", {
       project_id: id,
       issue_mode: effectiveMode,
       issued_by: actor,
-      issued_items: issuedItemsSummary,
+      issued_items: issueRes.issued_lines,
       scm_gate: gateAfter,
     });
 
     res.json({
       ok: true,
       issue_mode: effectiveMode,
-      message:
-        effectiveMode === "PARTIAL_WAVE" && !gateAfter.all_supplied_to_floor
-          ? `Partial Wave Supply Completed: ${issuedItemsSummary.join(", ")}. WOT Producible Ceiling is now unlocked up to ${gateAfter.active_step_producible_ceiling} / ${gateAfter.target_project_qty} units!`
-          : `SCM Material Issue Completed: ${issuedItemsSummary.join(", ")} fully supplied to the Shop Floor (WIP).`,
+      command_id: issueRes.command_id,
+      message: `Warehouse Terminal (${terminal_id}) confirmed material issue (${issueRes.issued_lines.length} lines).`,
       scm_gate: gateAfter,
     });
   } catch (err: any) {
+    if (err instanceof IdempotencyConflictError) {
+      return res.status(409).json({ error: err.message, code: err.code });
+    }
+    if (err instanceof WarehouseDomainError) {
+      return res.status(err.status).json({ error: err.message, code: err.code });
+    }
     console.error("Error in scm-issue-to-floor:", err);
     res.status(500).json({ error: err.message });
   }

@@ -24,6 +24,9 @@ interface ProcurementSummaryBarProps {
   orderWindowStart?: string | null;
   floorWindowEnd?: string | null;
   wavesCount: number;
+  totalWotLots?: number;
+  releaseGroupsCount?: number;
+  isScheduleStale?: boolean;
   totalEstimatedBudget: number;
   rfqItemsCount?: number;
   canViewPrPrices: boolean;
@@ -60,6 +63,9 @@ export const ProcurementSummaryBar: React.FC<ProcurementSummaryBarProps> = ({
   orderWindowStart,
   floorWindowEnd,
   wavesCount,
+  totalWotLots,
+  releaseGroupsCount,
+  isScheduleStale = false,
   totalEstimatedBudget,
   rfqItemsCount = 0,
   canViewPrPrices,
@@ -135,6 +141,10 @@ export const ProcurementSummaryBar: React.FC<ProcurementSummaryBarProps> = ({
     statusLabel = "Needs BOM/BOP Setup";
     statusColor = "text-amber-700 dark:text-amber-400";
     statusIcon = <Clock className="w-3.5 h-3.5 shrink-0" />;
+  } else if (isScheduleStale) {
+    statusLabel = "Engineering / Setup Changed · Re-Simulate";
+    statusColor = "text-amber-700 dark:text-amber-400";
+    statusIcon = <AlertTriangle className="w-3.5 h-3.5 shrink-0" />;
   } else if (isRevisionEditMode) {
     statusLabel = "Revision Mode";
     statusColor = "text-amber-700 dark:text-amber-400";
@@ -366,11 +376,17 @@ export const ProcurementSummaryBar: React.FC<ProcurementSummaryBarProps> = ({
           <div className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
             Schedule Horizon
           </div>
-          <div className="mt-0.5 flex items-center gap-1.5 text-xs font-mono font-semibold tabular-nums text-stone-900 dark:text-stone-100">
+          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs font-mono font-semibold tabular-nums text-stone-900 dark:text-stone-100">
             <Calendar className="w-3.5 h-3.5 text-stone-400 shrink-0" />
             <span>{formattedDates}</span>
             <span className="text-stone-400 font-normal">
-              · {wavesCount} Wave{wavesCount === 1 ? "" : "s"}
+              · {wavesCount} PO Wave{wavesCount === 1 ? "" : "s"}
+              {typeof releaseGroupsCount === "number" && releaseGroupsCount > 0
+                ? ` · ${releaseGroupsCount} Rel Group${releaseGroupsCount === 1 ? "" : "s"}`
+                : ""}
+              {typeof totalWotLots === "number" && totalWotLots > 0
+                ? ` · ${totalWotLots} WOT Lot${totalWotLots === 1 ? "" : "s"}`
+                : ""}
             </span>
           </div>
         </div>

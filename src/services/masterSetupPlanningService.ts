@@ -1,5 +1,4 @@
 import db from "../db/database.ts";
-import { syncCollectionToFirestore, deleteDocFromFirestore } from "../db/firebaseSync.ts";
 import crypto from "crypto";
 import QRCode from "qrcode";
 import { getActor } from "../middleware/auth.ts";
@@ -19,6 +18,10 @@ import {
 } from "../routes/production/productionRouteHelpers.ts";
 import { syncProjectPlannedWavesWithMasterDates } from "../routes/purchasing/procurementPlanRoutes.ts";
 import { evaluateProjectScmSupplyGate } from "../routes/production/cuttingRoutes.ts";
+import {
+  ensureCanonicalWotsAndExecutions,
+  syncBopDependencyEdges,
+} from "./production/wipTransferService.ts";
 import {
   assertProjectReadyForMasterLock,
   assertProjectReadyForUnlockMaster,
@@ -647,11 +650,13 @@ export async function syncWotsWithProtection(project: any, projectId: string, ef
         qty: wotQty,
       });
 
+      const isTail = isLast && wotQty < effectiveLotSize ? 1 : 0;
+
       db.prepare(`
         INSERT INTO work_order_tickets (
           id, wot_number, lot_number, project_id, bop_id, current_bop_id, station_id, machine_id,
-          qty, good_units, reject_units, rework_units, status, qr_code_string, qr_signature, qr_code_data_url
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 'PENDING', ?, ?, ?)
+          qty, is_tail, lot_group_index, good_units, reject_units, rework_units, status, qr_code_string, qr_signature, qr_code_data_url
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 'PENDING', ?, ?, ?)
       `).run(
         wotId,
         wotNumber,
@@ -662,6 +667,8 @@ export async function syncWotsWithProtection(project: any, projectId: string, ef
         defaultFirstStationId,
         firstStep?.assigned_machine_id || null,
         wotQty,
+        isTail,
+        i,
         qrInfo.qrString,
         qrInfo.signature,
         qrInfo.qrDataUrl
@@ -677,12 +684,20 @@ export async function syncWotsWithProtection(project: any, projectId: string, ef
         station_id: defaultFirstStationId,
         machine_id: firstStep?.assigned_machine_id || null,
         qty: wotQty,
+        is_tail: isTail === 1,
         target_qty: wotQty,
         status: "PENDING",
         qr_code_string: qrInfo.qrString,
         qr_code_data_url: qrInfo.qrDataUrl,
       });
     }
+  }
+
+  try {
+    ensureCanonicalWotsAndExecutions(projectId, db);
+    syncBopDependencyEdges(projectId, db);
+  } catch (e) {
+    console.warn("Non-fatal canonical WOT sync warning:", e);
   }
 
   return {

@@ -1,6 +1,6 @@
 import { Router } from "express";
 import db from "../../db/database.ts";
-import { syncCollectionToFirestore, deleteDocFromFirestore } from "../../db/firebaseSync.ts";
+import { syncCollectionToCloud, deleteDocFromCloud } from "../../db/cloudSync.ts";
 import crypto from "crypto";
 import QRCode from "qrcode";
 import { requireRole, getActor } from "../../middleware/auth.ts";
@@ -20,6 +20,20 @@ import {
   preemptiveAutoPauseConflictingSteps,
   autoStartDownstreamProcesses,
 } from "./productionRouteHelpers.ts";
+import {
+  ProductionExecutionError,
+  confirmWipTransfer,
+  ensureCanonicalWotsAndExecutions,
+  recordOperationOutput,
+  recordOperationQcDisposition,
+  syncBopDependencyEdges,
+} from "../../services/production/wipTransferService.ts";
+import {
+  evaluateExecutionStartReadiness,
+  pauseOrReleaseOperationExecution,
+  startOperationExecution,
+} from "../../services/production/executionService.ts";
+import { IdempotencyConflictError } from "../../services/production/commandReceiptService.ts";
 
 export const bopRouter = Router();
 
@@ -66,7 +80,7 @@ const purgeGhostProcurementBopRowsForProject = (projectId: string) => {
       const delStmt = db.prepare("DELETE FROM bill_of_processes WHERE id = ?");
       for (const g of ghostRows) {
         delStmt.run(g.id);
-        deleteDocFromFirestore("bill_of_processes", g.id);
+        deleteDocFromCloud("bill_of_processes", g.id);
       }
     }
   } catch (e) {
@@ -74,12 +88,7 @@ const purgeGhostProcurementBopRowsForProject = (projectId: string) => {
   }
 };
 
-try {
-  db.exec("ALTER TABLE bill_of_processes ADD COLUMN qc_parameters_json TEXT DEFAULT '[]';");
-} catch (_) {}
-try {
-  db.exec("ALTER TABLE bill_of_processes ADD COLUMN product_role TEXT;");
-} catch (_) {}
+// Formal columns `qc_parameters_json` and `product_role` are managed in migration 13_manufacturing_integrity_v2.ts
 
 const parseQcParametersJson = (raw: any, fallbackCriteria?: string | null): any[] => {
   let parsed: any[] = [];
@@ -498,28 +507,28 @@ bopRouter.get("/api/production/bop", async (req, res) => {
         ).all(project_id, project_id, project_id) as any[];
 
         if (!bopList || bopList.length === 0) {
-          // Fallback to Firestore (HybridDB) if SQLite has no records for this project
+          // Fallback to Cloud SSOT (HybridDB) if SQLite has no records for this project
           try {
-            const { hybridDb } = await import("../../db/firestoreAdapter.ts");
-            const allFsList = await hybridDb.readCollection<any>("bill_of_processes");
-            const fsList = (allFsList || []).filter(
+            const { hybridDb } = await import("../../db/hybridDbAdapter.ts");
+            const allCloudList = await hybridDb.readCollection<any>("bill_of_processes");
+            const cloudList = (allCloudList || []).filter(
               (row: any) =>
                 String(row?.project_id) === String(project_id) &&
                 !isGhostProcurementBopRow(row)
             );
-            if (fsList.length > 0) {
-              bopList = fsList;
+            if (cloudList.length > 0) {
+              bopList = cloudList;
               bopList.sort((a, b) => (Number(a.step_sequence) || 0) - (Number(b.step_sequence) || 0));
             }
-          } catch (fsErr) {
-            console.warn("Firestore fallback warning fetching BOP list:", fsErr);
+          } catch (cloudErr) {
+            console.warn("Cloud fallback warning fetching BOP list:", cloudErr);
           }
         } else {
-          // Asynchronously sync clean local records to Firestore
+          // Asynchronously sync clean local records to Cloud SSOT
           bopList
             .filter((item) => !isGhostProcurementBopRow(item))
             .forEach((item) => {
-              syncCollectionToFirestore("bill_of_processes", item.id, item);
+              syncCollectionToCloud("bill_of_processes", item.id, item);
             });
         }
 
@@ -583,6 +592,9 @@ bopRouter.get("/api/production/bop", async (req, res) => {
             return res.status(400).json({ error: "Cannot publish empty BoP routing. Add steps first." });
           }
 
+          // Validate DAG & sync dependency edges before publishing
+          syncBopDependencyEdges(String(project_id), db);
+
           // 2. Mark previous versions as inactive
           db.prepare("UPDATE bop_versions SET is_active = 0 WHERE project_id = ?").run(project_id);
 
@@ -620,6 +632,9 @@ bopRouter.get("/api/production/bop", async (req, res) => {
             message: `Version ${version_number} published successfully with ${bopList.length} steps.`,
           });
         } catch (err: any) {
+          if (err instanceof ProductionExecutionError) {
+            return res.status(err.status).json({ error: err.message, code: err.code, details: err.details });
+          }
           console.error("Error publishing BoP version:", err);
           res.status(500).json({ error: err.message || "Failed to publish BoP version" });
         }
@@ -634,6 +649,270 @@ bopRouter.get("/api/production/bop/:id/wip-status", (req, res) => {
 
         const wipInfo = getAvailableInputWipForBop(id, bop.project_id);
         res.json(wipInfo);
+      } catch (err: any) {
+        res.status(500).json({ error: err.message });
+      }
+    });
+
+// Canonical WOT x BOP Executions, Edges, Transfers & Readiness Overview
+bopRouter.get("/api/production/projects/:id/executions", (req, res) => {
+      try {
+        const { id } = req.params;
+        ensureCanonicalWotsAndExecutions(id, db);
+        const wots = db
+          .prepare(`SELECT * FROM work_order_tickets WHERE project_id = ? ORDER BY created_at ASC, lot_number ASC`)
+          .all(id);
+        const executions = db
+          .prepare(
+            `SELECT oe.*, bp.process_name, bp.step_sequence, bp.station_id, wot.wot_number, wot.is_tail
+             FROM operation_executions oe
+             JOIN bill_of_processes bp ON bp.id = oe.bop_id
+             JOIN work_order_tickets wot ON wot.id = oe.wot_id
+             WHERE oe.project_id = ?
+             ORDER BY bp.step_sequence ASC, wot.created_at ASC`
+          )
+          .all(id);
+        const edges = db
+          .prepare(
+            `SELECT e.*, fb.process_name as from_process_name, tb.process_name as to_process_name
+             FROM bop_dependency_edges e
+             JOIN bill_of_processes fb ON fb.id = e.from_bop_id
+             JOIN bill_of_processes tb ON tb.id = e.to_bop_id
+             WHERE e.project_id = ?`
+          )
+          .all(id);
+        const transfers = db
+          .prepare(
+            `SELECT * FROM wip_transfer_events WHERE project_id = ? ORDER BY created_at DESC LIMIT 200`
+          )
+          .all(id);
+
+        const readinessMap: Record<string, any> = {};
+        for (const ex of executions as any[]) {
+          if (ex.status === "QUEUED" || ex.status === "PAUSED") {
+            readinessMap[ex.id] = evaluateExecutionStartReadiness(
+              { project_id: id, bop_id: ex.bop_id, wot_id: ex.wot_id },
+              db
+            );
+          }
+        }
+
+        res.json({
+          ok: true,
+          project_id: id,
+          wots,
+          executions,
+          edges,
+          transfers,
+          readiness: readinessMap,
+        });
+      } catch (err: any) {
+        if (err instanceof ProductionExecutionError) {
+          return res.status(err.status).json({ error: err.message, code: err.code, details: err.details });
+        }
+        res.status(500).json({ error: err.message });
+      }
+    });
+
+bopRouter.post("/api/production/projects/:id/executions/start", requireRole(["PRODUCTION", "PPIC", "ENGINEERING", "FC", "ADMIN", "SUPERADMIN"]), (req, res) => {
+      try {
+        const { id } = req.params;
+        const { bop_id, wot_id, machine_id, operator_ids, command_id } = req.body || {};
+        if (!bop_id || !wot_id) {
+          return res.status(400).json({ error: "bop_id and wot_id are required." });
+        }
+        const actor = getActor(req) || "OPERATOR";
+        const result = startOperationExecution(
+          {
+            project_id: id,
+            bop_id,
+            wot_id,
+            actor,
+            machine_id,
+            operator_ids,
+            command_id: command_id || (req.headers["idempotency-key"] as string),
+          },
+          db
+        );
+        emitProductionUpdate("OPERATION_EXECUTION_STARTED", { project_id: id, bop_id, wot_id });
+        res.json(result);
+      } catch (err: any) {
+        if (err instanceof IdempotencyConflictError) {
+          return res.status(409).json({ error: err.message, code: err.code });
+        }
+        if (err instanceof ProductionExecutionError) {
+          return res.status(err.status).json({ error: err.message, code: err.code, details: err.details });
+        }
+        res.status(500).json({ error: err.message });
+      }
+    });
+
+bopRouter.post("/api/production/projects/:id/executions/output", requireRole(["PRODUCTION", "PPIC", "QC", "ENGINEERING", "FC", "ADMIN", "SUPERADMIN"]), (req, res) => {
+      try {
+        const { id } = req.params;
+        const {
+          bop_id,
+          wot_id,
+          delta_good_qty,
+          delta_scrap_qty,
+          delta_rework_qty,
+          auto_transfer_to_bop_id,
+          auto_transfer_all_downstream,
+          notes,
+          command_id,
+        } = req.body || {};
+        if (!bop_id || !wot_id) {
+          return res.status(400).json({ error: "bop_id and wot_id are required." });
+        }
+        const actor = getActor(req) || "OPERATOR";
+        const result = recordOperationOutput(
+          {
+            project_id: id,
+            bop_id,
+            wot_id,
+            delta_good_qty: Number(delta_good_qty || 0),
+            delta_scrap_qty: Number(delta_scrap_qty || 0),
+            delta_rework_qty: Number(delta_rework_qty || 0),
+            actor,
+            auto_transfer_to_bop_id,
+            auto_transfer_all_downstream: Boolean(auto_transfer_all_downstream),
+            notes,
+            command_id: command_id || (req.headers["idempotency-key"] as string),
+          },
+          db
+        );
+        emitProductionUpdate("OPERATION_OUTPUT_RECORDED", { project_id: id, bop_id, wot_id });
+        res.json(result);
+      } catch (err: any) {
+        if (err instanceof IdempotencyConflictError) {
+          return res.status(409).json({ error: err.message, code: err.code });
+        }
+        if (err instanceof ProductionExecutionError) {
+          return res.status(err.status).json({ error: err.message, code: err.code, details: err.details });
+        }
+        res.status(500).json({ error: err.message });
+      }
+    });
+
+bopRouter.post("/api/production/projects/:id/executions/qc", requireRole(["QC", "QA", "PRODUCTION", "FC", "ADMIN", "SUPERADMIN"]), (req, res) => {
+      try {
+        const { id } = req.params;
+        const { bop_id, wot_id, disposition, notes, command_id } = req.body || {};
+        if (!bop_id || !wot_id || !disposition) {
+          return res.status(400).json({ error: "bop_id, wot_id, and disposition are required." });
+        }
+        const actor = getActor(req) || "QC_INSPECTOR";
+        const result = recordOperationQcDisposition(
+          {
+            project_id: id,
+            bop_id,
+            wot_id,
+            disposition: String(disposition).toUpperCase() as any,
+            actor,
+            notes,
+            command_id: command_id || (req.headers["idempotency-key"] as string),
+          },
+          db
+        );
+        emitProductionUpdate("OPERATION_QC_UPDATED", { project_id: id, bop_id, wot_id, disposition });
+        res.json(result);
+      } catch (err: any) {
+        if (err instanceof IdempotencyConflictError) {
+          return res.status(409).json({ error: err.message, code: err.code });
+        }
+        if (err instanceof ProductionExecutionError) {
+          return res.status(err.status).json({ error: err.message, code: err.code, details: err.details });
+        }
+        res.status(500).json({ error: err.message });
+      }
+    });
+
+bopRouter.post("/api/production/projects/:id/executions/transfer", requireRole(["PRODUCTION", "PPIC", "QC", "ENGINEERING", "FC", "ADMIN", "SUPERADMIN"]), (req, res) => {
+      try {
+        const { id } = req.params;
+        const { wot_id, from_bop_id, to_bop_id, transfer_qty, notes, command_id } = req.body || {};
+        if (!wot_id || !from_bop_id || !to_bop_id) {
+          return res.status(400).json({ error: "wot_id, from_bop_id, and to_bop_id are required." });
+        }
+        const actor = getActor(req) || "OPERATOR";
+        const result = confirmWipTransfer(
+          {
+            project_id: id,
+            wot_id,
+            from_bop_id,
+            to_bop_id,
+            transfer_qty: transfer_qty !== undefined ? Number(transfer_qty) : undefined,
+            actor,
+            notes,
+            command_id: command_id || (req.headers["idempotency-key"] as string),
+          },
+          db
+        );
+        emitProductionUpdate("WIP_TRANSFER_CONFIRMED", { project_id: id, wot_id, from_bop_id, to_bop_id });
+        res.json(result);
+      } catch (err: any) {
+        if (err instanceof IdempotencyConflictError) {
+          return res.status(409).json({ error: err.message, code: err.code });
+        }
+        if (err instanceof ProductionExecutionError) {
+          return res.status(err.status).json({ error: err.message, code: err.code, details: err.details });
+        }
+        res.status(500).json({ error: err.message });
+      }
+    });
+
+bopRouter.post("/api/production/projects/:id/executions/pause", requireRole(["PRODUCTION", "PPIC", "ENGINEERING", "FC", "ADMIN", "SUPERADMIN"]), (req, res) => {
+      try {
+        const { id } = req.params;
+        const { bop_id, wot_id, reason } = req.body || {};
+        if (!bop_id || !wot_id) {
+          return res.status(400).json({ error: "bop_id and wot_id are required." });
+        }
+        const actor = getActor(req) || "OPERATOR";
+        const result = pauseOrReleaseOperationExecution(
+          { project_id: id, bop_id, wot_id, actor, reason },
+          db
+        );
+        emitProductionUpdate("OPERATION_EXECUTION_PAUSED", { project_id: id, bop_id, wot_id });
+        res.json(result);
+      } catch (err: any) {
+        if (err instanceof ProductionExecutionError) {
+          return res.status(err.status).json({ error: err.message, code: err.code, details: err.details });
+        }
+        res.status(500).json({ error: err.message });
+      }
+    });
+
+bopRouter.put("/api/production/bop-edges/:edgeId", requireRole(["ENGINEERING", "PPIC", "PRODUCTION", "FC", "ADMIN", "SUPERADMIN"]), (req, res) => {
+      try {
+        const { edgeId } = req.params;
+        const { transfer_mode, fixed_batch_qty, allow_tail_flush } = req.body || {};
+        const edge = db.prepare(`SELECT * FROM bop_dependency_edges WHERE id = ?`).get(edgeId) as any;
+        if (!edge) return res.status(404).json({ error: "BOP dependency edge not found." });
+
+        const mode = String(transfer_mode || edge.transfer_mode || "FULL_WOT").toUpperCase();
+        if (!["FULL_WOT", "PIECE_FLOW", "FIXED_BATCH"].includes(mode)) {
+          return res.status(400).json({ error: "transfer_mode must be FULL_WOT, PIECE_FLOW, or FIXED_BATCH." });
+        }
+        const batchQty = mode === "FIXED_BATCH" ? Math.max(1, Number(fixed_batch_qty || 1)) : null;
+        const tailFlush = allow_tail_flush === false || allow_tail_flush === 0 ? 0 : 1;
+
+        db.transaction(() => {
+          db.prepare(
+            `UPDATE bop_dependency_edges
+             SET transfer_mode = ?, fixed_batch_qty = ?, allow_tail_flush = ?, updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?`
+          ).run(mode, batchQty, tailFlush, edgeId);
+
+          db.prepare(
+            `UPDATE bill_of_processes
+             SET transfer_mode = ?, transfer_batch_qty = ?
+             WHERE id = ?`
+          ).run(mode, batchQty || 1, edge.to_bop_id);
+        })();
+
+        const updated = db.prepare(`SELECT * FROM bop_dependency_edges WHERE id = ?`).get(edgeId);
+        res.json({ ok: true, edge: updated });
       } catch (err: any) {
         res.status(500).json({ error: err.message });
       }
@@ -1110,7 +1389,7 @@ bopRouter.patch("/api/production/bop/:id", requireRole(["PRODUCTION", "PPIC", "E
 
         const updated = db.prepare("SELECT * FROM bill_of_processes WHERE id = ?").get(id);
         try {
-          syncCollectionToFirestore("bill_of_processes", id, updated);
+          syncCollectionToCloud("bill_of_processes", id, updated);
         } catch (syncErr) {}
         res.json({ success: true, data: updated });
       } catch (err: any) {
@@ -1459,7 +1738,7 @@ bopRouter.put("/api/production/bop/:id/station", requireRole(["PRODUCTION", "PPI
 
         const updated = db.prepare("SELECT * FROM bill_of_processes WHERE id = ?").get(id);
         try {
-          syncCollectionToFirestore("bill_of_processes", id, updated);
+          syncCollectionToCloud("bill_of_processes", id, updated);
         } catch (syncErr) {}
 
         res.json({ success: true, data: updated });
@@ -1654,7 +1933,7 @@ bopRouter.post("/api/production/bop/:id/increment-lot", requireRole(["PRODUCTION
 
         const created = db.prepare("SELECT * FROM project_stations WHERE id = ?").get(stationId);
         try {
-          syncCollectionToFirestore("project_stations", stationId, created);
+          syncCollectionToCloud("project_stations", stationId, created);
         } catch (e) {}
 
         res.json({ ok: true, success: true, station: created });
@@ -1733,7 +2012,7 @@ bopRouter.post("/api/production/bop/:id/increment-lot", requireRole(["PRODUCTION
 
         const updated = db.prepare("SELECT * FROM project_stations WHERE id = ?").get(stationId);
         try {
-          syncCollectionToFirestore("project_stations", stationId, updated);
+          syncCollectionToCloud("project_stations", stationId, updated);
         } catch (e) {}
 
         res.json({ ok: true, success: true, station: updated });
@@ -1781,7 +2060,7 @@ bopRouter.post("/api/production/bop/:id/increment-lot", requireRole(["PRODUCTION
         })();
 
         try {
-          deleteDocFromFirestore("project_stations", stationId);
+          deleteDocFromCloud("project_stations", stationId);
         } catch (e) {}
 
         res.json({ ok: true, success: true, message: "Station deleted successfully" });
@@ -1819,7 +2098,7 @@ bopRouter.post("/api/production/bop/:id/increment-lot", requireRole(["PRODUCTION
 
         for (const st of existingStations) {
           try {
-            deleteDocFromFirestore("project_stations", st.id);
+            deleteDocFromCloud("project_stations", st.id);
           } catch (e) {}
         }
 

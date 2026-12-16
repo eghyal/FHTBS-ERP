@@ -649,23 +649,74 @@ export default function Warehouse() {
     if (!selectedItem || !consumeQty) return;
     setIsSubmitting(true);
     try {
-      const endpoint =
-        transactionDirection === "RETURN"
-          ? "/api/inventory/return"
-          : "/api/inventory/consume";
-      const res = await apiFetch(
-        endpoint,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            item_id: selectedItem.id,
-            qty: Number(consumeQty),
-            project_id: selectedProject || null,
-            recorded_by: recordedBy || user?.username || "WAREHOUSE_STAFF",
-          }),
-        },
-        user?.username
-      );
+      const qtyNum = Number(consumeQty);
+      const actorName = recordedBy || user?.username || "WAREHOUSE_STAFF";
+      const commandId =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `WH-CMD-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+      let res: any;
+      if (selectedProject) {
+        if (transactionDirection === "RETURN") {
+          res = await apiFetch(
+            "/api/warehouse/project-material-returns",
+            {
+              method: "POST",
+              body: JSON.stringify({
+                project_id: selectedProject,
+                terminal_id: "WH-TERM-MAIN",
+                command_id: commandId,
+                item_id: selectedItem.id,
+                qty: qtyNum,
+                uom: selectedItem.uom || "PCS",
+                notes: `Terminal Return by ${actorName}`,
+              }),
+            },
+            user?.username
+          );
+        } else {
+          res = await apiFetch(
+            "/api/warehouse/project-material-issues",
+            {
+              method: "POST",
+              body: JSON.stringify({
+                project_id: selectedProject,
+                terminal_id: "WH-TERM-MAIN",
+                command_id: commandId,
+                lines: [
+                  {
+                    item_id: selectedItem.id,
+                    qty: qtyNum,
+                    uom: selectedItem.uom || "PCS",
+                  },
+                ],
+                notes: `Terminal Physical Handoff by ${actorName}`,
+              }),
+            },
+            user?.username
+          );
+        }
+      } else {
+        const endpoint =
+          transactionDirection === "RETURN"
+            ? "/api/inventory/return"
+            : "/api/inventory/consume";
+        res = await apiFetch(
+          endpoint,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              item_id: selectedItem.id,
+              qty: qtyNum,
+              project_id: null,
+              recorded_by: actorName,
+            }),
+          },
+          user?.username
+        );
+      }
+
       if (res.ok) {
         setConsumeStep("SUCCESS");
         fetchInventory();
@@ -677,17 +728,22 @@ export default function Warehouse() {
           );
         }
         showToast(
-          `Item ${
-            transactionDirection === "RETURN" ? "returned" : "consumed"
-          } successfully`,
+          selectedProject
+            ? transactionDirection === "RETURN"
+              ? "Material returned from Shop Floor Ledger to Warehouse stock"
+              : "Physical handoff confirmed — Material credited to Shop Floor Ready Ledger"
+            : `Item ${
+                transactionDirection === "RETURN" ? "returned" : "consumed"
+              } successfully`,
           "success"
         );
       } else {
         showToast(
           res.error ||
+            res.data?.error ||
             `Failed to ${
-              transactionDirection === "RETURN" ? "return" : "consume"
-            } item. Check stock level.`,
+              transactionDirection === "RETURN" ? "return" : "issue"
+            } item. Check stock / QA status / BOM quota.`,
           "error"
         );
       }
@@ -695,7 +751,7 @@ export default function Warehouse() {
       console.error(err);
       showToast(
         `Error ${
-          transactionDirection === "RETURN" ? "returning" : "consuming"
+          transactionDirection === "RETURN" ? "returning" : "issuing"
         } item`,
         "error"
       );

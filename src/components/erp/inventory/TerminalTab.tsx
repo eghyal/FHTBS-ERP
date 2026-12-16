@@ -617,11 +617,15 @@ export const WarehouseTerminalTab: React.FC<WarehouseTerminalTabProps> = ({
                                   !recordedBy.trim() ||
                                   (isWithdraw && Boolean(selectedProject) && (isUnallocatedProjectItem || isExceedingSpkLimit || isSpkQuotaFulfilled));
 
-                                let buttonText = "Execute Checkout";
+                                let buttonText = selectedProject
+                                  ? "Confirm Physical Issue → Floor Ledger"
+                                  : "Execute Checkout";
                                 if (isSubmitting) {
                                   buttonText = "Processing Transaction...";
                                 } else if (transactionDirection === "RETURN") {
-                                  buttonText = "Execute Return";
+                                  buttonText = selectedProject
+                                    ? "Confirm Return Floor → Warehouse"
+                                    : "Execute Return";
                                 } else if (isUnallocatedProjectItem) {
                                   buttonText = "Item Not in Project BOM (Blocked)";
                                 } else if (isSpkQuotaFulfilled) {
@@ -632,9 +636,15 @@ export const WarehouseTerminalTab: React.FC<WarehouseTerminalTabProps> = ({
 
                                 return (
                                   <div className="pt-4 space-y-2">
+                                    {selectedProject && transactionDirection === "WITHDRAW" && (
+                                      <p className="text-[11px] font-mono text-stone-500">
+                                        Terminal ISSUE_TO_PROJECT: Potong stok gudang &amp; langsung kreditkan ke saldo Shop Floor Ready proyek.
+                                      </p>
+                                    )}
                                     <button
                                       onClick={handleConsume}
                                       disabled={isButtonDisabled}
+                                      data-testid="terminal_confirm_issue_button"
                                       className="w-full py-4 bg-stone-900 border border-stone-900 text-white rounded-xl font-bold text-sm uppercase tracking-wider hover:bg-stone-800 transition-all active:scale-[0.99] disabled:opacity-30 disabled:pointer-events-none shadow-2xs"
                                     >
                                       {buttonText}

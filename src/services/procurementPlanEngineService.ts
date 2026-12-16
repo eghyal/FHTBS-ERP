@@ -27,6 +27,20 @@ import {
   type LotSizingPolicy,
 } from "../utils/procurementCalculator.ts";
 import { evaluatePpicTaktAndCapacity } from "../utils/taktTimeCalculator.ts";
+import {
+  buildWotsFromOrder,
+  partitionWotsIntoContiguousGroups,
+} from "../domain/manufacturing/wot.ts";
+import {
+  allocateByWeightsMinor,
+  fromMinorUnits,
+  toMinorUnits,
+} from "../domain/manufacturing/quantity.ts";
+import { getTodayJakartaIso } from "../domain/manufacturing/calendar.ts";
+import {
+  computeProjectPlanningInputHash,
+  getLatestScheduleVersionV2,
+} from "./production/productionSchedulerV2.ts";
 
 
 export const PROCUREMENT_PLAN_ROLES = [
@@ -367,6 +381,8 @@ export function ensureProcurementPlanSchema() {
   safeAddColumn("procurement_plans", "is_budget_final INTEGER DEFAULT 1");
   safeAddColumn("procurement_plans", "ssot_migrated_at TEXT");
   safeAddColumn("procurement_plans", "pre_migration_snapshot_json TEXT");
+  safeAddColumn("procurement_plans", "schedule_version_id TEXT");
+  safeAddColumn("procurement_plans", "input_hash TEXT");
 
   // Automatically reset any legacy Warehouse/Finance Sweetspot plans to 0
   // and unlock their PR items back to the active queue for the Manufacturing Wave engine
@@ -3075,7 +3091,7 @@ export function buildManufacturingWaveSimulation(params: {
   } = resolveProjectManufacturingContext(params.project_id);
 
   const qcBufferDays = resolveQcBufferDays(bufferDays);
-  const todayIsoSim = new Date().toISOString().split("T")[0];
+  const todayIsoSim = getTodayJakartaIso();
   const formatWaveShortDate = (iso?: string | null) => {
     if (!iso) return "—";
     const clean = String(iso).slice(0, 10);
@@ -3086,11 +3102,33 @@ export function buildManufacturingWaveSimulation(params: {
     return `${parts[2]} ${months[mIdx]}`;
   };
 
-  const totalWotLots = Math.max(1, masterSchedule.total_wot_lots);
+  // Canonical WOTs with explicit tail tracking (e.g. Q=25, L=10 -> [10, 10, 5 (isTail)])
+  const canonicalWots = buildWotsFromOrder(
+    masterSchedule.target_order_qty,
+    masterSchedule.master_lot_size,
+    { projectCode: project.resolved_spk_number || project.spk_number || project.id },
+  );
+  const totalWotLots = Math.max(1, canonicalWots.length);
+
+  // Pull Scheduler V2 version & input hash for tight finite-capacity date correlation
+  const latestScheduleV2 = getLatestScheduleVersionV2(project.id || params.project_id);
+  const currentInputHash = computeProjectPlanningInputHash(project.id || params.project_id);
+  const schedOpByBopAndWotSeq = new Map<string, any>();
+  if (latestScheduleV2?.operations) {
+    for (const op of latestScheduleV2.operations) {
+      schedOpByBopAndWotSeq.set(`${op.bop_id}::${op.wot_sequence}`, op);
+    }
+  }
 
   const maxLeadTimeForProject = items.length > 0
     ? Math.max(...items.map((it) => Number(it.lead_time_days || 4)))
     : 4;
+  const approxOrderValue = Math.round(
+    items.reduce((sum, it) => sum + Number(it.qty || 0) * Number(it.unit_price || 0), 0),
+  );
+  const hasMoqItems = items.some(
+    (it) => Number(it.moq || 1) > 1 || Number(it.order_multiple || 1) > 1,
+  );
 
   const optimalWavePlan = suggestOptimalWaveCount({
     projectQty: masterSchedule.target_order_qty,
@@ -3098,6 +3136,9 @@ export function buildManufacturingWaveSimulation(params: {
     totalLeadTimeDays: maxLeadTimeForProject,
     stationCount: stationClusters.length,
     bomItemsCount: items.length,
+    hasMoqConstraints: hasMoqItems,
+    totalEstimatedOrderValue: approxOrderValue,
+    productionHorizonDays: masterSchedule.production_horizon_days,
     workingDaysUntilNeed: workingDaysBetweenIso(
       todayIsoSim,
       masterSchedule.master_start_date,
@@ -3117,21 +3158,24 @@ export function buildManufacturingWaveSimulation(params: {
     ),
   );
 
-  // Number of WOT batch groups when splitting across WOT production lots
-  const wotBatchGroupsCount =
+  const requestedGroupCount =
     strategyMode === "BOP_PROCESS_SEQUENCE"
       ? 1
-      : Math.max(1, Math.ceil(totalWotLots / wotLotsPerWave));
+      : params.wot_lots_per_wave
+        ? Math.max(1, Math.ceil(totalWotLots / wotLotsPerWave))
+        : optimalWaves;
+
+  // Deterministic K-group partition (e.g. N=5, K=4 -> [2, 1, 1, 1] preserving exact tail weights)
+  const wotReleaseGroups = partitionWotsIntoContiguousGroups(
+    canonicalWots,
+    requestedGroupCount,
+  );
+  const wotBatchGroupsCount = Math.max(1, wotReleaseGroups.length);
 
   const totalLotQty = Number(
     items.reduce((sum, it) => sum + Number(it.qty || 0), 0).toFixed(4),
   );
-  const totalEstimatedBudget = Math.round(
-    items.reduce(
-      (sum, it) => sum + Number(it.qty || 0) * Number(it.unit_price || 0),
-      0,
-    ),
-  );
+  const totalEstimatedBudget = approxOrderValue;
 
   interface ManufacturingWaveBucket {
     stageKey: string;
@@ -3380,44 +3424,31 @@ export function buildManufacturingWaveSimulation(params: {
       );
       remainingForItem = Number((remainingForItem - processStageQty).toFixed(4));
 
-      const effectiveBatchesForThisItem =
+      const effectiveGroups =
         strategyMode === "BOP_PROCESS_SEQUENCE" ||
         (isIntegerQty && processStageQty < wotBatchGroupsCount)
-          ? 1
-          : wotBatchGroupsCount;
+          ? partitionWotsIntoContiguousGroups(canonicalWots, 1)
+          : wotReleaseGroups;
 
-      let remStageQty = processStageQty;
+      const groupWeights = effectiveGroups.map((g) => g.totalTargetMinor);
+      const stageMinor = toMinorUnits(processStageQty, item.uom);
+      const groupMinors = allocateByWeightsMinor(stageMinor, groupWeights);
 
-      for (let bIdx = 0; bIdx < effectiveBatchesForThisItem; bIdx++) {
-        const isLastBatch = bIdx === effectiveBatchesForThisItem - 1;
-        const wotLotStart =
-          effectiveBatchesForThisItem === 1
-            ? 1
-            : bIdx * wotLotsPerWave + 1;
-        const wotLotEnd =
-          effectiveBatchesForThisItem === 1
-            ? totalWotLots
-            : Math.min(totalWotLots, (bIdx + 1) * wotLotsPerWave);
-        const lotNumsCovered: number[] = [];
-        for (let lNum = wotLotStart; lNum <= wotLotEnd; lNum++) {
-          lotNumsCovered.push(lNum);
-        }
-        const lotsInThisBatch = Math.max(1, wotLotEnd - wotLotStart + 1);
-        const batchRatio =
-          effectiveBatchesForThisItem === 1
-            ? 1
-            : lotsInThisBatch / totalWotLots;
-
-        let batchQty = isLastBatch
-          ? remStageQty
-          : isIntegerQty
-            ? Math.max(1, Math.round(processStageQty * batchRatio))
-            : Number((processStageQty * batchRatio).toFixed(4));
-
-        batchQty = Math.min(remStageQty, batchQty);
+      for (let bIdx = 0; bIdx < effectiveGroups.length; bIdx++) {
+        const grp = effectiveGroups[bIdx];
+        const batchQty = fromMinorUnits(groupMinors[bIdx] || 0, item.uom);
         if (batchQty <= 0.0001) continue;
-        remStageQty = Number((remStageQty - batchQty).toFixed(4));
 
+        const wotLotStart = grp.wots[0]?.sequence || 1;
+        const wotLotEnd = grp.wots[grp.wots.length - 1]?.sequence || wotLotStart;
+        const lotNumsCovered = grp.wots.map((w) => w.sequence);
+        const batchRatio =
+          masterSchedule.target_order_qty > 0
+            ? Number((grp.totalTargetQty / masterSchedule.target_order_qty).toFixed(4))
+            : Number((grp.wots.length / totalWotLots).toFixed(4));
+
+        // Prefer exact finite-capacity Scheduler V2 operation need date if available
+        const schedMatch = schedOpByBopAndWotSeq.get(`${pAlloc.bop_step_id}::${wotLotStart}`);
         const wotBatchOffsetDays = Math.round(
           (wotLotStart - 1) * masterSchedule.wot_cadence_days,
         );
@@ -3429,10 +3460,13 @@ export function buildManufacturingWaveSimulation(params: {
             ? 1
             : 0;
 
-        const batchNeedDate = addDaysIso(
-          pAlloc.station_start_date,
-          wotBatchOffsetDays + supportingDelayDays,
-        );
+        const baseNeedDate = schedMatch?.planned_start_date
+          ? String(schedMatch.planned_start_date).slice(0, 10)
+          : addDaysIso(pAlloc.station_start_date, wotBatchOffsetDays);
+
+        const batchNeedDate = supportingDelayDays > 0
+          ? addDaysIso(baseNeedDate, supportingDelayDays)
+          : baseNeedDate;
 
         // Pre-compute backward order-release date so we group by buyer Order Window + Supplier + Batch
         const itemSchedPreview = resolveClampedItemDeliveryDate({
@@ -3454,10 +3488,6 @@ export function buildManufacturingWaveSimulation(params: {
         const supplierDisplay =
           item.preferred_supplier_name || "Preferred Supplier";
 
-        // Group waves primarily around purchasing preparation:
-        // - BOP_STAGE_AND_WOT_LOT ("Material Window & WOT Batch"): Release Week + Supplier + WOT Batch
-        // - WOT_BATCH_CADENCE ("Supplier-Consolidated Release"): Release Week + Supplier across batches
-        // - BOP_PROCESS_SEQUENCE ("JIT BOP Process Need"): Floor Need Week + Supplier + Criticality
         const stageKey =
           strategyMode === "WOT_BATCH_CADENCE"
             ? `SUP-REL-${releaseCohortIso}-SUP-${supplierKey}-${prioritySubStage}`
@@ -3465,16 +3495,13 @@ export function buildManufacturingWaveSimulation(params: {
               ? `JIT-NEED-${floorNeedCohortIso}-SUP-${supplierKey}-${prioritySubStage}`
               : `MAT-WIN-${releaseCohortIso}-SUP-${supplierKey}-WOT-${bIdx + 1}-${prioritySubStage}`;
 
-        const wotUnitsCovered = Math.min(
-          masterSchedule.target_order_qty,
-          lotsInThisBatch * masterSchedule.master_lot_size,
-        );
+        const wotUnitsCovered = grp.totalTargetQty;
         const wotLotRangeLabel =
           totalWotLots === 1
             ? `WOT Lot 1/1 (${masterSchedule.target_order_qty} pcs)`
             : wotLotStart === wotLotEnd
-              ? `WOT Lot #${wotLotStart}/${totalWotLots} (${wotUnitsCovered} pcs)`
-              : `WOT Lot #${wotLotStart}–#${wotLotEnd} of ${totalWotLots} (${wotUnitsCovered} pcs)`;
+              ? `WOT Lot #${wotLotStart}/${totalWotLots} (${wotUnitsCovered} pcs${grp.hasTail ? " · Tail" : ""})`
+              : `WOT Lot #${wotLotStart}–#${wotLotEnd} of ${totalWotLots} (${wotUnitsCovered} pcs${grp.hasTail ? " · incl. Tail" : ""})`;
 
         const cardPct = Math.round((item.process_allocation_fraction || 1) * 100);
         const lotSplitLabel = pAlloc.product_node_name
@@ -3493,7 +3520,7 @@ export function buildManufacturingWaveSimulation(params: {
             wot_lot_start: wotLotStart,
             wot_lot_end: wotLotEnd,
             wot_lot_range: wotLotRangeLabel,
-            wot_batch_ratio: Number(batchRatio.toFixed(4)),
+            wot_batch_ratio: batchRatio,
             earliest_order_date: itemSchedPreview.target_order_date,
             production_need_date: batchNeedDate,
             supplier_id: item.preferred_supplier_id || null,
@@ -3527,6 +3554,68 @@ export function buildManufacturingWaveSimulation(params: {
       }
       return a.supplier_name.localeCompare(b.supplier_name);
     });
+
+  // Cross-bucket MOQ / order-multiple surplus carry-forward across chronological waves!
+  // Prevents buying MOQ multiple times when earlier wave's MOQ surplus covers later waves.
+  const moqCarryForwardPool = new Map<string, { minor: number; firstBucketItem: any | null }>();
+  for (const bucket of sortedBuckets) {
+    const survivingItems: any[] = [];
+    for (const bItem of bucket.items) {
+      const carryKey = `${bItem.item_id}::${bItem.preferred_supplier_id || "DEFAULT"}`;
+      const uomClass = resolveUomClass(bItem.uom, bItem.uom_class);
+      const rawNetNeed = Math.max(0, Number(bItem.net_required_qty ?? bItem.allocated_wave_qty ?? 0));
+      const rawNetMinor = toMinorUnits(rawNetNeed, bItem.uom);
+
+      const pool = moqCarryForwardPool.get(carryKey) || { minor: 0, firstBucketItem: null };
+      const absorbedMinor = Math.min(rawNetMinor, pool.minor);
+      pool.minor = Math.max(0, pool.minor - absorbedMinor);
+      const remainingNetMinor = Math.max(0, rawNetMinor - absorbedMinor);
+      const remainingNetQty = fromMinorUnits(remainingNetMinor, bItem.uom);
+
+      if (remainingNetMinor <= 0) {
+        // Fully covered by MOQ/lot-sizing surplus carried forward from an earlier wave!
+        if (pool.firstBucketItem) {
+          pool.firstBucketItem.moq_surplus_qty = Number(
+            Math.max(0, fromMinorUnits(pool.minor, bItem.uom)).toFixed(4),
+          );
+          pool.firstBucketItem.carry_forward_covered_notes = [
+            ...(pool.firstBucketItem.carry_forward_covered_notes || []),
+            `Covers ${rawNetNeed} ${bItem.uom} for ${bucket.wot_lot_range}`,
+          ];
+        }
+        moqCarryForwardPool.set(carryKey, pool);
+        continue;
+      }
+
+      const lotRes = applyLotSizingRule({
+        netQtyRaw: remainingNetQty,
+        policy: bItem.lot_sizing_policy,
+        moqRaw: bItem.moq,
+        orderMultipleRaw: bItem.order_multiple,
+        fixedLotQtyRaw: bItem.fixed_lot_qty,
+      });
+      const roundedOrd = roundQtyByUom(lotRes.orderedQty, uomClass);
+      const ordMinor = toMinorUnits(roundedOrd, bItem.uom);
+      const generatedSurplusMinor = Math.max(0, ordMinor - remainingNetMinor);
+      pool.minor += generatedSurplusMinor;
+      pool.firstBucketItem = bItem;
+      moqCarryForwardPool.set(carryKey, pool);
+
+      bItem.carry_forward_in_qty = fromMinorUnits(absorbedMinor, bItem.uom);
+      bItem.net_required_qty = roundQtyByUom(remainingNetQty, uomClass);
+      bItem.allocated_wave_qty = roundedOrd;
+      bItem.moq_surplus_qty = fromMinorUnits(pool.minor, bItem.uom);
+      bItem.carry_forward_surplus_qty = fromMinorUnits(generatedSurplusMinor, bItem.uom);
+      bItem.subtotal_cost = bItem.is_rfq ? 0 : Math.round(roundedOrd * Number(bItem.unit_price || 0));
+      survivingItems.push(bItem);
+    }
+    bucket.items = survivingItems;
+  }
+
+  // Filter out any wave buckets whose items were 100% absorbed by earlier MOQ carry-forward (preserving at least 1 if all empty below)
+  const activeBuckets = sortedBuckets.filter((b) => b.items.length > 0);
+  sortedBuckets.length = 0;
+  sortedBuckets.push(...activeBuckets);
 
   // If project has no items allocated yet, generate baseline material prep windows across the project timeline
   if (sortedBuckets.length === 0) {
@@ -3905,12 +3994,27 @@ export function buildManufacturingWaveSimulation(params: {
     wo_end_date: masterSchedule.master_end_date,
     target_order_qty: masterSchedule.target_order_qty,
     master_lot_size: masterSchedule.master_lot_size,
-    total_wot_lots: masterSchedule.total_wot_lots,
+    total_wot_lots: totalWotLots,
+    release_groups_count: wotReleaseGroups.length,
+    release_groups: wotReleaseGroups.map((g) => ({
+      group_number: g.groupNumber,
+      wot_range: g.wotRangeLabel,
+      target_qty: g.totalTargetQty,
+      has_tail: g.hasTail,
+      wots: g.wots.map((w) => ({
+        wot_number: w.wotNumber,
+        sequence: w.sequence,
+        target_qty: w.targetQty,
+        is_tail: w.isTail,
+      })),
+    })),
     wot_lots_per_wave: wotLotsPerWave,
     shift_hours: masterSchedule.shift_hours,
     factory_factor: masterSchedule.factory_factor,
     wot_cadence_days: masterSchedule.wot_cadence_days,
     production_horizon_days: masterSchedule.production_horizon_days,
+    schedule_version_id: latestScheduleV2?.id || null,
+    input_hash: currentInputHash,
     bop_steps_count: bopSteps.length,
     station_clusters_count: stationClusters.length,
     station_clusters: stationClusters,
@@ -3938,7 +4042,10 @@ export function buildManufacturingWaveSimulation(params: {
     core_items_count: totalCoreItems,
     supporting_items_count: totalSupportingItems,
     total_lot_qty: totalLotQty,
-    total_estimated_budget: totalEstimatedBudget,
+    total_estimated_budget: finalizedWaves.reduce(
+      (s, w) => s + Number(w.estimated_cost || 0),
+      0,
+    ),
     rfq_items_count: Array.from(
       new Set(sortedItems.filter((it) => it.is_rfq || Number(it.unit_price || 0) <= 0).map((it) => it.item_id)),
     ).length,
@@ -4657,6 +4764,9 @@ export function syncPlanWavesWithMasterDatesByPlanId(
             ),
           );
 
+    const latestSchedV2 = getLatestScheduleVersionV2(plan.project_id);
+    const refreshedInputHash = computeProjectPlanningInputHash(plan.project_id);
+
     db.prepare(
       `UPDATE procurement_plans
        SET wave_interval_days = ?,
@@ -4664,6 +4774,8 @@ export function syncPlanWavesWithMasterDatesByPlanId(
            total_wot_lots = ?,
            shift_hours = ?,
            factory_factor = ?,
+           schedule_version_id = COALESCE(?, schedule_version_id),
+           input_hash = ?,
            updated_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
     ).run(
@@ -4672,6 +4784,8 @@ export function syncPlanWavesWithMasterDatesByPlanId(
       masterSchedule.total_wot_lots,
       masterSchedule.shift_hours,
       masterSchedule.factory_factor,
+      latestSchedV2?.id || null,
+      refreshedInputHash,
       planId,
     );
   })();

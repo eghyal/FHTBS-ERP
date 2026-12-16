@@ -3,7 +3,7 @@ import db from "../../db/database.ts";
 import { requireRole, getActor } from "../../middleware/auth.ts";
 import { isValidDailyAuthKey } from "../../utils/auth.ts";
 import { logAudit } from "../../utils/audit.ts";
-import { syncCollectionToFirestore } from "../../db/firebaseSync.ts";
+import { syncCollectionToCloud } from "../../db/cloudSync.ts";
 import {
   getNextProjectSequence,
   generateSmartProjectId,
@@ -648,14 +648,14 @@ export function registerLifecycleNtpRoutes(router: Router) {
 
         try {
           const projectRow = db.prepare("SELECT * FROM projects WHERE id = ?").get(projectId) as any;
-          if (projectRow) syncCollectionToFirestore("projects", projectId, projectRow);
+          if (projectRow) syncCollectionToCloud("projects", projectId, projectRow);
           const spkRow = db.prepare("SELECT * FROM spks WHERE id = ?").get(spkId) as any;
-          if (spkRow) syncCollectionToFirestore("spks", spkId, spkRow);
+          if (spkRow) syncCollectionToCloud("spks", spkId, spkRow);
           const ntpRow = db.prepare("SELECT * FROM ntps WHERE project_id = ?").get(projectId) as any;
-          if (ntpRow) syncCollectionToFirestore("ntps", ntpRow.id, ntpRow);
-          syncCollectionToFirestore("quotations", quotation_id, { id: quotation_id, status: 'PROCESSED' });
+          if (ntpRow) syncCollectionToCloud("ntps", ntpRow.id, ntpRow);
+          syncCollectionToCloud("quotations", quotation_id, { id: quotation_id, status: 'PROCESSED' });
         } catch (syncErr) {
-          console.error("Firestore sync error for project creation:", syncErr);
+          console.error("Cloud SSOT sync error for project creation:", syncErr);
         }
 
         const ntpDoc = db

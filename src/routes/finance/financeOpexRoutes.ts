@@ -6,7 +6,6 @@ import { validateBody } from "../../middleware/validate.ts";
 import { CreateJournalEntrySchema, COAAccountSchema, InvoicePaymentSchema } from "../../schemas/index.ts";
 import { financeService } from "../../services/financeService.ts";
 import { logAudit } from "../../utils/audit.ts";
-import { syncCollectionToFirestore } from "../../db/firebaseSync.ts";
 import { normalizeDepartmentToRole } from "../../constants/rbac.ts";
 import {
   postInvoicePaymentJournal,

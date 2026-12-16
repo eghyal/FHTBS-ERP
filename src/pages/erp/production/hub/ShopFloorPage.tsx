@@ -127,6 +127,27 @@ export const ProductionShopFloor: React.FC<ProductionShopFloorProps> = ({
   const [isSubmittingConcession, setIsSubmittingConcession] = useState<boolean>(false);
 
   const [scmReadiness, setScmReadiness] = useState<ScmReadinessState | null>(null);
+  const [legacyQueue, setLegacyQueue] = useState<any[]>([]);
+  const [isResolvingLegacyId, setIsResolvingLegacyId] = useState<string | null>(null);
+  const [executionBlocker, setExecutionBlocker] = useState<{
+    code: string;
+    message: string;
+    details?: any;
+  } | null>(null);
+
+  const fetchLegacyQueue = useCallback(async () => {
+    if (!projectId) return;
+    try {
+      const res = await apiFetch(
+        `/api/production/projects/${projectId}/reconciliation`,
+        {},
+        user?.username
+      );
+      if (res.ok && res.data?.ok) {
+        setLegacyQueue(Array.isArray(res.data.items) ? res.data.items : []);
+      }
+    } catch {}
+  }, [projectId, user?.username]);
 
   const fetchScmReadiness = useCallback(async () => {
     if (!projectId) return;
@@ -144,7 +165,36 @@ export const ProductionShopFloor: React.FC<ProductionShopFloorProps> = ({
 
   useEffect(() => {
     fetchScmReadiness();
-  }, [fetchScmReadiness, bom.length, wots.length, processSteps]);
+    fetchLegacyQueue();
+  }, [fetchScmReadiness, fetchLegacyQueue, bom.length, wots.length, processSteps]);
+
+  const handleResolveLegacyEntry = useCallback(
+    async (queueId: string, action: "APPROVE" | "REJECT") => {
+      setIsResolvingLegacyId(queueId);
+      try {
+        const res = await apiFetch(
+          `/api/production/reconciliation/${queueId}/resolve`,
+          {
+            method: "POST",
+            body: JSON.stringify({ action }),
+          },
+          user?.username
+        );
+        if (res.ok) {
+          showToast(`Legacy entry ${action === "APPROVE" ? "approved & posted to Floor Ledger" : "rejected"}`, "success");
+          await Promise.all([fetchLegacyQueue(), fetchScmReadiness()]);
+          onRefresh(true);
+        } else {
+          showToast(res.error || res.data?.error || "Failed to resolve legacy item", "error");
+        }
+      } catch (err: any) {
+        showToast(err.message || "Error resolving legacy queue", "error");
+      } finally {
+        setIsResolvingLegacyId(null);
+      }
+    },
+    [user?.username, showToast, fetchLegacyQueue, fetchScmReadiness, onRefresh]
+  );
 
   const handleIssueMaterialToFloor = useCallback(
     async (issueMode: "FULL" | "FULL_WAVE" | "PARTIAL_WAVE" = "PARTIAL_WAVE", targetBomId?: string) => {
@@ -363,6 +413,17 @@ export const ProductionShopFloor: React.FC<ProductionShopFloorProps> = ({
           });
           showToast("SCM Hard Interlock: Warehouse must supply material to Shop Floor first", "error");
         } else {
+          if (
+            ["INSUFFICIENT_FLOOR_MATERIAL", "DOWNSTREAM_WIP_LOCKED", "QC_HOLD_PENDING", "LEGACY_RECONCILIATION_REQUIRED"].includes(
+              String(res.data?.code || "")
+            )
+          ) {
+            setExecutionBlocker({
+              code: res.data.code,
+              message: res.error || res.data?.error || "Execution gate blocked.",
+              details: res.data?.details,
+            });
+          }
           showToast(res.error || res.data?.error || "Failed to transition WOT step", "error");
         }
       } catch (err: any) {
@@ -372,6 +433,58 @@ export const ProductionShopFloor: React.FC<ProductionShopFloorProps> = ({
       }
     },
     [wots, processSteps, project?.lot_size, projectId, user, showToast, fetchScmReadiness, onRefresh]
+  );
+
+  const handleCompleteAndTransferWot = useCallback(
+    async (bopStep: any, targetWot: any) => {
+      if (!bopStep?.id || !targetWot?.id) return;
+      setBusyProcessId(bopStep.id);
+      setExecutionBlocker(null);
+      try {
+        const wotQty = Math.max(1, Number(targetWot.qty || project?.lot_size || 10));
+        const commandId =
+          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : `EXEC-OUT-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const res = await apiFetch(
+          `/api/production/projects/${projectId}/executions/output`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              bop_id: bopStep.id,
+              wot_id: targetWot.id,
+              delta_good_qty: wotQty,
+              auto_transfer_all_downstream: true,
+              command_id: commandId,
+              notes: "Atomic Complete & Transfer FULL_WOT",
+            }),
+          },
+          user?.username
+        );
+        if (res.ok && res.data?.ok !== false) {
+          showToast(
+            `WOT ${targetWot.wot_number || targetWot.id} completed (${wotQty} ${project?.uom || "PCS"}) & transferred downstream.`,
+            "success"
+          );
+          await Promise.all([fetchScmReadiness(), fetchLegacyQueue()]);
+          onRefresh(true);
+        } else {
+          if (res.data?.code) {
+            setExecutionBlocker({
+              code: res.data.code,
+              message: res.error || res.data?.error || "Complete & Transfer blocked.",
+              details: res.data?.details,
+            });
+          }
+          showToast(res.error || res.data?.error || "Complete & Transfer blocked", "error");
+        }
+      } catch (err: any) {
+        showToast(err.message || "Failed Complete & Transfer", "error");
+      } finally {
+        setBusyProcessId(null);
+      }
+    },
+    [projectId, project?.lot_size, project?.uom, user?.username, showToast, fetchScmReadiness, fetchLegacyQueue, onRefresh]
   );
 
   // ============================================================================
@@ -1355,6 +1468,127 @@ export const ProductionShopFloor: React.FC<ProductionShopFloorProps> = ({
           </div>
         )}
 
+      {/* FLOOR LEDGER vs PLANNED ETA & LEGACY CUTOVER QUARANTINE STRIP */}
+      {(scmReadiness || executionBlocker) && (
+        <div className="space-y-3">
+          {executionBlocker && (
+            <div
+              data-testid="shopfloor_execution_blocker_banner"
+              className="rounded-2xl border border-rose-300 bg-rose-50 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-mono font-bold text-rose-900 mr-2">
+                    [{executionBlocker.code}]
+                  </span>
+                  <span className="font-semibold text-rose-900">{executionBlocker.message}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExecutionBlocker(null)}
+                className="text-xs font-bold text-rose-700 hover:text-rose-900 underline shrink-0 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {scmReadiness && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="rounded-xl border border-stone-200 bg-white px-4 py-2.5 flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
+                    Actual Floor Ready (Canonical Ledger)
+                  </div>
+                  <div className="text-xs font-mono font-bold text-stone-900 mt-0.5 tabular-nums">
+                    {scmReadiness.supplied_count}/{scmReadiness.total_bom_items} BOM Items Ready · Floor Ceiling:{" "}
+                    {scmReadiness.project_producible_ceiling ?? 0}/{scmReadiness.target_project_qty ?? totalTargetQty} {project?.uom || "PCS"}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowScmStudioModal(true)}
+                  className="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-800 text-[11px] font-bold shrink-0 cursor-pointer"
+                >
+                  Inspect Floor
+                </button>
+              </div>
+
+              <div className="rounded-xl border border-stone-200 bg-stone-50 px-4 py-2.5 flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
+                    Planned Warehouse &amp; Open PO Supply (Not on Floor Yet)
+                  </div>
+                  <div className="text-xs font-mono font-semibold text-stone-700 mt-0.5 tabular-nums">
+                    {(scmReadiness.items || []).filter((it) => (it.available_in_warehouse_to_issue ?? 0) > 0).length} Ready in Warehouse ·{" "}
+                    {scmReadiness.shortage_items_count ?? 0} Pending GRN/PO
+                  </div>
+                </div>
+                {scmReadiness.can_partial_wave_issue && (
+                  <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-mono text-[10px] font-bold shrink-0">
+                    Awaiting WH Terminal Issue
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {legacyQueue.filter((q) => q.status === "PENDING_OPERATOR_VERIFICATION").length > 0 && (
+            <div className="rounded-2xl border border-amber-300 bg-amber-50/90 p-4 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-bold text-amber-950 flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-700" />
+                  <span>
+                    Legacy Cutover Quarantine (
+                    {legacyQueue.filter((q) => q.status === "PENDING_OPERATOR_VERIFICATION").length} Item Memerlukan Verifikasi Operator)
+                  </span>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                {legacyQueue
+                  .filter((q) => q.status === "PENDING_OPERATOR_VERIFICATION")
+                  .slice(0, 5)
+                  .map((q) => (
+                    <div
+                      key={q.id}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-xl bg-white border border-amber-200"
+                    >
+                      <div className="font-mono text-[11px] text-stone-800">
+                        <strong className="text-amber-900 mr-1.5">[{q.evidence_class}]</strong>
+                        {q.item_code ? `[${q.item_code}] ${q.item_name}` : q.process_name || q.reason} · Qty:{" "}
+                        <strong>{q.proposed_qty}</strong> — {q.reason}
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={isResolvingLegacyId === q.id}
+                          onClick={() => handleResolveLegacyEntry(q.id, "REJECT")}
+                          className="h-7 px-2.5 border-rose-300 text-rose-700"
+                        >
+                          Reject
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          disabled={isResolvingLegacyId === q.id}
+                          onClick={() => handleResolveLegacyEntry(q.id, "APPROVE")}
+                          className="h-7 px-2.5 bg-stone-900 text-white"
+                        >
+                          Approve
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* TOP SHOP FLOOR WORKSPACE NAVIGATION BAR */}
       <div className="bg-white border border-stone-200 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex items-center gap-1.5 p-1 bg-stone-100 rounded-xl border border-stone-200 overflow-x-auto">
@@ -1462,6 +1696,7 @@ export const ProductionShopFloor: React.FC<ProductionShopFloorProps> = ({
             handleStartOrAdvanceWotStep={handleStartOrAdvanceWotStep}
             handleQuickProcessControl={handleQuickProcessControl}
             handleQuickUnitAdvance={handleQuickUnitAdvance}
+            handleCompleteAndTransferWot={handleCompleteAndTransferWot}
             setNdpBopId={setNdpBopId}
             setControlTab={setControlTab}
             setActiveSection={setActiveSection}

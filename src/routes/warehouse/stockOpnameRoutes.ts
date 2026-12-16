@@ -7,7 +7,6 @@ import { inventoryService } from "../../services/inventoryService.ts";
 import { cacheService } from "../../services/cacheService.ts";
 import { outboxService } from "../../services/outboxService.ts";
 import { logAudit } from "../../utils/audit.ts";
-import { syncCollectionToFirestore } from "../../db/firebaseSync.ts";
 import { postJournalEntry, postStoVarianceJournal, assertAccountingPeriodOpen } from "../../utils/accountingBridge.ts";
 import { isValidDailyAuthKey } from "../../utils/auth.ts";
 import { resolvePeriodKey, ensurePeriodClosingChecklist } from "../../utils/bookClosingCalculator.ts";

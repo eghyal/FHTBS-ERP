@@ -6,7 +6,7 @@ import { validateBody } from "../../middleware/validate.ts";
 import { CreateJournalEntrySchema, COAAccountSchema, InvoicePaymentSchema } from "../../schemas/index.ts";
 import { financeService } from "../../services/financeService.ts";
 import { logAudit } from "../../utils/audit.ts";
-import { syncCollectionToFirestore } from "../../db/firebaseSync.ts";
+import { syncCollectionToCloud } from "../../db/cloudSync.ts";
 import { normalizeDepartmentToRole } from "../../constants/rbac.ts";
 import {
   postInvoicePaymentJournal,
@@ -116,8 +116,8 @@ export const financePayrollsPayablesRouter = Router();
               user: userEmail,
             });
 
-            syncCollectionToFirestore("finance_payroll", req.params.id, { id: req.params.id, status: 'DRAFTED', paid_at: null });
-            syncCollectionToFirestore("finance_transactions", txId, {
+            syncCollectionToCloud("finance_payroll", req.params.id, { id: req.params.id, status: 'DRAFTED', paid_at: null });
+            syncCollectionToCloud("finance_transactions", txId, {
               id: txId,
               type: "IN",
               amount: payroll.total_amount,
@@ -369,8 +369,8 @@ export const financePayrollsPayablesRouter = Router();
               user: userEmail,
             });
 
-            syncCollectionToFirestore("finance_payroll", req.params.id, { id: req.params.id, status: 'PAID', paid_at: nowIso, period_key: payrollPeriodKey });
-            syncCollectionToFirestore("finance_transactions", txId, {
+            syncCollectionToCloud("finance_payroll", req.params.id, { id: req.params.id, status: 'PAID', paid_at: nowIso, period_key: payrollPeriodKey });
+            syncCollectionToCloud("finance_transactions", txId, {
               id: txId,
               type: "OUT",
               category: "PAYROLL",
@@ -756,7 +756,7 @@ export const financePayrollsPayablesRouter = Router();
               user: userEmail,
             });
 
-            syncCollectionToFirestore("commercial_invoices", req.params.id, {
+            syncCollectionToCloud("commercial_invoices", req.params.id, {
               id: req.params.id,
               amount_paid: newPaid,
               total_amount: totalAmount,
@@ -767,7 +767,7 @@ export const financePayrollsPayablesRouter = Router();
               status: mainStatus,
               paid_at: nowIso
             });
-            syncCollectionToFirestore("finance_transactions", txId, {
+            syncCollectionToCloud("finance_transactions", txId, {
               id: txId,
               type: "IN",
               category: "RECEIVABLE",
@@ -1036,7 +1036,7 @@ export const financePayrollsPayablesRouter = Router();
             ).run(cleanInvNo, billedAmt, userEmail, billJournalNumber, req.params.id);
           })();
 
-          syncCollectionToFirestore("purchase_orders", req.params.id, {
+          syncCollectionToCloud("purchase_orders", req.params.id, {
             id: req.params.id,
             vendor_invoice_number: cleanInvNo,
             vendor_invoice_amount: billedAmt,
@@ -1272,7 +1272,7 @@ export const financePayrollsPayablesRouter = Router();
               user: userEmail,
             });
 
-            syncCollectionToFirestore("purchase_orders", req.params.id, {
+            syncCollectionToCloud("purchase_orders", req.params.id, {
               id: req.params.id,
               amount_paid: newPaid,
               payment_status: paymentStatus,
@@ -1282,7 +1282,7 @@ export const financePayrollsPayablesRouter = Router();
               vendor_invoice_amount: vendor_invoice_amount || null,
               bill_journal_entry_number: billJournalNumber,
             });
-            syncCollectionToFirestore("finance_transactions", txId, {
+            syncCollectionToCloud("finance_transactions", txId, {
               id: txId,
               type: "OUT",
               category: txCategory,

@@ -42,7 +42,6 @@ import { useToast } from "@/contexts/ToastContext";
 import { apiFetch } from "@/utils/api";
 import { fetchJsonWithSmartCache, invalidateSmartCache } from "@/utils/clientCache";
 import { trackPageView, trackSearch, trackFilter, trackProductView, trackCartAdd, rotateVisitorSession } from "@/services/visitorAnalyticsService";
-import { signOutGoogleStoreCustomer } from "@/services/googleAuthService";
 import {
   DEFAULT_SHOP_CMS,
   harmonizeScenePalette,
@@ -65,11 +64,17 @@ export default function Shop() {
   const productsGridRef = useRef<HTMLDivElement | null>(null);
   const infoSectionsRef = useRef<HTMLElement | null>(null);
 
-  // Customer authentication state
+  // Customer authentication state (hydrated cleanly from cache, immediately verified by HttpOnly session cookie)
   const [customer, setCustomer] = useState<any | null>(() => {
     try {
       const raw = localStorage.getItem("shop_customer_session_v1");
-      return raw ? JSON.parse(raw) : null;
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (String(parsed?.auth_provider || "").toUpperCase() !== "OTP") {
+        localStorage.removeItem("shop_customer_session_v1");
+        return null;
+      }
+      return parsed;
     } catch {
       return null;
     }
@@ -176,25 +181,21 @@ export default function Shop() {
   };
 
   const fetchCustomerOrders = async (activeCust = customer) => {
-    const savedNums = getSavedOrderNumbers();
-    if (!activeCust && savedNums.length === 0) {
+    if (!activeCust?.id) {
       setCustomerOrders([]);
       return;
     }
 
     setIsLoadingOrders(true);
     try {
-      const params = new URLSearchParams();
-      if (activeCust?.id) params.set("customer_id", activeCust.id);
-      if (activeCust?.email) params.set("email", activeCust.email);
-      if (activeCust?.phone) params.set("phone", activeCust.phone);
-      if (activeCust?.customer_name) params.set("customer_name", activeCust.customer_name);
-      if (savedNums.length > 0) params.set("order_numbers", savedNums.join(","));
-
-      const res = await fetch(`/api/shop/customer-orders?${params.toString()}`);
+      const res = await fetch("/api/shop/customer-orders", {
+        credentials: "include",
+      });
       const json = await res.json();
       if (res.ok && json?.success && Array.isArray(json.data)) {
         setCustomerOrders(json.data);
+      } else if (res.status === 401) {
+        setCustomerOrders([]);
       }
     } catch (err) {
       console.warn("Failed to load customer orders:", err);
@@ -208,7 +209,17 @@ export default function Shop() {
     const syncLocalAuthState = () => {
       try {
         const raw = localStorage.getItem("shop_customer_session_v1");
-        setCustomer(raw ? JSON.parse(raw) : null);
+        if (!raw) {
+          setCustomer(null);
+          return;
+        }
+        const parsed = JSON.parse(raw);
+        if (String(parsed?.auth_provider || "").toUpperCase() !== "OTP") {
+          localStorage.removeItem("shop_customer_session_v1");
+          setCustomer(null);
+          return;
+        }
+        setCustomer(parsed);
       } catch {
         setCustomer(null);
       }
@@ -222,17 +233,24 @@ export default function Shop() {
     };
   }, []);
 
-  // Validate and refresh active customer session from backend on mount
+  // Validate and restore active customer session from HttpOnly cookie on mount
   useEffect(() => {
-    if (!customer?.id && !customer?.email) return;
     let active = true;
 
-    const params = new URLSearchParams();
-    if (customer.id) params.set("customer_id", customer.id);
-    if (customer.email) params.set("email", customer.email);
-
-    fetch(`/api/shop/customer-session?${params.toString()}`)
-      .then((res) => (res.ok ? res.json() : null))
+    fetch("/api/shop/customer-session", {
+      credentials: "include",
+    })
+      .then(async (res) => {
+        const json = await res.json().catch(() => null);
+        if (!res.ok) {
+          if (active && (res.status === 401 || res.status === 403 || res.status === 404)) {
+            localStorage.removeItem("shop_customer_session_v1");
+            setCustomer(null);
+          }
+          return null;
+        }
+        return json;
+      })
       .then((json) => {
         if (!active || !json?.success || !json?.data) return;
         localStorage.setItem("shop_customer_session_v1", JSON.stringify(json.data));
@@ -243,7 +261,7 @@ export default function Shop() {
     return () => {
       active = false;
     };
-  }, [customer?.id]);
+  }, []);
 
   // Fetch customer's orders whenever customer logs in or changes
   useEffect(() => {
@@ -260,9 +278,12 @@ export default function Shop() {
     try {
       await fetch("/api/shop/customer-cart-sync", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+        },
         body: JSON.stringify({
-          customer_id: customerId,
           cart_items: updatedItems,
         }),
       });
@@ -514,10 +535,18 @@ export default function Shop() {
   };
 
   const handleLogoutCustomer = async () => {
+    try {
+      await fetch("/api/shop/auth/logout", {
+        method: "POST",
+        credentials: "include",
+        headers: { "X-Requested-With": "XMLHttpRequest" },
+      });
+    } catch {}
+    localStorage.removeItem("shop_customer_session_v1");
+    window.dispatchEvent(new Event("shop_customer_auth_changed"));
     rotateVisitorSession();
     setCustomer(null);
     setCustomerOrders([]);
-    await signOutGoogleStoreCustomer();
   };
 
   const handleProceedToCheckout = () => {

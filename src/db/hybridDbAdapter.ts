@@ -9,10 +9,10 @@ import {
 /**
  * Curated 2-Engine Architecture Modes:
  * - DUAL_SYNC (Hybrid SQLite + Supabase PostgreSQL Cloud Sync)
- * - FIRESTORE_FIRST (Cloud-Primary reading/writing Supabase PostgreSQL first, kept alias for compatibility)
+ * - CLOUD_PRIMARY (Cloud-Primary reading/writing Supabase PostgreSQL first)
  * - SQLITE_ONLY (Local SQLite only)
  */
-export type DbMode = "FIRESTORE_FIRST" | "DUAL_SYNC" | "SQLITE_ONLY";
+export type DbMode = "CLOUD_PRIMARY" | "DUAL_SYNC" | "SQLITE_ONLY";
 
 let currentMode: DbMode = "DUAL_SYNC";
 
@@ -39,7 +39,7 @@ export const hybridDb = {
     sqliteFallbackQuery?: string,
     params: any[] = [],
   ): Promise<T[]> {
-    if (currentMode === "FIRESTORE_FIRST") {
+    if (currentMode === "CLOUD_PRIMARY") {
       try {
         const { data, error } = await supabaseServerClient
           .from("erp_sync_records")
@@ -73,7 +73,7 @@ export const hybridDb = {
     docId: string | number,
     idColumn = "id",
   ): Promise<T | null> {
-    if (currentMode === "FIRESTORE_FIRST") {
+    if (currentMode === "CLOUD_PRIMARY") {
       try {
         const { data, error } = await supabaseServerClient
           .from("erp_sync_records")

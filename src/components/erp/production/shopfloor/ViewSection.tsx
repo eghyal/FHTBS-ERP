@@ -47,6 +47,7 @@ interface ShopFloorViewSectionProps {
     incrementUnits: number,
     completeFullLot: boolean
   ) => Promise<void>;
+  handleCompleteAndTransferWot?: (bopStep: any, targetWot: any) => Promise<void>;
   setNdpBopId: (id: string) => void;
   setControlTab: (tab: ShopFloorControlTab) => void;
   setActiveSection: (sec: "VIEW" | "CONTROL" | "COMMUNICATE") => void;
@@ -78,6 +79,7 @@ export const ShopFloorViewSection: React.FC<ShopFloorViewSectionProps> = React.m
   handleStartOrAdvanceWotStep,
   handleQuickProcessControl,
   handleQuickUnitAdvance,
+  handleCompleteAndTransferWot,
   setNdpBopId,
   setControlTab,
   setActiveSection,
@@ -341,11 +343,25 @@ export const ShopFloorViewSection: React.FC<ShopFloorViewSectionProps> = React.m
                               handleQuickUnitAdvance(proc.id, activeWot?.id, 0, true)
                             }
                             className="h-7 px-3 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
-                            title="Complete 1-Lot WOT on this process and hand over to Next Process"
+                            title="Complete 1-Lot WOT on this process"
                           >
                             <Check className="w-3 h-3" />
                             <span>Complete WOT Step</span>
                           </button>
+
+                          {handleCompleteAndTransferWot && activeWot && (
+                            <button
+                              type="button"
+                              disabled={wots.length === 0 || isBusy || isPaused}
+                              onClick={() => handleCompleteAndTransferWot(proc, activeWot)}
+                              data-testid={`complete_transfer_wot_${proc.id}`}
+                              className="h-7 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+                              title="Record full WOT output and atomically transfer WIP downstream (FULL_WOT)"
+                            >
+                              <FastForward className="w-3 h-3" />
+                              <span>Complete &amp; Transfer</span>
+                            </button>
+                          )}
 
                           <button
                             type="button"
@@ -440,7 +456,11 @@ export const ShopFloorViewSection: React.FC<ShopFloorViewSectionProps> = React.m
                         </strong>{" "}
                         · Handover:{" "}
                         <strong className="text-stone-800">
-                          {handoverRule === "INTRA_STATION" ? "1-Pc Flow" : "1-WOT Gate"}
+                          {nextProc.transfer_mode === "PIECE_FLOW"
+                            ? "1-Pc Flow (Opt-In)"
+                            : nextProc.transfer_mode === "FIXED_BATCH"
+                            ? "Fixed Batch"
+                            : "Full WOT Gate"}
                         </strong>
                       </div>
                       <div className="text-[11px] text-stone-500 flex flex-wrap items-center gap-2">
@@ -938,8 +958,15 @@ export const ShopFloorViewSection: React.FC<ShopFloorViewSectionProps> = React.m
                   return (
                     <TableRow key={w.id} className="hover:bg-stone-50/80 transition-colors">
                       <TableCell className="py-2.5 px-3">
-                        <div className="font-mono font-bold text-stone-900">
-                          {w.wot_number || w.lot_number || w.id}
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono font-bold text-stone-900">
+                            {w.wot_number || w.lot_number || w.id}
+                          </span>
+                          {(Boolean(w.is_tail) || Number(w.qty || defaultLotSize) < defaultLotSize) && (
+                            <span className="px-1.5 py-0.2 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[9px] font-mono font-bold uppercase">
+                              Tail ({w.qty})
+                            </span>
+                          )}
                         </div>
                         {w.parent_wot_id && (
                           <div className="text-[10px] font-mono text-amber-700">
@@ -1067,21 +1094,34 @@ export const ShopFloorViewSection: React.FC<ShopFloorViewSectionProps> = React.m
                       <TableCell className="py-2.5 px-3 text-right">
                         <div className="inline-flex items-center justify-end gap-1.5">
                           {statusStr !== "COMPLETED" && currentProc && (
-                            <Button
-                              type="button"
-                              variant="primary"
-                              size="xs"
-                              disabled={busyProcessId === currentProc.id || isTransitioningWot}
-                              onClick={() =>
-                                statusStr === "IN_PROGRESS" || statusStr === "RUNNING"
-                                  ? handleQuickUnitAdvance(currentProc.id, w.id, 0, true)
-                                  : handleStartOrAdvanceWotStep(currentProc, w)
-                              }
-                            >
-                              {statusStr === "IN_PROGRESS" || statusStr === "RUNNING"
-                                ? "Complete Step"
-                                : "Start Step"}
-                            </Button>
+                            <>
+                              <Button
+                                type="button"
+                                variant="primary"
+                                size="xs"
+                                disabled={busyProcessId === currentProc.id || isTransitioningWot}
+                                onClick={() =>
+                                  statusStr === "IN_PROGRESS" || statusStr === "RUNNING"
+                                    ? handleQuickUnitAdvance(currentProc.id, w.id, 0, true)
+                                    : handleStartOrAdvanceWotStep(currentProc, w)
+                                }
+                              >
+                                {statusStr === "IN_PROGRESS" || statusStr === "RUNNING"
+                                  ? "Complete Step"
+                                  : "Start Step"}
+                              </Button>
+                              {handleCompleteAndTransferWot && (statusStr === "IN_PROGRESS" || statusStr === "RUNNING") && (
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  size="xs"
+                                  disabled={busyProcessId === currentProc.id || isTransitioningWot}
+                                  onClick={() => handleCompleteAndTransferWot(currentProc, w)}
+                                >
+                                  Transfer
+                                </Button>
+                              )}
+                            </>
                           )}
                           <Button
                             type="button"

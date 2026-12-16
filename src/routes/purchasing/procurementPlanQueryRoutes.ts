@@ -41,6 +41,7 @@ import {
   syncPlanWavesWithMasterDatesByPlanId,
   syncPlanItemsSsotPricingAndAudit,
 } from "../../services/procurementPlanEngineService.ts";
+import { computeProjectPlanningInputHash } from "../../services/production/productionSchedulerV2.ts";
 
 export function registerProcurementPlanQueryRoutes(purchasingRouter: Router) {
   ensureProcurementPlanSchema();
@@ -298,13 +299,15 @@ export function registerProcurementPlanQueryRoutes(purchasingRouter: Router) {
           syncPlanItemsSsotPricingAndAudit(plan.id);
 
           const refreshedPlan = db
-            .prepare("SELECT status, total_estimated_budget, rfq_items_count, is_budget_final, ssot_migrated_at FROM procurement_plans WHERE id = ?")
+            .prepare("SELECT status, total_estimated_budget, rfq_items_count, is_budget_final, ssot_migrated_at, schedule_version_id, input_hash FROM procurement_plans WHERE id = ?")
             .get(plan.id) as {
               status: string;
               total_estimated_budget?: number;
               rfq_items_count?: number;
               is_budget_final?: number;
               ssot_migrated_at?: string | null;
+              schedule_version_id?: string | null;
+              input_hash?: string | null;
             } | undefined;
           if (refreshedPlan?.status) {
             plan.status = refreshedPlan.status;
@@ -314,6 +317,8 @@ export function registerProcurementPlanQueryRoutes(purchasingRouter: Router) {
             plan.rfq_items_count = refreshedPlan.rfq_items_count ?? 0;
             plan.is_budget_final = refreshedPlan.is_budget_final ?? 1;
             plan.ssot_migrated_at = refreshedPlan.ssot_migrated_at ?? plan.ssot_migrated_at;
+            plan.schedule_version_id = refreshedPlan.schedule_version_id ?? plan.schedule_version_id;
+            plan.input_hash = refreshedPlan.input_hash ?? plan.input_hash;
           }
 
           const waves = db
@@ -745,6 +750,12 @@ export function registerProcurementPlanQueryRoutes(purchasingRouter: Router) {
             factory_factor: Number(plan.resolved_factory_factor || 85),
             is_master_set: Boolean(plan.is_master_set),
             is_horizon_drifted: isHorizonDrifted,
+            schedule_version_id: plan.schedule_version_id || null,
+            input_hash: plan.input_hash || null,
+            current_input_hash: computeProjectPlanningInputHash(plan.project_id),
+            is_schedule_stale: Boolean(
+              plan.input_hash && plan.input_hash !== computeProjectPlanningInputHash(plan.project_id),
+            ),
             executed_waves_count: executedCount,
             rfq_items_count: Number(plan.rfq_items_count || 0),
             is_budget_final: Boolean(plan.is_budget_final ?? (Number(plan.rfq_items_count || 0) === 0 ? 1 : 0)),

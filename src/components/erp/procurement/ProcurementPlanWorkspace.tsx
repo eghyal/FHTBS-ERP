@@ -819,6 +819,8 @@ export const ProcurementPlanWorkspace: React.FC<
             factory_factor: Number(simulatedPlan.factory_factor) || 85,
             lead_time_buffer_days: leadTimeBufferDays,
             wave_interval_days: Number(simulatedPlan.wave_interval_days || 0),
+            expected_input_hash: simulatedPlan.input_hash || null,
+            schedule_version_id: simulatedPlan.schedule_version_id || null,
             waves: simulatedPlan.waves,
           }),
         },
@@ -836,8 +838,15 @@ export const ProcurementPlanWorkspace: React.FC<
         await fetchCandidatesAndPlans();
         setActiveSavedPlanId(res.data.id);
         onRefreshProcurementData();
+      } else if (res.data?.stale_schedule_conflict) {
+        showToast(
+          res.data?.error ||
+            "Engineering / Setup / Supplier inputs changed since simulation. Re-simulating now...",
+          "error",
+        );
+        await runSimulation({ overrideProjectId: simulatedPlan.project_id });
       } else {
-        showToast(res.error || "Failed to submit strategy", "error");
+        showToast(res.error || res.data?.error || "Failed to submit strategy", "error");
       }
     } catch (err) {
       console.error(err);
@@ -1825,6 +1834,9 @@ export const ProcurementPlanWorkspace: React.FC<
             orderWindowStart={orderWindowStart}
             floorWindowEnd={floorWindowEnd}
             wavesCount={ganttRows.length}
+            totalWotLots={Number(activePlanView.total_wot_lots || totalWotLots || 0)}
+            releaseGroupsCount={Number(activePlanView.release_groups_count || activePlanView.release_groups?.length || 0)}
+            isScheduleStale={Boolean(displayedSavedPlan?.is_schedule_stale)}
             totalEstimatedBudget={Number(
               activePlanView.total_estimated_budget || 0,
             )}

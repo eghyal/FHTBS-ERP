@@ -44,6 +44,10 @@ import {
   resolveSsotPriceFromDb,
   type ManufacturingPriorityTier,
 } from "../../services/procurementPlanEngineService.ts";
+import {
+  computeProjectPlanningInputHash,
+  getLatestScheduleVersionV2,
+} from "../../services/production/productionSchedulerV2.ts";
 
 export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) {
   ensureProcurementPlanSchema();
@@ -116,6 +120,9 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
           auto_wave_snapshot_json = null,
           order_deadline = null,
           schedule_source = "AUTO_OPTIMIZER",
+          expected_input_hash = null,
+          schedule_version_id = null,
+          input_hash = null,
         } = req.body || {};
 
         if (!project_id || !Array.isArray(waves) || waves.length === 0) {
@@ -128,6 +135,25 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
         const projectRow = db
           .prepare("SELECT id, name, bom_status, bop_status FROM projects WHERE id = ? OR spk_number = ? LIMIT 1")
           .get(project_id, project_id) as any;
+
+        const resolvedProjectId = String(projectRow?.id || project_id);
+        const currentInputHash = computeProjectPlanningInputHash(resolvedProjectId);
+        const clientExpectedHash = expected_input_hash || input_hash;
+        if (
+          clientExpectedHash &&
+          String(clientExpectedHash).trim() !== "" &&
+          String(clientExpectedHash) !== currentInputHash
+        ) {
+          return res.status(409).json({
+            error:
+              "Perubahan BOM, BOP, jadwal Setup Master, atau harga/lead-time supplier terdeteksi sejak simulasi terakhir. Jalankan ulang simulasi sebelum menyimpan Procurement Plan.",
+            stale_schedule_conflict: true,
+            expected_input_hash: String(clientExpectedHash),
+            current_input_hash: currentInputHash,
+          });
+        }
+        const resolvedScheduleVersionId =
+          schedule_version_id || getLatestScheduleVersionV2(resolvedProjectId)?.id || null;
 
         if (projectRow && !["GENERAL", "CONSUMABLE", "TRANSPORTATION", "OTHERS"].includes(String(projectRow.id).toUpperCase())) {
           const bomSt = String(projectRow.bom_status || "DRAFT").toUpperCase();
@@ -236,9 +262,10 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
             lead_time_buffer_days, wave_interval_days,
             total_items_count, total_lot_qty, total_estimated_budget,
             rfq_items_count, is_budget_final, ssot_migrated_at,
+            schedule_version_id, input_hash,
             master_pr_id, master_pr_number,
             status, notes, created_by
-          ) VALUES (?, ?, ?, ?, ?, ?, 'PR_QUEUE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?, 'PR_CREATED', ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, 'PR_QUEUE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?, ?, ?, 'PR_CREATED', ?, ?)
         `);
 
         const insertWave = db.prepare(`
@@ -320,6 +347,8 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
             totalBudget,
             rfqItemIds.size,
             rfqItemIds.size === 0 ? 1 : 0,
+            resolvedScheduleVersionId,
+            currentInputHash,
             existingActivePlan?.master_pr_id || null,
             existingActivePlan?.master_pr_number || null,
             notes || null,
@@ -784,6 +813,8 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
           success: true,
           id: planId,
           plan_code: planCode,
+          schedule_version_id: resolvedScheduleVersionId,
+          input_hash: currentInputHash,
           master_pr_id: syncedMasterPrId,
           master_pr_number: syncedMasterPrNumber,
           message: `Strategy ${planCode} submitted! Consolidated Master PR ${syncedMasterPrNumber || ""} is now in Requisition Queue (/requests) awaiting Manager review.`,

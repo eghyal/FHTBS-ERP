@@ -911,6 +911,11 @@ export interface WaveOptimizerInput {
   bomItemsCount: number;
   hasMoqConstraints?: boolean;
   workingDaysUntilNeed?: number;
+  totalEstimatedOrderValue?: number;
+  orderCostPerWaveIdr?: number;
+  dailyHoldingRatePct?: number;
+  moqConsolidationPenaltyIdr?: number;
+  productionHorizonDays?: number;
 }
 
 export interface WaveOptimizerResult {
@@ -919,6 +924,15 @@ export interface WaveOptimizerResult {
   strategyMode: "SINGLE_BATCH" | "TACTICAL_TWO_WAVE" | "STAGGERED_MULTI_WAVE";
   minWaves: number;
   maxWaves: number;
+  estimatedTotalCostIdr?: number;
+  costBreakdown?: Array<{
+    waveCount: number;
+    orderingCostIdr: number;
+    holdingCostIdr: number;
+    moqPenaltyIdr: number;
+    totalCostIdr: number;
+    feasible: boolean;
+  }>;
 }
 
 export function suggestOptimalWaveCount(
@@ -927,70 +941,107 @@ export function suggestOptimalWaveCount(
   const {
     projectQty,
     masterLotSize,
-    totalLeadTimeDays: _totalLeadTimeDays,
+    totalLeadTimeDays = 4,
     stationCount,
     bomItemsCount,
+    hasMoqConstraints = false,
     workingDaysUntilNeed = 30,
+    totalEstimatedOrderValue,
+    orderCostPerWaveIdr = 250000,
+    dailyHoldingRatePct = 0.0012,
+    moqConsolidationPenaltyIdr = 350000,
+    productionHorizonDays = 20,
   } = input;
 
   const rationale: string[] = [];
-  let calculatedWaves = 1;
+  const safeOrderQty = Math.max(1, projectQty || 1);
+  const safeLotSize = Math.max(1, masterLotSize || 10);
+  const wotLots = Math.max(1, Math.ceil(safeOrderQty / safeLotSize));
+  const maxAllowedByLots = Math.min(6, wotLots);
 
-  // 1. Project Quantity & Lot Size Scale
-  const lots = Math.max(
-    1,
-    Math.ceil((projectQty || 1) / Math.max(1, masterLotSize || 10)),
-  );
-  if (lots <= 1) {
+  // Check lead-time horizon feasibility: if remaining window is tightly compressed, consolidate waves
+  let ltFeasibleMaxWaves = maxAllowedByLots;
+  if (workingDaysUntilNeed < Math.max(5, totalLeadTimeDays)) {
+    ltFeasibleMaxWaves = 1;
     rationale.push(
-      "Kuantitas proyek berada dalam 1 lot master (pengadaan tunggal)",
+      `Jendela waktu kerja (${workingDaysUntilNeed} hari) lebih ketat dari lead time (${totalLeadTimeDays} hari) — konsolidasi menjadi 1 wave cepat`,
     );
-    calculatedWaves = 1;
-  } else if (lots <= 3) {
-    calculatedWaves = Math.min(2, lots);
+  } else if (workingDaysUntilNeed < totalLeadTimeDays + 10 && maxAllowedByLots > 2) {
+    ltFeasibleMaxWaves = Math.min(2, maxAllowedByLots);
     rationale.push(
-      `Kuantitas proyek terdiri dari ${lots} lot (optimal 2 gelombang kedatangan)`,
+      `Margin lead time moderat (${workingDaysUntilNeed}wd vs ${totalLeadTimeDays}wd LT) — batas atas aman ${ltFeasibleMaxWaves} wave`,
+    );
+  }
+
+  // Economic trade-off sweep across K = 1..maxAllowedByLots
+  // Balancing:
+  //   - PO/admin ordering & inbound QC cost: K * orderCostPerWaveIdr
+  //   - Average WIP/warehouse holding cost across production horizon: (OrderValue / (2*K)) * horizon * dailyHoldingRate
+  //   - MOQ fragmentation penalty when splitting small lots across many waves
+  const approxOrderValue =
+    totalEstimatedOrderValue && totalEstimatedOrderValue > 0
+      ? totalEstimatedOrderValue
+      : Math.max(15000000, safeOrderQty * Math.max(1, bomItemsCount) * 75000);
+  const effectiveHorizon = Math.max(5, Math.min(60, productionHorizonDays || wotLots * 3));
+  const moqFactor = hasMoqConstraints ? 1.6 : 0.4;
+
+  const costBreakdown: NonNullable<WaveOptimizerResult["costBreakdown"]> = [];
+  let bestK = 1;
+  let bestCost = Number.POSITIVE_INFINITY;
+
+  for (let k = 1; k <= maxAllowedByLots; k++) {
+    const feasible = k <= ltFeasibleMaxWaves;
+    const orderingCost = k * orderCostPerWaveIdr * Math.max(1, Math.min(3, Math.ceil(bomItemsCount / 8)));
+    const holdingCost = Math.round((approxOrderValue / (2 * k)) * effectiveHorizon * dailyHoldingRatePct);
+    const moqPenalty =
+      k > 1
+        ? Math.round((k - 1) * moqConsolidationPenaltyIdr * moqFactor * (wotLots / Math.max(1, k) < 1.5 ? 1.5 : 1))
+        : 0;
+    const totalCost = orderingCost + holdingCost + moqPenalty;
+
+    costBreakdown.push({
+      waveCount: k,
+      orderingCostIdr: Math.round(orderingCost),
+      holdingCostIdr: Math.round(holdingCost),
+      moqPenaltyIdr: Math.round(moqPenalty),
+      totalCostIdr: Math.round(totalCost),
+      feasible,
+    });
+
+    if (feasible && totalCost < bestCost) {
+      bestCost = totalCost;
+      bestK = k;
+    }
+  }
+
+  // Preserve intuitive multi-lot / high-BOM staggering when costs are near tie or multi-station routing benefits from staging
+  if (wotLots <= 1 || ltFeasibleMaxWaves <= 1) {
+    bestK = 1;
+    rationale.push("Kuantitas proyek berada dalam 1 lot master (pengadaan tunggal optimal)");
+  } else if (bestK === 1 && wotLots >= 3 && stationCount >= 4 && ltFeasibleMaxWaves >= 2 && !hasMoqConstraints) {
+    // Multi-station routing (>= 4 stations) with >= 3 lots and ample lead time warrants tactical two-wave staging to avoid shopfloor staging congestion
+    bestK = 2;
+    rationale.push(
+      `Staging multi-stasiun (${stationCount} stasiun) & ${wotLots} WOT: Tactical Two-Wave diaktifkan untuk mencegah penumpukan material di area staging lantai produksi`,
     );
   } else {
-    calculatedWaves = Math.min(5, Math.ceil(lots / 2));
     rationale.push(
-      `Kuantitas proyek berskala besar (${lots} sub-lot), disarankan pengadaan bertahap`,
+      `Optimasi biaya terpadu (${wotLots} WOT): ${bestK} release wave meminimalkan total biaya pesan, holding cost (${effectiveHorizon}wd), & penalti MOQ`,
     );
   }
 
-  // 2. Lead Time & Working Days Window Consideration
-  if (workingDaysUntilNeed < 10) {
-    calculatedWaves = 1;
-    rationale.push(
-      "Sisa jendela waktu ke tanggal kebutuhan < 10 hari kerja (dipadatkan jadi 1 wave cepat)",
-    );
-  } else if (workingDaysUntilNeed < 20 && calculatedWaves > 2) {
-    calculatedWaves = 2;
-    rationale.push(
-      "Jendela waktu moderat (maksimal 2 wave untuk mitigasi resiko keterlambatan)",
-    );
-  }
-
-  // 3. Station Count & Staggering
-  if (stationCount >= 4 && calculatedWaves >= 2) {
+  if (stationCount >= 4 && bestK >= 2) {
     rationale.push(
       `Lintas ${stationCount} stasiun kerja PPIC terdistribusi (staggering Point-of-Use aktif)`,
     );
   }
-
-  // 4. Holding Cost & Space Safety
-  if (
-    bomItemsCount > 25 &&
-    calculatedWaves === 1 &&
-    workingDaysUntilNeed >= 20
-  ) {
-    calculatedWaves = 2;
+  if (hasMoqConstraints && bestK < maxAllowedByLots) {
     rationale.push(
-      `Kerapatan ${bomItemsCount} item BOM tinggi — pengadaan 2 wave menghemat holding cost gudang`,
+      `Konsolidasi MOQ aktif (${bestK}/${maxAllowedByLots} wave) mencegah pembelian MOQ berulang antar-wave`,
     );
   }
 
-  const finalOptimal = Math.max(1, Math.min(6, calculatedWaves));
+  const finalOptimal = Math.max(1, Math.min(6, bestK));
 
   return {
     optimalWaveCount: finalOptimal,
@@ -1002,6 +1053,9 @@ export function suggestOptimalWaveCount(
           ? "TACTICAL_TWO_WAVE"
           : "STAGGERED_MULTI_WAVE",
     minWaves: 1,
-    maxWaves: Math.max(3, Math.min(6, lots)),
+    maxWaves: Math.max(1, Math.min(6, wotLots)),
+    estimatedTotalCostIdr: Number.isFinite(bestCost) ? Math.round(bestCost) : undefined,
+    costBreakdown,
   };
 }
+

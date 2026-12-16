@@ -433,13 +433,17 @@ export const ShopFloorScmModals: React.FC<ShopFloorScmModalsProps> = React.memo(
 
                       <TableCell className="py-2.5 px-3 font-mono tabular-nums">
                         <div className="font-bold text-stone-900">
-                          Floor: {effSupplied} / {item.required_qty} {item.uom} (
+                          Actual Floor Ready: {item.actual_floor_balance?.free_floor_qty ?? effSupplied} / {item.required_qty} {item.uom} (
                           {item.wave_coverage_pct ?? 0}%)
                         </div>
                         <div className="text-[11px] text-stone-600">
-                          Warehouse Available:{" "}
+                          Planned WH:{" "}
                           <strong className={availWh > 0 ? "text-emerald-700" : "text-stone-500"}>
-                            {availWh} {item.uom}
+                            {item.planned_warehouse_supply?.available_in_warehouse_to_issue ?? availWh} {item.uom}
+                          </strong>
+                          {" · Open PO: "}
+                          <strong className="text-stone-700">
+                            {item.planned_warehouse_supply?.pr_ordered_qty ?? 0} {item.uom}
                           </strong>
                         </div>
                         <div className="w-full h-1.5 bg-stone-200 rounded-full overflow-hidden mt-1">

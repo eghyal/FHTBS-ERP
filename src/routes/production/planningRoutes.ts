@@ -1,6 +1,5 @@
 import { Router } from "express";
 import db from "../../db/database.ts";
-import { syncCollectionToFirestore, deleteDocFromFirestore } from "../../db/firebaseSync.ts";
 import crypto from "crypto";
 import QRCode from "qrcode";
 import { requireRole } from "../../middleware/auth.ts";
@@ -16,6 +15,11 @@ import {
   invalidatePlanningCache,
   handleCalculateLoad,
 } from "./productionRouteHelpers.ts";
+import {
+  computeProjectPlanningInputHash,
+  getLatestScheduleVersionV2,
+  runFiniteCapacitySchedulerV2,
+} from "../../services/production/productionSchedulerV2.ts";
 
 export const planningRouter = Router();
 
@@ -1057,4 +1061,96 @@ planningRouter.delete("/api/setup-master/processes/:processId/unassign-machine",
         res.status(500).json({ error: err.message });
       }
     });
+
+planningRouter.get(
+  "/api/production/projects/:id/schedule-v2",
+  requireRole(["PPIC", "PRODUCTION", "ENGINEERING", "PURCHASING", "FC", "BOD", "DIRECTOR", "ADMIN", "SUPERADMIN"]),
+  (req, res) => {
+    try {
+      const { id } = req.params;
+      const existing = getLatestScheduleVersionV2(id);
+      if (existing) {
+        return res.json({ ok: true, schedule: existing, source: "PERSISTED" });
+      }
+      const simulated = runFiniteCapacitySchedulerV2({
+        projectId: id,
+        persistMode: "NONE",
+      });
+      return res.json({ ok: true, schedule: simulated, source: "ON_THE_FLY" });
+    } catch (err: any) {
+      res.status(400).json({ error: err.message || "Failed to load Scheduler V2" });
+    }
+  },
+);
+
+planningRouter.post(
+  "/api/production/projects/:id/schedule-v2/simulate",
+  requireRole(["PPIC", "PRODUCTION", "ENGINEERING", "PURCHASING", "FC", "BOD", "DIRECTOR", "ADMIN", "SUPERADMIN"]),
+  (req, res) => {
+    try {
+      const { id } = req.params;
+      const { start_date, lot_size, shift_hours, factory_factor, persist = false } = req.body || {};
+      const actor = (req as any).username || (req.headers["x-user-email"] as string) || "PPIC Planner";
+      const sim = runFiniteCapacitySchedulerV2({
+        projectId: id,
+        startDateOverride: start_date,
+        lotSizeOverride: lot_size ? Number(lot_size) : undefined,
+        shiftHoursOverride: shift_hours ? Number(shift_hours) : undefined,
+        factoryFactorOverride: factory_factor ? Number(factory_factor) : undefined,
+        persistMode: persist ? "SIMULATED" : "NONE",
+        actor,
+      });
+      res.json({ ok: true, schedule: sim });
+    } catch (err: any) {
+      res.status(400).json({ error: err.message || "Failed to simulate Scheduler V2" });
+    }
+  },
+);
+
+planningRouter.post(
+  "/api/production/projects/:id/schedule-v2/commit",
+  requireRole(["PPIC", "PRODUCTION", "ENGINEERING", "FC", "BOD", "DIRECTOR", "ADMIN", "SUPERADMIN"]),
+  (req, res) => {
+    try {
+      const { id } = req.params;
+      const { start_date, lot_size, shift_hours, factory_factor, expected_input_hash } = req.body || {};
+      const actor = (req as any).username || (req.headers["x-user-email"] as string) || "PPIC Planner";
+
+      if (expected_input_hash) {
+        const liveHash = computeProjectPlanningInputHash(id);
+        if (liveHash !== expected_input_hash) {
+          return res.status(409).json({
+            error: "Project BOM/BOP or open PO inputs changed since simulation. Please re-simulate before committing.",
+            stale_schedule_conflict: true,
+            expected_input_hash,
+            current_input_hash: liveHash,
+          });
+        }
+      }
+
+      const committed = runFiniteCapacitySchedulerV2({
+        projectId: id,
+        startDateOverride: start_date,
+        lotSizeOverride: lot_size ? Number(lot_size) : undefined,
+        shiftHoursOverride: shift_hours ? Number(shift_hours) : undefined,
+        factoryFactorOverride: factory_factor ? Number(factory_factor) : undefined,
+        persistMode: "COMMITTED",
+        actor,
+      });
+
+      invalidatePlanningCache();
+      emitProductionUpdate("SCHEDULE_V2_COMMITTED", {
+        project_id: id,
+        plan_version_id: committed.plan_version_id,
+        input_hash: committed.input_hash,
+        planned_end_date: committed.planned_end_date,
+      });
+
+      res.json({ ok: true, schedule: committed });
+    } catch (err: any) {
+      res.status(400).json({ error: err.message || "Failed to commit Scheduler V2" });
+    }
+  },
+);
+
 

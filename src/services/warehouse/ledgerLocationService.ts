@@ -195,19 +195,6 @@ export function intakeGrnToLocations(
       throw new WarehouseDomainError(400, "GRN_ALREADY_INTAKEN", "GRN already intaken into inventory.");
     }
 
-    try {
-      targetDb
-        .prepare(
-          `UPDATE notice_to_down_processes
-           SET status = 'RESOLVED', resumed_at = CURRENT_TIMESTAMP, reason_detail = reason_detail || ' [AUTO-RESOLVED by Warehouse Scan]'
-           WHERE reason_category = 'MATERIAL_SHORTAGE' AND status = 'ACTIVE'
-           AND project_id IN (SELECT project_id FROM purchase_orders WHERE id = ?)`,
-        )
-        .run(grn.po_id);
-    } catch {
-      // Optional table in minimal test setups
-    }
-
     const updateInventory = targetDb.prepare(
       `INSERT INTO inventory (item_id, physical_qty, reserved_qty, available_qty, free_stock, allocated_stock)
        VALUES (?, ?, 0, ?, ?, 0)

@@ -6,6 +6,8 @@ import {
   getNextEntitySequence,
   generateSmartCustomerCode,
 } from "../../utils/autoCoding.ts";
+import { resolveAuthenticatedShopCustomer } from "../../services/shopCustomerAuthService.ts";
+import { extractShopCustomerToken } from "./customerAuthOrdersRoutes.ts";
 
 // Helper to generate unique order number e.g. SO-2609-AB482
 const generateOrderNumber = () => {
@@ -746,16 +748,22 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
           console.warn("[Shop Checkout] Customer unification note:", custErr);
         }
 
+        const authSession = resolveAuthenticatedShopCustomer(
+          db,
+          extractShopCustomerToken(req),
+        );
+        const activeShopCustomerId = authSession?.shopCustomer?.id || null;
+
         db.prepare(`
           INSERT INTO shop_orders (
-            id, order_number, customer_id, customer_name, customer_phone, customer_email,
+            id, order_number, customer_id, shop_customer_id, customer_name, customer_phone, customer_email,
             delivery_address, delivery_city, delivery_method, shipping_cost,
             subtotal_amount, dpp_amount, dpp_nilai_lain, ppn_amount, tax_scheme,
             total_amount, payment_method, payment_status,
             order_status, fulfillment_mode, production_status,
             customer_notes, payment_proof_url, is_dp, dp_amount, delivery_distance, created_at
           ) VALUES (
-            ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?,
             ?, ?, ?, ?, 'DPP_NILAI_LAIN',
             ?, ?, ?,
@@ -766,6 +774,7 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
           orderId,
           orderNumber,
           resolvedCustomerId,
+          activeShopCustomerId,
           cleanName,
           cleanPhone,
           cleanEmail || null,
@@ -789,6 +798,14 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
           Number(dp_amount) || 0,
           Number(delivery_distance) || 0
         );
+
+        if (activeShopCustomerId && resolvedCustomerId) {
+          db.prepare(
+            `UPDATE shop_customers
+             SET erp_customer_id = COALESCE(erp_customer_id, ?)
+             WHERE id = ?`,
+          ).run(resolvedCustomerId, activeShopCustomerId);
+        }
 
         const itemInsert = db.prepare(`
           INSERT INTO shop_order_items (
@@ -818,7 +835,28 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
         }
 
         try {
-          if (cleanEmail || cleanPhone) {
+          if (activeShopCustomerId) {
+            db.prepare(`
+              UPDATE potential_customers
+              SET status = 'CONVERTED',
+                  converted_order_id = ?,
+                  customer_id = COALESCE(?, customer_id),
+                  cart_snapshot = '[]',
+                  cart_total_value = 0,
+                  cart_total_items = 0,
+                  last_active_at = ?
+              WHERE shop_customer_id = ?
+                 OR (LOWER(email) = ? AND email IS NOT NULL AND email != '')
+                 OR (phone = ? AND phone IS NOT NULL AND phone != '')
+            `).run(
+              orderNumber,
+              resolvedCustomerId,
+              new Date().toISOString(),
+              activeShopCustomerId,
+              cleanEmail,
+              cleanPhone,
+            );
+          } else if (cleanEmail || cleanPhone) {
             db.prepare(`
               UPDATE potential_customers
               SET status = 'CONVERTED',

@@ -1,6 +1,6 @@
 import express from "express";
 import db from "../db/database.ts";
-import { getFirestoreSyncStatus } from "../db/firebaseSync.ts";
+import { getCloudSyncStatus } from "../db/cloudSync.ts";
 import { getPostgresBridgeStats } from "../db/postgresBridge.ts";
 import {
   getOutboxTelemetry,
@@ -89,7 +89,7 @@ router.get("/system/status", (_req, res) => {
     dbStatus = "ERROR";
   }
 
-  const fbSync = getFirestoreSyncStatus();
+  const cloudSync = getCloudSyncStatus();
   const pgStats = getPostgresBridgeStats();
 
   res.json({
@@ -107,8 +107,8 @@ router.get("/system/status", (_req, res) => {
       file: "erp.db",
       stats,
     },
-    firebase: {
-      ...fbSync,
+    cloudSync: {
+      ...cloudSync,
     },
     postgres: {
       ...pgStats,

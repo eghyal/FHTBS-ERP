@@ -25,6 +25,8 @@ const EXACT_PUBLIC_API_PATHS = new Set([
   "/api/auth/register",
   "/api/auth/exchange-token",
   "/api/auth/consent",
+  "/api/auth/erasure-request",
+  "/api/track/activity",
   "/api/mobile/auth/login",
   "/api/mobile/blueprint",
   "/api/users/logout",

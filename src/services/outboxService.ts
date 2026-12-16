@@ -7,7 +7,7 @@ import {
 } from "../db/postgresBridge.ts";
 
 export type OutboxOperation = "UPSERT" | "DELETE" | "CREATE" | "UPDATE" | string;
-export type OutboxDestination = "FIRESTORE" | "POSTGRES" | "BOTH" | "ALL" | string;
+export type OutboxDestination = "POSTGRES" | "BOTH" | "ALL" | string;
 
 export interface OutboxEventRow {
   id: string;

@@ -5,7 +5,7 @@ import fs from "fs";
 import crypto from "crypto";
 import rateLimit from "express-rate-limit";
 import db from "../db/database.ts";
-import { hybridDb } from "../db/firestoreAdapter.ts";
+import { hybridDb } from "../db/hybridDbAdapter.ts";
 import { scheduleImmediateWriteThrough } from "../services/outboxService.ts";
 
 export const uploadRouter = Router();
