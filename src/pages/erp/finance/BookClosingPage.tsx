@@ -17,6 +17,7 @@ import {
   Search,
   ClipboardCheck,
   FileCheck2,
+  AlertTriangle,
 } from "lucide-react";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { StatCard } from "@/components/ui/StatCard";
@@ -686,6 +687,14 @@ export default function BookClosing() {
   const prq = ws?.hris_prq_summary;
   const tbSummary = ws?.financial_preview?.trial_balance_summary;
   const isHardClosed = period?.status === "HARD_CLOSED";
+  const hrisGateDiag = (ws?.items || []).find(
+    (i) => i.item_code === "GATE_HRIS_ATTENDANCE_OVERTIME",
+  )?.system_diagnostic;
+  const isQuarantinedIncomplete =
+    ws?.closing_status === "QUARANTINED_INCOMPLETE" ||
+    hrisGateDiag?.closing_integrity_status === "QUARANTINED_INCOMPLETE";
+  const attendanceDbError = hrisGateDiag?.attendance_db_error || null;
+  const pendingOwoExecutions = Number(hrisGateDiag?.pending_owo_executions || 0);
 
   return (
     <div className="space-y-5 sm:space-y-6 pb-20">
@@ -769,6 +778,11 @@ export default function BookClosing() {
               </div>
               <div className="h-4 w-px bg-stone-200 hidden sm:block" />
               {renderPeriodBadge(period?.status)}
+              {isQuarantinedIncomplete && (
+                <Badge variant="danger" size="sm" icon={<AlertTriangle className="w-3 h-3" />}>
+                  QUARANTINED_INCOMPLETE
+                </Badge>
+              )}
             </div>
           </div>
 
@@ -788,6 +802,45 @@ export default function BookClosing() {
               {ws.checklist_summary.completion_pct}% Ready
             </span>
           </div>
+        </div>
+      )}
+
+      {/* FAIL-CLOSED INTEGRITY & PENDING OWO EXECUTION ALERTS */}
+      {ws && isQuarantinedIncomplete && (
+        <div
+          data-testid="closing_quarantined_banner"
+          className="p-4 rounded-2xl bg-rose-50 border border-rose-300 text-xs text-rose-950 space-y-1.5"
+        >
+          <div className="font-bold flex items-center justify-between gap-2 flex-wrap">
+            <span className="inline-flex items-center gap-2 text-rose-900">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>QUARANTINED_INCOMPLETE — Attendance DB Verification Unavailable</span>
+            </span>
+            <Badge variant="danger" size="sm">
+              SOFT LOCK &amp; HARD CLOSE BLOCKED
+            </Badge>
+          </div>
+          <p className="text-rose-800">
+            Book closing is quarantined fail-closed because HRIS attendance ledger verification could not complete
+            {attendanceDbError ? ` (${attendanceDbError})` : ""}. Soft Lock, Hard Close, and Official Report sealing remain blocked until attendance integrity is restored.
+          </p>
+        </div>
+      )}
+
+      {ws && !isHardClosed && pendingOwoExecutions > 0 && (
+        <div
+          data-testid="closing_pending_owo_banner"
+          className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+        >
+          <div className="flex items-start sm:items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5 sm:mt-0" />
+            <span>
+              <strong>{pendingOwoExecutions} Unverified Overtime Execution(s):</strong> Worker-consented OWOs are still in <code className="font-mono">PENDING_OBSERVATION</code> / <code className="font-mono">CLARIFICATION_REQUIRED</code> and must be verified to <code className="font-mono">VERIFIED_PAYABLE</code> in HRIS before period close.
+            </span>
+          </div>
+          <Badge variant="warning" size="sm">
+            HRIS GATE BLOCKED
+          </Badge>
         </div>
       )}
 
@@ -1200,7 +1253,14 @@ export default function BookClosing() {
 
       {/* TAB 2: PAYROLL BRIDGE */}
       {activeTab === "HRIS_PRQ" && ws && prq && (
-        <BookClosingHrisPrqTab periodKey={periodKey} prq={prq} user={user} />
+        <BookClosingHrisPrqTab
+          periodKey={periodKey}
+          prq={prq}
+          user={user}
+          closingStatus={isQuarantinedIncomplete ? "QUARANTINED_INCOMPLETE" : ws.closing_status}
+          attendanceDbError={attendanceDbError}
+          pendingOwoExecutions={pendingOwoExecutions}
+        />
       )}
 
       {/* TAB 3: FINANCIAL REPORTS */}

@@ -412,18 +412,14 @@ export function confirmProjectMaterialIssue(
     }
 
     if (totalIssuedCost > 0) {
-      try {
-        postMaterialIssuanceJournal(targetDb, {
-          project_id: projectId,
-          spk_number: project.spk_number || projectId,
-          material_cost: Math.round(totalIssuedCost),
-          reference_id: commandId,
-          item_summary: issuedResults.map((r) => `${r.item_code} x${r.qty}`).join(", ").slice(0, 120),
-          user: actor,
-        });
-      } catch (jeErr: any) {
-        if (String(jeErr?.message || "").includes("PERIOD")) throw jeErr;
-      }
+      postMaterialIssuanceJournal(targetDb, {
+        project_id: projectId,
+        spk_number: project.spk_number || projectId,
+        material_cost: Math.round(totalIssuedCost),
+        reference_id: commandId,
+        item_summary: issuedResults.map((r) => `${r.item_code} x${r.qty}`).join(", ").slice(0, 120),
+        user: actor,
+      });
     }
 
     responsePayload = {

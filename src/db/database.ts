@@ -246,7 +246,7 @@ export function seedMasterBaseline(targetDb: any = db) {
     // 7. System Settings
     targetDb.prepare(`
       INSERT OR IGNORE INTO system_settings (key, value)
-      VALUES ('heijunka_threshold', '0.85'), ('default_tax_rate', '11'), ('default_tax_scheme', 'DPP_NILAI_LAIN'), ('currency', 'IDR')
+      VALUES ('heijunka_threshold', '0.85'), ('default_tax_rate', '11'), ('default_tax_scheme', 'DPP_NILAI_LAIN'), ('currency', 'IDR'), ('db_reset_epoch', '1')
     `).run();
 
     // 8. Data Remediation: Purge unregistered or non-OPERATOR entries from production_manpower
@@ -282,9 +282,34 @@ export function seedMasterBaseline(targetDb: any = db) {
   }
 }
 
+export function getDbResetEpoch(targetDb: any = db): string {
+  try {
+    const row = targetDb
+      .prepare("SELECT value FROM system_settings WHERE key = 'db_reset_epoch'")
+      .get() as { value?: string } | undefined;
+    return row?.value || "1";
+  } catch {
+    return "1";
+  }
+}
+
+export function bumpDbResetEpoch(targetDb: any = db): string {
+  const nextEpoch = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  try {
+    targetDb
+      .prepare(
+        `INSERT INTO system_settings (key, value, updated_at) VALUES ('db_reset_epoch', ?, CURRENT_TIMESTAMP)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP`,
+      )
+      .run(nextEpoch);
+  } catch {}
+  return nextEpoch;
+}
+
 // Factory Reset Helper - Complete Virgin State
 export function resetFactoryData() {
   db.pragma("foreign_keys = OFF");
+  setCdcTriggerSuppression(true, db);
   try {
     db.transaction(() => {
       const safeResetRun = (sql: string) => {
@@ -296,6 +321,7 @@ export function resetFactoryData() {
       // 1. Clear Shop & E-Commerce Data
       safeResetRun("DELETE FROM shop_customer_otps");
       safeResetRun("DELETE FROM shop_customer_sessions");
+      safeResetRun("DELETE FROM shop_customer_accounts");
       safeResetRun("DELETE FROM shop_customers");
       safeResetRun("DELETE FROM shop_orders");
       safeResetRun("DELETE FROM shop_order_items");
@@ -389,10 +415,25 @@ export function resetFactoryData() {
       safeResetRun("DELETE FROM manufacturing_plan_versions");
       safeResetRun("DELETE FROM domain_command_receipts");
       safeResetRun("DELETE FROM legacy_reconciliation_queue");
+      safeResetRun("DELETE FROM fg_release_sources");
+      safeResetRun("DELETE FROM fg_wot_releases");
+      safeResetRun("DELETE FROM delivery_outcomes");
+      safeResetRun("DELETE FROM manifest_wot_allocations");
+      safeResetRun("DELETE FROM invoice_line_allocations");
+      safeResetRun("DELETE FROM billing_entitlements");
+      safeResetRun("DELETE FROM advance_applications");
+      safeResetRun("DELETE FROM receipt_allocations");
+      safeResetRun("DELETE FROM ar_adjustments");
+      safeResetRun("DELETE FROM legacy_delivery_audit_queue");
+      safeResetRun("DELETE FROM ar_reminders");
 
       // 4. Clear Projects & Tasks
       safeResetRun("DELETE FROM project_tasks");
       safeResetRun("DELETE FROM project_overtime_schedules");
+      safeResetRun("DELETE FROM overtime_executions");
+      safeResetRun("DELETE FROM overtime_consents");
+      safeResetRun("DELETE FROM overtime_assignments");
+      safeResetRun("DELETE FROM overtime_orders");
       safeResetRun("DELETE FROM projects WHERE id NOT IN ('CONSUMABLE', 'TRANSPORTATION', 'OTHERS', 'GENERAL')");
 
       // 5. Clear Inventory Items, Supplier Pricing & BOM Templates
@@ -416,29 +457,38 @@ export function resetFactoryData() {
       safeResetRun("DELETE FROM hr_leaves");
       safeResetRun("DELETE FROM hr_payslips");
       safeResetRun("DELETE FROM hr_salaries");
+      safeResetRun("DELETE FROM labor_cost_allocations");
+      safeResetRun("DELETE FROM payroll_earning_lines");
+      safeResetRun("DELETE FROM payroll_runs");
+      safeResetRun("DELETE FROM employee_pay_components");
 
-      // 7. Clear Social/Chat/Forum/Audit
+      // 7. Clear Social/Chat/Forum/Audit & Outbox/Idempotency
       safeResetRun("DELETE FROM chat_messages");
       safeResetRun("DELETE FROM chat_participants WHERE thread_id != 'THREAD-GENERAL' OR LOWER(TRIM(username)) NOT IN ('eghy', 'ludy', 'admin')");
       safeResetRun("DELETE FROM chat_threads WHERE id != 'THREAD-GENERAL'");
       safeResetRun("DELETE FROM forum_comments");
       safeResetRun("DELETE FROM forum_posts");
       safeResetRun("DELETE FROM user_drafts");
+      safeResetRun("DELETE FROM outbox_events");
+      safeResetRun("DELETE FROM idempotency_keys");
       safeResetRun("DELETE FROM audit_trail");
       safeResetRun("DELETE FROM ai_feedback");
 
       // 8. Re-seed & Guarantee Master Baseline Operational Data (Exactly 3 users, COA, settings)
       seedMasterBaseline(db);
+      bumpDbResetEpoch(db);
 
       console.log("[Database] Virgin state factory reset executed successfully with baseline master intact.");
     })();
   } finally {
+    setCdcTriggerSuppression(false, db);
     db.pragma("foreign_keys = ON");
   }
 }
 
 export function resetHrData() {
   db.pragma("foreign_keys = OFF");
+  setCdcTriggerSuppression(true, db);
   try {
     db.transaction(() => {
       const safeResetRun = (sql: string) => {
@@ -463,8 +513,18 @@ export function resetHrData() {
       safeResetRun("DELETE FROM production_manpower_assignments");
       safeResetRun("DELETE FROM production_manpower");
       safeResetRun("DELETE FROM project_manpower");
+      safeResetRun("DELETE FROM overtime_executions");
+      safeResetRun("DELETE FROM overtime_consents");
+      safeResetRun("DELETE FROM overtime_assignments");
+      safeResetRun("DELETE FROM overtime_orders");
+      safeResetRun("DELETE FROM labor_cost_allocations");
+      safeResetRun("DELETE FROM payroll_earning_lines");
+      safeResetRun("DELETE FROM payroll_runs");
+      safeResetRun("DELETE FROM employee_pay_components");
+      bumpDbResetEpoch(db);
     })();
   } finally {
+    setCdcTriggerSuppression(false, db);
     db.pragma("foreign_keys = ON");
   }
 }

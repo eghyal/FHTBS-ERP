@@ -144,6 +144,8 @@ export default function HumanResource() {
   const [isSavingPrq, setIsSavingPrq] = useState(false);
   const [prqEditingId, setPrqEditingId] = useState<string | null>(null);
   const [prqDetails, setPrqDetails] = useState<any[]>([]);
+  const [prqRulesetStatus, setPrqRulesetStatus] = useState<"VERIFIED" | "RULESET_INCOMPLETE">("VERIFIED");
+  const [prqRulesetErrors, setPrqRulesetErrors] = useState<string[]>([]);
   const [prqNotes, setPrqNotes] = useState("");
   const [selectedPrqView, setSelectedPrqView] = useState<any | null>(null);
   const [isPrqViewOpen, setIsPrqViewOpen] = useState(false);
@@ -384,6 +386,8 @@ export default function HumanResource() {
   const handleOpenPreparePrq = useCallback(async () => {
     setPrqEditingId(null);
     setPrqNotes("");
+    setPrqRulesetStatus("VERIFIED");
+    setPrqRulesetErrors([]);
     setIsPrqModalOpen(true);
     setIsPreparingPrq(true);
     try {
@@ -397,7 +401,15 @@ export default function HumanResource() {
       );
       if (res.ok && res.data) {
         const payload = res.data as any;
-        setPrqDetails(Array.isArray(payload.details) ? payload.details : []);
+        const rows = Array.isArray(payload.details) ? payload.details : [];
+        const errs = Array.isArray(payload.ruleset_errors) ? payload.ruleset_errors : [];
+        setPrqDetails(rows);
+        setPrqRulesetErrors(errs);
+        setPrqRulesetStatus(
+          payload.payroll_run_status === "RULESET_INCOMPLETE" || errs.length > 0
+            ? "RULESET_INCOMPLETE"
+            : "VERIFIED"
+        );
       } else {
         showToast(res.error || "Failed to prepare PRq matrix", "error");
       }
@@ -416,13 +428,14 @@ export default function HumanResource() {
       setPrqNotes(prq.notes || "");
       setIsPrqModalOpen(true);
 
+      let loadedDetails: any[] = [];
       if (Array.isArray(prq.details)) {
-        setPrqDetails(prq.details);
+        loadedDetails = prq.details;
       } else if (prq.details_json) {
         try {
-          setPrqDetails(JSON.parse(prq.details_json));
+          loadedDetails = JSON.parse(prq.details_json);
         } catch {
-          setPrqDetails([]);
+          loadedDetails = [];
         }
       } else {
         const res = await apiFetch(
@@ -431,9 +444,15 @@ export default function HumanResource() {
           user?.username
         );
         if (res.ok && res.data) {
-          setPrqDetails((res.data as any).details || []);
+          loadedDetails = (res.data as any).details || [];
         }
       }
+      setPrqDetails(loadedDetails);
+      const rowErrors = loadedDetails.flatMap((d: any) =>
+        Array.isArray(d?.ruleset_errors) ? d.ruleset_errors : []
+      );
+      setPrqRulesetErrors(rowErrors);
+      setPrqRulesetStatus(rowErrors.length > 0 ? "RULESET_INCOMPLETE" : "VERIFIED");
     },
     [user?.username]
   );
@@ -549,6 +568,13 @@ export default function HumanResource() {
           setIsPrqModalOpen(false);
           fetchAllHrData(true);
         } else {
+          if (res.code === "RULESET_INCOMPLETE") {
+            setPrqRulesetStatus("RULESET_INCOMPLETE");
+            setPrqConfirmModal((prev: any) => ({ ...prev, isOpen: false }));
+            if (res.error) {
+              setPrqRulesetErrors((prev) => (prev.length > 0 ? prev : [res.error || "RULESET_INCOMPLETE"]));
+            }
+          }
           showToast(
             res.error || "Failed to save Payroll Requisition",
             "error"
@@ -1060,6 +1086,8 @@ export default function HumanResource() {
         onClose={() => setIsPrqModalOpen(false)}
         prqEditingId={prqEditingId}
         prqDetails={prqDetails}
+        prqRulesetStatus={prqRulesetStatus}
+        prqRulesetErrors={prqRulesetErrors}
         prqMonth={prqMonth}
         prqYear={prqYear}
         isPreparingPrq={isPreparingPrq}

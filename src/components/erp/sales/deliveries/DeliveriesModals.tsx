@@ -60,6 +60,12 @@ export interface DeliveriesModalsProps {
   };
   setDeliveryForm: React.Dispatch<React.SetStateAction<any>>;
   handleCreateDelivery: (e: React.FormEvent) => void;
+  shippableWots?: any[];
+  loadingWots?: boolean;
+  releasingWotId?: string | null;
+  selectedWotIds?: string[];
+  setSelectedWotIds?: React.Dispatch<React.SetStateAction<string[]>>;
+  onReleaseWotToFg?: (wotId: string) => void;
 
   // Item Select Modal
   showItemSelectModal: boolean;
@@ -143,6 +149,12 @@ export const DeliveriesModals = React.memo(function DeliveriesModals({
   deliveryForm,
   setDeliveryForm,
   handleCreateDelivery,
+  shippableWots = [],
+  loadingWots = false,
+  releasingWotId = null,
+  selectedWotIds = [],
+  setSelectedWotIds,
+  onReleaseWotToFg,
   showItemSelectModal,
   setShowItemSelectModal,
   addItemToDelivery,
@@ -515,10 +527,122 @@ export const DeliveriesModals = React.memo(function DeliveriesModals({
               </div>
             )}
 
+            {!revisingDn && deliveryForm.project_id && (
+              <div className="p-4 rounded-xl border border-stone-200 bg-white space-y-3 shadow-2xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-bold uppercase tracking-wider text-stone-900">
+                      Ready WOTs Selector (QC &amp; FG Verified)
+                    </span>
+                    <p className="text-[11px] text-stone-500">
+                      Check QC-released Finished Good WOTs to reserve a verified outbound manifest, or click Release to FG for completed WOTs.
+                    </p>
+                  </div>
+                  {selectedWotIds.length > 0 && (
+                    <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-mono font-bold">
+                      {selectedWotIds.length} WOT(s) Selected for Manifest
+                    </span>
+                  )}
+                </div>
+
+                {loadingWots ? (
+                  <div className="py-4 text-center text-xs text-stone-500">
+                    Loading project Work Order Tickets...
+                  </div>
+                ) : shippableWots.length === 0 ? (
+                  <div className="py-3 px-3 rounded-lg bg-stone-50 border border-stone-200 text-[11px] text-stone-500">
+                    No Work Order Tickets found for this project. Use catalog items below for standard deliveries.
+                  </div>
+                ) : (
+                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                    {shippableWots.map((w: any) => {
+                      const isChecked = selectedWotIds.includes(w.wot_id);
+                      const isReadyForFg = w.promise_status === "READY_FOR_FG_RELEASE";
+                      const badgeTone = w.shippable
+                        ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                        : isReadyForFg
+                          ? "bg-amber-50 text-amber-800 border-amber-200"
+                          : w.promise_status === "ALLOCATED_ON_MANIFEST" || w.promise_status === "DISPATCHED"
+                            ? "bg-stone-100 text-stone-700 border-stone-200"
+                            : "bg-rose-50 text-rose-700 border-rose-200";
+                      return (
+                        <div
+                          key={w.wot_id}
+                          className={cn(
+                            "p-2.5 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-xs transition-all",
+                            isChecked
+                              ? "border-emerald-500 bg-emerald-50/40"
+                              : "border-stone-200 bg-stone-50/50",
+                          )}
+                        >
+                          <label className="flex items-start gap-2.5 cursor-pointer flex-1 min-w-[220px]">
+                            <input
+                              type="checkbox"
+                              disabled={!w.shippable || !setSelectedWotIds}
+                              checked={isChecked}
+                              onChange={() => {
+                                if (!setSelectedWotIds) return;
+                                setSelectedWotIds((prev) =>
+                                  prev.includes(w.wot_id)
+                                    ? prev.filter((id) => id !== w.wot_id)
+                                    : [...prev, w.wot_id],
+                                );
+                              }}
+                              className="mt-0.5 w-4 h-4 rounded border-stone-300 accent-stone-900 disabled:opacity-40 cursor-pointer"
+                            />
+                            <div>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-mono font-bold text-stone-900">
+                                  {w.wot_number}
+                                </span>
+                                <span className={cn("px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold", badgeTone)}>
+                                  {w.promise_status}
+                                </span>
+                                {w.fgr_number && (
+                                  <span className="text-[10px] font-mono text-stone-500">
+                                    FG: {w.fgr_number}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-stone-600 font-mono mt-0.5">
+                                Target: {w.target_qty} · QC Good: {w.final_good_qty} · Free FG: {w.free_fg_qty} {w.uom || "PCS"}
+                              </div>
+                              {w.block_reason && (
+                                <div className="text-[11px] text-rose-700 mt-0.5">
+                                  Blocked: {w.block_reason}
+                                </div>
+                              )}
+                              {w.active_manifest_number && (
+                                <div className="text-[11px] text-stone-500 mt-0.5">
+                                  Manifest: {w.active_manifest_number} ({w.active_allocation_status})
+                                </div>
+                              )}
+                            </div>
+                          </label>
+
+                          {isReadyForFg && onReleaseWotToFg && (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="secondary"
+                              isLoading={releasingWotId === w.wot_id}
+                              onClick={() => onReleaseWotToFg(w.wot_id)}
+                            >
+                              Release to FG
+                            </Button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="pt-4 border-t border-stone-200">
               <div className="flex items-center justify-between mb-4 mt-6">
                 <span className="text-sm font-bold text-stone-900 uppercase tracking-wide">
-                  Delivery Payload
+                  Delivery Payload {selectedWotIds.length > 0 ? "(Using Checked Ready WOTs)" : ""}
                 </span>
                 <div className="flex items-center gap-2">
                   <Button

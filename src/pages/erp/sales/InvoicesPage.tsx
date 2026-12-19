@@ -48,6 +48,9 @@ export default function Invoices() {
   const [searchParams] = useSearchParams();
   const [invoices, setInvoices] = useState<any[]>([]);
   const [unbilled, setUnbilled] = useState<any[]>([]);
+  const [entitlements, setEntitlements] = useState<any[]>([]);
+  const [selectedEntitlementIds, setSelectedEntitlementIds] = useState<string[]>([]);
+  const [showEntitlementModal, setShowEntitlementModal] = useState(false);
   const [bankAccounts, setBankAccounts] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [quotations, setQuotations] = useState<any[]>([]);
@@ -119,14 +122,19 @@ export default function Invoices() {
   const fetchData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const [invRes, unbRes, bankRes, quoRes] = await Promise.all([
+      const [invRes, unbRes, entRes, bankRes, quoRes] = await Promise.all([
         apiFetch("/api/sales/invoices", {}, user?.username),
         apiFetch("/api/sales/unbilled-deliveries", {}, user?.username),
+        apiFetch("/api/sales/billing-entitlements", {}, user?.username),
         apiFetch("/api/bank-accounts", {}, user?.username),
         apiFetch("/api/quotations", {}, user?.username),
       ]);
       if (invRes.ok) setInvoices(Array.isArray(invRes.data) ? invRes.data : []);
       if (unbRes.ok) setUnbilled(Array.isArray(unbRes.data) ? unbRes.data : []);
+      if (entRes.ok) {
+        const rows = Array.isArray(entRes.data?.data) ? entRes.data.data : [];
+        setEntitlements(rows.filter((r: any) => Number(r.unbilled_qty || 0) > 0 && !r.is_legacy_quarantined));
+      }
       if (bankRes.ok) setBankAccounts(Array.isArray(bankRes.data) ? bankRes.data : []);
       if (quoRes.ok) {
         const rawQuos = Array.isArray(quoRes.data)
@@ -142,6 +150,68 @@ export default function Invoices() {
       setIsLoading(false);
     }
   }, [user?.username, showToast]);
+
+  const handleReverseAllocation = useCallback(
+    async (allocationId: string) => {
+      try {
+        const res = await apiFetch(
+          `/api/finance/receipts/${allocationId}/reverse`,
+          {
+            method: "POST",
+            body: JSON.stringify({ reason: "Installment reversed via Invoices UI" }),
+          },
+          user?.username,
+        );
+        if (res.ok) {
+          showToast("Installment receipt reversed & AR balance restored", "success");
+          fetchData();
+        } else {
+          showToast(res.error || "Failed to reverse receipt allocation", "error");
+        }
+      } catch {
+        showToast("Network error reversing receipt", "error");
+      }
+    },
+    [user?.username, showToast, fetchData],
+  );
+
+  const handleIssueFromEntitlements = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (selectedEntitlementIds.length === 0) {
+        showToast("Select at least one billing entitlement", "error");
+        return;
+      }
+      setIsSubmitting(true);
+      try {
+        const res = await apiFetch(
+          "/api/sales/invoices/from-entitlements",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              entitlement_ids: selectedEntitlementIds,
+              payment_terms: paymentTerms,
+              bank_account_id: bankAccountId || bankAccounts[0]?.id || null,
+            }),
+          },
+          user?.username,
+        );
+        if (res.ok) {
+          showToast(`Issued ${res.data?.ci_number || "Commercial Invoice"} from entitlements`, "success");
+          setShowEntitlementModal(false);
+          setSelectedEntitlementIds([]);
+          fetchData();
+        } else {
+          showToast(res.error || "Failed to issue invoice from entitlements", "error");
+        }
+      } catch {
+        showToast("Error issuing invoice from entitlements", "error");
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [selectedEntitlementIds, paymentTerms, bankAccountId, bankAccounts, user?.username, showToast, fetchData],
+  );
 
   const handleVoidPayment = useCallback(async () => {
     if (!confirmVoid.id) return;
@@ -546,6 +616,19 @@ export default function Invoices() {
               >
                 Down Payment Invoice
               </Button>
+              {entitlements.length > 0 && (
+                <Button
+                  onClick={() => {
+                    setBankAccountId(bankAccounts[0]?.id || "");
+                    setShowEntitlementModal(true);
+                  }}
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<FileText className="w-4 h-4 text-emerald-600" />}
+                >
+                  From Entitlements ({entitlements.length})
+                </Button>
+              )}
               <Button
                 onClick={() => setShowInvoiceModal(true)}
                 variant="primary"
@@ -685,11 +768,39 @@ export default function Invoices() {
                                 Taxable Base: {formatIDR(details.dpp)}
                               </div>
                             )}
-                            {canViewPrices && details.amount_paid > 0 && (
-                              <div className="text-[10px] text-amber-700 font-bold mt-0.5">
-                                Remaining: {formatIDR(details.remaining)}
+                            {canViewPrices && details.dp_deducted > 0 && (
+                              <div className="text-[10px] text-emerald-700 font-semibold mt-0.5">
+                                DP Applied: -{formatIDR(details.dp_deducted)}
                               </div>
                             )}
+                            {canViewPrices && details.disputed_amount > 0 && (
+                              <div className="text-[10px] text-rose-600 font-semibold mt-0.5">
+                                Disputed: {formatIDR(details.disputed_amount)}
+                              </div>
+                            )}
+                            {canViewPrices && (details.amount_paid > 0 || details.remaining !== details.total_amount) && (
+                              <div className="text-[10px] text-amber-700 font-bold mt-0.5">
+                                Open AR: {formatIDR(details.remaining)}
+                              </div>
+                            )}
+                            {Array.isArray(inv.allocations) &&
+                              inv.allocations.some((a: any) => a.status === "ACTIVE") &&
+                              ["FC", "BOD"].includes(user?.role || "") && (
+                                <div className="mt-1 flex flex-col items-end gap-0.5">
+                                  {inv.allocations
+                                    .filter((a: any) => a.status === "ACTIVE")
+                                    .map((a: any) => (
+                                      <button
+                                        key={a.id}
+                                        type="button"
+                                        onClick={() => handleReverseAllocation(a.id)}
+                                        className="text-[10px] font-mono text-rose-600 hover:underline"
+                                      >
+                                        Reverse {formatIDR(a.allocated_amount)}
+                                      </button>
+                                    ))}
+                                </div>
+                              )}
                           </div>
                         </TableCell>
                         <TableCell className="text-right">
@@ -1343,6 +1454,95 @@ export default function Invoices() {
         onRequestDeleteBank={setDeletingBankId}
         t={t}
       />
+
+      {/* Billing Entitlements Modal */}
+      <Modal
+        isOpen={showEntitlementModal}
+        onClose={() => setShowEntitlementModal(false)}
+        title="Issue Invoice from Verified Billing Entitlements"
+        maxWidth="2xl"
+      >
+        <form onSubmit={handleIssueFromEntitlements} className="space-y-4 text-xs">
+          <div className="max-h-72 overflow-y-auto border border-stone-200 rounded-xl divide-y divide-stone-100">
+            {entitlements.map((ent) => {
+              const checked = selectedEntitlementIds.includes(ent.id);
+              return (
+                <label
+                  key={ent.id}
+                  className="flex items-center justify-between gap-3 p-3 hover:bg-stone-50 cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) => {
+                        setSelectedEntitlementIds((prev) =>
+                          e.target.checked
+                            ? [...prev, ent.id]
+                            : prev.filter((id) => id !== ent.id),
+                        );
+                      }}
+                    />
+                    <div>
+                      <div className="font-mono font-bold text-stone-900">
+                        {ent.dn_number} · {ent.item_name || ent.item_code || ent.item_id}
+                      </div>
+                      <div className="text-[11px] text-stone-500">
+                        {ent.customer_name || ent.customer_id} · Mode: {ent.trigger_mode}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-right font-mono">
+                    <div className="font-bold text-stone-900">
+                      {ent.unbilled_qty} {ent.uom || "PCS"}
+                    </div>
+                    <div className="text-[11px] text-stone-500">
+                      @ {formatIDR(Number(ent.unit_price || 0))}
+                    </div>
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Select
+              label="Payment Terms"
+              value={paymentTerms}
+              onChange={(e) => setPaymentTerms(e.target.value)}
+            >
+              <option value="Net 14">Net 14</option>
+              <option value="Net 30">Net 30</option>
+              <option value="Net 45">Net 45</option>
+              <option value="Net 60">Net 60</option>
+              <option value="Due on Receipt">Due on Receipt</option>
+            </Select>
+            <Select
+              label="Beneficiary Bank Account"
+              value={bankAccountId}
+              onChange={(e) => setBankAccountId(e.target.value)}
+            >
+              {bankAccounts.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.bank_name} - {b.account_number}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-stone-200">
+            <Button type="button" variant="secondary" onClick={() => setShowEntitlementModal(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              isLoading={isSubmitting}
+              disabled={selectedEntitlementIds.length === 0}
+            >
+              Issue Entitlement Invoice ({selectedEntitlementIds.length})
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Invoice Preview & PDF Export Modal (Unified Component) */}
       <InvoicePreviewModal

@@ -22,6 +22,7 @@ export interface BopEdgeRecord {
   from_bop_id: string;
   to_bop_id: string;
   edge_kind: BopEdgeKind | "INTRA_STATION" | "INTER_STATION";
+  dependency_mode?: "CONSUMPTIVE" | "CONTROL_ONLY";
   transfer_mode: WipTransferMode;
   fixed_batch_qty: number | null;
   allow_tail_flush: number;
@@ -153,9 +154,6 @@ export function syncBopDependencyEdges(
           fromStep.station_id === step.station_id) ||
           (!fromStep.station_id && !step.station_id),
       );
-      const edgeKind = (sameStation
-        ? "INTRA_STATION"
-        : "INTER_STATION") as BopEdgeRecord["edge_kind"];
 
       const prev = existingEdgeMap.get(`${fromId}::${step.id}`);
       const configuredMode = String(
@@ -176,11 +174,22 @@ export function syncBopDependencyEdges(
             )
           : null;
 
+      const edgeKind =
+        prev?.edge_kind === "CONTROL_ONLY"
+          ? ("CONTROL_ONLY" as BopEdgeRecord["edge_kind"])
+          : ((sameStation ? "INTRA_STATION" : "INTER_STATION") as BopEdgeRecord["edge_kind"]);
+      const dependencyMode: "CONSUMPTIVE" | "CONTROL_ONLY" =
+        String(prev?.dependency_mode || (edgeKind === "CONTROL_ONLY" ? "CONTROL_ONLY" : "CONSUMPTIVE")).toUpperCase() ===
+        "CONTROL_ONLY"
+          ? "CONTROL_ONLY"
+          : "CONSUMPTIVE";
+
       normalizedEdges.push({
         id: prev?.id || `EDGE-${fromId}-${step.id}`,
         from_bop_id: fromId,
         to_bop_id: step.id,
         edge_kind: edgeKind,
+        dependency_mode: dependencyMode,
         transfer_mode: transferMode,
         fixed_batch_qty: fixedBatchQty,
         allow_tail_flush: prev?.allow_tail_flush ?? 1,
@@ -235,8 +244,8 @@ export function syncBopDependencyEdges(
 
     const ins = targetDb.prepare(
       `INSERT INTO bop_dependency_edges (
-         id, project_id, from_bop_id, to_bop_id, edge_kind, transfer_mode, fixed_batch_qty, allow_tail_flush
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         id, project_id, from_bop_id, to_bop_id, edge_kind, dependency_mode, transfer_mode, fixed_batch_qty, allow_tail_flush
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const e of normalizedEdges) {
       ins.run(
@@ -245,6 +254,7 @@ export function syncBopDependencyEdges(
         e.from_bop_id,
         e.to_bop_id,
         e.edge_kind,
+        e.dependency_mode || "CONSUMPTIVE",
         e.transfer_mode,
         e.fixed_batch_qty,
         e.allow_tail_flush,
@@ -1208,7 +1218,16 @@ function confirmWipTransferInsideTx(
     )
     .get(fromExec.id) as { total: number };
 
-  const alreadyTransferredRow = targetDb
+  const depMode = String(
+    edge.dependency_mode ||
+      (String(edge.edge_kind || "").toUpperCase() === "CONTROL_ONLY"
+        ? "CONTROL_ONLY"
+        : "CONSUMPTIVE"),
+  ).toUpperCase();
+
+  // For CONSUMPTIVE edges (the default for all physical WIP routing), conserve total output across
+  // ALL outgoing CONSUMPTIVE branches from (project_id, wot_id, from_bop_id) so branching cannot double-spend!
+  const alreadyTransferredThisEdgeRow = targetDb
     .prepare(
       `SELECT COALESCE(SUM(transfer_qty), 0) as total
        FROM wip_transfer_events
@@ -1218,11 +1237,33 @@ function confirmWipTransferInsideTx(
     total: number;
   };
 
+  const alreadyTransferredPoolRow =
+    depMode === "CONTROL_ONLY"
+      ? alreadyTransferredThisEdgeRow
+      : (targetDb
+          .prepare(
+            `SELECT COALESCE(SUM(wte.transfer_qty), 0) as total
+             FROM wip_transfer_events wte
+             LEFT JOIN bop_dependency_edges e
+               ON e.project_id = wte.project_id
+              AND e.from_bop_id = wte.from_bop_id
+              AND e.to_bop_id = wte.to_bop_id
+             WHERE wte.project_id = ?
+               AND wte.wot_id = ?
+               AND wte.from_bop_id = ?
+               AND wte.status = 'CONFIRMED'
+               AND UPPER(COALESCE(e.dependency_mode, CASE WHEN UPPER(COALESCE(wte.edge_kind, '')) = 'CONTROL_ONLY' THEN 'CONTROL_ONLY' ELSE 'CONSUMPTIVE' END)) != 'CONTROL_ONLY'`,
+          )
+          .get(input.project_id, input.wot_id, input.from_bop_id) as {
+          total: number;
+        });
+
   const qcClearedTotal = Number(qcClearedRow?.total || 0);
-  const alreadyTransferred = Number(alreadyTransferredRow?.total || 0);
+  const alreadyTransferredOnEdge = Number(alreadyTransferredThisEdgeRow?.total || 0);
+  const alreadyTransferredFromPool = Number(alreadyTransferredPoolRow?.total || 0);
   const transferableBalance = Math.max(
     0,
-    Number((qcClearedTotal - alreadyTransferred).toFixed(4)),
+    Number((qcClearedTotal - alreadyTransferredFromPool).toFixed(4)),
   );
 
   if (transferableBalance <= 0 && Number(pendingQcRow?.total || 0) > 0) {
@@ -1235,7 +1276,7 @@ function confirmWipTransferInsideTx(
   }
 
   const requiredThreshold = computeRequiredEdgeInputQty(wotQty, {
-    edgeKind: (edge.edge_kind === "CONTROL_ONLY" ? "CONTROL_ONLY" : "CONSUMPTIVE") as BopGraphEdge["edgeKind"],
+    edgeKind: (depMode === "CONTROL_ONLY" ? "CONTROL_ONLY" : "CONSUMPTIVE") as BopGraphEdge["edgeKind"],
     transferMode: edge.transfer_mode as WipTransferMode,
     fixedBatchQty: edge.fixed_batch_qty ?? undefined,
     recipeNumerator: Number(edge.recipe_numerator || 1),
@@ -1251,8 +1292,8 @@ function confirmWipTransferInsideTx(
     throw new ProductionExecutionError(
       409,
       "INSUFFICIENT_WIP_OUTPUT",
-      `No QC-cleared output available to transfer from '${edge.from_name}' (cleared=${qcClearedTotal}, transferred=${alreadyTransferred}).`,
-      { qcClearedTotal, alreadyTransferred, transferableBalance },
+      `No QC-cleared output available to transfer from '${edge.from_name}' (cleared=${qcClearedTotal}, transferred_pool=${alreadyTransferredFromPool}).`,
+      { qcClearedTotal, alreadyTransferred: alreadyTransferredFromPool, transferableBalance },
     );
   }
 
@@ -1260,12 +1301,18 @@ function confirmWipTransferInsideTx(
     throw new ProductionExecutionError(
       409,
       "WIP_MASS_BALANCE_EXCEEDED",
-      `Transfer qty (${requestedTransferQty}) exceeds available QC-cleared output (${transferableBalance}) for '${edge.from_name}'.`,
-      { requestedTransferQty, transferableBalance, qcClearedTotal, alreadyTransferred },
+      `Transfer qty (${requestedTransferQty}) exceeds available QC-cleared output pool (${transferableBalance}) for '${edge.from_name}' (cleared=${qcClearedTotal}, already_transferred_branches=${alreadyTransferredFromPool}).`,
+      {
+        requestedTransferQty,
+        transferableBalance,
+        qcClearedTotal,
+        alreadyTransferred: alreadyTransferredFromPool,
+        dependencyMode: depMode,
+      },
     );
   }
 
-  const cumulativeAfter = Number((alreadyTransferred + requestedTransferQty).toFixed(4));
+  const cumulativeAfter = Number((alreadyTransferredOnEdge + requestedTransferQty).toFixed(4));
   if (cumulativeAfter + 1e-6 < requiredThreshold) {
     throw new ProductionExecutionError(
       409,

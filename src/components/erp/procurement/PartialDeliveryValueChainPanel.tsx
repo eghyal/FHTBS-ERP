@@ -8,9 +8,9 @@ import {
   ArrowRight,
   RefreshCw,
   FileCheck2,
-  Sparkles,
   Building2,
   Calendar,
+  AlertTriangle,
 } from "lucide-react";
 import { formatIDR } from "@/utils/format";
 import { useAuth } from "@/contexts/AuthContext";
@@ -44,6 +44,7 @@ interface PartialDeliveryWaveRow {
   estimated_material_cost: number;
   estimated_billing_value: number;
   stage: "MATERIAL_WAVE" | "FG_RELEASED" | "DO_DELIVERED" | "INVOICED";
+  fg_delivery_status?: string | null;
   fgr_id: string | null;
   fgr_number: string | null;
   fgr_qty: number;
@@ -53,6 +54,8 @@ interface PartialDeliveryWaveRow {
   linked_dn_number: string | null;
   dn_status: string | null;
   dn_delivered_at: string | null;
+  dn_is_legacy_quarantined?: boolean;
+  dn_legacy_audit_status?: string | null;
   linked_ci_id: string | null;
   linked_ci_number: string | null;
   ci_amount: number;
@@ -83,6 +86,7 @@ interface PartialDeliveryChainResponse {
     do_delivered_waves: number;
     invoiced_waves: number;
     ready_for_consolidated_invoice_count: number;
+    legacy_quarantined_count?: number;
     total_fg_units_planned: number;
     total_fg_units_delivered: number;
     total_project_contract_value: number;
@@ -130,9 +134,17 @@ export const PartialDeliveryValueChainPanel: React.FC<
       const data = (await res.json()) as PartialDeliveryChainResponse;
       setChainData(data);
 
-      // Default select all uninvoiced DO_DELIVERED waves for quick consolidated billing
+      // Default select only billable, non-quarantined DO_DELIVERED waves for consolidated billing
       const uninvoicedDoIds = (data.waves || [])
-        .filter((w) => w.stage === "DO_DELIVERED" && !w.linked_ci_id)
+        .filter(
+          (w) =>
+            w.stage === "DO_DELIVERED" &&
+            !w.linked_ci_id &&
+            !w.dn_is_legacy_quarantined &&
+            ["IN_DELIVERY", "DELIVERED", "PARTIAL_ACCEPTED"].includes(
+              String(w.dn_status || "").toUpperCase(),
+            ),
+        )
         .map((w) => w.wave_id);
       setSelectedDoWaveIds(uninvoicedDoIds);
     } catch (err: any) {
@@ -146,37 +158,34 @@ export const PartialDeliveryValueChainPanel: React.FC<
     fetchChainData();
   }, [fetchChainData]);
 
-  const handleReleaseWotFg = async (wave: PartialDeliveryWaveRow) => {
-    const key = `fg-${wave.wave_id}`;
+  const handleRequestQcReview = async (wave: PartialDeliveryWaveRow) => {
+    const key = `qc-${wave.wave_id}`;
     setBusyActionKey(key);
     try {
       const res = await fetch(
-        `/api/purchasing/procurement-plans/${planId}/waves/${wave.wave_id}/release-wot-fg`,
+        `/api/purchasing/procurement-plans/${planId}/waves/${wave.wave_id}/request-qc-review`,
         {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            "x-user-role": user?.role || "ADMIN",
-            "x-user-email": user?.email || "qc@erp.local",
+            "x-user-role": user?.role || "PPIC",
+            "x-user-email": user?.email || user?.username || "ppic@erp.local",
           },
-          body: JSON.stringify({
-            fg_qty: wave.target_fg_lot_qty,
-            target_warehouse: "WAREHOUSE_FG_1",
-          }),
+          body: JSON.stringify({}),
         },
       );
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to release WOT FG");
+      if (!res.ok) throw new Error(data.error || "Failed to request QC Review");
       showToast(
         data.message ||
-          `Batch ${data.fgr_number} released to FG Warehouse (${wave.target_fg_lot_qty} SET).`,
+          `QC Review handoff sent for Wave #${wave.wave_number}.`,
         "success",
       );
       await fetchChainData();
       onDataUpdated?.();
     } catch (err: any) {
       showToast(
-        err.message || "Could not release WOT batch to FG",
+        err.message || "Could not request QC Review",
         "error",
       );
     } finally {
@@ -184,83 +193,34 @@ export const PartialDeliveryValueChainPanel: React.FC<
     }
   };
 
-  const handleCreatePartialDo = async (wave: PartialDeliveryWaveRow) => {
-    const key = `do-${wave.wave_id}`;
+  const handleRequestShipment = async (wave: PartialDeliveryWaveRow) => {
+    const key = `ship-${wave.wave_id}`;
     setBusyActionKey(key);
     try {
       const res = await fetch(
-        `/api/purchasing/procurement-plans/${planId}/waves/${wave.wave_id}/create-partial-do`,
+        `/api/purchasing/procurement-plans/${planId}/waves/${wave.wave_id}/request-shipment`,
         {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            "x-user-role": user?.role || "ADMIN",
-            "x-user-email": user?.email || "logistics@erp.local",
+            "x-user-role": user?.role || "PPIC",
+            "x-user-email": user?.email || user?.username || "ppic@erp.local",
           },
-          body: JSON.stringify({
-            police_number: `B ${9100 + wave.wave_number * 17} KXA`,
-          }),
+          body: JSON.stringify({}),
         },
       );
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to issue Partial DO");
+      if (!res.ok) throw new Error(data.error || "Failed to request Shipment handoff");
       showToast(
         data.message ||
-          `Surat Jalan Parsial ${data.dn_number} delivered to customer.`,
+          `Shipment handoff sent to Sales Deliveries for Wave #${wave.wave_number}.`,
         "success",
       );
       await fetchChainData();
       onDataUpdated?.();
     } catch (err: any) {
       showToast(
-        err.message || "Could not issue Partial Delivery Order",
-        "error",
-      );
-    } finally {
-      setBusyActionKey(null);
-    }
-  };
-
-  const handleCreateInvoice = async (
-    mode: "SINGLE_DO" | "CONSOLIDATED_DO",
-    waveIds: string[],
-  ) => {
-    if (waveIds.length === 0) return;
-    const key =
-      mode === "CONSOLIDATED_DO"
-        ? "inv-consolidated"
-        : `inv-${waveIds[0]}`;
-    setBusyActionKey(key);
-    try {
-      const res = await fetch(
-        `/api/purchasing/procurement-plans/${planId}/create-partial-invoice`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-user-role": user?.role || "ADMIN",
-            "x-user-email": user?.email || "finance@erp.local",
-          },
-          body: JSON.stringify({
-            billing_mode: mode,
-            wave_ids: waveIds,
-            payment_terms: "Net 30",
-            ppn_rate: 11,
-          }),
-        },
-      );
-      const data = await res.json();
-      if (!res.ok)
-        throw new Error(data.error || "Failed to create Customer Invoice");
-      showToast(
-        data.message || `Commercial Invoice ${data.ci_number} generated.`,
-        "success",
-      );
-      await fetchChainData();
-      onDataUpdated?.();
-    } catch (err: any) {
-      showToast(
-        err.message || "Could not create Customer Invoice",
+        err.message || "Could not request Shipment handoff",
         "error",
       );
     } finally {
@@ -296,12 +256,14 @@ export const PartialDeliveryValueChainPanel: React.FC<
     (w) =>
       selectedDoWaveIds.includes(w.wave_id) &&
       w.stage === "DO_DELIVERED" &&
-      !w.linked_ci_id,
+      !w.linked_ci_id &&
+      !w.dn_is_legacy_quarantined,
   );
   const consolidatedPreviewValue = selectedWavesForConsolidatedBilling.reduce(
     (s, w) => s + Number(w.estimated_billing_value || 0),
     0,
   );
+  const legacyQuarantinedCount = Number(summary.legacy_quarantined_count || 0);
 
   return (
     <div className="bg-white dark:bg-stone-900 border border-stone-200/80 dark:border-stone-800 rounded-2xl overflow-hidden shadow-2xs space-y-0">
@@ -427,7 +389,20 @@ export const PartialDeliveryValueChainPanel: React.FC<
         </div>
       </div>
 
-      {/* Consolidated Multi-DO Billing Action Bar (when Consolidated Mode or >=1 Delivered DO is ready) */}
+      {/* Legacy Quarantine Alert Banner */}
+      {legacyQuarantinedCount > 0 && (
+        <div className="px-4 py-3 bg-rose-50 dark:bg-rose-950/40 border-b border-rose-200 dark:border-rose-900 flex items-start gap-2.5 text-xs text-rose-900 dark:text-rose-200">
+          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-bold">
+              {legacyQuarantinedCount} Legacy Delivery Note(s) Quarantined:
+            </span>{" "}
+            Unverified legacy deliveries without physical WOT/FG/POD evidence are held in the Legacy Audit Review Queue and blocked from AR billing and dunning.
+          </div>
+        </div>
+      )}
+
+      {/* Consolidated Multi-DO Billing Guidance Bar (read-only handoff to Finance/Sales AR) */}
       {(billingModeFilter === "CONSOLIDATED_MULTI_DO" ||
         selectedWavesForConsolidatedBilling.length > 1) && (
         <div className="px-4 py-3 bg-stone-50 dark:bg-stone-800/50 border-b border-stone-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-3">
@@ -435,39 +410,23 @@ export const PartialDeliveryValueChainPanel: React.FC<
             <FileCheck2 className="w-4 h-4 text-stone-700 dark:text-stone-300 shrink-0" />
             <div className="text-xs">
               <span className="font-bold text-stone-900 dark:text-stone-100">
-                Consolidated Multi-DO Customer Billing:
+                Ready for Sales / Finance Invoicing:
               </span>{" "}
               <span className="text-stone-700 dark:text-stone-300 font-mono">
-                {selectedWavesForConsolidatedBilling.length} Delivered Partial
-                DO(s) selected
+                {selectedWavesForConsolidatedBilling.length} Dispatched DO(s) Eligible
               </span>
               {canSeeFinancials && selectedWavesForConsolidatedBilling.length > 0 && (
                 <span className="ml-2 font-mono font-bold text-stone-900 dark:text-stone-100">
-                  · Est. DPP {formatIDR(consolidatedPreviewValue)} (+11% PPN)
+                  · Est. DPP {formatIDR(consolidatedPreviewValue)} (+PPN)
                 </span>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              size="xs"
-              variant="primary"
-              disabled={selectedWavesForConsolidatedBilling.length === 0}
-              isLoading={busyActionKey === "inv-consolidated"}
-              onClick={() =>
-                handleCreateInvoice(
-                  "CONSOLIDATED_DO",
-                  selectedWavesForConsolidatedBilling.map((w) => w.wave_id),
-                )
-              }
-              leftIcon={<Sparkles className="w-3.5 h-3.5" />}
-            >
-              Generate Consolidated Invoice (
-              {selectedWavesForConsolidatedBilling.length} DO)
-            </Button>
-          </div>
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 text-[11px] font-mono font-semibold text-stone-700 dark:text-stone-300">
+            <Receipt className="w-3.5 h-3.5 text-amber-600" />
+            <span>Issue Invoices via Sales Invoices / AR Entitlements</span>
+          </span>
         </div>
       )}
 
@@ -509,7 +468,9 @@ export const PartialDeliveryValueChainPanel: React.FC<
         <TableBody>
           {displayedWaves.map((w) => {
             const isDoSelectable =
-              w.stage === "DO_DELIVERED" && !w.linked_ci_id;
+              w.stage === "DO_DELIVERED" &&
+              !w.linked_ci_id &&
+              !w.dn_is_legacy_quarantined;
             const isChecked = selectedDoWaveIds.includes(w.wave_id);
 
             return (
@@ -586,11 +547,24 @@ export const PartialDeliveryValueChainPanel: React.FC<
                 {/* Stage 3: Partial DO */}
                 <TableCell className="font-mono text-[11px]">
                   {w.linked_dn_number ? (
-                    <div className="space-y-0.5">
-                      <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 border border-stone-300 dark:border-stone-700 font-bold text-[11px]">
-                        <Truck className="w-3 h-3 text-stone-600 dark:text-stone-300" />
-                        <span>{w.linked_dn_number}</span>
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 border border-stone-300 dark:border-stone-700 font-bold text-[11px]">
+                          <Truck className="w-3 h-3 text-stone-600 dark:text-stone-300" />
+                          <span>{w.linked_dn_number}</span>
+                        </div>
+                        {w.dn_status && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-stone-50 text-stone-600 border border-stone-200">
+                            {w.dn_status}
+                          </span>
+                        )}
                       </div>
+                      {w.dn_is_legacy_quarantined && (
+                        <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">
+                          <AlertTriangle className="w-3 h-3" />
+                          <span>Legacy Quarantined</span>
+                        </div>
+                      )}
                       <div className="text-[11px] text-stone-500 flex items-center gap-1">
                         <Building2 className="w-3 h-3" />
                         <span className="truncate max-w-[140px]">
@@ -646,48 +620,61 @@ export const PartialDeliveryValueChainPanel: React.FC<
                   )}
                 </TableCell>
 
-                {/* Action Column */}
+                {/* Action Column (Non-fabricating Handoffs Only) */}
                 <TableCell className="text-right">
-                  <div className="inline-flex items-center justify-end gap-1.5">
+                  <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
                     {w.stage === "MATERIAL_WAVE" && (
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        isLoading={busyActionKey === `fg-${w.wave_id}`}
-                        onClick={() => handleReleaseWotFg(w)}
-                        leftIcon={<PackageCheck className="w-3.5 h-3.5" />}
-                      >
-                        1. Release WOT Lot to FG
-                      </Button>
+                      <>
+                        {w.fg_delivery_status === "QC_REVIEW_REQUESTED" && (
+                          <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-mono text-[10px] font-bold">
+                            QC Review Pending
+                          </span>
+                        )}
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          isLoading={busyActionKey === `qc-${w.wave_id}`}
+                          onClick={() => handleRequestQcReview(w)}
+                          leftIcon={<PackageCheck className="w-3.5 h-3.5" />}
+                        >
+                          Request QC Review
+                        </Button>
+                      </>
                     )}
 
                     {w.stage === "FG_RELEASED" && (
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="primary"
-                        isLoading={busyActionKey === `do-${w.wave_id}`}
-                        onClick={() => handleCreatePartialDo(w)}
-                        leftIcon={<Truck className="w-3.5 h-3.5" />}
-                      >
-                        2. Issue Partial DO
-                      </Button>
+                      <>
+                        {w.fg_delivery_status === "SHIPMENT_REQUESTED" && (
+                          <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono text-[10px] font-bold">
+                            Sent to Sales Deliveries
+                          </span>
+                        )}
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="primary"
+                          isLoading={busyActionKey === `ship-${w.wave_id}`}
+                          onClick={() => handleRequestShipment(w)}
+                          leftIcon={<Truck className="w-3.5 h-3.5" />}
+                        >
+                          Request Shipment
+                        </Button>
+                      </>
                     )}
 
-                    {w.stage === "DO_DELIVERED" && (
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="primary"
-                        isLoading={busyActionKey === `inv-${w.wave_id}`}
-                        onClick={() =>
-                          handleCreateInvoice("SINGLE_DO", [w.wave_id])
-                        }
-                        leftIcon={<Receipt className="w-3.5 h-3.5" />}
-                      >
-                        3. Invoice This DO
-                      </Button>
+                    {w.stage === "DO_DELIVERED" && !w.dn_is_legacy_quarantined && (
+                      <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-stone-100 text-stone-700 border border-stone-200 font-mono text-[11px] font-bold">
+                        <Receipt className="w-3.5 h-3.5 text-amber-600" />
+                        <span>Bill in Sales / AR</span>
+                      </span>
+                    )}
+
+                    {w.stage === "DO_DELIVERED" && w.dn_is_legacy_quarantined && (
+                      <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-50 text-rose-700 border border-rose-200 font-mono text-[11px] font-bold">
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        <span>Review Legacy Queue</span>
+                      </span>
                     )}
 
                     {w.stage === "INVOICED" && (

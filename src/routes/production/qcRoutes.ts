@@ -1095,6 +1095,51 @@ qcRouter.put("/api/production/wots/:id/status", requireRole(["PRODUCTION", "PPIC
         const wot = db.prepare("SELECT * FROM work_order_tickets WHERE id = ?").get(wotId) as any;
         if (!wot) return res.status(404).json({ error: "WOT not found" });
 
+        const upperStatus = String(status || "").trim().toUpperCase();
+        if (["COMPLETED", "FINISHED", "RELEASED", "QC_PASSED", "DONE"].includes(upperStatus)) {
+          const wotTarget = Math.max(1, Number(wot.target_qty ?? wot.qty) || 1);
+          const execs = db
+            .prepare(
+              `SELECT oe.*, bp.step_sequence, bp.qc_required
+               FROM operation_executions oe
+               JOIN bill_of_processes bp ON bp.id = oe.bop_id
+               WHERE oe.wot_id = ? AND oe.project_id = ?
+               ORDER BY bp.step_sequence DESC`,
+            )
+            .all(wotId, wot.project_id) as any[];
+
+          if (execs.length === 0) {
+            return res.status(409).json({
+              code: "WOT_EXECUTION_MISSING",
+              error: `Cannot mark WOT '${wot.lot_number || wotId}' as ${upperStatus}: no verified operation execution records exist. Use Shop Floor execution / QC endpoints.`,
+            });
+          }
+
+          const pendingQc = db
+            .prepare(
+              `SELECT COALESCE(SUM(qty), 0) as qty
+               FROM operation_output_events
+               WHERE wot_id = ? AND project_id = ? AND qc_disposition = 'PENDING' AND output_type IN ('GOOD', 'REWORK_PASSED')`,
+            )
+            .get(wotId, wot.project_id) as { qty?: number } | undefined;
+
+          if (Number(pendingQc?.qty || 0) > 0) {
+            return res.status(409).json({
+              code: "WOT_QC_PENDING",
+              error: `Cannot mark WOT '${wot.lot_number || wotId}' as ${upperStatus}: ${pendingQc?.qty} unit(s) still awaiting QC inspection clearance.`,
+            });
+          }
+
+          const finalExec = execs[0];
+          const finalGood = Number(finalExec.good_qty || 0);
+          if (finalGood + 1e-6 < wotTarget) {
+            return res.status(409).json({
+              code: "WOT_COMPLETION_EVIDENCE_REQUIRED",
+              error: `Cannot mark WOT '${wot.lot_number || wotId}' as ${upperStatus}: final operation good output (${finalGood}/${wotTarget}) is incomplete.`,
+            });
+          }
+        }
+
         db.prepare(`
           UPDATE work_order_tickets 
           SET status = ?,

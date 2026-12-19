@@ -2037,13 +2037,51 @@ export function runStationAutoOrchestration(projectId: string, stationId?: strin
           ? "PHASE_3_AUTO_SWITCH"
           : "PHASE_2_WORK_STEAL";
 
-        db.prepare(`
-          UPDATE bill_of_processes
-          SET status = 'RUNNING',
-              actual_start_date = COALESCE(actual_start_date, CURRENT_TIMESTAMP),
-              manpower_count = MAX(1, COALESCE(manpower_count, 1))
-          WHERE id = ?
-        `).run(step.id);
+        // If canonical WOT execution rows exist for this step, validate & start via WOT start gate
+        const candidateExecs = db.prepare(
+          `SELECT oe.wot_id, oe.planned_qty, oe.good_qty
+           FROM operation_executions oe
+           JOIN work_order_tickets w ON w.id = oe.wot_id
+           WHERE oe.project_id = ? AND oe.bop_id = ? AND oe.status IN ('PLANNED', 'READY')
+           ORDER BY COALESCE(w.sequence_num, 0) ASC`
+        ).all(projectId, step.id) as any[];
+
+        let startedCanonicalWot = false;
+        if (candidateExecs.length > 0) {
+          for (const ce of candidateExecs) {
+            try {
+              const gate = evaluateExecutionStartReadiness({
+                project_id: projectId,
+                bop_id: step.id,
+                wot_id: ce.wot_id,
+              });
+              if (gate.allowed) {
+                startOperationExecution({
+                  project_id: projectId,
+                  bop_id: step.id,
+                  wot_id: ce.wot_id,
+                  actor: chosenOp,
+                  command_id: `AUTO-ORCH-${projectId}-${step.id}-${ce.wot_id}`,
+                });
+                startedCanonicalWot = true;
+                break;
+              }
+            } catch {
+              // Blocked by canonical start gate; skip silent BOP status mutation
+            }
+          }
+          if (!startedCanonicalWot) {
+            continue;
+          }
+        } else {
+          db.prepare(`
+            UPDATE bill_of_processes
+            SET status = 'RUNNING',
+                actual_start_date = COALESCE(actual_start_date, CURRENT_TIMESTAMP),
+                manpower_count = MAX(1, COALESCE(manpower_count, 1))
+            WHERE id = ?
+          `).run(step.id);
+        }
 
         orchestrationEvents.push({
           phase: phaseType,

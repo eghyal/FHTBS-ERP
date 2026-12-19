@@ -102,7 +102,10 @@ export function registerCustomersRoutes(salesRouter: Router) {
             `SELECT DISTINCT p.* FROM projects p 
              LEFT JOIN quotations q ON p.quotation_id = q.id
              LEFT JOIN shop_orders so ON so.project_id = p.id
-             WHERE q.customer_id = ? OR so.customer_id = ?
+             WHERE (q.customer_id = ? OR so.customer_id = ?)
+               AND p.deleted_at IS NULL
+               AND p.archived_at IS NULL
+               AND COALESCE(p.status, '') != 'CANCELLED'
              ORDER BY p.created_at DESC`
           )
           .all(id, id);

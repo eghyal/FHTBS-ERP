@@ -60,17 +60,24 @@ closingRouter.get(
           due_day: i.due_day,
         }));
 
+      const hrisGateDiag = (state.items || []).find(
+        (i: any) => i.item_code === "GATE_HRIS_ATTENDANCE_OVERTIME",
+      )?.system_diagnostic;
+
       res.json({
         success: true,
         period_key: state.period?.period_key || targetKey,
         period_name: state.period?.period_name || state.financial_preview?.period_name,
         period_status: state.period?.status || "OPEN",
+        closing_status: (state as any).closing_status || state.period?.status || "OPEN",
         window_status: windowStatus,
         checklist_summary: state.checklist_summary,
         hris_prq_status: {
           prq_status: state.hris_prq_summary?.prq_status || "MISSING",
           payroll_status: state.hris_prq_summary?.payroll_status || "MISSING",
           is_reconciled: Boolean(state.hris_prq_summary?.is_reconciled),
+          pending_owo_executions: Number(hrisGateDiag?.pending_owo_executions || 0),
+          attendance_db_error: hrisGateDiag?.attendance_db_error || null,
         },
         pending_items: pendingItems,
         gates: state.gates,

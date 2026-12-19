@@ -23,6 +23,8 @@ import {
   X,
   Save,
   Send,
+  AlertTriangle,
+  Utensils,
 } from "lucide-react";
 import { formatRupiah } from "@/utils/format";
 
@@ -31,6 +33,8 @@ interface PayrollRequisitionModalProps {
   onClose: () => void;
   prqEditingId: string | null;
   prqDetails: any[];
+  prqRulesetStatus?: "VERIFIED" | "RULESET_INCOMPLETE" | string;
+  prqRulesetErrors?: string[];
   prqMonth: number;
   prqYear: number;
   isPreparingPrq: boolean;
@@ -48,6 +52,8 @@ export const PayrollRequisitionModal: React.FC<PayrollRequisitionModalProps> = (
   onClose,
   prqEditingId,
   prqDetails,
+  prqRulesetStatus = "VERIFIED",
+  prqRulesetErrors = [],
   prqMonth,
   prqYear,
   isPreparingPrq,
@@ -59,6 +65,15 @@ export const PayrollRequisitionModal: React.FC<PayrollRequisitionModalProps> = (
   handleSavePayrollRequisition,
   handleRequestSubmitPrq,
 }) => {
+  const rowLevelErrors = (Array.isArray(prqDetails) ? prqDetails : []).flatMap((d: any) =>
+    Array.isArray(d?.ruleset_errors) ? d.ruleset_errors : []
+  );
+  const combinedRulesetErrors = Array.from(
+    new Set([...(Array.isArray(prqRulesetErrors) ? prqRulesetErrors : []), ...rowLevelErrors])
+  ).filter(Boolean);
+  const isRulesetIncomplete =
+    prqRulesetStatus === "RULESET_INCOMPLETE" || combinedRulesetErrors.length > 0;
+
   return (
     <Modal
       isOpen={isOpen}
@@ -73,10 +88,17 @@ export const PayrollRequisitionModal: React.FC<PayrollRequisitionModalProps> = (
       uiTheme="hris"
       footer={
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 w-full">
-          <span className="text-[11px] font-bold text-stone-400 flex items-center gap-1.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>Live calculations auto-updated upon field change.</span>
-          </span>
+          {isRulesetIncomplete ? (
+            <span className="text-[11px] font-bold text-rose-600 flex items-center gap-1.5">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>Submission to Finance blocked: resolve RULESET_INCOMPLETE errors above first.</span>
+            </span>
+          ) : (
+            <span className="text-[11px] font-bold text-stone-400 flex items-center gap-1.5">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>Live calculations auto-updated upon field change.</span>
+            </span>
+          )}
 
           <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto justify-end">
             <Button type="button" variant="secondary" size="sm" onClick={onClose}>
@@ -97,7 +119,8 @@ export const PayrollRequisitionModal: React.FC<PayrollRequisitionModalProps> = (
               type="button"
               variant="primary"
               size="sm"
-              disabled={isSavingPrq || prqDetails.length === 0}
+              data-testid="submit_prq_finance_button"
+              disabled={isSavingPrq || prqDetails.length === 0 || isRulesetIncomplete}
               onClick={handleRequestSubmitPrq}
               leftIcon={<Send className="w-3.5 h-3.5" />}
             >
@@ -149,6 +172,32 @@ export const PayrollRequisitionModal: React.FC<PayrollRequisitionModalProps> = (
           </div>
         </div>
 
+        {/* RULESET_INCOMPLETE BLOCKING BANNER */}
+        {isRulesetIncomplete && (
+          <div
+            data-testid="ruleset_incomplete_alert"
+            className="bg-rose-50 border border-rose-300 rounded-2xl p-4 space-y-2 text-xs"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 font-extrabold text-rose-900">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>RULESET_INCOMPLETE — Submission to Finance Disabled</span>
+              </div>
+              <span className="px-2 py-0.5 rounded bg-rose-100 border border-rose-300 text-rose-800 font-mono text-[10px] font-bold">
+                {combinedRulesetErrors.length} Blocking Rule(s)
+              </span>
+            </div>
+            <p className="text-rose-800">
+              Employee tax/salary master rulesets (PTKP status, workday pattern, or attendance database connection) must be complete before Finance disbursement conversion. You can save as Draft while fixing the items below:
+            </p>
+            <ul className="list-disc pl-5 space-y-0.5 font-mono text-[11px] text-rose-800">
+              {combinedRulesetErrors.slice(0, 8).map((err, i) => (
+                <li key={i}>{err}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {/* MATRIX TABLE */}
         {isPreparingPrq ? (
           <div className="py-16 text-center text-stone-500 font-bold text-sm bg-stone-50 rounded-3xl border border-stone-200 flex flex-col items-center justify-center gap-3">
@@ -172,17 +221,20 @@ export const PayrollRequisitionModal: React.FC<PayrollRequisitionModalProps> = (
                 <span>Employee Payroll Breakdown Matrix</span>
               </span>
               <span className="text-[10px] font-bold text-stone-400">
-                Interactive Live Values
+                4-Stage Overtime Reconciliation &amp; PP 35/2021 Compliance
               </span>
             </div>
 
-            <Table unbordered className="min-w-[1080px]">
+            <Table unbordered className="min-w-[1380px]">
               <TableHeader className="sticky top-0 z-10 shadow-xs">
                 <TableRow className="hover:bg-transparent">
                   <TableHead className="pl-6 min-w-[180px]">Staff Member</TableHead>
                   <TableHead className="min-w-[130px]">Base Salary</TableHead>
                   <TableHead className="min-w-[140px]">Attendance Days</TableHead>
-                  <TableHead className="min-w-[130px]">Overtime Pay</TableHead>
+                  <TableHead className="min-w-[95px]">Planned OT</TableHead>
+                  <TableHead className="min-w-[105px]">Confirmed OWO</TableHead>
+                  <TableHead className="min-w-[105px]">Observed Att.</TableHead>
+                  <TableHead className="min-w-[165px]">Verified Payable &amp; Meal</TableHead>
                   <TableHead className="min-w-[130px]">Travel Allowance</TableHead>
                   <TableHead className="min-w-[130px]">Reimbursement</TableHead>
                   <TableHead className="min-w-[130px]">Insurance & Tax</TableHead>
@@ -278,11 +330,54 @@ export const PayrollRequisitionModal: React.FC<PayrollRequisitionModalProps> = (
                             )}
                           </TableCell>
 
-                          {/* Overtime */}
+                          {/* 1. Planned OT (OWO Issued) */}
                           <TableCell>
-                            <div className="text-[10px] font-bold text-stone-500 mb-1 flex items-center gap-1 font-mono tabular-nums">
-                              <Clock className="w-3 h-3 text-stone-400" />
-                              <span>{item.overtime_hours || 0} Hours</span>
+                            <div className="font-mono tabular-nums text-xs font-bold text-stone-700">
+                              {((Number(item.planned_ot_minutes || 0)) / 60).toFixed(1)}h
+                            </div>
+                            <div className="text-[10px] font-mono text-stone-400">
+                              {Number(item.planned_ot_minutes || 0)}m
+                            </div>
+                          </TableCell>
+
+                          {/* 2. Confirmed OWO (Worker HRIS Consent) */}
+                          <TableCell>
+                            <div className="font-mono tabular-nums text-xs font-bold text-emerald-700">
+                              {((Number(item.confirmed_owo_minutes || 0)) / 60).toFixed(1)}h
+                            </div>
+                            <div className="text-[10px] font-mono text-stone-400">
+                              {Number(item.confirmed_owo_minutes || 0)}m consented
+                            </div>
+                          </TableCell>
+
+                          {/* 3. Observed Attendance */}
+                          <TableCell>
+                            <div className="font-mono tabular-nums text-xs font-bold text-stone-800">
+                              {((Number(item.observed_attendance_minutes || 0)) / 60).toFixed(1)}h
+                            </div>
+                            <div className="text-[10px] font-mono text-stone-400">
+                              {Number(item.observed_attendance_minutes || 0)}m logged
+                            </div>
+                          </TableCell>
+
+                          {/* 4. Verified Payable & PP 35/2021 Meal Compliance */}
+                          <TableCell>
+                            <div className="text-[10px] font-bold text-stone-700 mb-1 flex items-center gap-1.5 flex-wrap font-mono tabular-nums">
+                              <span className="inline-flex items-center gap-1">
+                                <Clock className="w-3 h-3 text-stone-500" />
+                                {item.verified_payable_minutes !== undefined
+                                  ? `${(Number(item.verified_payable_minutes) / 60).toFixed(1)}h (${item.verified_payable_minutes}m)`
+                                  : `${item.overtime_hours || 0}h`}
+                              </span>
+                              {(Number(item.meal_facility_days || 0) > 0 || item.meal_compliance_alert) && (
+                                <span
+                                  title="PP 35/2021 mandates employer meal & drink facility for daily overtime >= 4 hours"
+                                  className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[9px] font-sans font-bold inline-flex items-center gap-1"
+                                >
+                                  <Utensils className="w-2.5 h-2.5" />
+                                  &gt;=4h Meal ({item.meal_facility_days || 1}d)
+                                </span>
+                              )}
                             </div>
                             <CurrencyInput
                               placeholder="Overtime Pay"

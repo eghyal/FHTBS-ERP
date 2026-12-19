@@ -3,7 +3,11 @@ import { Router } from "express";
 import db from "../db/database.ts";
 import { requireRole, getActor } from "../middleware/auth.ts";
 import { logAudit } from "../utils/audit.ts";
-import { calculateEmployeePayroll } from "../services/hrisCalculationService.ts";
+import {
+  preparePayrollPeriodData,
+  sanitizeAndComputePrqLines,
+  createVersionedPayrollRunFromOrder,
+} from "../services/payrollRunService.ts";
 import { assertAccountingPeriodOpen } from "../utils/accountingBridge.ts";
 import {
   assertClosingWindowOpen,
@@ -65,213 +69,10 @@ export const router = Router();
       requireRole(["HR", "FINANCE", "FC"]),
       (req, res) => {
         try {
-          const monthNames = [
-            "January", "February", "March", "April", "May", "June",
-            "July", "August", "September", "October", "November", "December"
-          ];
-          const pMonth = Number(req.body.month) || (new Date().getMonth() + 1);
-          const pYear = Number(req.body.year) || new Date().getFullYear();
-          const periodName = `${monthNames[pMonth - 1] || pMonth} ${pYear}`;
-
-          const monthPrefix = `${pYear}-${String(pMonth).padStart(2, "0")}`;
-
-          const employees = db
-            .prepare(
-              "SELECT username, name, role, level FROM users WHERE status = 'APPROVED' OR status IS NULL OR status = '' OR status = 'ACTIVE'",
-            )
-            .all() as any[];
-
-          const monthAttendances = db
-            .prepare(
-              `SELECT 
-                employee_username, 
-                COUNT(CASE WHEN status = 'PRESENT' OR status IS NULL THEN 1 END) as present_count,
-                SUM(COALESCE(work_hours, 0)) as total_work_hours,
-                SUM(CASE WHEN overtime_status != 'REJECTED' THEN COALESCE(overtime_hours, 0) ELSE 0 END) as total_ot_hours,
-                SUM(COALESCE(labor_cost, 0)) as total_labor_cost
-              FROM attendance_db.hr_attendances 
-              WHERE date LIKE ? 
-              GROUP BY LOWER(employee_username)`,
-            )
-            .all(`${monthPrefix}%`) as any[];
-          const attendanceMap = new Map(
-            monthAttendances.map((a) => [String(a.employee_username).toLowerCase(), a]),
-          );
-
-          // Pull approved factory project overtime schedules for this month
-          const overtimeSchedules = db
-            .prepare(
-              `SELECT 
-                pm.user_username,
-                SUM(COALESCE(pos.overtime_hours, 0)) as total_sched_ot_hours
-              FROM project_overtime_schedules pos
-              JOIN production_manpower pm ON pos.manpower_id = pm.id
-              WHERE pos.date LIKE ? AND pos.status = 'APPROVED'
-              GROUP BY LOWER(pm.user_username)`,
-            )
-            .all(`${monthPrefix}%`) as any[];
-          const otScheduleMap = new Map(
-            overtimeSchedules.map((o) => [String(o.user_username).toLowerCase(), Number(o.total_sched_ot_hours) || 0]),
-          );
-
-          // Pull approved leaves in the target month and YTD annual leave usage
-          const approvedLeaves = db
-            .prepare(
-              `SELECT employee_username, leave_type, start_date, end_date
-               FROM hr_leaves
-               WHERE status = 'APPROVED' AND start_date LIKE ?`,
-            )
-            .all(`${pYear}-%`) as any[];
-
-          const leaveStatsMap = new Map<
-            string,
-            { unpaidDaysInMonth: number; paidLeaveDaysInMonth: number; annualPaidDaysYtd: number }
-          >();
-
-          approvedLeaves.forEach((lv) => {
-            const uKey = String(lv.employee_username || "").toLowerCase();
-            const cur = leaveStatsMap.get(uKey) || {
-              unpaidDaysInMonth: 0,
-              paidLeaveDaysInMonth: 0,
-              annualPaidDaysYtd: 0,
-            };
-            const s = new Date(lv.start_date);
-            const e = new Date(lv.end_date);
-            const diffDays = Math.max(
-              1,
-              Math.ceil(Math.abs(e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1,
-            );
-            const isTargetMonth = String(lv.start_date || "").startsWith(monthPrefix);
-
-            if (lv.leave_type === "Unpaid Leave") {
-              if (isTargetMonth) cur.unpaidDaysInMonth += diffDays;
-            } else {
-              if (isTargetMonth) cur.paidLeaveDaysInMonth += diffDays;
-              if (lv.leave_type === "Annual Paid Leave") {
-                cur.annualPaidDaysYtd += diffDays;
-              }
-            }
-            leaveStatsMap.set(uKey, cur);
-          });
-
-          // Identify factory direct labor workers
-          const allProductionStaff = db.prepare("SELECT user_username FROM production_manpower").all() as any[];
-          const productionStaffSet = new Set(allProductionStaff.map((p) => String(p.user_username).toLowerCase()));
-
-          const allKpis = db
-            .prepare(
-              "SELECT employee_username, MAX(overall_score) as max_score FROM hr_kpis GROUP BY LOWER(employee_username)",
-            )
-            .all() as any[];
-          const kpiMap = new Map(
-            allKpis.map((k) => [String(k.employee_username).toLowerCase(), k.max_score]),
-          );
-
-          const allSalaries = db
-            .prepare("SELECT * FROM hr_salaries")
-            .all() as any[];
-          const salaryMap = new Map(
-            allSalaries.map((s) => [String(s.employee_username).toLowerCase(), s]),
-          );
-
-          const details = employees.map((emp) => {
-            const empUsernameLower = String(emp.username || "").toLowerCase();
-            const customSalary = salaryMap.get(empUsernameLower);
-
-            const baseSalary = customSalary?.basic_salary !== undefined && customSalary?.basic_salary !== null
-              ? Number(customSalary.basic_salary)
-              : 0;
-
-            const attData = attendanceMap.get(empUsernameLower);
-            const lvStats = leaveStatsMap.get(empUsernameLower) || {
-              unpaidDaysInMonth: 0,
-              paidLeaveDaysInMonth: 0,
-              annualPaidDaysYtd: 0,
-            };
-
-            const expectedDays = 22;
-            const excessAnnualDays = Math.max(0, lvStats.annualPaidDaysYtd - 12);
-            const deductibleLeaveDays = lvStats.unpaidDaysInMonth + excessAnnualDays;
-
-            const rawPresent =
-              attData?.present_count !== undefined && attData.present_count > 0
-                ? Number(attData.present_count)
-                : Math.max(0, expectedDays - deductibleLeaveDays);
-            const presentDays = Math.max(0, Math.min(expectedDays, rawPresent));
-
-            const schedOt = otScheduleMap.get(empUsernameLower) || 0;
-            const attOt = Number(attData?.total_ot_hours) || 0;
-            const totalOtHours = Number((attOt + schedOt).toFixed(1));
-
-            const isProduction = emp.role === "PRODUCTION" || productionStaffSet.has(empUsernameLower);
-
-            const positionAllowance = customSalary?.allowances !== undefined && customSalary?.allowances !== null
-              ? Number(customSalary.allowances)
-              : 0;
-            const kpiScore = kpiMap.get(empUsernameLower) || 0;
-            const otherDeductions = customSalary?.deductions || 0;
-
-            const calc = calculateEmployeePayroll({
-              username: emp.username,
-              name: emp.name || emp.username,
-              role: emp.role || "STAFF",
-              level: emp.level || "STAFF",
-              basicSalary: baseSalary,
-              positionAllowance,
-              kpiScore,
-              presentDays,
-              expectedDays,
-              overtimeHours: totalOtHours,
-              otherDeductions,
-              costCategory: isProduction ? "DIRECT_LABOR" : undefined,
-            });
-
-            return {
-              employee_username: emp.username,
-              employee_name: emp.name || emp.username,
-              department: emp.role || "Staff",
-              position: emp.level || "Employee",
-              username: emp.username,
-              name: emp.name || emp.username,
-              role: emp.role,
-              level: emp.level,
-              cost_category: isProduction ? "DIRECT_LABOR" : calc.costCategory,
-              basic_salary: calc.basicSalary,
-              present_days: presentDays,
-              working_days: expectedDays,
-              unpaid_leave_days: deductibleLeaveDays,
-              paid_leave_days: lvStats.paidLeaveDaysInMonth,
-              absent_days: Math.max(0, expectedDays - presentDays),
-              absence_deduction: calc.absenceDeduction,
-              overtime_hours: calc.overtimeHours,
-              overtime_pay: calc.overtimePay,
-              travel_days: 0,
-              travel_allowance: calc.travelAllowance,
-              reimbursement_amount: calc.reimbursementAmount,
-              position_allowance: calc.positionAllowance,
-              kpi_bonus: calc.kpiBonus,
-              bpjs_deduction: calc.totalBPJSEmployeeDeduction,
-              bpjs_kes_employee: calc.bpjsKesehatanEmployee,
-              bpjs_kes_employer: calc.bpjsKesehatanEmployer,
-              bpjs_tk_employee: calc.bpjsTKTotalEmployee,
-              bpjs_tk_employer: calc.bpjsTKTotalEmployer,
-              pph21_deduction: calc.pph21Deduction,
-              other_deductions: calc.otherDeductions,
-              gross_pay: calc.grossPay,
-              total_deductions: calc.totalDeductions,
-              net_pay: calc.netPay,
-            };
-          });
-
-          const windowStatus = evaluateClosingWindow();
-          res.json({
-            period_key: resolvePeriodKey(pMonth, pYear, periodName),
-            period_month: pMonth,
-            period_year: pYear,
-            period_name: periodName,
-            window_status: windowStatus,
-            details,
-          });
+          const month = Number(req.body.month) || (new Date().getMonth() + 1);
+          const year = Number(req.body.year) || new Date().getFullYear();
+          const prepared = preparePayrollPeriodData(db, { month, year });
+          res.json(prepared);
         } catch (e: any) {
           console.error("Prepare PRq failed:", e);
           res.status(500).json({ error: "Failed to prepare payroll requisition" });
@@ -322,49 +123,29 @@ export const router = Router();
           const id = "PRQ-" + Date.now() + "-" + Math.floor(1000 + Math.random() * 9000);
           const reqNum = `PRQ/HR/${pYear}/${String(pMonth).padStart(2, "0")}/${Math.floor(100 + Math.random() * 900)}`;
 
-          let totalGross = 0;
-          let totalDeductions = 0;
-          let totalNet = 0;
-          let totalDirectLabor = 0;
-          let totalOpex = 0;
-
-          const sanitizedDetails = (details || []).map((d: any) => {
-            const basic = Number(d.basic_salary || 0);
-            const posAllow = Number(d.position_allowance || 0);
-            const kpiBonus = Number(d.kpi_bonus || 0);
-            const otPay = Number(d.overtime_pay || (Number(d.overtime_hours || 0) * 50000));
-            const travelAllow = Number(d.travel_allowance || (Number(d.travel_days || 0) * 250000));
-            const reimburse = Number(d.reimbursement_amount || 0);
-
-            const gross = basic + posAllow + kpiBonus + otPay + travelAllow + reimburse;
-
-            const absDed = Number(d.absence_deduction || 0);
-            const bpjsDed = Number(d.bpjs_deduction || Math.round(basic * 0.03));
-            const pph21Ded = Number(d.pph21_deduction || Math.round(basic * 0.02));
-            const otherDed = Number(d.other_deductions || 0);
-
-            const ded = absDed + bpjsDed + pph21Ded + otherDed;
-            const net = Math.max(0, gross - ded);
-
-            totalGross += gross;
-            totalDeductions += ded;
-            totalNet += net;
-
-            const isDirectLabor = d.cost_category === "DIRECT_LABOR" || d.role === "PRODUCTION";
-            if (isDirectLabor) {
-              totalDirectLabor += gross;
-            } else {
-              totalOpex += gross;
-            }
-
-            return {
-              ...d,
-              cost_category: isDirectLabor ? "DIRECT_LABOR" : "OPERATIONAL_EXPENSE",
-              gross_pay: gross,
-              total_deductions: ded,
-              net_pay: net,
-            };
+          const computed = sanitizeAndComputePrqLines(db, {
+            month: pMonth,
+            year: pYear,
+            rawDetails: details || [],
+            enforceStrict: Boolean(submit),
           });
+
+          if (submit && computed.rulesetErrors.length > 0) {
+            return res.status(422).json({
+              error: `RULESET_INCOMPLETE: ${computed.rulesetErrors.join("; ")}`,
+              code: "RULESET_INCOMPLETE",
+              ruleset_errors: computed.rulesetErrors,
+            });
+          }
+
+          const {
+            sanitizedDetails,
+            totalGross,
+            totalDeductions,
+            totalNet,
+            totalDirectLabor,
+            totalOpex,
+          } = computed;
 
           const status = submit ? "SUBMITTED" : "DRAFT";
           const submittedAt = submit ? new Date().toISOString() : null;
@@ -436,49 +217,29 @@ export const router = Router();
           assertClosingWindowOpen();
           assertAccountingPeriodOpen(db, `${periodKey}-01`);
 
-          let totalGross = 0;
-          let totalDeductions = 0;
-          let totalNet = 0;
-          let totalDirectLabor = 0;
-          let totalOpex = 0;
-
-          const sanitizedDetails = (details || []).map((d: any) => {
-            const basic = Number(d.basic_salary || 0);
-            const posAllow = Number(d.position_allowance || 0);
-            const kpiBonus = Number(d.kpi_bonus || 0);
-            const otPay = Number(d.overtime_pay || (Number(d.overtime_hours || 0) * 50000));
-            const travelAllow = Number(d.travel_allowance || (Number(d.travel_days || 0) * 250000));
-            const reimburse = Number(d.reimbursement_amount || 0);
-
-            const gross = basic + posAllow + kpiBonus + otPay + travelAllow + reimburse;
-
-            const absDed = Number(d.absence_deduction || 0);
-            const bpjsDed = Number(d.bpjs_deduction || Math.round(basic * 0.03));
-            const pph21Ded = Number(d.pph21_deduction || Math.round(basic * 0.02));
-            const otherDed = Number(d.other_deductions || 0);
-
-            const ded = absDed + bpjsDed + pph21Ded + otherDed;
-            const net = Math.max(0, gross - ded);
-
-            totalGross += gross;
-            totalDeductions += ded;
-            totalNet += net;
-
-            const isDirectLabor = d.cost_category === "DIRECT_LABOR" || d.role === "PRODUCTION";
-            if (isDirectLabor) {
-              totalDirectLabor += gross;
-            } else {
-              totalOpex += gross;
-            }
-
-            return {
-              ...d,
-              cost_category: isDirectLabor ? "DIRECT_LABOR" : "OPERATIONAL_EXPENSE",
-              gross_pay: gross,
-              total_deductions: ded,
-              net_pay: net,
-            };
+          const computed = sanitizeAndComputePrqLines(db, {
+            month: Number(prq.period_month) || new Date().getMonth() + 1,
+            year: Number(prq.period_year) || new Date().getFullYear(),
+            rawDetails: details || [],
+            enforceStrict: Boolean(submit),
           });
+
+          if (submit && computed.rulesetErrors.length > 0) {
+            return res.status(422).json({
+              error: `RULESET_INCOMPLETE: ${computed.rulesetErrors.join("; ")}`,
+              code: "RULESET_INCOMPLETE",
+              ruleset_errors: computed.rulesetErrors,
+            });
+          }
+
+          const {
+            sanitizedDetails,
+            totalGross,
+            totalDeductions,
+            totalNet,
+            totalDirectLabor,
+            totalOpex,
+          } = computed;
 
           const status = submit ? "SUBMITTED" : "DRAFT";
           const userEmail = getActor(req);
@@ -678,111 +439,137 @@ export const router = Router();
             details = [];
           }
 
-          db.transaction(() => {
-            // 1. Atomically mark PRq as CONVERTED first to guard against concurrent double-click conversion
-            const updPrq = db
-              .prepare(
-                "UPDATE payroll_requisitions SET status = 'CONVERTED', period_key = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status IN ('SUBMITTED', 'APPROVED')",
-              )
-              .run(periodKey, prq.id);
+            let createdRun: { runId: string; runNumber: string; policyVersionId: string } | null = null;
+            db.transaction(() => {
+              // 1. Atomically mark PRq as CONVERTED first to guard against concurrent double-click conversion
+              const updPrq = db
+                .prepare(
+                  "UPDATE payroll_requisitions SET status = 'CONVERTED', period_key = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status IN ('SUBMITTED', 'APPROVED')",
+                )
+                .run(periodKey, prq.id);
 
-            if (updPrq.changes === 0) {
-              throw new Error(
-                "Pengajuan PRq ini sudah dikonversi sebelumnya atau statusnya tidak valid.",
-              );
-            }
-
-            // 2. Create Finance Payroll Disbursement Order (PDV) with canonical period_key
-            db.prepare(
-              `
-              INSERT INTO finance_payroll (
-                id, prq_id, voucher_number, period_name, period_month, period_year, period_key,
-                total_amount, details_json, status, total_direct_labor, total_opex
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFTED', ?, ?)
-            `,
-            ).run(
-              payrollId,
-              prq.id,
-              voucherNumber,
-              prq.period_name,
-              prq.period_month,
-              prq.period_year,
-              periodKey,
-              prq.total_net,
-              prq.details_json,
-              prq.total_direct_labor || 0,
-              prq.total_opex || 0,
-            );
-
-            // 3. Generate or update individual employee payslips without duplicating (employee_username, period_key)
-            const findExistingSlip = db.prepare(`
-              SELECT id FROM hr_payslips
-              WHERE LOWER(employee_username) = LOWER(?) AND (period_key = ? OR LOWER(TRIM(period_month)) = LOWER(TRIM(?)))
-              LIMIT 1
-            `);
-            const updatePayslip = db.prepare(`
-              UPDATE hr_payslips
-              SET period_key = ?, basic_salary = ?, allowances = ?, deductions = ?, net_salary = ?, status = 'PUBLISHED'
-              WHERE id = ?
-            `);
-            const insertPayslip = db.prepare(`
-              INSERT INTO hr_payslips (id, employee_username, period_month, period_key, basic_salary, allowances, deductions, net_salary, status)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PUBLISHED')
-            `);
-
-            details.forEach((d: any) => {
-              const basicVal = d.basic_salary || 0;
-              const allowVal = d.gross_pay ? d.gross_pay - basicVal : 0;
-              const dedVal = d.total_deductions || 0;
-              const netVal = d.net_pay || 0;
-
-              const existingSlip = findExistingSlip.get(
-                d.username,
-                periodKey,
-                prq.period_name,
-              ) as any;
-              if (existingSlip) {
-                updatePayslip.run(
-                  periodKey,
-                  basicVal,
-                  allowVal,
-                  dedVal,
-                  netVal,
-                  existingSlip.id,
-                );
-              } else {
-                const slipId =
-                  "SLIP-" +
-                  Math.random().toString(36).substr(2, 9).toUpperCase();
-                insertPayslip.run(
-                  slipId,
-                  d.username,
-                  prq.period_name,
-                  periodKey,
-                  basicVal,
-                  allowVal,
-                  dedVal,
-                  netVal,
+              if (updPrq.changes === 0) {
+                throw new Error(
+                  "Pengajuan PRq ini sudah dikonversi sebelumnya atau statusnya tidak valid.",
                 );
               }
+
+              // 2. Create Finance Payroll Disbursement Order (PDV) with canonical period_key
+              db.prepare(
+                `
+                INSERT INTO finance_payroll (
+                  id, prq_id, voucher_number, period_name, period_month, period_year, period_key,
+                  total_amount, details_json, status, total_direct_labor, total_opex
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFTED', ?, ?)
+              `,
+              ).run(
+                payrollId,
+                prq.id,
+                voucherNumber,
+                prq.period_name,
+                prq.period_month,
+                prq.period_year,
+                periodKey,
+                prq.total_net,
+                prq.details_json,
+                prq.total_direct_labor || 0,
+                prq.total_opex || 0,
+              );
+
+              // 3. Create versioned payroll_runs + payroll_earning_lines + labor_cost_allocations
+              createdRun = createVersionedPayrollRunFromOrder(db, {
+                payrollId,
+                periodKey,
+                periodMonth: Number(prq.period_month || 1),
+                periodYear: Number(prq.period_year || new Date().getFullYear()),
+                periodName: prq.period_name || periodKey,
+                details,
+                actor: userEmail,
+                initialBankStatus: "PENDING",
+              });
+
+              // 4. Generate or update unpublished employee payslips without overwriting PAID payslips
+              const findExistingUnpaidSlip = db.prepare(`
+                SELECT id FROM hr_payslips
+                WHERE LOWER(employee_username) = LOWER(?)
+                  AND (period_key = ? OR LOWER(TRIM(period_month)) = LOWER(TRIM(?)))
+                  AND status != 'PAID'
+                  AND supersedes_payslip_id IS NULL
+                LIMIT 1
+              `);
+              const updatePayslip = db.prepare(`
+                UPDATE hr_payslips
+                SET period_key = ?, basic_salary = ?, allowances = ?, deductions = ?, net_salary = ?,
+                    status = 'PUBLISHED', payroll_run_id = ?, policy_version_id = ?
+                WHERE id = ?
+              `);
+              const insertPayslip = db.prepare(`
+                INSERT INTO hr_payslips (
+                  id, employee_username, period_month, period_key,
+                  basic_salary, allowances, deductions, net_salary, status,
+                  payroll_run_id, policy_version_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PUBLISHED', ?, ?)
+              `);
+
+              details.forEach((d: any) => {
+                const basicVal = d.basic_salary || 0;
+                const allowVal = d.gross_pay ? d.gross_pay - basicVal : 0;
+                const dedVal = d.total_deductions || 0;
+                const netVal = d.net_pay || 0;
+
+                const existingSlip = findExistingUnpaidSlip.get(
+                  d.username,
+                  periodKey,
+                  prq.period_name,
+                ) as any;
+                if (existingSlip) {
+                  updatePayslip.run(
+                    periodKey,
+                    basicVal,
+                    allowVal,
+                    dedVal,
+                    netVal,
+                    createdRun!.runId,
+                    createdRun!.policyVersionId,
+                    existingSlip.id,
+                  );
+                } else {
+                  const slipId =
+                    "SLIP-" +
+                    Math.random().toString(36).substr(2, 9).toUpperCase();
+                  insertPayslip.run(
+                    slipId,
+                    d.username,
+                    prq.period_name,
+                    periodKey,
+                    basicVal,
+                    allowVal,
+                    dedVal,
+                    netVal,
+                    createdRun!.runId,
+                    createdRun!.policyVersionId,
+                  );
+                }
+              });
+
+              logAudit(
+                userEmail,
+                "CONVERT_PRQ_TO_PAYROLL_ORDER",
+                "FINANCE",
+                payrollId,
+                `Converted PRq ${prq.requisition_number} to Finance Order ${voucherNumber} (${createdRun.runNumber})`,
+              );
+            })();
+
+            res.json({
+              success: true,
+              id: payrollId,
+              payroll_run_id: (createdRun as any)?.runId,
+              payroll_run_number: (createdRun as any)?.runNumber,
+              period_key: periodKey,
+              voucher_number: voucherNumber,
+              total_amount: prq.total_net,
             });
-
-            logAudit(
-              userEmail,
-              "CONVERT_PRQ_TO_PAYROLL_ORDER",
-              "FINANCE",
-              payrollId,
-              `Converted PRq ${prq.requisition_number} to Finance Order ${voucherNumber}`,
-            );
-          })();
-
-          res.json({
-            success: true,
-            id: payrollId,
-            period_key: periodKey,
-            voucher_number: voucherNumber,
-            total_amount: prq.total_net,
-          });
         } catch (e: any) {
           console.error("Convert PRq failed:", e);
           const msg = e?.message || "Failed to convert PRq to payroll order";

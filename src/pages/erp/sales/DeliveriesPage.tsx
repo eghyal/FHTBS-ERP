@@ -70,6 +70,25 @@ export default function Deliveries() {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "DRAFT" | "IN_TRANSIT" | "COMPLETED" | "REVISION">("ALL");
   const [typeFilter, setTypeFilter] = useState<"ALL" | "FULL" | "PARTIAL">("ALL");
+  const [activeTab, setActiveTab] = useState<"LEDGER" | "LEGACY_QUEUE">("LEDGER");
+  const [legacyQueue, setLegacyQueue] = useState<any[]>([]);
+  const [resolvingQueueId, setResolvingQueueId] = useState<string | null>(null);
+  const [legacyNotes, setLegacyNotes] = useState<Record<string, string>>({});
+
+  // POD Outcome Modal state
+  const [showPodModal, setShowPodModal] = useState(false);
+  const [selectedPodDn, setSelectedPodDn] = useState<any>(null);
+  const [podForm, setPodForm] = useState({
+    allocation_id: "",
+    receiver_name: "",
+    receiver_role: "CUSTOMER_RECEIVER",
+    pod_number: "",
+    evidence_url: "",
+    accepted_qty: "0",
+    rejected_qty: "0",
+    shortage_qty: "0",
+    dispute_reason: "",
+  });
 
   const [showDeliveryModal, setShowDeliveryModal] = useState(false);
   const [showItemSelectModal, setShowItemSelectModal] = useState(false);
@@ -86,6 +105,10 @@ export default function Deliveries() {
     delivery_type: "FULL",
     is_partial: false,
   });
+  const [shippableWots, setShippableWots] = useState<any[]>([]);
+  const [loadingWots, setLoadingWots] = useState(false);
+  const [releasingWotId, setReleasingWotId] = useState<string | null>(null);
+  const [selectedWotIds, setSelectedWotIds] = useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [revisingDn, setRevisingDn] = useState<any>(null);
@@ -172,8 +195,19 @@ export default function Deliveries() {
   const fetchDeliveries = useCallback(async () => {
     setIsLoading(true);
     try {
-      const res = await apiFetch(`/api/sales/deliveries`, {}, user?.username);
+      const [res, queueRes] = await Promise.all([
+        apiFetch(`/api/sales/deliveries`, {}, user?.username),
+        apiFetch(`/api/sales/legacy-audit-queue`, {}, user?.username),
+      ]);
       if (res.ok) setDeliveries(Array.isArray(res.data) ? res.data : []);
+      if (queueRes.ok) {
+        const rows = Array.isArray(queueRes.data?.data)
+          ? queueRes.data.data
+          : Array.isArray(queueRes.data)
+            ? queueRes.data
+            : [];
+        setLegacyQueue(rows);
+      }
     } catch (err) {}
     setIsLoading(false);
   }, [user?.username]);
@@ -215,6 +249,80 @@ export default function Deliveries() {
     fetchDeliveries();
     fetchSupportData();
   }, [fetchDeliveries, fetchSupportData]);
+
+  const fetchShippableWots = useCallback(
+    async (projectId: string) => {
+      if (!projectId) {
+        setShippableWots([]);
+        setSelectedWotIds([]);
+        return;
+      }
+      setLoadingWots(true);
+      try {
+        const res = await apiFetch(
+          `/api/sales/projects/${encodeURIComponent(projectId)}/shippable-wots`,
+          {},
+          user?.username,
+        );
+        if (res.ok) {
+          const rows = Array.isArray(res.data?.data)
+            ? res.data.data
+            : Array.isArray(res.data)
+              ? res.data
+              : [];
+          setShippableWots(rows);
+          setSelectedWotIds((prev) =>
+            prev.filter((id) => rows.some((r: any) => r.wot_id === id && r.shippable)),
+          );
+        } else {
+          setShippableWots([]);
+        }
+      } catch {
+        setShippableWots([]);
+      } finally {
+        setLoadingWots(false);
+      }
+    },
+    [user?.username],
+  );
+
+  useEffect(() => {
+    if (showDeliveryModal && !revisingDn && deliveryForm.project_id) {
+      fetchShippableWots(deliveryForm.project_id);
+    } else if (!deliveryForm.project_id) {
+      setShippableWots([]);
+      setSelectedWotIds([]);
+    }
+  }, [showDeliveryModal, revisingDn, deliveryForm.project_id, fetchShippableWots]);
+
+  const handleReleaseWotToFg = async (wotId: string) => {
+    if (!deliveryForm.project_id) return;
+    setReleasingWotId(wotId);
+    try {
+      const res = await apiFetch(
+        `/api/sales/projects/${encodeURIComponent(deliveryForm.project_id)}/release-wot-fg`,
+        {
+          method: "POST",
+          body: JSON.stringify({ wot_id: wotId }),
+        },
+        user?.username,
+      );
+      if (res.ok) {
+        showToast(
+          `WOT released to Finished Goods (${res.data?.data?.fgr_number || "FGR"})`,
+          "success",
+        );
+        await fetchShippableWots(deliveryForm.project_id);
+        setSelectedWotIds((prev) => (prev.includes(wotId) ? prev : [...prev, wotId]));
+      } else {
+        showToast(res.error || "Failed to release WOT to FG", "error");
+      }
+    } catch {
+      showToast("Error releasing WOT to Finished Goods", "error");
+    } finally {
+      setReleasingWotId(null);
+    }
+  };
 
   const addItemToDelivery = (item: any) => {
     const qid = deliveryForm.quotation_id;
@@ -267,8 +375,81 @@ export default function Deliveries() {
   const handleCreateDelivery = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
+
+    // Authoritative Ready-WOT Manifest Reservation flow
+    if (!revisingDn && selectedWotIds.length > 0) {
+      const pickedWots = shippableWots.filter(
+        (w) => selectedWotIds.includes(w.wot_id) && w.shippable,
+      );
+      if (pickedWots.length === 0) {
+        return showToast("Selected WOTs are no longer shippable.", "error");
+      }
+      const missingItem = pickedWots.find((w) => !w.item_id);
+      if (missingItem) {
+        return showToast(
+          `WOT ${missingItem.wot_number} is missing Finished Good item link.`,
+          "error",
+        );
+      }
+      setIsSubmitting(true);
+      try {
+        const res = await apiFetch(
+          "/api/sales/manifests/reserve",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              customer_id: deliveryForm.customer_id,
+              quotation_id: deliveryForm.quotation_id || null,
+              project_id: deliveryForm.project_id || null,
+              police_number: deliveryForm.police_number || null,
+              remarks: deliveryForm.remarks || null,
+              is_partial:
+                deliveryForm.is_partial ||
+                pickedWots.length < shippableWots.length,
+              lines: pickedWots.map((w) => ({
+                wot_id: w.wot_id,
+                item_id: w.item_id,
+                qty: Number(w.free_fg_qty || 0),
+                uom: w.uom || "PCS",
+                fulfillment_mode: "MTO",
+                remarks: `WOT ${w.wot_number} (${w.fgr_number || "FG"})`,
+              })),
+            }),
+          },
+          user?.username,
+        );
+        if (res.ok) {
+          showToast(
+            `Manifest ${res.data?.dn_number || ""} reserved for ${pickedWots.length} Ready WOT(s)`,
+            "success",
+          );
+          setDeliveryForm({
+            customer_id: "",
+            quotation_id: "",
+            project_id: "",
+            remarks: "",
+            items: [],
+            police_number: "",
+            delivery_type: "FULL",
+            is_partial: false,
+          });
+          setSelectedWotIds([]);
+          setShippableWots([]);
+          setShowDeliveryModal(false);
+          fetchDeliveries();
+        } else {
+          showToast(res.error || "Failed to reserve WOT manifest", "error");
+        }
+      } catch {
+        showToast("Error reserving WOT manifest", "error");
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
+
     if (deliveryForm.items.length === 0)
-      return showToast("Add at least one item", "error");
+      return showToast("Select at least one Ready WOT or catalog item", "error");
 
     if (!deliveryForm.is_partial) {
       if (deliveryForm.quotation_id) {
@@ -502,6 +683,121 @@ export default function Deliveries() {
     }
   };
 
+  const handleResolveLegacyQueue = async (
+    queueId: string,
+    decision: "VERIFIED_VALID" | "QUARANTINED_BLOCKED" | "VOID",
+  ) => {
+    setResolvingQueueId(queueId);
+    try {
+      const res = await apiFetch(
+        `/api/sales/legacy-audit-queue/${queueId}/resolve`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            decision,
+            notes: legacyNotes[queueId] || `Resolved via Deliveries UI (${decision})`,
+          }),
+        },
+        user?.username,
+      );
+      if (res.ok) {
+        showToast(`Legacy DN audit marked ${decision}`, "success");
+        fetchDeliveries();
+      } else {
+        showToast(res.error || "Failed to resolve legacy queue item", "error");
+      }
+    } catch {
+      showToast("Network error resolving legacy queue", "error");
+    } finally {
+      setResolvingQueueId(null);
+    }
+  };
+
+  const handleOpenPodModal = async (dn: any) => {
+    try {
+      const res = await apiFetch(`/api/sales/deliveries/${dn.id}`, {}, user?.username);
+      const detail = res.ok ? res.data : dn;
+      const allocs = Array.isArray(detail.allocations) ? detail.allocations : [];
+      const firstAlloc = allocs.find((a: any) => a.status !== "CANCELLED") || allocs[0];
+      setSelectedPodDn(detail);
+      setPodForm({
+        allocation_id: firstAlloc?.id || "",
+        receiver_name: detail.customer_name || "",
+        receiver_role: "CUSTOMER_RECEIVER",
+        pod_number: `POD-${detail.dn_number}`,
+        evidence_url: "",
+        accepted_qty: String(firstAlloc?.dispatched_qty || firstAlloc?.allocated_qty || 0),
+        rejected_qty: "0",
+        shortage_qty: "0",
+        dispute_reason: "",
+      });
+      setShowPodModal(true);
+    } catch {
+      showToast("Failed to load manifest allocations for POD", "error");
+    }
+  };
+
+  const handleSubmitPodOutcome = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedPodDn || !podForm.allocation_id) {
+      showToast("Manifest allocation is required for POD outcome", "error");
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      const res = await apiFetch(
+        `/api/sales/deliveries/${selectedPodDn.id}/pod-outcome`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            allocation_id: podForm.allocation_id,
+            receiver_name: podForm.receiver_name,
+            receiver_role: podForm.receiver_role,
+            pod_number: podForm.pod_number,
+            evidence_url: podForm.evidence_url || undefined,
+            accepted_qty: Number(podForm.accepted_qty || 0),
+            rejected_qty: Number(podForm.rejected_qty || 0),
+            shortage_qty: Number(podForm.shortage_qty || 0),
+            dispute_reason: podForm.dispute_reason.trim() || undefined,
+          }),
+        },
+        user?.username,
+      );
+      if (res.ok) {
+        showToast(`POD outcome recorded (${res.data?.outcome_status || "UPDATED"})`, "success");
+        setShowPodModal(false);
+        fetchDeliveries();
+      } else {
+        showToast(res.error || "Failed to record POD outcome", "error");
+      }
+    } catch {
+      showToast("Error submitting POD outcome", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleDispatchManifest = async (dnId: string) => {
+    setIsSubmitting(true);
+    try {
+      const res = await apiFetch(
+        `/api/sales/deliveries/${dnId}/dispatch`,
+        { method: "POST", body: JSON.stringify({}) },
+        user?.username,
+      );
+      if (res.ok) {
+        showToast("Manifest dispatched & billing entitlement opened", "success");
+        fetchDeliveries();
+      } else {
+        showToast(res.error || "Failed to dispatch manifest", "error");
+      }
+    } catch {
+      showToast("Error dispatching manifest", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const viewDeliveryDoc = async (id: string) => {
     try {
       const res = await apiFetch(
@@ -641,6 +937,111 @@ export default function Deliveries() {
         }
       />
 
+      {/* Tab Switcher + Unified Search & Filter Control Bar */}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          variant={activeTab === "LEDGER" ? "primary" : "secondary"}
+          onClick={() => setActiveTab("LEDGER")}
+          leftIcon={<Truck className="w-4 h-4" />}
+        >
+          Delivery Ledger ({deliveries.length})
+        </Button>
+        <Button
+          size="sm"
+          variant={activeTab === "LEGACY_QUEUE" ? "primary" : "secondary"}
+          onClick={() => setActiveTab("LEGACY_QUEUE")}
+          leftIcon={<AlertTriangle className="w-4 h-4 text-rose-500" />}
+        >
+          Legacy Audit Queue (
+          {legacyQueue.filter((q) => q.status === "QUARANTINED_BLOCKED" || q.status === "PENDING_REVIEW").length}
+          )
+        </Button>
+      </div>
+
+      {activeTab === "LEGACY_QUEUE" ? (
+        <div className="bg-white rounded-2xl border border-stone-200/80 overflow-hidden shadow-2xs">
+          <div className="border-b border-stone-200/70 bg-rose-50/60 px-5 py-3.5 flex flex-wrap justify-between items-center gap-2">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-600" />
+              <h3 className="text-xs font-bold text-rose-900 uppercase tracking-wider">
+                Quarantined Legacy Delivery Review Queue
+              </h3>
+            </div>
+            <span className="text-[11px] text-rose-700 font-medium">
+              Unverified legacy shipments are blocked from invoicing &amp; AR dunning until verified or voided.
+            </span>
+          </div>
+          <Table wrapperClassName="border-0 rounded-none">
+            <TableHeader>
+              <TableRow>
+                <TableHead>DN Ref</TableHead>
+                <TableHead>Project &amp; Customer</TableHead>
+                <TableHead>Audit Issue</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Resolution Notes &amp; Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {legacyQueue.length === 0 ? (
+                <TableEmpty colSpan={5} message="No legacy delivery notes require audit review." />
+              ) : (
+                legacyQueue.map((q) => (
+                  <TableRow key={q.id}>
+                    <TableCell className="font-mono font-bold text-xs text-stone-900">
+                      {q.dn_number}
+                    </TableCell>
+                    <TableCell>
+                      <div className="text-xs font-bold text-stone-800">{q.project_name || q.project_id || "-"}</div>
+                      <div className="text-[11px] text-stone-500">{q.customer_name || "-"}</div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="text-[11px] font-mono font-bold text-rose-700">{q.issue_code}</div>
+                      <div className="text-xs text-stone-600 max-w-md">{q.reason}</div>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={q.status === "VERIFIED_VALID" ? "success" : q.status === "RESOLVED" ? "neutral" : "danger"} size="sm">
+                        {q.status}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <Input
+                          type="text"
+                          placeholder="Verification / audit notes..."
+                          value={legacyNotes[q.id] || ""}
+                          onChange={(e) => setLegacyNotes((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                        />
+                        {hasPermission(user, Action.AUTH_DELIVERY) && (
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <Button
+                              size="xs"
+                              variant="primary"
+                              isLoading={resolvingQueueId === q.id}
+                              onClick={() => handleResolveLegacyQueue(q.id, "VERIFIED_VALID")}
+                            >
+                              Verify Valid
+                            </Button>
+                            <Button
+                              size="xs"
+                              variant="danger_soft"
+                              isLoading={resolvingQueueId === q.id}
+                              onClick={() => handleResolveLegacyQueue(q.id, "VOID")}
+                            >
+                              Void DN
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </div>
+      ) : (
+        <>
       {/* Unified Search & Filter Control Bar */}
       <div className="bg-white p-3.5 rounded-2xl border border-stone-200/80 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex-1 max-w-md">
@@ -860,29 +1261,37 @@ export default function Deliveries() {
                   </TableCell>
 
                   <TableCell>
-                    <span className="px-2.5 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-widest inline-flex items-center gap-1.5 border border-stone-200/90 bg-stone-50/70 text-stone-700 shadow-2xs">
-                      <span
-                        className={cn(
-                          "w-1.5 h-1.5 rounded-full shrink-0",
-                          d.status === "DRAFT"
-                            ? "bg-amber-500"
-                            : d.status === "REVISION"
-                              ? "bg-rose-500"
-                              : d.status === "AUTHORIZED" ||
-                                  d.status === "PENDING_DELIVERY" ||
-                                  d.status === "IN_DELIVERY"
-                                ? "bg-stone-700"
-                                : "bg-emerald-500"
-                        )}
-                      />
-                      {d.status === "DRAFT"
-                        ? "Awaiting Sales Auth"
-                        : d.status === "AUTHORIZED"
-                          ? "Authorized (Warehouse)"
-                          : d.status === "PENDING_DELIVERY"
-                            ? "Dispatched"
-                            : d.status.replace("_", " ")}
-                    </span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="px-2.5 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-widest inline-flex items-center gap-1.5 border border-stone-200/90 bg-stone-50/70 text-stone-700 shadow-2xs">
+                        <span
+                          className={cn(
+                            "w-1.5 h-1.5 rounded-full shrink-0",
+                            d.status === "DRAFT"
+                              ? "bg-amber-500"
+                              : d.status === "REVISION" || d.status === "DISPUTED"
+                                ? "bg-rose-500"
+                                : d.status === "AUTHORIZED" ||
+                                    d.status === "PENDING_DELIVERY" ||
+                                    d.status === "IN_DELIVERY"
+                                  ? "bg-stone-700"
+                                  : "bg-emerald-500"
+                          )}
+                        />
+                        {d.status === "DRAFT"
+                          ? "Awaiting Sales Auth"
+                          : d.status === "AUTHORIZED"
+                            ? "Authorized (Warehouse)"
+                            : d.status === "PENDING_DELIVERY"
+                              ? "Dispatched"
+                              : String(d.status || "").replace(/_/g, " ")}
+                      </span>
+                      {Number(d.is_legacy_quarantined || 0) === 1 && (
+                        <span className="px-2 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wider bg-rose-50 text-rose-700 border border-rose-200 inline-flex items-center gap-1">
+                          <AlertTriangle className="w-3 h-3" />
+                          Quarantined
+                        </span>
+                      )}
+                    </div>
                     {d.status === "REVISION" && d.revision_note && (
                       <div className="mt-1.5 flex items-start gap-1 p-1.5 bg-rose-50 border border-rose-100 rounded text-[10px] text-rose-700 max-w-[200px]">
                         <span className="italic leading-snug break-words">
@@ -958,22 +1367,48 @@ export default function Deliveries() {
                             }}
                           />
                         )}
-                      {(d.status === "IN_DELIVERY" || d.status === "PENDING_DELIVERY") &&
-                        (hasPermission(user, Action.CREATE_DELIVERY) ||
-                          hasPermission(user, Action.DISPATCH_GOODS) ||
-                          hasPermission(user, Action.SALES_ACTION)) && (
+                      {d.status === "AUTHORIZED" &&
+                        (hasPermission(user, Action.DISPATCH_GOODS) ||
+                          hasPermission(user, Action.AUTH_DELIVERY)) && (
                           <Button
                             size="xs"
                             variant="primary"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setSelectedFinishDn(d);
-                              setShowFinishModal(true);
+                              handleDispatchManifest(d.id);
                             }}
                           >
-                            <PackageOpen className="w-3.5 h-3.5" /> Finish
-                            Delivery
+                            <Truck className="w-3.5 h-3.5" /> Dispatch
                           </Button>
+                        )}
+                      {(d.status === "IN_DELIVERY" || d.status === "PENDING_DELIVERY" || d.status === "PARTIAL_ACCEPTED") &&
+                        (hasPermission(user, Action.CREATE_DELIVERY) ||
+                          hasPermission(user, Action.DISPATCH_GOODS) ||
+                          hasPermission(user, Action.SALES_ACTION)) && (
+                          <>
+                            <Button
+                              size="xs"
+                              variant="secondary"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenPodModal(d);
+                              }}
+                            >
+                              <FileCheck className="w-3.5 h-3.5" /> POD Outcome
+                            </Button>
+                            <Button
+                              size="xs"
+                              variant="primary"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedFinishDn(d);
+                                setShowFinishModal(true);
+                              }}
+                            >
+                              <PackageOpen className="w-3.5 h-3.5" /> Finish
+                              Delivery
+                            </Button>
+                          </>
                         )}
                       <Button
                         size="xs"
@@ -991,6 +1426,101 @@ export default function Deliveries() {
           </TableBody>
         </Table>
       </div>
+        </>
+      )}
+
+      {/* POD Acceptance / Shortage / Dispute Outcome Modal */}
+      <Modal
+        isOpen={showPodModal && !!selectedPodDn}
+        onClose={() => setShowPodModal(false)}
+        title={`Record POD Outcome: ${selectedPodDn?.dn_number || ""}`}
+        maxWidth="lg"
+      >
+        <form onSubmit={handleSubmitPodOutcome} className="space-y-4 text-xs">
+          {selectedPodDn?.allocations?.length > 0 ? (
+            <Select
+              label="Reserved Manifest Allocation"
+              value={podForm.allocation_id}
+              onChange={(e) => setPodForm((p) => ({ ...p, allocation_id: e.target.value }))}
+              required
+            >
+              {selectedPodDn.allocations.map((a: any) => (
+                <option key={a.id} value={a.id}>
+                  {a.wot_number || a.item_id} · Dispatched: {a.dispatched_qty || a.allocated_qty} ({a.status})
+                </option>
+              ))}
+            </Select>
+          ) : (
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-800">
+              No WOT manifest allocations linked to this DN. Use Finish Delivery to attach a signed manifest scan.
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input
+              label="Receiver Name"
+              value={podForm.receiver_name}
+              onChange={(e) => setPodForm((p) => ({ ...p, receiver_name: e.target.value }))}
+              required
+            />
+            <Input
+              label="POD Number"
+              value={podForm.pod_number}
+              onChange={(e) => setPodForm((p) => ({ ...p, pod_number: e.target.value }))}
+            />
+          </div>
+
+          <div className="grid grid-cols-3 gap-3">
+            <Input
+              label="Accepted Qty"
+              type="number"
+              min="0"
+              step="any"
+              value={podForm.accepted_qty}
+              onChange={(e) => setPodForm((p) => ({ ...p, accepted_qty: e.target.value }))}
+              required
+            />
+            <Input
+              label="Rejected Qty"
+              type="number"
+              min="0"
+              step="any"
+              value={podForm.rejected_qty}
+              onChange={(e) => setPodForm((p) => ({ ...p, rejected_qty: e.target.value }))}
+            />
+            <Input
+              label="Shortage Qty"
+              type="number"
+              min="0"
+              step="any"
+              value={podForm.shortage_qty}
+              onChange={(e) => setPodForm((p) => ({ ...p, shortage_qty: e.target.value }))}
+            />
+          </div>
+
+          <Textarea
+            label="Dispute / Rejection Reason (optional)"
+            rows={2}
+            value={podForm.dispute_reason}
+            onChange={(e) => setPodForm((p) => ({ ...p, dispute_reason: e.target.value }))}
+            placeholder="Describe damaged/shortage items if disputing delivery..."
+          />
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-stone-200">
+            <Button type="button" variant="secondary" onClick={() => setShowPodModal(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              isLoading={isSubmitting}
+              disabled={!podForm.allocation_id}
+            >
+              Submit POD Outcome
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       <DeliveriesModals
         customers={customers}
@@ -1006,6 +1536,12 @@ export default function Deliveries() {
         deliveryForm={deliveryForm}
         setDeliveryForm={setDeliveryForm}
         handleCreateDelivery={handleCreateDelivery}
+        shippableWots={shippableWots}
+        loadingWots={loadingWots}
+        releasingWotId={releasingWotId}
+        selectedWotIds={selectedWotIds}
+        setSelectedWotIds={setSelectedWotIds}
+        onReleaseWotToFg={handleReleaseWotToFg}
         showItemSelectModal={showItemSelectModal}
         setShowItemSelectModal={setShowItemSelectModal}
         addItemToDelivery={addItemToDelivery}

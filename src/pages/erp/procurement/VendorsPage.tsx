@@ -66,7 +66,7 @@ export default function Vendors() {
   const fetchSuppliers = async () => {
     setIsLoading(true);
     try {
-      const res = await apiFetch("/api/suppliers", {}, user?.username);
+      const res = await apiFetch("/api/suppliers", { skipCache: true }, user?.username);
       if (res.ok) {
         setSuppliers(Array.isArray(res.data) ? res.data : []);
       } else {
@@ -123,10 +123,15 @@ export default function Vendors() {
         },
         user?.username,
       );
-      if (res.ok) {
+      if (res.ok || res.status === 404) {
         setDeleteConfirm(null);
         fetchSuppliers();
-        showToast("Supplier deleted successfully", "success");
+        showToast(
+          res.status === 404
+            ? "Supplier already removed from database"
+            : "Supplier deleted successfully",
+          "success",
+        );
       } else {
         showToast(res.error || "Failed to delete supplier", "error");
       }

@@ -1,8 +1,65 @@
 import { Router } from "express";
 import db from "../db/database.ts";
-import { requireRole } from "../middleware/auth.ts";
+import { requireRole, getActor } from "../middleware/auth.ts";
 import { recalculateProjectFinancialSummary } from "../services/projectHppService.ts";
-import { calculateTieredOvertimePay } from "../services/hrisCalculationService.ts";
+import {
+  calculatePP35OvertimeFromMinutes,
+  calculateTieredOvertimePay,
+  type WorkdayPattern,
+} from "../services/hrisCalculationService.ts";
+
+let attendanceAuditColumnsEnsured = false;
+function ensureAttendanceAuditColumns() {
+  if (attendanceAuditColumnsEnsured) return;
+  const cols = [
+    "ALTER TABLE attendance_db.hr_attendances ADD COLUMN work_minutes INTEGER DEFAULT 0;",
+    "ALTER TABLE attendance_db.hr_attendances ADD COLUMN overtime_minutes INTEGER DEFAULT 0;",
+    "ALTER TABLE attendance_db.hr_attendances ADD COLUMN edited_by TEXT;",
+    "ALTER TABLE attendance_db.hr_attendances ADD COLUMN approved_by TEXT;",
+    "ALTER TABLE attendance_db.hr_attendances ADD COLUMN approval_status TEXT DEFAULT 'AUTO_RECORDED';",
+    "ALTER TABLE attendance_db.hr_attendances ADD COLUMN is_anomalous_punch INTEGER DEFAULT 0;",
+    "ALTER TABLE attendance_db.hr_attendances ADD COLUMN anomaly_reason TEXT;",
+  ];
+  for (const sql of cols) {
+    try {
+      db.exec(sql);
+    } catch {
+      // column already exists
+    }
+  }
+  attendanceAuditColumnsEnsured = true;
+}
+
+function getEmployeeShiftStandardMinutes(username: string, dateStr: string): {
+  regularMinutes: number;
+  workdayPattern: WorkdayPattern;
+  isShortDay: boolean;
+} {
+  const user = db
+    .prepare(
+      `SELECT COALESCE(workday_pattern, 'FIVE_DAY') as workday_pattern,
+              COALESCE(short_day_of_week, 6) as short_day_of_week
+       FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1`,
+    )
+    .get(username) as any;
+
+  const pattern: WorkdayPattern =
+    String(user?.workday_pattern || "FIVE_DAY").toUpperCase() === "SIX_DAY"
+      ? "SIX_DAY"
+      : "FIVE_DAY";
+  if (pattern === "FIVE_DAY") {
+    return { regularMinutes: 480, workdayPattern: "FIVE_DAY", isShortDay: false };
+  }
+  const d = new Date(`${dateStr.slice(0, 10)}T12:00:00+07:00`);
+  const dow = isNaN(d.getTime()) ? 1 : d.getUTCDay();
+  const shortDow = Number(user?.short_day_of_week ?? 6);
+  const isShortDay = dow === shortDow;
+  return {
+    regularMinutes: isShortDay ? 300 : 420,
+    workdayPattern: "SIX_DAY",
+    isShortDay,
+  };
+}
 
 export const FACTORY_SHIFTS = [
   { id: "SHIFT_1", name: "Shift 1 - Pagi", start_time: "07:00", end_time: "15:00", standard_hours: 8, multiplier: 1.0, is_night: false },
@@ -324,6 +381,7 @@ hrAttendanceRouter.post("/api/hr/attendances/clock-in", async (req, res) => {
 
 hrAttendanceRouter.put("/api/hr/attendances/clock-out", async (req, res) => {
   try {
+    ensureAttendanceAuditColumns();
     const authReq = req as any;
     const actorUsername = authReq.username || authReq.user?.username;
     const actorRole = (authReq.userRole || "").toUpperCase();
@@ -342,7 +400,6 @@ hrAttendanceRouter.put("/api/hr/attendances/clock-out", async (req, res) => {
 
     let updatedProjectId: string | null = null;
 
-    // Phase 2: Serialized DB Write via WriteQueue
     await attendanceWriteQueue.enqueue(() => {
       const existing = db
         .prepare(
@@ -358,60 +415,81 @@ hrAttendanceRouter.put("/api/hr/attendances/clock-out", async (req, res) => {
 
       updatedProjectId = existing.project_id || null;
 
-      // Calculate work hours
+      // Preserve raw punch timestamps — NEVER clamp anomalous punches to 8h!
       const clockInTime = new Date(existing.clock_in).getTime();
       const clockOutTime = new Date(clockTime).getTime();
-      let diffHours = Math.max(0, (clockOutTime - clockInTime) / (1000 * 60 * 60));
-      if (isNaN(diffHours) || diffHours > 24) diffHours = 8; // fallback standard shift
+      const rawMinutes =
+        !isNaN(clockInTime) && !isNaN(clockOutTime) && clockOutTime >= clockInTime
+          ? Math.round((clockOutTime - clockInTime) / 60000)
+          : 0;
+      const isAnomalous = rawMinutes > 24 * 60 || rawMinutes === 0;
+      const diffHours = Number((rawMinutes / 60).toFixed(2));
 
-      const standardHours = 8;
-      const otHours = Math.max(0, Number((diffHours - standardHours).toFixed(1)));
-      const regularHours = Math.min(diffHours, standardHours);
+      const { regularMinutes, workdayPattern } = getEmployeeShiftStandardMinutes(username, dateStr);
+      const otMinutes = isAnomalous ? 0 : Math.max(0, rawMinutes - regularMinutes);
+      const otHours = Number((otMinutes / 60).toFixed(2));
+      const regularWorkedHours = Number((Math.min(rawMinutes, regularMinutes) / 60).toFixed(2));
 
       const rate = Number(existing.hourly_rate) || 45000;
-      const otCalc = calculateTieredOvertimePay(rate * 173, 0, otHours);
-      const otCost = otCalc.totalPay > 0 ? otCalc.totalPay : Math.round(otHours * rate * 1.5);
-      const regularCost = Math.round(regularHours * rate);
-      const totalLaborCost = regularCost + otCost;
+      const otCalc = calculatePP35OvertimeFromMinutes({
+        monthlyWageBase: rate * 173,
+        overtimeMinutes: otMinutes,
+        dayClassification: "REGULAR_WORKDAY",
+        workdayPattern,
+      });
+      const regularCost = Math.round(regularWorkedHours * rate);
+      const totalLaborCost = regularCost + otCalc.totalPay;
 
-      const overtimeStatus = otHours > 0 ? (existing.overtime_status === 'APPROVED' ? 'APPROVED' : 'PENDING') : 'NONE';
+      const overtimeStatus = isAnomalous
+        ? "PENDING"
+        : otMinutes > 0
+          ? existing.overtime_status === "APPROVED"
+            ? "APPROVED"
+            : "PENDING"
+          : "NONE";
 
-      const upd = db.prepare(
-        `
+      const upd = db
+        .prepare(
+          `
         UPDATE attendance_db.hr_attendances
-        SET clock_out = ?, 
+        SET clock_out = ?,
             clock_out_location = ?,
             work_hours = ?,
+            work_minutes = ?,
             overtime_hours = ?,
+            overtime_minutes = ?,
             overtime_status = ?,
-            labor_cost = ?
+            labor_cost = ?,
+            is_anomalous_punch = ?,
+            anomaly_reason = ?
         WHERE id = ? AND clock_out IS NULL
       `,
-      ).run(
-        clockTime,
-        location,
-        Number(diffHours.toFixed(1)),
-        otHours,
-        overtimeStatus,
-        totalLaborCost,
-        existing.id,
-      );
+        )
+        .run(
+          clockTime,
+          location,
+          diffHours,
+          rawMinutes,
+          otHours,
+          otMinutes,
+          overtimeStatus,
+          totalLaborCost,
+          isAnomalous ? 1 : 0,
+          isAnomalous ? "Raw punch duration requires supervisor review" : null,
+          existing.id,
+        );
 
       if (upd.changes === 0) {
         throw new Error("Already clocked out today");
       }
 
-      // Sync production manpower status back to AVAILABLE if on shop floor
       try {
         db.prepare(
-          "UPDATE production_manpower SET status = 'AVAILABLE', updated_at = CURRENT_TIMESTAMP WHERE user_username = ?"
+          "UPDATE production_manpower SET status = 'AVAILABLE', updated_at = CURRENT_TIMESTAMP WHERE user_username = ?",
         ).run(username);
-      } catch (mpErr) {
-        // Ignore if user is not in production manpower
-      }
+      } catch {}
     });
 
-    // If assigned to a project, immediately trigger HPP recalculation
     if (updatedProjectId) {
       try {
         recalculateProjectFinancialSummary(db, updatedProjectId);
@@ -536,12 +614,14 @@ hrAttendanceRouter.put(
   }
 });
 
-// Manual Attendance Entry / Correction by HR / Admin / Supervisor
+// Manual Attendance Entry / Correction by HR / Admin / Supervisor (Four-Eyes: always enters PENDING_APPROVAL)
 hrAttendanceRouter.post(
   "/api/hr/attendances/manual",
   requireRole(["FC", "HR", "ADMIN", "BOD", "DIRECTOR", "MANAGER", "PRODUCTION"]),
   async (req, res) => {
     try {
+      ensureAttendanceAuditColumns();
+      const actor = getActor(req) || "HR_ADMIN";
       const {
         id,
         employee_username,
@@ -571,7 +651,7 @@ hrAttendanceRouter.post(
       const clockInIso = buildIso(date, clock_in_time || "08:00")!;
       let clockOutIso = clock_out_time ? buildIso(date, clock_out_time) : null;
 
-      // Handle overnight shift (e.g. SHIFT_3 23:00 -> 07:00 next day)
+      // Cross-midnight handler without clamping >24h to 8h
       if (clockInIso && clockOutIso) {
         const inMs = new Date(clockInIso).getTime();
         const outMs = new Date(clockOutIso).getTime();
@@ -590,26 +670,32 @@ hrAttendanceRouter.post(
         Number(mp?.hourly_rate) ||
         (sal?.basic_salary ? Math.round(Number(sal.basic_salary) / 173) : 45000);
 
-      let workHours = 0;
+      let workMinutes = 0;
       if (clockInIso && clockOutIso) {
-        const diff = (new Date(clockOutIso).getTime() - new Date(clockInIso).getTime()) / (1000 * 60 * 60);
-        workHours = diff > 0 && diff <= 24 ? Number(diff.toFixed(1)) : 8;
+        const diffMs = new Date(clockOutIso).getTime() - new Date(clockInIso).getTime();
+        workMinutes = Math.max(0, Math.round(diffMs / 60000));
       }
+      const workHours = Number((workMinutes / 60).toFixed(2));
+      const { regularMinutes, workdayPattern } = getEmployeeShiftStandardMinutes(employee_username, date);
 
-      const otHrs =
+      const otMinutes =
         overtime_hours !== undefined && overtime_hours !== ""
-          ? Number(overtime_hours)
-          : Math.max(0, Number((workHours - 8).toFixed(1)));
+          ? Math.max(0, Math.round(Number(overtime_hours) * 60))
+          : Math.max(0, workMinutes - regularMinutes);
+      const otHrs = Number((otMinutes / 60).toFixed(2));
 
-      const finalOtStatus =
-        otHrs > 0 ? overtime_status || "APPROVED" : "NONE";
+      // Four-eyes rule: manual corrections always start as PENDING_APPROVAL until a distinct reviewer approves
+      const finalOtStatus = otMinutes > 0 ? "PENDING" : "NONE";
+      void overtime_status;
 
-      const regHours = Math.min(workHours || 8, 8);
-      const otCalc = calculateTieredOvertimePay(rate * 173, 0, otHrs);
-      const otCost = otCalc.totalPay > 0 ? otCalc.totalPay : Math.round(otHrs * rate * 1.5);
-      const totalLaborCost =
-        Math.round(regHours * rate) +
-        (otHrs > 0 && finalOtStatus !== "REJECTED" ? otCost : 0);
+      const regHours = Number((Math.min(workMinutes, regularMinutes) / 60).toFixed(2));
+      const otCalc = calculatePP35OvertimeFromMinutes({
+        monthlyWageBase: rate * 173,
+        overtimeMinutes: otMinutes,
+        dayClassification: "REGULAR_WORKDAY",
+        workdayPattern,
+      });
+      const totalLaborCost = Math.round(regHours * rate) + (otMinutes > 0 ? otCalc.totalPay : 0);
 
       let targetRecordId = id;
       let previousProjectId: string | null = null;
@@ -635,12 +721,17 @@ hrAttendanceRouter.post(
                  shift = ?,
                  project_id = ?,
                  work_hours = ?,
+                 work_minutes = ?,
                  overtime_hours = ?,
+                 overtime_minutes = ?,
                  overtime_status = ?,
                  overtime_reason = ?,
                  hourly_rate = ?,
                  labor_cost = ?,
-                 status = ?
+                 status = ?,
+                 edited_by = ?,
+                 approved_by = NULL,
+                 approval_status = 'PENDING_APPROVAL'
              WHERE id = ?`,
           ).run(
             clockInIso,
@@ -648,12 +739,15 @@ hrAttendanceRouter.post(
             shift || existing.shift || "SHIFT_1",
             project_id !== undefined ? project_id || null : existing.project_id,
             workHours,
+            workMinutes,
             otHrs,
+            otMinutes,
             finalOtStatus,
             overtime_reason || existing.overtime_reason || "HR Manual Adjustment",
             rate,
             totalLaborCost,
             status || "PRESENT",
+            actor,
             existing.id,
           );
         } else {
@@ -661,9 +755,9 @@ hrAttendanceRouter.post(
           db.prepare(
             `INSERT INTO attendance_db.hr_attendances (
                id, employee_username, date, clock_in, clock_out, clock_in_location,
-               shift, project_id, work_hours, overtime_hours, overtime_status,
-               overtime_reason, hourly_rate, labor_cost, status
-             ) VALUES (?, ?, ?, ?, ?, 'HR Manual Entry', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               shift, project_id, work_hours, work_minutes, overtime_hours, overtime_minutes, overtime_status,
+               overtime_reason, hourly_rate, labor_cost, status, edited_by, approval_status
+             ) VALUES (?, ?, ?, ?, ?, 'HR Manual Entry', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_APPROVAL')`,
           ).run(
             targetRecordId,
             employee_username,
@@ -673,12 +767,15 @@ hrAttendanceRouter.post(
             shift || "SHIFT_1",
             project_id || null,
             workHours,
+            workMinutes,
             otHrs,
+            otMinutes,
             finalOtStatus,
             overtime_reason || "HR Manual Entry",
             rate,
             totalLaborCost,
             status || "PRESENT",
+            actor,
           );
         }
       });
@@ -692,10 +789,70 @@ hrAttendanceRouter.post(
         } catch (_) {}
       }
 
-      res.json({ ok: true, success: true, id: targetRecordId });
+      res.json({
+        ok: true,
+        success: true,
+        id: targetRecordId,
+        approval_status: "PENDING_APPROVAL",
+        edited_by: actor,
+      });
     } catch (e: any) {
       console.error("Manual attendance save failed:", e);
       res.status(500).json({ error: e.message || "Failed to save manual attendance" });
     }
   },
 );
+
+// Distinct-reviewer approval for manual attendance adjustments (Four-Eyes Rule)
+hrAttendanceRouter.post(
+  "/api/hr/attendances/:id/approve-manual",
+  requireRole(["FC", "HR", "ADMIN", "BOD", "DIRECTOR", "MANAGER", "PRODUCTION"]),
+  (req, res) => {
+    try {
+      ensureAttendanceAuditColumns();
+      const reviewer = getActor(req);
+      const { decision = "APPROVE" } = req.body || {};
+      const existing = db
+        .prepare("SELECT * FROM attendance_db.hr_attendances WHERE id = ?")
+        .get(req.params.id) as any;
+
+      if (!existing) {
+        return res.status(404).json({ error: "Attendance record not found" });
+      }
+      if (
+        existing.edited_by &&
+        String(existing.edited_by).toLowerCase() === String(reviewer).toLowerCase()
+      ) {
+        return res.status(409).json({
+          code: "SELF_APPROVAL_BLOCKED",
+          error: `Four-Eyes Rule: ${reviewer} cannot approve their own manual attendance adjustment.`,
+        });
+      }
+
+      const isApprove = String(decision).toUpperCase() !== "REJECT";
+      const nextApprovalStatus = isApprove ? "APPROVED" : "REJECTED";
+      const nextOtStatus =
+        Number(existing.overtime_hours || 0) > 0
+          ? isApprove
+            ? "APPROVED"
+            : "REJECTED"
+          : existing.overtime_status;
+
+      db.prepare(
+        `UPDATE attendance_db.hr_attendances
+         SET approval_status = ?, approved_by = ?, overtime_status = ?
+         WHERE id = ?`,
+      ).run(nextApprovalStatus, reviewer, nextOtStatus, existing.id);
+
+      res.json({
+        ok: true,
+        id: existing.id,
+        approval_status: nextApprovalStatus,
+        approved_by: reviewer,
+      });
+    } catch (e: any) {
+      res.status(500).json({ error: e.message || "Failed to approve manual attendance" });
+    }
+  },
+);
+

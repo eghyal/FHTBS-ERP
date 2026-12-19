@@ -1,4 +1,9 @@
-import { allocateByWeightsMinor, fromMinorUnits, toMinorUnits } from "./quantity.ts";
+import {
+  allocateByWeightsMinor,
+  assertValidUomQty,
+  fromMinorUnits,
+  toMinorUnits,
+} from "./quantity.ts";
 
 export interface CanonicalWotSpec {
   sequence: number;
@@ -30,17 +35,13 @@ export function buildWotsFromOrder(
   standardLotSize: number,
   options?: { projectCode?: string; uom?: string },
 ): CanonicalWotSpec[] {
-  if (!Number.isFinite(totalOrderQty) || totalOrderQty <= 0) {
-    throw new Error(`Invalid total order quantity: ${totalOrderQty}`);
-  }
-  if (!Number.isFinite(standardLotSize) || standardLotSize <= 0) {
-    throw new Error(`Invalid standard lot size: ${standardLotSize}`);
-  }
-
   const uom = options?.uom || "PCS";
+  const cleanOrderQty = assertValidUomQty(totalOrderQty, uom, "total order quantity");
+  const cleanLotSize = assertValidUomQty(standardLotSize, uom, "standard lot size");
+
   const prefix = options?.projectCode ? `${options.projectCode}-` : "WOT-";
-  const totalMinor = toMinorUnits(totalOrderQty, uom);
-  const stdMinor = Math.max(1, toMinorUnits(standardLotSize, uom));
+  const totalMinor = toMinorUnits(cleanOrderQty, uom);
+  const stdMinor = Math.max(1, toMinorUnits(cleanLotSize, uom));
 
   const wots: CanonicalWotSpec[] = [];
   let remainingMinor = totalMinor;

@@ -93,7 +93,7 @@ export function registerOverviewTasksRoutes(router: Router) {
 
   router.get("/api/projects", (req, res) => {
     try {
-      const { archived } = req.query;
+      const { archived, includeCancelled } = req.query;
       let query = `
       SELECT p.*,
              (SELECT COUNT(*) FROM project_stations ps WHERE ps.project_id = p.id) as station_count, 
@@ -113,11 +113,14 @@ export function registerOverviewTasksRoutes(router: Router) {
       FROM projects p 
     `;
       if (archived === "true") {
-        query += " WHERE p.archived_at IS NOT NULL";
+        query += " WHERE p.deleted_at IS NULL AND (p.archived_at IS NOT NULL OR p.status = 'CANCELLED')";
       } else if (archived === "all") {
-        query += " WHERE p.status != 'PENDING_NTP'";
+        query +=
+          includeCancelled === "true"
+            ? " WHERE p.deleted_at IS NULL AND p.status != 'PENDING_NTP'"
+            : " WHERE p.deleted_at IS NULL AND COALESCE(p.status, '') NOT IN ('PENDING_NTP', 'CANCELLED')";
       } else {
-        query += " WHERE p.archived_at IS NULL AND p.status != 'PENDING_NTP'";
+        query += " WHERE p.archived_at IS NULL AND p.deleted_at IS NULL AND COALESCE(p.status, '') NOT IN ('PENDING_NTP', 'CANCELLED')";
       }
       
       query += " AND p.id NOT IN ('CONSUMABLE', 'TRANSPORTATION', 'OTHERS', 'GENERAL') AND p.status != 'INTERNAL_OVERHEAD' AND UPPER(COALESCE(p.name, '')) NOT LIKE '%CONSUMABLE%' AND UPPER(COALESCE(p.name, '')) NOT LIKE '%TRANSPORTATION%' AND UPPER(COALESCE(p.name, '')) NOT LIKE '%OTHER PROCUREMENT%' AND UPPER(COALESCE(p.name, '')) NOT LIKE '%OTHERS PROCUREMENT%' AND UPPER(COALESCE(p.name, '')) NOT LIKE '%GENERAL PROCUREMENT%'";
@@ -216,7 +219,7 @@ export function registerOverviewTasksRoutes(router: Router) {
     try {
       const projects = db
         .prepare(
-          "SELECT * FROM projects WHERE archived_at IS NULL AND status NOT IN ('PENDING_NTP', 'INTERNAL_OVERHEAD') AND id NOT IN ('CONSUMABLE', 'TRANSPORTATION', 'OTHERS', 'GENERAL') AND UPPER(COALESCE(name, '')) NOT LIKE '%CONSUMABLE%' AND UPPER(COALESCE(name, '')) NOT LIKE '%TRANSPORTATION%' AND UPPER(COALESCE(name, '')) NOT LIKE '%OTHER PROCUREMENT%' AND UPPER(COALESCE(name, '')) NOT LIKE '%OTHERS PROCUREMENT%' AND UPPER(COALESCE(name, '')) NOT LIKE '%GENERAL PROCUREMENT%' ORDER BY due_date ASC",
+          "SELECT * FROM projects WHERE archived_at IS NULL AND deleted_at IS NULL AND status NOT IN ('PENDING_NTP', 'INTERNAL_OVERHEAD', 'CANCELLED') AND id NOT IN ('CONSUMABLE', 'TRANSPORTATION', 'OTHERS', 'GENERAL') AND UPPER(COALESCE(name, '')) NOT LIKE '%CONSUMABLE%' AND UPPER(COALESCE(name, '')) NOT LIKE '%TRANSPORTATION%' AND UPPER(COALESCE(name, '')) NOT LIKE '%OTHER PROCUREMENT%' AND UPPER(COALESCE(name, '')) NOT LIKE '%OTHERS PROCUREMENT%' AND UPPER(COALESCE(name, '')) NOT LIKE '%GENERAL PROCUREMENT%' ORDER BY due_date ASC",
         )
         .all() as any[];
 
@@ -425,7 +428,7 @@ export function registerOverviewTasksRoutes(router: Router) {
       const fgs = db
         .prepare(
           `
-       SELECT * FROM items WHERE (type = 'FINISHED' OR type = 'FINISH_GOOD') AND item_code LIKE ?
+       SELECT * FROM items WHERE deleted_at IS NULL AND (type = 'FINISHED' OR type = 'FINISH_GOOD') AND item_code LIKE ?
     `,
         )
         .all(`FG-${req.params.id}%`);

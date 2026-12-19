@@ -15,6 +15,12 @@ import {
   batchGetDeliveryNoteItemsWithPrices,
   getDeliveryNoteItemsWithPrices,
 } from "./helpers.ts";
+import {
+  DeliveryArError,
+  computeCanonicalInvoiceBalance,
+  postInvoiceFromEntitlements,
+  quarantineLegacyWaveDeliveries,
+} from "../../services/sales/deliveryManifestArService.ts";
 import crypto from "crypto";
 
 function evaluateItemsAtpCtp(rawItems: any[]) {
@@ -273,10 +279,13 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
   // --- COMMERCIAL INVOICES ----
   salesRouter.get("/api/sales/invoices", requireRole(["FC", "SALES", "FINANCE"]), (req, res) => {
     try {
+      quarantineLegacyWaveDeliveries();
       const invoices = db
         .prepare(
           `
-       SELECT ci.*, dn.dn_number, COALESCE(c.name, ci.customer_id) as customer_name, p.name as project_name,
+       SELECT ci.*, dn.dn_number, COALESCE(dn.is_legacy_quarantined, 0) as dn_is_legacy_quarantined,
+              dn.legacy_audit_status as dn_legacy_audit_status,
+              COALESCE(c.name, ci.customer_id) as customer_name, p.name as project_name,
               (SELECT GROUP_CONCAT(p2.name, ', ') FROM projects p2 WHERE (dn.quotation_id IS NOT NULL AND p2.quotation_id = dn.quotation_id) OR (dn.project_id IS NOT NULL AND p2.id = dn.project_id) OR (ci.project_id IS NOT NULL AND p2.id = ci.project_id)) as project_names,
               bk.bank_name, bk.account_number, bk.account_holder, bk.branch,
               c.address as customer_address, c.email as customer_email, c.phone as customer_phone,
@@ -287,7 +296,7 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
               COALESCE(q.dpp, q2.dpp, ci.dpp, ci.amount) as quotation_dpp,
               COALESCE(q.grand_total, q2.grand_total, ci.grand_total, ci.total_amount) as quotation_grand_total
        FROM commercial_invoices ci
-       JOIN delivery_notes dn ON ci.dn_id = dn.id
+       LEFT JOIN delivery_notes dn ON ci.dn_id = dn.id
        LEFT JOIN customers c ON ci.customer_id = c.id
        LEFT JOIN projects p ON ci.project_id = p.id
        LEFT JOIN quotations q ON p.quotation_id = q.id
@@ -316,9 +325,13 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
           grandTotal: Number(inv.grand_total) || Number(inv.total_amount) || Number(inv.quotation_grand_total),
         });
 
-        const amountPaid = Number(inv.amount_paid) || 0;
+        const canonical = computeCanonicalInvoiceBalance({
+          ...inv,
+          gross_amount: breakdown.grandTotal > 0 ? breakdown.grandTotal : inv.gross_amount,
+          pph: breakdown.pphAmount,
+        });
 
-        inv.gross_amount = breakdown.grossAmount;
+        inv.gross_amount = canonical.grossBilled;
         inv.discount_rate = breakdown.discountRate;
         inv.discount_amount = breakdown.discountAmount;
         inv.rounding_factor = breakdown.roundingFactor;
@@ -327,11 +340,18 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
         inv.ppn_rate = breakdown.taxRate;
         inv.pph_rate = breakdown.pphRate;
         inv.ppn = breakdown.ppnAmount;
-        inv.pph = breakdown.pphAmount;
-        inv.grand_total = breakdown.grandTotal;
-        inv.total_amount = breakdown.grandTotal;
-        inv.amount_paid = amountPaid;
-        inv.remaining_amount = Math.max(0, breakdown.grandTotal - amountPaid);
+        inv.pph = canonical.pphWithheld;
+        inv.dp_deducted = canonical.dpDeducted;
+        inv.dp_deduction_amount = canonical.dpDeducted;
+        inv.grand_total = canonical.netBilledAfterDp;
+        inv.total_amount = canonical.netBilledAfterDp;
+        inv.amount_paid = canonical.amountPaid;
+        inv.disputed_amount = canonical.disputedAmount;
+        inv.open_ar_balance = canonical.openArBalance;
+        inv.remaining_amount = canonical.openArBalance;
+        inv.allocations = db
+          .prepare(`SELECT * FROM receipt_allocations WHERE invoice_id = ? ORDER BY created_at DESC`)
+          .all(inv.id);
         inv.issue_date = inv.created_at || new Date().toISOString();
 
         let days = 30;
@@ -342,9 +362,11 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
         else if (inv.payment_terms === "Net 90") days = 90;
         else if (inv.payment_terms === "Due on Receipt") days = 0;
 
-        const issueDateObj = new Date(inv.created_at || Date.now());
-        issueDateObj.setDate(issueDateObj.getDate() + days);
-        inv.due_date = issueDateObj.toISOString();
+        if (!inv.due_date) {
+          const issueDateObj = new Date(inv.created_at || Date.now());
+          issueDateObj.setDate(issueDateObj.getDate() + days);
+          inv.due_date = issueDateObj.toISOString();
+        }
       }
 
       res.json(invoices);
@@ -355,10 +377,62 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
   });
 
   salesRouter.get(
+    "/api/sales/billing-entitlements",
+    requireRole(["FC", "SALES", "FINANCE", "ADMIN"]),
+    (req, res) => {
+      try {
+        quarantineLegacyWaveDeliveries();
+        const rows = db
+          .prepare(
+            `SELECT be.*, dn.dn_number, dn.customer_id, c.name as customer_name,
+                    COALESCE(dn.is_legacy_quarantined, 0) as is_legacy_quarantined,
+                    MAX(0, COALESCE(be.eligible_qty, 0) - COALESCE(be.billed_qty, 0)) as unbilled_qty
+             FROM billing_entitlements be
+             JOIN delivery_notes dn ON dn.id = be.dn_id
+             LEFT JOIN customers c ON c.id = dn.customer_id
+             WHERE be.status != 'CANCELLED'
+             ORDER BY be.created_at DESC`,
+          )
+          .all();
+        res.json({ success: true, data: rows });
+      } catch (err: any) {
+        res.status(500).json({ error: err.message || "Failed to fetch billing entitlements" });
+      }
+    },
+  );
+
+  salesRouter.post(
+    "/api/sales/invoices/from-entitlements",
+    requireRole(["FC", "SALES", "FINANCE"]),
+    (req, res) => {
+      try {
+        const actor = getActor(req);
+        const { entitlement_ids, payment_terms, bank_account_id, tax_inclusive, pph_rate } = req.body || {};
+        const out = postInvoiceFromEntitlements({
+          entitlement_ids,
+          payment_terms,
+          bank_account_id,
+          tax_inclusive,
+          pph_rate,
+          actor,
+        });
+        logAudit(actor, "ISSUE_ENTITLEMENT_INVOICE", "COMMERCIAL_INVOICE", out.ci_id, `Issued ${out.ci_number} (Open AR ${out.open_ar_balance})`);
+        res.json({ success: true, ...out });
+      } catch (err: any) {
+        if (err instanceof DeliveryArError) {
+          return res.status(err.status).json({ code: err.code, error: err.message, details: err.details });
+        }
+        res.status(500).json({ error: err.message || "Failed to issue invoice from entitlements" });
+      }
+    },
+  );
+
+  salesRouter.get(
     "/api/sales/unbilled-deliveries",
     requireRole(["FC", "SALES", "FINANCE"]),
     (req, res) => {
       try {
+        quarantineLegacyWaveDeliveries();
         const unbilled = db
           .prepare(
             `
@@ -377,7 +451,9 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
         LEFT JOIN projects p ON dn.project_id = p.id
         LEFT JOIN quotations q ON p.quotation_id = q.id
         LEFT JOIN quotations q2 ON dn.quotation_id = q2.id
-        WHERE dn.status = 'DELIVERED' AND dn.invoiced_at IS NULL
+        WHERE dn.status IN ('IN_DELIVERY', 'DELIVERED', 'PARTIAL_ACCEPTED')
+          AND dn.invoiced_at IS NULL
+          AND COALESCE(dn.is_legacy_quarantined, 0) = 0
         ORDER BY dn.created_at DESC
      `,
           )
@@ -495,14 +571,21 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
         }
 
         const dnId = req.params.dn_id;
+        quarantineLegacyWaveDeliveries();
         const dn = db
           .prepare("SELECT * FROM delivery_notes WHERE id = ?")
           .get(dnId) as any;
         if (!dn) return res.status(404).json({ error: "Delivery not found" });
-        if (dn.status !== "DELIVERED")
+        if (Number(dn.is_legacy_quarantined || 0) === 1 || dn.legacy_audit_status === "QUARANTINED_BLOCKED") {
+          return res.status(409).json({
+            code: "LEGACY_QUARANTINED_BLOCKED",
+            error: `Delivery Note '${dn.dn_number}' is quarantined in Legacy Audit Queue and cannot be invoiced until resolved.`,
+          });
+        }
+        if (!["IN_DELIVERY", "DELIVERED", "PARTIAL_ACCEPTED"].includes(String(dn.status || "").toUpperCase()))
           return res
             .status(400)
-            .json({ error: "Only DELIVERED notes can be invoiced." });
+            .json({ error: "Only dispatched or delivered notes can be invoiced." });
         const existingCiForDn = db
           .prepare("SELECT id, ci_number FROM commercial_invoices WHERE dn_id = ? LIMIT 1")
           .get(dnId) as any;
@@ -550,7 +633,6 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
 
         const items = getDeliveryNoteItemsWithPrices(dn.id);
         const hasPricedDnItems = items.some((it: any) => Number(it.unit_price || it.price || 0) > 0);
-        // Never substitute full quotation total on partial Delivery Notes!
         const shouldUseQuotationTotalsFallback = !isPartialDn && !hasPricedDnItems;
 
         const breakdown = calculateFinancialBreakdown({
@@ -582,7 +664,7 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
               : undefined,
         });
 
-        // Proportional & Capped Down Payment (COA 2106) Knock-Off across Partial or Final Invoices
+        // Upfront DP Absorption (UPFRONT_INITIAL default, or PROPORTIONAL if quotation explicitly specifies it)
         let linkedDpInvoice: any = null;
         let dpTotalGrand = 0;
         let dpTotalDpp = 0;
@@ -610,7 +692,7 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
 
           const priorDeductAgg = db
             .prepare(
-              `SELECT COALESCE(SUM(COALESCE(dp_deduction_amount, 0)), 0) as used_dp
+              `SELECT COALESCE(SUM(COALESCE(dp_deducted, dp_deduction_amount, 0)), 0) as used_dp
                FROM commercial_invoices
                WHERE quotation_id = ? AND COALESCE(invoice_category, 'STANDARD') != 'DOWN_PAYMENT'`
             )
@@ -625,14 +707,15 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
         const remainingDpGrand = Math.max(0, dpTotalGrand - dpAlreadyDeducted);
         let dpDeductionAmount = 0;
         if (linkedDpInvoice && remainingDpGrand > 0) {
+          const dpMode = String(quotation?.dp_absorption_mode || "UPFRONT_INITIAL").toUpperCase();
           const quotationContractGrand = Number(quotation?.grand_total || 0);
-          const proportionalTarget =
-            isPartialDn && quotationContractGrand > 0
+          const targetAbsorption =
+            dpMode === "PROPORTIONAL" && isPartialDn && quotationContractGrand > 0
               ? Math.round(dpTotalGrand * Math.min(1, breakdown.grandTotal / quotationContractGrand))
               : remainingDpGrand;
           dpDeductionAmount = Math.max(
             0,
-            Math.min(remainingDpGrand, proportionalTarget, breakdown.grandTotal)
+            Math.min(remainingDpGrand, targetAbsorption, breakdown.grandTotal)
           );
         }
 
@@ -644,6 +727,7 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
         const invoiceCategory = dpDeductionAmount > 0 ? "FINAL_SETTLEMENT" : "STANDARD";
         const parentInvoiceId = dpDeductionAmount > 0 && linkedDpInvoice ? linkedDpInvoice.id : null;
         const effectivePayableTotal = Math.max(0, breakdown.grandTotal - dpDeductionAmount);
+        const openArBalance = Math.max(0, effectivePayableTotal - breakdown.pphAmount);
         const effectiveJobDesc =
           dpDeductionAmount > 0 && linkedDpInvoice
             ? `${finalJobDesc} (${isPartialDn ? "Partial Lot Settlement" : "Pelunasan Final"} - Potong DP ${linkedDpInvoice.ci_number})`
@@ -655,12 +739,13 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
             `
             INSERT INTO commercial_invoices (
               id, ci_number, dn_id, customer_id, project_id, quotation_id,
-              invoice_category, parent_invoice_id, dp_deduction_amount, dpp_nilai_lain,
+              invoice_category, parent_invoice_id, dp_deduction_amount, dp_deducted, dpp_nilai_lain,
               amount, gross_amount, discount_rate, discount_amount, dpp, rounding_factor,
-              ppn, pph, total_amount, grand_total,
-              bank_account_id, payment_terms, ppn_rate, pph_rate, job_description
+              ppn, pph, total_amount, grand_total, open_ar_balance,
+              bank_account_id, payment_terms, ppn_rate, pph_rate, job_description,
+              status, payment_status
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          `,
           ).run(
             ciId,
@@ -672,9 +757,10 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
             invoiceCategory,
             parentInvoiceId,
             dpDeductionAmount,
+            dpDeductionAmount,
             breakdown.dppNilaiLain,
             breakdown.dpp,
-            breakdown.grossAmount,
+            breakdown.grandTotal,
             breakdown.discountRate,
             breakdown.discountAmount,
             breakdown.dpp,
@@ -683,12 +769,30 @@ export function registerInvoicesAtpRoutes(salesRouter: Router) {
             breakdown.pphAmount,
             effectivePayableTotal,
             effectivePayableTotal,
+            openArBalance,
             bank_account_id || null,
             payment_terms || "Net 30",
             breakdown.taxRate,
             breakdown.pphRate,
             effectiveJobDesc,
+            openArBalance <= 1 ? "PAID" : "ISSUED",
+            openArBalance <= 1 ? "PAID" : "UNPAID",
           );
+
+          if (dpDeductionAmount > 0 && linkedDpInvoice && quotation?.id) {
+            db.prepare(
+              `INSERT INTO advance_applications (
+                 id, quotation_id, dp_invoice_id, commercial_invoice_id, applied_amount, status, created_by
+               ) VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?)`,
+            ).run(
+              `ADV-${crypto.randomUUID().slice(0, 10)}`,
+              quotation.id,
+              linkedDpInvoice.id,
+              ciId,
+              dpDeductionAmount,
+              actor,
+            );
+          }
 
           db.prepare(
             "UPDATE delivery_notes SET invoiced_at = CURRENT_TIMESTAMP WHERE id = ?",

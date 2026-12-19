@@ -1,4 +1,4 @@
-import { resetFactoryData, resetHrData } from "../db/database.ts";
+import { resetFactoryData, resetHrData, getDbResetEpoch } from "../db/database.ts";
 import {
   clearAllCloudData,
   clearHrCloudData,
@@ -7,6 +7,7 @@ import {
 import { Router } from "express";
 import db from "../db/database.ts";
 import { requireRole, getActor } from "../middleware/auth.ts";
+import { cacheService } from "../services/cacheService.ts";
 import { logAudit } from "../utils/audit.ts";
 import bcrypt from "bcrypt";
 import crypto from "crypto";
@@ -16,9 +17,11 @@ export const router = Router();
     router.post("/api/admin/reset-factory", requireRole(["FC"]), async (req, res) => {
       try {
         resetFactoryData();
+        cacheService.clear();
         await clearAllCloudData();
         res.json({
           success: true,
+          dbResetEpoch: getDbResetEpoch(),
           message:
             "System reset to factory defaults successfully. Please logout and login again.",
         });
@@ -31,6 +34,7 @@ export const router = Router();
     router.post("/api/admin/purge-non-core-users", requireRole(["FC"]), async (req, res) => {
       try {
         const result = await purgeNonCoreUserProfilesAll();
+        cacheService.clear();
         logAudit(
           getActor(req),
           "PURGE_NON_CORE_USER_PROFILES",
@@ -51,6 +55,7 @@ export const router = Router();
     router.post("/api/admin/reset-hris", requireRole(["FC", "HR"]), async (req, res) => {
       try {
         resetHrData();
+        cacheService.clear();
         await clearHrCloudData();
         try {
           db.prepare(
@@ -71,6 +76,7 @@ export const router = Router();
         }
         res.json({
           success: true,
+          dbResetEpoch: getDbResetEpoch(),
           message:
             "HRIS and Human Resource pages have been reset to factory defaults successfully.",
         });

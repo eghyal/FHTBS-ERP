@@ -462,6 +462,7 @@ export function evaluateSystemGates(db: Database.Database, periodKey: string): {
   gates: Record<string, AutoGateEvaluation>;
   hrisPrqSummary: Record<string, any>;
   cutoffMetrics: Record<string, any>;
+  attendanceDbError: string | null;
 } {
   backfillPayrollPeriodKeys(db);
   const bounds = getPeriodBounds(periodKey);
@@ -497,6 +498,7 @@ export function evaluateSystemGates(db: Database.Database, periodKey: string): {
     .all(`${periodKey}%`) as any[];
 
   let pendingAttendanceOvertime: any[] = [];
+  let attendanceDbError: string | null = null;
   try {
     pendingAttendanceOvertime = db
       .prepare(
@@ -505,12 +507,30 @@ export function evaluateSystemGates(db: Database.Database, periodKey: string): {
          WHERE overtime_status = 'PENDING' AND date LIKE ?`,
       )
       .all(`${periodKey}%`) as any[];
-  } catch {
+  } catch (attErr: any) {
+    attendanceDbError = attErr?.message || "Failed to query attendance_db.hr_attendances";
     pendingAttendanceOvertime = [];
   }
 
-  const totalPendingOt = pendingScheduledOvertime.length + pendingAttendanceOvertime.length;
+  // Also check unverified OWO executions in the closing period
+  let pendingOwoExecutions: any[] = [];
+  try {
+    pendingOwoExecutions = db
+      .prepare(
+        `SELECT id, employee_username, shift_date, status
+         FROM overtime_executions
+         WHERE status IN ('PENDING_OBSERVATION', 'CLARIFICATION_REQUIRED')
+           AND shift_date LIKE ?`,
+      )
+      .all(`${periodKey}%`) as any[];
+  } catch {
+    pendingOwoExecutions = [];
+  }
+
+  const totalPendingOt =
+    pendingScheduledOvertime.length + pendingAttendanceOvertime.length + pendingOwoExecutions.length;
   const hrisPassed =
+    !attendanceDbError &&
     pendingLeaves.length === 0 &&
     totalPendingOt === 0 &&
     missingSalaryUsers.length === 0;
@@ -728,13 +748,18 @@ export function evaluateSystemGates(db: Database.Database, periodKey: string): {
     GATE_HRIS_ATTENDANCE_OVERTIME: {
       item_code: "GATE_HRIS_ATTENDANCE_OVERTIME",
       passed: hrisPassed,
-      summary: hrisPassed
-        ? `${activeUsers.length} active employees verified · 0 pending leave/overtime.`
-        : `${pendingLeaves.length} pending leave · ${totalPendingOt} pending overtime · ${missingSalaryUsers.length} missing salary master`,
+      summary: attendanceDbError
+        ? `QUARANTINED_INCOMPLETE: Attendance DB unavailable (${attendanceDbError})`
+        : hrisPassed
+          ? `${activeUsers.length} active employees verified · 0 pending leave/overtime.`
+          : `${pendingLeaves.length} pending leave · ${totalPendingOt} pending overtime (${pendingOwoExecutions.length} unverified OWO) · ${missingSalaryUsers.length} missing salary master`,
       diagnostics: {
+        closing_integrity_status: attendanceDbError ? "QUARANTINED_INCOMPLETE" : hrisPassed ? "HEALTHY" : "BLOCKED",
+        attendance_db_error: attendanceDbError,
         active_employees: activeUsers.length,
         pending_leaves: pendingLeaves.length,
         pending_overtime: totalPendingOt,
+        pending_owo_executions: pendingOwoExecutions.length,
         missing_salary_count: missingSalaryUsers.length,
         missing_salary_users: missingSalaryUsers.slice(0, 10),
       },
@@ -853,6 +878,7 @@ export function evaluateSystemGates(db: Database.Database, periodKey: string): {
       grni_2105_balance: Number(grniBalanceRow?.balance || 0),
       period_journal_count: Number(periodTotals.journal_count || 0),
     },
+    attendanceDbError,
   };
 }
 
@@ -1093,7 +1119,7 @@ export function buildFullClosingWorkspaceState(
     .prepare("SELECT * FROM accounting_periods WHERE period_key = ?")
     .get(normalizedKey) as any;
 
-  const { gates, hrisPrqSummary, cutoffMetrics } = evaluateSystemGates(db, normalizedKey);
+  const { gates, hrisPrqSummary, cutoffMetrics, attendanceDbError } = evaluateSystemGates(db, normalizedKey);
 
   // Sync AUTO_GATE rows cleanly so DB status reflects live truth (preserve immutability if HARD_CLOSED)
   if (period?.status !== "HARD_CLOSED") {
@@ -1221,6 +1247,9 @@ export function buildFullClosingWorkspaceState(
   if (!windowStatus.is_open && !isHardClosed) {
     blockingReasons.push(windowStatus.message);
   }
+  if (attendanceDbError) {
+    blockingReasons.push(`QUARANTINED_INCOMPLETE: Attendance DB verification failed (${attendanceDbError})`);
+  }
   if (!allRequiredSatisfied) {
     blockingReasons.push(
       `${pendingRequired.length} of ${requiredItems.length} closing items pending verification`,
@@ -1232,6 +1261,7 @@ export function buildFullClosingWorkspaceState(
 
   return {
     period,
+    closing_status: attendanceDbError ? "QUARANTINED_INCOMPLETE" : period?.status || "OPEN",
     window_status: windowStatus,
     checklist_summary: {
       total_items: items.length,
@@ -1252,15 +1282,17 @@ export function buildFullClosingWorkspaceState(
     snapshots,
     gates: {
       can_submit_items: windowStatus.is_open && !isHardClosed,
-      can_soft_lock: windowStatus.is_open && period?.status === "OPEN",
+      can_soft_lock: windowStatus.is_open && period?.status === "OPEN" && !attendanceDbError,
       can_hard_close:
+        !attendanceDbError &&
         windowStatus.is_open &&
         !isHardClosed &&
         allRequiredSatisfied &&
         financialPackage.trial_balance_summary.is_balanced,
       can_generate_report:
-        (isHardClosed && hasSnapshot) ||
-        (windowStatus.is_open && allRequiredSatisfied && financialPackage.trial_balance_summary.is_balanced),
+        !attendanceDbError &&
+        ((isHardClosed && hasSnapshot) ||
+        (windowStatus.is_open && allRequiredSatisfied && financialPackage.trial_balance_summary.is_balanced)),
       blocking_reasons: blockingReasons,
     },
   };

@@ -1102,7 +1102,11 @@ planningRouter.post(
       });
       res.json({ ok: true, schedule: sim });
     } catch (err: any) {
-      res.status(400).json({ error: err.message || "Failed to simulate Scheduler V2" });
+      res.status(err?.status || 400).json({
+        error: err.message || "Failed to simulate Scheduler V2",
+        code: err?.code,
+        details: err?.details,
+      });
     }
   },
 );
@@ -1148,7 +1152,11 @@ planningRouter.post(
 
       res.json({ ok: true, schedule: committed });
     } catch (err: any) {
-      res.status(400).json({ error: err.message || "Failed to commit Scheduler V2" });
+      res.status(err?.status || 400).json({
+        error: err.message || "Failed to commit Scheduler V2",
+        code: err?.code,
+        details: err?.details,
+      });
     }
   },
 );

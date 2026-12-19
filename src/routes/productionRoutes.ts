@@ -6,6 +6,7 @@ import { bopRouter } from "./production/bopRoutes.ts";
 import { analyticsRouter } from "./production/analyticsRoutes.ts";
 import { executionRouter } from "./production/executionRoutes.ts";
 import { commandCenterRouter } from "./production/commandCenterRoutes.ts";
+import { overtimeWorkOrderRouter } from "./production/overtimeWorkOrderRoutes.ts";
 
 export const router = Router();
 
@@ -16,3 +17,4 @@ router.use(bopRouter);
 router.use(analyticsRouter);
 router.use(executionRouter);
 router.use(commandCenterRouter);
+router.use(overtimeWorkOrderRouter);

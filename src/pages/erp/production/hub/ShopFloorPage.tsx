@@ -1251,7 +1251,7 @@ export const ProductionShopFloor: React.FC<ProductionShopFloorProps> = ({
         setBoostReason("");
         onRefresh(true);
       } else {
-        showToast(res.error || res.data?.error || "Failed to inject shift boost", "error");
+        showToast(res.error || res.data?.error || "Failed to issue Urgent OWO proposal", "error");
       }
     } catch (err: any) {
       showToast(err.message, "error");

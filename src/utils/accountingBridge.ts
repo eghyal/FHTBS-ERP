@@ -765,7 +765,7 @@ export function postPayrollDisbursementJournal(
     });
   }
 
-  // Employee Income Tax Payable
+  // Employee Income Tax Payable / December Over-Withheld Refund
   if (total_pph21 > 0) {
     lines.push({
       account_code: "2104",
@@ -773,6 +773,14 @@ export function postPayrollDisbursementJournal(
       debit: 0,
       credit: total_pph21,
       memo: `Employee income tax withholding payable for ${period_name}`,
+    });
+  } else if (total_pph21 < 0) {
+    lines.push({
+      account_code: "2104",
+      account_name: "Employee Income Tax Payable",
+      debit: Math.abs(total_pph21),
+      credit: 0,
+      memo: `Year-end PPh 21 over-withholding tax refund for ${period_name}`,
     });
   }
 

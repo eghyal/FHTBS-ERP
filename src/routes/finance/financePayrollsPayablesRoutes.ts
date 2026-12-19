@@ -31,6 +31,20 @@ import {
   computeThreeWayMatchSummary,
   assertUniqueVendorInvoice,
 } from "../../services/isa95GateService.ts";
+import {
+  DeliveryArError,
+  computeCanonicalInvoiceBalance,
+  recomputeInvoiceArState,
+  allocateReceiptToInvoices,
+  reverseReceiptAllocation,
+  quarantineLegacyWaveDeliveries,
+} from "../../services/sales/deliveryManifestArService.ts";
+import {
+  PayrollRunError,
+  disbursePayrollWithSettlement,
+  retryFailedPayrollRunDisbursement,
+  createPostPaymentAdjustmentRun,
+} from "../../services/payrollRunService.ts";
 import bcrypt from "bcrypt";
 import crypto from "crypto";
 
@@ -146,6 +160,93 @@ export const financePayrollsPayablesRouter = Router();
       },
     );
 
+    const enrichPayrollWithRunMetadata = (p: any, pm: number, py: number) => {
+      const pKey = p.period_key || resolvePeriodKey(pm, py, p.period_name);
+      let primaryRun = db
+        .prepare(
+          `SELECT id, run_number, period_key, status, total_gross, total_overtime, total_net, created_at
+           FROM payroll_runs
+           WHERE period_key = ? AND id NOT LIKE 'PRUN-ADJ-%'
+           ORDER BY created_at DESC LIMIT 1`,
+        )
+        .get(pKey) as any;
+
+      if (!primaryRun) {
+        primaryRun = db
+          .prepare(
+            `SELECT id, run_number, period_key, status, total_gross, total_overtime, total_net, created_at
+             FROM payroll_runs
+             WHERE period_month = ? AND period_year = ? AND id NOT LIKE 'PRUN-ADJ-%'
+             ORDER BY created_at DESC LIMIT 1`,
+          )
+          .get(pm, py) as any;
+      }
+
+      let failedUsernames: string[] = [];
+      let settledUsernames: string[] = [];
+      if (primaryRun) {
+        const lineStatuses = db
+          .prepare(
+            `SELECT DISTINCT employee_username, bank_transfer_status, is_bank_paid
+             FROM payroll_earning_lines
+             WHERE payroll_run_id = ?`,
+          )
+          .all(primaryRun.id) as any[];
+        const failedSet = new Set<string>();
+        const settledSet = new Set<string>();
+        for (const ls of lineStatuses) {
+          const uname = String(ls.employee_username || "").trim();
+          if (!uname) continue;
+          if (ls.bank_transfer_status === "FAILED" && Number(ls.is_bank_paid || 0) === 0) {
+            failedSet.add(uname);
+          } else if (ls.bank_transfer_status === "SETTLED" || Number(ls.is_bank_paid || 0) === 1) {
+            settledSet.add(uname);
+          }
+        }
+        failedUsernames = Array.from(failedSet);
+        settledUsernames = Array.from(settledSet);
+      }
+
+      const adjustmentRuns = db
+        .prepare(
+          `SELECT id, run_number, period_key, status, total_gross, total_net, calculated_by, approved_by, created_at
+           FROM payroll_runs
+           WHERE period_key = ? AND id LIKE 'PRUN-ADJ-%'
+           ORDER BY created_at DESC`,
+        )
+        .all(pKey) as any[];
+
+      const deltaPayslips = db
+        .prepare(
+          `SELECT id, employee_username, period_month, net_salary, status, payroll_run_id, supersedes_payslip_id, created_at
+           FROM hr_payslips
+           WHERE period_key = ? AND supersedes_payslip_id IS NOT NULL
+           ORDER BY created_at DESC`,
+        )
+        .all(pKey) as any[];
+
+      return {
+        ...p,
+        period_key: pKey,
+        period_month: pm,
+        period_year: py,
+        payroll_run: primaryRun
+          ? {
+              id: primaryRun.id,
+              run_number: primaryRun.run_number,
+              status: primaryRun.status,
+              total_net: Number(primaryRun.total_net || 0),
+              failed_usernames: failedUsernames,
+              settled_usernames: settledUsernames,
+              failed_count: failedUsernames.length,
+              settled_count: settledUsernames.length,
+            }
+          : null,
+        adjustment_runs: adjustmentRuns,
+        delta_payslips: deltaPayslips,
+      };
+    };
+
     financePayrollsPayablesRouter.get("/api/finance/payrolls", requireRole(["FC", "HR", "FINANCE"]), (req, res) => {
       try {
         const payrolls = db
@@ -178,11 +279,11 @@ export const financePayrollsPayablesRouter = Router();
             }
           }
 
-          return {
-            ...p,
-            period_month: pm || 1,
-            period_year: py || new Date().getFullYear(),
-          };
+          return enrichPayrollWithRunMetadata(
+            p,
+            pm || 1,
+            py || new Date().getFullYear(),
+          );
         });
 
         res.json(enriched);
@@ -206,7 +307,12 @@ export const financePayrollsPayablesRouter = Router();
           } catch (e) {
             payroll.details = [];
           }
-          res.json(payroll);
+          const enriched = enrichPayrollWithRunMetadata(
+            payroll,
+            Number(payroll.period_month || 1),
+            Number(payroll.period_year || new Date().getFullYear()),
+          );
+          res.json(enriched);
         } catch (e: any) {
           res.status(500).json({ error: "Failed to fetch payroll details" });
         }
@@ -295,20 +401,16 @@ export const financePayrollsPayablesRouter = Router();
       (req, res) => {
         try {
           if (!requireFinanceManager(req, res)) return;
-          const { pin } = req.body;
-          if (
-            !pin ||
-            !isValidDailyAuthKey(getActor(req), pin)
-          ) {
+          const { pin, failed_usernames } = req.body;
+          if (!pin || !isValidDailyAuthKey(getActor(req), pin)) {
             return res.status(400).json({ error: "Invalid authorization PIN" });
           }
+
           const payroll = db
             .prepare("SELECT * FROM finance_payroll WHERE id = ?")
             .get(req.params.id) as any;
-          if (!payroll)
+          if (!payroll) {
             return res.status(404).json({ error: "Payroll not found" });
-          if (payroll.status === "PAID") {
-            return res.status(400).json({ error: "Payroll has already been disbursed (PAID)." });
           }
 
           const userEmail = getActor(req);
@@ -319,84 +421,134 @@ export const financePayrollsPayablesRouter = Router();
           assertAccountingPeriodOpen(db, `${payrollPeriodKey}-01`);
           assertAccountingPeriodOpen(db, nowIso);
 
-          db.transaction(() => {
-            const upd = db.prepare(
-              "UPDATE finance_payroll SET status = 'PAID', paid_at = CURRENT_TIMESTAMP, period_key = ? WHERE id = ? AND status != 'PAID'",
-            ).run(payrollPeriodKey, req.params.id);
-            if (upd.changes === 0) {
-              throw new Error("Payroll has already been disbursed (PAID).");
+          const result = db.transaction(() => {
+            const settlement = disbursePayrollWithSettlement(db, {
+              payrollId: req.params.id,
+              actor: userEmail,
+              failedUsernames: Array.isArray(failed_usernames) ? failed_usernames : [],
+              nowIso,
+            });
+
+            syncCollectionToCloud("finance_payroll", req.params.id, {
+              id: req.params.id,
+              status: settlement.payroll_status,
+              paid_at: settlement.payroll_status === "PAID" ? nowIso : null,
+              period_key: settlement.period_key,
+            });
+            if (settlement.tx_id) {
+              syncCollectionToCloud("finance_transactions", settlement.tx_id, {
+                id: settlement.tx_id,
+                type: "OUT",
+                category: "PAYROLL",
+                reference_id: payroll.id,
+                amount: settlement.settled_net,
+                payment_method: "BANK TRANSFER",
+                notes: `Payroll Disbursement (${settlement.run_status}) for ${payroll.period_name}`,
+                created_by: userEmail,
+                created_at: nowIso,
+              });
             }
 
-            // PIPE: Mark HR payslips as PAID for this canonical period_key OR period_month
-            db.prepare(
-              "UPDATE hr_payslips SET status = 'PAID', period_key = ? WHERE period_key = ? OR LOWER(TRIM(period_month)) = LOWER(TRIM(?))",
-            ).run(payrollPeriodKey, payrollPeriodKey, payroll.period_name || "");
-
-            // INSERT GL TRANSACTION
-            const txId =
-              "TX-PRL-" + Date.now() + "-" + Math.floor(Math.random() * 1000);
-            db.prepare(
-              "INSERT INTO finance_transactions (id, type, category, reference_id, amount, payment_method, notes, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            ).run(
-              txId,
-              "OUT",
-              "PAYROLL",
-              payroll.id,
-              payroll.total_amount,
-              "BANK TRANSFER",
-              "Payroll Disbursement for " + payroll.period_name,
-              userEmail,
-            );
-
-            // POST BALANCED DOUBLE ENTRY JOURNAL ATOMICALLY (HPP Direct Labor vs OPEX)
-            let details: any[] = [];
-            try { details = JSON.parse(payroll.details_json || "[]"); } catch {}
-            const totalDirectLabor = Number(payroll.total_direct_labor) || details.filter((d: any) => d.cost_category === "DIRECT_LABOR").reduce((sum: number, d: any) => sum + (Number(d.gross_pay) || 0), 0);
-            const totalOpex = Number(payroll.total_opex) || details.filter((d: any) => d.cost_category !== "DIRECT_LABOR").reduce((sum: number, d: any) => sum + (Number(d.gross_pay) || 0), 0);
-            const totalBpjs = details.reduce((sum: number, d: any) => sum + (Number(d.bpjs_deduction) || 0), 0);
-            const totalPph21 = details.reduce((sum: number, d: any) => sum + (Number(d.pph21_deduction) || 0), 0);
-
-            postPayrollDisbursementJournal(db, {
-              payroll_id: payroll.id,
-              voucher_number: payroll.voucher_number || payroll.id,
-              period_name: payroll.period_name || "Payroll",
-              entry_date: nowIso,
-              total_direct_labor: totalDirectLabor,
-              total_opex: totalOpex,
-              total_net: Number(payroll.total_amount) || 0,
-              total_bpjs: totalBpjs,
-              total_pph21: totalPph21,
-              user: userEmail,
-            });
-
-            syncCollectionToCloud("finance_payroll", req.params.id, { id: req.params.id, status: 'PAID', paid_at: nowIso, period_key: payrollPeriodKey });
-            syncCollectionToCloud("finance_transactions", txId, {
-              id: txId,
-              type: "OUT",
-              category: "PAYROLL",
-              reference_id: payroll.id,
-              amount: payroll.total_amount,
-              payment_method: "BANK TRANSFER",
-              notes: "Payroll Disbursement for " + payroll.period_name,
-              created_by: userEmail,
-              created_at: nowIso
-            });
+            return settlement;
           })();
 
           logAudit(
-            getActor(req),
+            userEmail,
             "PAYROLL_PAID",
             "FINANCE",
             req.params.id,
-            "Payroll marked as disbursed (PAID)",
+            `Payroll disbursement processed (${result.run_status}, settled ${result.settled_usernames.length}, failed ${result.failed_usernames.length})`,
           );
 
-          res.json({ success: true });
+          res.json({ success: true, ...result });
         } catch (e: any) {
+          if (e instanceof PayrollRunError) {
+            return res.status(e.statusCode).json({ error: e.message, code: e.code });
+          }
           const msg = e?.message || "Failed to process payroll disbursement";
           res
             .status(msg.includes("PERIOD") || msg.includes("disbursed") ? 400 : 500)
             .json({ error: msg });
+        }
+      },
+    );
+
+    financePayrollsPayablesRouter.post(
+      "/api/finance/payroll-runs/:runId/retry-failed",
+      requireRole(["FC", "FINANCE", "BOD"]),
+      (req, res) => {
+        try {
+          if (!requireFinanceManager(req, res)) return;
+          const { pin } = req.body;
+          const userEmail = getActor(req);
+          if (!pin || !isValidDailyAuthKey(userEmail, pin)) {
+            return res.status(400).json({ error: "Invalid authorization PIN" });
+          }
+
+          const nowIso = new Date().toISOString();
+          assertAccountingPeriodOpen(db, nowIso);
+
+          const result = db.transaction(() =>
+            retryFailedPayrollRunDisbursement(db, {
+              runId: req.params.runId,
+              actor: userEmail,
+              nowIso,
+            }),
+          )();
+
+          logAudit(
+            userEmail,
+            "PAYROLL_RETRY_FAILED",
+            "FINANCE",
+            req.params.runId,
+            `Retried failed payroll bank settlement for ${result.retried_usernames.join(", ")} (net ${result.retried_net})`,
+          );
+
+          res.json({ success: true, ...result });
+        } catch (e: any) {
+          if (e instanceof PayrollRunError) {
+            return res.status(e.statusCode).json({ error: e.message, code: e.code });
+          }
+          res.status(500).json({ error: e?.message || "Failed to retry failed payroll lines" });
+        }
+      },
+    );
+
+    financePayrollsPayablesRouter.post(
+      "/api/finance/payroll-runs/:runId/adjustment-run",
+      requireRole(["FC", "FINANCE", "HR", "BOD"]),
+      (req, res) => {
+        try {
+          if (!requireFinanceManager(req, res)) return;
+          const { pin, adjustments, reason } = req.body;
+          const userEmail = getActor(req);
+          if (!pin || !isValidDailyAuthKey(userEmail, pin)) {
+            return res.status(400).json({ error: "Invalid authorization PIN" });
+          }
+
+          const result = db.transaction(() =>
+            createPostPaymentAdjustmentRun(db, {
+              originalRunId: req.params.runId,
+              adjustments: adjustments || [],
+              actor: userEmail,
+              reason,
+            }),
+          )();
+
+          logAudit(
+            userEmail,
+            "PAYROLL_ADJUSTMENT_RUN",
+            "FINANCE",
+            result.adjustment_run_id,
+            `Created adjustment run ${result.adjustment_run_number} superseding run ${req.params.runId} (delta ${result.total_delta})`,
+          );
+
+          res.json({ success: true, ...result });
+        } catch (e: any) {
+          if (e instanceof PayrollRunError) {
+            return res.status(e.statusCode).json({ error: e.message, code: e.code });
+          }
+          res.status(500).json({ error: e?.message || "Failed to create adjustment run" });
         }
       },
     );
@@ -550,16 +702,36 @@ export const financePayrollsPayablesRouter = Router();
             `)
             .get() as any;
 
-          const invAgg = db
+          quarantineLegacyWaveDeliveries();
+          const allActiveInvs = db
             .prepare(`
-              SELECT
-                COALESCE(SUM(CASE WHEN status NOT IN ('VOID', 'CANCELLED') THEN COALESCE(NULLIF(dpp, 0), amount, 0) ELSE 0 END), 0) as total_billed,
-                COALESCE(SUM(CASE WHEN status NOT IN ('VOID', 'CANCELLED') THEN COALESCE(ppn, 0) ELSE 0 END), 0) as total_tax,
-                COALESCE(SUM(CASE WHEN status NOT IN ('VOID', 'CANCELLED') THEN COALESCE(amount_paid, 0) ELSE 0 END), 0) as total_paid,
-                COALESCE(SUM(CASE WHEN status NOT IN ('VOID', 'CANCELLED') AND payment_status != 'PAID' THEN MAX(0, COALESCE(NULLIF(grand_total, 0), total_amount, 0) - COALESCE(amount_paid, 0)) ELSE 0 END), 0) as total_receivable
-              FROM commercial_invoices
+              SELECT ci.*, dn.is_legacy_quarantined
+              FROM commercial_invoices ci
+              LEFT JOIN delivery_notes dn ON dn.id = ci.dn_id
+              WHERE COALESCE(ci.status, '') NOT IN ('VOID', 'CANCELLED')
             `)
-            .get() as any;
+            .all() as any[];
+
+          let totalBilledAgg = 0;
+          let totalTaxAgg = 0;
+          let totalPaidAgg = 0;
+          let totalReceivableAgg = 0;
+          for (const inv of allActiveInvs) {
+            totalBilledAgg += Number(inv.dpp ?? inv.amount ?? 0);
+            totalTaxAgg += Number(inv.ppn ?? 0);
+            totalPaidAgg += Number(inv.amount_paid ?? 0);
+            if (inv.invoice_category === "DOWN_PAYMENT" || Number(inv.is_legacy_quarantined || 0) === 1) {
+              continue;
+            }
+            const canonical = computeCanonicalInvoiceBalance(inv);
+            totalReceivableAgg += canonical.openArBalance;
+          }
+          const invAgg = {
+            total_billed: totalBilledAgg,
+            total_tax: totalTaxAgg,
+            total_paid: totalPaidAgg,
+            total_receivable: totalReceivableAgg,
+          };
 
           const glMonthlyRows = db
             .prepare(`
@@ -660,23 +832,18 @@ export const financePayrollsPayablesRouter = Router();
       validateBody(InvoicePaymentSchema),
       (req, res) => {
         try {
-          const { pin, amount, payment_method, notes } = req.body;
+          const { pin, amount, payment_method, notes, bank_account_id, bank_ref, wht_deduction_amount, wht_evidence_ref } = req.body;
           const userEmail = getActor(req);
 
-          if (
-            !pin ||
-            !isValidDailyAuthKey(userEmail, pin)
-          ) {
+          if (!pin || !isValidDailyAuthKey(userEmail, pin)) {
             return res.status(400).json({ error: "Invalid authorization PIN" });
           }
 
           const invoice = db
             .prepare("SELECT * FROM commercial_invoices WHERE id = ?")
             .get(req.params.id) as any;
-          if (!invoice)
-            return res.status(404).json({ error: "Invoice not found" });
+          if (!invoice) return res.status(404).json({ error: "Invoice not found" });
 
-          // Reject settlement if invoice is already PAID, VOID, or CANCELLED
           if (invoice.status === "PAID" || invoice.payment_status === "PAID") {
             return res.status(400).json({ error: "Invoice is already fully settled." });
           }
@@ -684,114 +851,138 @@ export const financePayrollsPayablesRouter = Router();
             return res.status(400).json({ error: "Cannot settle a voided or cancelled invoice." });
           }
 
-          const dpp = Number(invoice.dpp ?? invoice.amount) || 0;
-          const ppnRate = invoice.ppn_rate !== undefined && invoice.ppn_rate !== null ? Number(invoice.ppn_rate) : 12;
-          const pphRate = invoice.pph_rate !== undefined && invoice.pph_rate !== null ? Number(invoice.pph_rate) : 0;
-          const breakdown = calculateFinancialBreakdown({
-            dpp,
-            taxRate: ppnRate,
-            pphRate,
-            taxScheme: invoice.tax_scheme || "DPP_NILAI_LAIN",
-            roundingFactor: Number(invoice.rounding_factor) || 0,
-          });
-
-          const totalAmount = breakdown.grandTotal;
-          const targetPayable = breakdown.pphRate > 0 ? breakdown.netPayable : breakdown.grandTotal;
-          const currentPaid = Number(invoice.amount_paid) || 0;
-          const remainingDue = Math.max(0, targetPayable - currentPaid);
-
+          const canonical = computeCanonicalInvoiceBalance(invoice);
+          const remainingDue = canonical.openArBalance;
           if (remainingDue <= 0) {
             return res.status(400).json({ error: "Invoice has zero outstanding payable balance." });
           }
 
-          const requestedAmount = Number(amount) > 0 ? Number(amount) : remainingDue;
-          if (requestedAmount > remainingDue + 10) { // Reject overpayment
+          const requestedAmount = Number(amount) > 0 ? Math.round(Number(amount)) : remainingDue;
+          if (requestedAmount > remainingDue + 10) {
             return res.status(400).json({
               error: `Payment amount (${requestedAmount}) exceeds outstanding balance (${remainingDue}). Overpayment is not allowed.`,
             });
           }
 
-          const payAmount = Math.min(requestedAmount, remainingDue);
-          const newPaid = currentPaid + payAmount;
-          let paymentStatus = "PARTIAL";
-          let mainStatus = invoice.status;
-
-          const isFullySettled = newPaid >= targetPayable - 1; // 1 Rupiah margin for rounding
-          if (isFullySettled) {
-            paymentStatus = "PAID";
-            mainStatus = "PAID";
-          }
-
           const nowIso = new Date().toISOString();
           assertAccountingPeriodOpen(db, nowIso);
 
-          db.transaction(() => {
-            const paidAtClause = isFullySettled ? ", paid_at = CURRENT_TIMESTAMP" : "";
-            db.prepare(
-              `UPDATE commercial_invoices SET amount_paid = ?, total_amount = ?, grand_total = ?, ppn = ?, pph = ?, payment_status = ?, status = ?${paidAtClause} WHERE id = ?`,
-            ).run(newPaid, totalAmount, totalAmount, breakdown.ppnAmount, breakdown.pphAmount, paymentStatus, mainStatus, req.params.id);
+          const allocResult = allocateReceiptToInvoices({
+            customer_id: invoice.customer_id || "UNKNOWN",
+            total_remittance_amount: Math.min(requestedAmount, remainingDue),
+            bank_account_id: bank_account_id || invoice.bank_account_id || null,
+            bank_ref: bank_ref || null,
+            allocations: [
+              {
+                invoice_id: invoice.id,
+                amount: Math.min(requestedAmount, remainingDue),
+                wht_deduction_amount: Number(wht_deduction_amount || 0),
+                wht_evidence_ref: wht_evidence_ref || undefined,
+              },
+            ],
+            actor: userEmail,
+            notes: notes || payment_method || "BANK TRANSFER",
+          });
 
-            const txId =
-              "TX-INV-" + Date.now() + "-" + Math.floor(Math.random() * 1000);
-            
-            // Record actual cash/bank receipt (the actual money entering accounts)
-            db.prepare(
-              "INSERT INTO finance_transactions (id, type, category, reference_id, amount, payment_method, notes, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            ).run(
-              txId,
-              "IN",
-              "RECEIVABLE",
-              invoice.id,
-              payAmount, // Actual cash received into company accounts
-              payment_method || "BANK TRANSFER",
-              (notes ? notes + " - " : "") + `Pelunasan Invoice ${invoice.ci_number} (Uang Diterima: ${payAmount}, Sisa: ${Math.max(0, remainingDue - payAmount)})`,
-              userEmail,
-            );
+          const firstAlloc = allocResult.allocations[0];
+          const paymentStatus = firstAlloc?.payment_status || "PARTIAL";
 
-            // Atomic Automated Accounting Bridge: Post Customer Payment Journal (Debit Bank/Cash, Credit Accounts Receivable)
+          try {
             postInvoicePaymentJournal(db, {
               ci_id: invoice.id,
               ci_number: invoice.ci_number || invoice.id,
-              payment_amount: payAmount,
+              payment_amount: firstAlloc?.applied_amount || Math.min(requestedAmount, remainingDue),
               user: userEmail,
             });
+          } catch (jeErr) {
+            console.error("Automated Accounting postInvoicePaymentJournal error:", jeErr);
+          }
 
-            syncCollectionToCloud("commercial_invoices", req.params.id, {
-              id: req.params.id,
-              amount_paid: newPaid,
-              total_amount: totalAmount,
-              grand_total: totalAmount,
-              ppn: breakdown.ppnAmount,
-              pph: breakdown.pphAmount,
-              payment_status: paymentStatus,
-              status: mainStatus,
-              paid_at: nowIso
-            });
-            syncCollectionToCloud("finance_transactions", txId, {
-              id: txId,
-              type: "IN",
-              category: "RECEIVABLE",
-              reference_id: invoice.id,
-              amount: payAmount,
-              payment_method: payment_method || "BANK TRANSFER",
-              notes: (notes ? notes + " - " : "") + "Pelunasan Invoice " + invoice.ci_number,
-              created_by: userEmail,
-              created_at: nowIso
-            });
-          })();
+          const refreshed = db.prepare("SELECT * FROM commercial_invoices WHERE id = ?").get(invoice.id) as any;
+          if (refreshed) {
+            syncCollectionToCloud("commercial_invoices", req.params.id, refreshed);
+          }
 
           logAudit(
             userEmail,
             "INVOICE_PAID",
             "FINANCE",
             req.params.id,
-            `Commercial Invoice payment recorded: ${payAmount}`,
+            `Commercial Invoice payment recorded: ${firstAlloc?.applied_amount || 0} (Open AR after: ${firstAlloc?.open_ar_balance_after ?? 0})`,
           );
-          res.json({ success: true, payment_status: paymentStatus });
+          res.json({
+            success: true,
+            payment_status: paymentStatus,
+            open_ar_balance: firstAlloc?.open_ar_balance_after ?? 0,
+            allocation_id: firstAlloc?.allocation_id || null,
+          });
         } catch (e: any) {
+          if (e instanceof DeliveryArError) {
+            return res.status(e.status).json({ code: e.code, error: e.message, details: e.details });
+          }
           console.error("Mark invoice paid failed:", e);
           const msg = e?.message || "Internal server error";
           res.status(msg.includes("PERIOD") ? 400 : 500).json({ error: msg.includes("PERIOD") ? msg : "Failed to mark as paid: " + msg });
+        }
+      },
+    );
+
+    financePayrollsPayablesRouter.post(
+      "/api/finance/receipts/allocate",
+      requireRole(["FC", "BOD", "ADMIN", "FINANCE"]),
+      (req, res) => {
+        try {
+          if (!requireFinanceManager(req, res)) return;
+          const actor = getActor(req);
+          const { pin, customer_id, total_remittance_amount, bank_account_id, bank_ref, allocations, notes } = req.body || {};
+          if (!pin || !isValidDailyAuthKey(actor, pin)) {
+            return res.status(400).json({ error: "Invalid authorization PIN" });
+          }
+          assertAccountingPeriodOpen(db);
+          const result = allocateReceiptToInvoices({
+            customer_id,
+            total_remittance_amount,
+            bank_account_id,
+            bank_ref,
+            allocations,
+            actor,
+            notes,
+          });
+          logAudit(actor, "ALLOCATE_RECEIPT", "FINANCE", result.payment_id, `Allocated ${result.total_applied_amount}, Unapplied ${result.unapplied_cash_amount}`);
+          res.json({ success: true, ...result });
+        } catch (e: any) {
+          if (e instanceof DeliveryArError) {
+            return res.status(e.status).json({ code: e.code, error: e.message, details: e.details });
+          }
+          res.status(e?.message?.includes("PERIOD") ? 400 : 500).json({ error: e.message || "Failed to allocate receipt" });
+        }
+      },
+    );
+
+    financePayrollsPayablesRouter.post(
+      "/api/finance/receipts/:allocationId/reverse",
+      requireRole(["FC", "BOD", "FINANCE"]),
+      (req, res) => {
+        try {
+          if (!requireFinanceManager(req, res)) return;
+          const actor = getActor(req);
+          const { pin, reason } = req.body || {};
+          if (!pin || !isValidDailyAuthKey(actor, pin)) {
+            return res.status(400).json({ error: "Invalid authorization PIN" });
+          }
+          assertAccountingPeriodOpen(db);
+          const out = reverseReceiptAllocation({
+            allocation_id: req.params.allocationId,
+            reason: String(reason || "Selective installment reversal"),
+            actor,
+          });
+          logAudit(actor, "REVERSE_RECEIPT_ALLOCATION", "FINANCE", req.params.allocationId, `Reversed installment: ${reason}`);
+          res.json({ success: true, ...out });
+        } catch (e: any) {
+          if (e instanceof DeliveryArError) {
+            return res.status(e.status).json({ code: e.code, error: e.message, details: e.details });
+          }
+          res.status(e?.message?.includes("PERIOD") ? 400 : 500).json({ error: e.message || "Failed to reverse allocation" });
         }
       },
     );
@@ -802,11 +993,8 @@ export const financePayrollsPayablesRouter = Router();
       (req, res) => {
         try {
           if (!requireFinanceManager(req, res)) return;
-          const { pin, notes } = req.body;
-          if (
-            !pin ||
-            !isValidDailyAuthKey(getActor(req), pin)
-          ) {
+          const { pin, notes, allocation_id } = req.body;
+          if (!pin || !isValidDailyAuthKey(getActor(req), pin)) {
             return res.status(400).json({ error: "Invalid authorization PIN" });
           }
 
@@ -815,29 +1003,38 @@ export const financePayrollsPayablesRouter = Router();
             .get(req.params.id) as any;
           if (!invoice)
             return res.status(404).json({ error: "Invoice not found" });
-          if (
-            invoice.status !== "PAID" &&
-            invoice.payment_status !== "PARTIAL"
-          ) {
-            return res
-              .status(400)
-              .json({
-                error:
-                  "Can only void paid or partially paid invoices to reverse transactions.",
-              });
-          }
 
           const userEmail = getActor(req);
           const nowIso = new Date().toISOString();
           assertAccountingPeriodOpen(db, nowIso);
 
-          db.transaction(() => {
-            // 1. Revert Invoice Status
-            db.prepare(
-              "UPDATE commercial_invoices SET amount_paid = 0, payment_status = 'UNPAID', status = 'SENT' WHERE id = ?",
-            ).run(req.params.id);
+          if (allocation_id) {
+            const out = reverseReceiptAllocation({
+              allocation_id,
+              reason: notes || "Void selected installment",
+              actor: userEmail,
+            });
+            return res.json({ success: true, ...out });
+          }
 
-            // 2. Insert Compensating Transaction (OUT) to reverse the IN
+          if (invoice.status !== "PAID" && invoice.payment_status !== "PARTIAL") {
+            return res.status(400).json({
+              error: "Can only void paid or partially paid invoices to reverse transactions.",
+            });
+          }
+
+          db.transaction(() => {
+            db.prepare(
+              `UPDATE receipt_allocations
+               SET status = 'REVERSED', reversed_at = CURRENT_TIMESTAMP, reversed_by = ?, reversal_reason = ?
+               WHERE invoice_id = ? AND status = 'ACTIVE'`,
+            ).run(userEmail, notes || "Full invoice payment void", req.params.id);
+
+            db.prepare(
+              "UPDATE commercial_invoices SET amount_paid = 0 WHERE id = ?",
+            ).run(req.params.id);
+            recomputeInvoiceArState(req.params.id, db);
+
             db.prepare(
               `
              INSERT INTO finance_transactions (
@@ -847,7 +1044,7 @@ export const financePayrollsPayablesRouter = Router();
             ).run(
               "TX-" + Date.now() + "-" + Math.floor(Math.random() * 1000),
               "OUT",
-              invoice.amount_paid || invoice.amount, // Reverse exactly what was paid
+              invoice.amount_paid || invoice.amount,
               "GENERAL",
               req.params.id,
               "Void/Reversal of Invoice " +
@@ -856,7 +1053,6 @@ export const financePayrollsPayablesRouter = Router();
               userEmail,
             );
 
-            // 3. Post Atomic Reversal Journal Entry (Dr 1102 AR, Cr 1101 Bank/Cash)
             postVoidReversalJournal(db, {
               reference_type: "VOID_REVERSAL",
               reference_id: invoice.id,
@@ -881,6 +1077,9 @@ export const financePayrollsPayablesRouter = Router();
 
           res.json({ success: true });
         } catch (e: any) {
+          if (e instanceof DeliveryArError) {
+            return res.status(e.status).json({ code: e.code, error: e.message });
+          }
           console.error("Void invoice failed:", e);
           const msg = e?.message || "Failed to void invoice";
           res.status(msg.includes("PERIOD") ? 400 : 500).json({ error: msg });

@@ -248,7 +248,7 @@ export default function Quotations() {
             : "Quotation authorized successfully",
           "success"
         );
-        setSelectedDocForEmail(selectedQuoToAuth);
+        setSelectedDocForEmail({ ...selectedQuoToAuth, status: "APPROVED" });
         setShowEmailModal(true);
       } else if (res.data?.requires_fc_bod_override) {
         setShowAuthorizeModal(false);
@@ -1415,8 +1415,16 @@ Best regards,`;
         docType="Quotation"
         docNumber={selectedDocForEmail?.quotation_number || ""}
         defaultRecipientEmail={selectedDocForEmail?.customer_email || ""}
-        defaultRecipientPhone={selectedDocForEmail?.customer_phone || ""}
-        defaultRecipientName={selectedDocForEmail?.customer_name || ""}
+        defaultRecipientPhone={
+          selectedDocForEmail?.customer_phone ||
+          selectedDocForEmail?.customer_phone_manual ||
+          ""
+        }
+        defaultRecipientName={
+          selectedDocForEmail?.customer_name_manual ||
+          selectedDocForEmail?.customer_name ||
+          ""
+        }
         defaultSubject={`Quotation - ${selectedDocForEmail?.quotation_number}`}
         defaultBody={getQuotationEmailBody(selectedDocForEmail)}
         onDownloadPdf={handleDownloadPdf}

@@ -10,16 +10,18 @@ export interface InvoiceFinancialDetails {
   pph: number;
   ppn_rate: number;
   pph_rate: number;
+  dp_deducted: number;
   total_amount: number;
   grand_total: number;
   net_payable: number;
   amount_paid: number;
+  disputed_amount: number;
   remaining: number;
 }
 
 /**
  * Computes consistent commercial invoice financial totals (gross, discount, DPP, PPN, PPh,
- * net payable, and remaining AR balance) using the canonical financialEngine breakdown.
+ * DP deduction, net payable, and remaining AR balance) using the canonical financialEngine breakdown.
  */
 export function getInvoiceDetails(inv: any): InvoiceFinancialDetails {
   if (!inv) {
@@ -33,14 +35,17 @@ export function getInvoiceDetails(inv: any): InvoiceFinancialDetails {
       pph: 0,
       ppn_rate: 12,
       pph_rate: 0,
+      dp_deducted: 0,
       total_amount: 0,
       grand_total: 0,
       net_payable: 0,
       amount_paid: 0,
+      disputed_amount: 0,
       remaining: 0,
     };
   }
 
+  const dpDeducted = Math.round(Number(inv.dp_deducted ?? inv.dp_deduction_amount ?? 0));
   const breakdown = calculateFinancialBreakdown({
     items: inv.items?.map((it: any) => ({
       qty: Number(it.qty || 1),
@@ -87,13 +92,21 @@ export function getInvoiceDetails(inv: any): InvoiceFinancialDetails {
       Number(inv.quotation_grand_total),
   });
 
-  const amountPaid = Number(inv.amount_paid) || 0;
-  const targetPaymentTotal =
-    breakdown.pphRate > 0 ? breakdown.netPayable : breakdown.grandTotal;
-  const remaining = Math.max(0, targetPaymentTotal - amountPaid);
+  const amountPaid = Math.round(Number(inv.amount_paid) || 0);
+  const disputedAmount = Math.round(Number(inv.disputed_amount) || 0);
+  const grossBilled =
+    inv.invoice_category === "DOWN_PAYMENT"
+      ? breakdown.grandTotal
+      : Math.max(breakdown.grandTotal, Number(inv.grand_total || 0) + dpDeducted);
+  const netAfterDp = Math.max(0, grossBilled - dpDeducted);
+  const netPayableTarget = Math.max(0, netAfterDp - breakdown.pphAmount);
+  const remaining =
+    inv.open_ar_balance !== undefined && inv.open_ar_balance !== null
+      ? Math.max(0, Math.round(Number(inv.open_ar_balance)))
+      : Math.max(0, netPayableTarget - amountPaid);
 
   return {
-    gross_amount: breakdown.grossAmount,
+    gross_amount: grossBilled,
     discount_rate: breakdown.discountRate,
     discount_amount: breakdown.discountAmount,
     rounding_factor: breakdown.roundingFactor,
@@ -102,10 +115,12 @@ export function getInvoiceDetails(inv: any): InvoiceFinancialDetails {
     pph: breakdown.pphAmount,
     ppn_rate: breakdown.taxRate,
     pph_rate: breakdown.pphRate,
-    total_amount: breakdown.grandTotal,
-    grand_total: breakdown.grandTotal,
-    net_payable: breakdown.netPayable,
+    dp_deducted: dpDeducted,
+    total_amount: netAfterDp,
+    grand_total: netAfterDp,
+    net_payable: netPayableTarget,
     amount_paid: amountPaid,
+    disputed_amount: disputedAmount,
     remaining,
   };
 }

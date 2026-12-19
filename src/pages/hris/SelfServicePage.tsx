@@ -60,13 +60,16 @@ export default function EmployeeSelfService() {
   const { showToast } = useToast();
 
   const [activeTab, setActiveTab] = useState<
-    "ATTENDANCE" | "LEAVE" | "PAYSLIP"
+    "ATTENDANCE" | "LEAVE" | "PAYSLIP" | "OVERTIME"
   >("ATTENDANCE");
   const [isLoading, setIsLoading] = useState(true);
 
   const [attendances, setAttendances] = useState<any[]>([]);
   const [leaves, setLeaves] = useState<any[]>([]);
   const [payslips, setPayslips] = useState<any[]>([]);
+  const [overtimeInbox, setOvertimeInbox] = useState<any[]>([]);
+  const [owoDeclineReasons, setOwoDeclineReasons] = useState<Record<string, string>>({});
+  const [owoActionBusyId, setOwoActionBusyId] = useState<string | null>(null);
 
   // Manager state
   const isManager =
@@ -97,10 +100,11 @@ export default function EmployeeSelfService() {
     if (!user?.username) return;
     setIsLoading(true);
     try {
-      const [attendancesRes, leavesRes, payslipsRes] = await Promise.all([
+      const [attendancesRes, leavesRes, payslipsRes, owoRes] = await Promise.all([
         apiFetch("/api/hr/attendances", {}, user.username),
         apiFetch("/api/hr/leaves", {}, user.username),
         apiFetch("/api/hr/payslips", {}, user.username),
+        apiFetch(`/api/hr/overtime-orders/my-inbox?username=${encodeURIComponent(user.username)}`, {}, user.username),
       ]);
 
       if (attendancesRes.ok) {
@@ -113,6 +117,9 @@ export default function EmployeeSelfService() {
       }
       if (payslipsRes.ok) {
         setPayslips(Array.isArray(payslipsRes.data) ? payslipsRes.data : []);
+      }
+      if (owoRes.ok && Array.isArray(owoRes.data?.items)) {
+        setOvertimeInbox(owoRes.data.items);
       }
     } catch (e) {
       console.error("Error loading self service data:", e);
@@ -659,7 +666,7 @@ export default function EmployeeSelfService() {
           </div>
 
           {/* Wrapped Dynamic Bento Grid Tab Selectors */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
             <button
               onClick={() => setActiveTab("ATTENDANCE")}
               className={cn(
@@ -730,6 +737,31 @@ export default function EmployeeSelfService() {
                 )}
               >
                 {myPayslips.length}
+              </span>
+            </button>
+            <button
+              onClick={() => setActiveTab("OVERTIME")}
+              data-testid="hris_overtime_inbox_tab"
+              className={cn(
+                "group min-h-[48px] px-4 py-2.5 rounded-2xl text-xs tracking-wider font-extrabold uppercase transition-all duration-200 border flex items-center justify-between gap-2 cursor-pointer active:scale-[0.99]",
+                activeTab === "OVERTIME"
+                  ? "bg-stone-800 hover:bg-stone-900 text-white border-stone-800 shadow-md shadow-stone-900/20"
+                  : "bg-white text-stone-700 border-stone-200/90 hover:bg-stone-800 hover:text-white hover:border-stone-800",
+              )}
+            >
+              <span className="flex items-center gap-2">
+                <CheckSquare className="w-4 h-4" />
+                <span>Overtime Inbox</span>
+              </span>
+              <span
+                className={cn(
+                  "px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold transition-colors",
+                  activeTab === "OVERTIME"
+                    ? "bg-white/20 text-white"
+                    : "bg-amber-100 text-amber-800 group-hover:bg-white/20 group-hover:text-white",
+                )}
+              >
+                {overtimeInbox.filter((o) => o.assignment_status === "PENDING_RESPONSE").length}
               </span>
             </button>
           </div>
@@ -1352,6 +1384,172 @@ export default function EmployeeSelfService() {
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 4: OVERTIME CONSENT INBOX */}
+          {activeTab === "OVERTIME" && (
+            <div className="space-y-4">
+              <div className="bg-stone-50 border border-stone-200 px-4 py-3 rounded-2xl flex items-center justify-between">
+                <h3 className="text-xs font-black text-stone-800 uppercase tracking-wider">
+                  Overtime Work Order (OWO) Digital Consent Inbox
+                </h3>
+                <span className="text-[11px] font-mono font-bold text-stone-500">
+                  {overtimeInbox.length} Notices
+                </span>
+              </div>
+
+              {overtimeInbox.length === 0 ? (
+                <div className="py-16 text-center bg-white rounded-[2rem] border border-stone-200 text-xs text-stone-500">
+                  No Overtime Work Orders assigned to you.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {overtimeInbox.map((item: any) => {
+                    const isPending =
+                      item.assignment_status === "PENDING_RESPONSE" &&
+                      !["CANCELLED", "SUPERSEDED"].includes(item.order_status);
+                    const isBusy = owoActionBusyId === item.id;
+
+                    const handleMarkRead = async () => {
+                      if (item.delivery_status === "READ") return;
+                      await apiFetch(
+                        `/api/hr/overtime-assignments/${item.id}/read`,
+                        { method: "POST", body: JSON.stringify({ username: user?.username }) },
+                        user?.username,
+                      );
+                      fetchAllData();
+                    };
+
+                    const handleConsent = async (resp: "ACCEPT" | "DECLINE") => {
+                      const declineReason = (owoDeclineReasons[item.id] || "").trim();
+                      if (resp === "DECLINE" && !declineReason) {
+                        showToast("Please provide a short reason before declining", "warning");
+                        return;
+                      }
+                      setOwoActionBusyId(item.id);
+                      try {
+                        const res = await apiFetch(
+                          `/api/hr/overtime-assignments/${item.id}/consent`,
+                          {
+                            method: "POST",
+                            body: JSON.stringify({
+                              username: user?.username,
+                              expected_revision: item.revision,
+                              response: resp,
+                              reason: resp === "DECLINE" ? declineReason : undefined,
+                            }),
+                          },
+                          user?.username,
+                        );
+                        if (res.ok) {
+                          showToast(
+                            resp === "ACCEPT"
+                              ? `Digital consent signed for ${item.owo_number} Rev ${item.revision}`
+                              : `Overtime ${item.owo_number} declined`,
+                            "success",
+                          );
+                          fetchAllData();
+                        } else {
+                          showToast(res.error || res.data?.error || "Consent failed", "error");
+                        }
+                      } finally {
+                        setOwoActionBusyId(null);
+                      }
+                    };
+
+                    return (
+                      <div
+                        key={item.id}
+                        className="bg-white border border-stone-200 rounded-2xl p-5 space-y-3 shadow-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono font-black text-xs text-stone-900">
+                              {item.owo_number} · Rev {item.revision}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-stone-100 border border-stone-200 text-[10px] font-bold uppercase">
+                              {item.order_type}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-stone-100 border border-stone-200 text-[10px] font-mono">
+                              Delivery: {item.delivery_status}
+                            </span>
+                          </div>
+                          <span
+                            className={cn(
+                              "px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase border",
+                              item.assignment_status === "ACCEPTED" || item.assignment_status === "CONFIRMED"
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : item.assignment_status === "DECLINED" || item.assignment_status === "CANCELLED"
+                                  ? "bg-rose-50 text-rose-700 border-rose-200"
+                                  : "bg-amber-50 text-amber-800 border-amber-200",
+                            )}
+                          >
+                            {item.assignment_status}
+                          </span>
+                        </div>
+
+                        <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 space-y-1.5 text-xs">
+                          <p className="font-semibold text-stone-900">{item.notice_en}</p>
+                          <p className="text-stone-600">{item.guidance_id}</p>
+                        </div>
+
+                        {isPending ? (
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
+                            <div className="flex items-center gap-2 flex-1">
+                              {item.delivery_status !== "READ" && (
+                                <button
+                                  type="button"
+                                  onClick={handleMarkRead}
+                                  className="px-3 py-2 rounded-xl border border-stone-300 bg-white text-stone-700 text-xs font-bold hover:bg-stone-50 cursor-pointer"
+                                >
+                                  Mark Read
+                                </button>
+                              )}
+                              <input
+                                type="text"
+                                placeholder="Reason (required only if declining)"
+                                value={owoDeclineReasons[item.id] || ""}
+                                onChange={(e) =>
+                                  setOwoDeclineReasons((prev) => ({
+                                    ...prev,
+                                    [item.id]: e.target.value,
+                                  }))
+                                }
+                                className="flex-1 px-3 py-2 rounded-xl border border-stone-300 text-xs"
+                              />
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleConsent("DECLINE")}
+                                className="px-4 py-2 rounded-xl border border-rose-300 bg-rose-50 text-rose-700 text-xs font-black hover:bg-rose-100 cursor-pointer"
+                              >
+                                Decline
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleConsent("ACCEPT")}
+                                className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-black hover:bg-emerald-700 cursor-pointer"
+                              >
+                                {isBusy ? "Saving..." : "Accept & Sign"}
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          item.consent_signature_hash && (
+                            <div className="text-[10px] font-mono text-stone-500">
+                              Signed Consent Hash: {String(item.consent_signature_hash).slice(0, 20)}... · Responded at {item.consent_responded_at}
+                            </div>
+                          )
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

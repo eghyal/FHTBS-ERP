@@ -525,7 +525,11 @@ export const router = Router();
         // Items
         const items = db
           .prepare(
-            `SELECT id, item_code, name, category as type, spec FROM items WHERE LOWER(item_code) LIKE ? OR LOWER(name) LIKE ? OR LOWER(spec) LIKE ? LIMIT 10`,
+            `SELECT id, item_code, name, category as type, spec
+             FROM items
+             WHERE deleted_at IS NULL
+               AND (LOWER(item_code) LIKE ? OR LOWER(name) LIKE ? OR LOWER(spec) LIKE ?)
+             LIMIT 10`,
           )
           .all(searchTerm, searchTerm, searchTerm) as any[];
         items.forEach((i) =>
@@ -543,7 +547,14 @@ export const router = Router();
         // Projects
         const projects = db
           .prepare(
-            `SELECT id, name, status, type FROM projects WHERE (LOWER(name) LIKE ? OR LOWER(id) LIKE ?) AND id NOT IN ('CONSUMABLE', 'TRANSPORTATION', 'OTHERS', 'GENERAL') LIMIT 10`,
+            `SELECT id, name, status, type
+             FROM projects
+             WHERE deleted_at IS NULL
+               AND archived_at IS NULL
+               AND COALESCE(status, '') != 'CANCELLED'
+               AND (LOWER(name) LIKE ? OR LOWER(id) LIKE ?)
+               AND id NOT IN ('CONSUMABLE', 'TRANSPORTATION', 'OTHERS', 'GENERAL')
+             LIMIT 10`,
           )
           .all(searchTerm, searchTerm) as any[];
         projects.forEach((p) =>
@@ -561,7 +572,13 @@ export const router = Router();
         // PRs
         const prs = db
           .prepare(
-            `SELECT id, pr_number, project_id, status FROM purchase_requests WHERE LOWER(pr_number) LIKE ? LIMIT 10`,
+            `SELECT id, pr_number, project_id, status
+             FROM purchase_requests
+             WHERE archived_at IS NULL
+               AND cancelled_at IS NULL
+               AND COALESCE(archived, 0) = 0
+               AND LOWER(pr_number) LIKE ?
+             LIMIT 10`,
           )
           .all(searchTerm) as any[];
         prs.forEach((p) =>
@@ -579,7 +596,14 @@ export const router = Router();
         // POs
         const pos = db
           .prepare(
-            `SELECT po.id, po.po_number, po.status, s.name as supplier_name FROM purchase_orders po LEFT JOIN suppliers s ON po.supplier_id = s.id WHERE LOWER(po.po_number) LIKE ? OR LOWER(s.name) LIKE ? LIMIT 10`,
+            `SELECT po.id, po.po_number, po.status, s.name as supplier_name
+             FROM purchase_orders po
+             LEFT JOIN suppliers s ON po.supplier_id = s.id
+             WHERE po.archived_at IS NULL
+               AND po.cancelled_at IS NULL
+               AND COALESCE(po.archived, 0) = 0
+               AND (LOWER(po.po_number) LIKE ? OR LOWER(s.name) LIKE ?)
+             LIMIT 10`,
           )
           .all(searchTerm, searchTerm) as any[];
         pos.forEach((p) =>
@@ -597,7 +621,13 @@ export const router = Router();
         // GRNs
         const grns = db
           .prepare(
-            `SELECT grn.id, grn.id as grn_id, grn.po_id, p.po_number FROM grns grn JOIN purchase_orders p ON grn.po_id = p.id WHERE LOWER(grn.id) LIKE ? OR LOWER(p.po_number) LIKE ? LIMIT 10`,
+            `SELECT grn.id, grn.id as grn_id, grn.po_id, p.po_number
+             FROM grns grn
+             JOIN purchase_orders p ON grn.po_id = p.id
+             WHERE p.archived_at IS NULL
+               AND p.cancelled_at IS NULL
+               AND (LOWER(grn.id) LIKE ? OR LOWER(p.po_number) LIKE ?)
+             LIMIT 10`,
           )
           .all(searchTerm, searchTerm) as any[];
         grns.forEach((g) =>
@@ -615,7 +645,11 @@ export const router = Router();
         // Customers
         const customers = db
           .prepare(
-            `SELECT id, code, name, contact_person FROM customers WHERE LOWER(code) LIKE ? OR LOWER(name) LIKE ? OR LOWER(contact_person) LIKE ? LIMIT 10`,
+            `SELECT id, code, name, contact_person
+             FROM customers
+             WHERE archived_at IS NULL
+               AND (LOWER(code) LIKE ? OR LOWER(name) LIKE ? OR LOWER(contact_person) LIKE ?)
+             LIMIT 10`,
           )
           .all(searchTerm, searchTerm, searchTerm) as any[];
         customers.forEach((c) =>
@@ -633,7 +667,10 @@ export const router = Router();
         // Suppliers
         const suppliers = db
           .prepare(
-            `SELECT id, supplier_code, name, category FROM suppliers WHERE LOWER(supplier_code) LIKE ? OR LOWER(name) LIKE ? LIMIT 10`,
+            `SELECT id, code, name, contact_person
+             FROM suppliers
+             WHERE LOWER(COALESCE(code, '')) LIKE ? OR LOWER(name) LIKE ?
+             LIMIT 10`,
           )
           .all(searchTerm, searchTerm) as any[];
         suppliers.forEach((s) =>
@@ -641,8 +678,8 @@ export const router = Router();
             id: s.id,
             type: "SUPPLIER",
             title: s.name,
-            code: s.supplier_code,
-            subtitle: `Category: ${s.category || "-"}`,
+            code: s.code || s.id,
+            subtitle: `Contact: ${s.contact_person || "-"}`,
             meta: "SUPPLIER",
             link: "/vendors",
           }),

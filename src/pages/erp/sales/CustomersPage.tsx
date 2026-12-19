@@ -94,6 +94,7 @@ export default function Customers() {
     addCustomerLocal,
     updateCustomerLocal,
     deleteCustomerLocal,
+    removeLocalCustomer,
     refreshCloud,
   } = useCustomersLocal(user);
   const customers = localCustomers as Customer[];
@@ -128,7 +129,11 @@ export default function Customers() {
   const fetchCustomerDetails = async (customerId: string) => {
     setLoadingDetails(true);
     try {
-      const res = await apiFetch(`/api/sales/customers/${customerId}/details`, {}, user?.username);
+      const res = await apiFetch(
+        `/api/sales/customers/${customerId}/details`,
+        { skipCache: true },
+        user?.username,
+      );
       if (res.ok && res.data) {
         setCustomerDetails({
           customer: res.data.customer,
@@ -138,6 +143,10 @@ export default function Customers() {
           projects: res.data.projects || [],
         });
       } else {
+        if (res.status === 404) {
+          await removeLocalCustomer(customerId);
+          refreshCloud();
+        }
         setCustomerDetails(null);
       }
     } catch (err) {
@@ -160,8 +169,8 @@ export default function Customers() {
 
       // Fetch leads and business schema audit telemetry
       const [resLeads, resAudit] = await Promise.all([
-        apiFetch("/api/sales/leads", {}, user?.username),
-        apiFetch("/api/sales/business-schema-audit", {}, user?.username),
+        apiFetch("/api/sales/leads", { skipCache: true }, user?.username),
+        apiFetch("/api/sales/business-schema-audit", { skipCache: true }, user?.username),
       ]);
       if (resLeads.ok)
         setLeads(Array.isArray(resLeads.data) ? resLeads.data : []);
@@ -264,14 +273,20 @@ export default function Customers() {
         },
         user?.username,
       );
-      if (res.ok) {
+      if (res.ok || res.status === 404) {
+        await removeLocalCustomer(id);
         setDeleteConfirm(null);
         if (selectedProfileCustomer?.id === id) {
           setSelectedProfileCustomer(null);
           setCustomerDetails(null);
         }
         fetchCustomersAndLeads();
-        showToast("Customer profile deleted successfully", "success");
+        showToast(
+          res.status === 404
+            ? "Removed stale customer record from local cache"
+            : "Customer profile deleted successfully",
+          "success",
+        );
       } else {
         showToast(res.error || "Failed to delete customer", "error");
       }

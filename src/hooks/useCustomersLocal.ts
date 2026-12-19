@@ -16,16 +16,32 @@ export function useCustomersLocal(user: any) {
   const fetchFromCloud = useCallback(async () => {
     if (!isOnline || !user) return;
     try {
-      const res = await apiFetch("/api/sales/customers", {}, user?.username);
+      const res = await apiFetch(
+        "/api/sales/customers",
+        { skipCache: true },
+        user?.username,
+      );
       if (res.ok && Array.isArray(res.data)) {
         const cloudIds = new Set(res.data.map((c: any) => c.id));
+        const pendingActions = await localDb.offlineActions
+          .where("status")
+          .equals("pending")
+          .toArray();
+        const activePendingCustomerIds = new Set(
+          pendingActions
+            .filter((a) => a.entity === "customers" && a.payload?.id)
+            .map((a) => String(a.payload.id)),
+        );
+
         const allLocal = await localDb.customers.toArray();
         const idsToDelete = allLocal
           .filter(
             (c) =>
-              c.syncStatus !== "draft" &&
-              c.syncStatus !== "modified" &&
-              !cloudIds.has(c.id),
+              !cloudIds.has(c.id) &&
+              !(
+                (c.syncStatus === "draft" || c.syncStatus === "modified") &&
+                activePendingCustomerIds.has(c.id)
+              ),
           )
           .map((c) => c.id);
         if (idsToDelete.length > 0) {
@@ -35,8 +51,8 @@ export function useCustomersLocal(user: any) {
         if (res.data.length > 0) {
           const toUpsert = res.data.map((c: any) => ({
             ...c,
-            syncStatus: "synced",
-            lastModified: new Date().getTime(),
+            syncStatus: "synced" as const,
+            lastModified: Date.now(),
           }));
           await localDb.customers.bulkPut(toUpsert);
         }
@@ -53,28 +69,39 @@ export function useCustomersLocal(user: any) {
     }
   }, [isOnline, fetchFromCloud]);
 
+  const removeLocalCustomer = useCallback(async (id: string) => {
+    await localDb.customers.delete(id);
+    const matchingActions = await localDb.offlineActions
+      .where("entity")
+      .equals("customers")
+      .filter((a) => a.payload?.id === id)
+      .toArray();
+    if (matchingActions.length > 0) {
+      await localDb.offlineActions.bulkDelete(
+        matchingActions.map((a) => a.id!).filter(Boolean),
+      );
+    }
+  }, []);
+
   const addCustomerLocal = async (customerData: Partial<Customer>) => {
     const tempId = "draft_" + Math.random().toString(36).substring(2, 11);
     const newCustomer = {
       ...customerData,
       id: tempId,
       syncStatus: "draft" as const,
-      lastModified: new Date().getTime(),
+      lastModified: Date.now(),
     } as Customer;
 
-    // 1. Save to local DB instantly
     await localDb.customers.add(newCustomer);
 
-    // 2. Queue offline action
     await localDb.offlineActions.add({
       entity: "customers",
       action: "CREATE",
       payload: newCustomer,
-      timestamp: new Date().getTime(),
+      timestamp: Date.now(),
       status: "pending",
     });
 
-    // 3. Trigger sync in background if online
     if (isOnline) triggerSync();
   };
 
@@ -85,39 +112,33 @@ export function useCustomersLocal(user: any) {
     const updated = {
       ...customerData,
       syncStatus: "modified" as const,
-      lastModified: new Date().getTime(),
+      lastModified: Date.now(),
     };
 
-    // 1. Update local DB instantly
     await localDb.customers.update(id, updated);
 
-    // 2. Queue offline action
     await localDb.offlineActions.add({
       entity: "customers",
       action: "UPDATE",
       payload: { id, ...customerData },
-      timestamp: new Date().getTime(),
+      timestamp: Date.now(),
       status: "pending",
     });
 
-    // 3. Trigger sync
     if (isOnline) triggerSync();
   };
 
   const deleteCustomerLocal = async (id: string) => {
-    // 1. Delete from local DB instantly
     await localDb.customers.delete(id);
 
-    // 2. Queue offline action
     await localDb.offlineActions.add({
       entity: "customers",
       action: "DELETE",
       payload: { id },
-      timestamp: new Date().getTime(),
+      timestamp: Date.now(),
       status: "pending",
     });
 
-    // 3. Trigger sync
     if (isOnline) triggerSync();
   };
 
@@ -127,6 +148,7 @@ export function useCustomersLocal(user: any) {
     addCustomerLocal,
     updateCustomerLocal,
     deleteCustomerLocal,
+    removeLocalCustomer,
     refreshCloud: fetchFromCloud,
   };
 }

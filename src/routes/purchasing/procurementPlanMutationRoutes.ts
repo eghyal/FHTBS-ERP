@@ -48,6 +48,14 @@ import {
   computeProjectPlanningInputHash,
   getLatestScheduleVersionV2,
 } from "../../services/production/productionSchedulerV2.ts";
+import {
+  DeliveryArError,
+  getShippableWotsForProject,
+  releaseFinishedWotToFg,
+  createAndReserveManifest,
+  postInvoiceFromEntitlements,
+  quarantineLegacyWaveDeliveries,
+} from "../../services/sales/deliveryManifestArService.ts";
 
 export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) {
   ensureProcurementPlanSchema();
@@ -1513,6 +1521,149 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
     },
   );
 
+  // 5i-handoff-1. Non-fabricating PPIC Handoff: Request QC Review for Completed WOT Lot
+  purchasingRouter.post(
+    "/api/purchasing/procurement-plans/:planId/waves/:waveId/request-qc-review",
+    requireRole(PROCUREMENT_PLAN_ROLES),
+    (req, res) => {
+      try {
+        ensureProcurementPlanSchema();
+        const { planId, waveId } = req.params;
+        const username =
+          (req as any).username ||
+          (req.headers["x-user-email"] as string) ||
+          "PPIC";
+
+        const plan = db
+          .prepare("SELECT * FROM procurement_plans WHERE id = ?")
+          .get(planId) as any;
+        const wave = db
+          .prepare(
+            "SELECT * FROM procurement_plan_waves WHERE id = ? AND plan_id = ?",
+          )
+          .get(waveId, planId) as any;
+
+        if (!plan || !wave) {
+          return res
+            .status(404)
+            .json({ error: "Procurement Plan or Wave not found" });
+        }
+
+        const wotStates = getShippableWotsForProject(plan.project_id);
+        db.prepare(
+          `UPDATE procurement_plan_waves
+           SET fg_delivery_status = CASE
+             WHEN COALESCE(fgr_id, '') != '' THEN fg_delivery_status
+             ELSE 'QC_REVIEW_REQUESTED'
+           END
+           WHERE id = ?`,
+        ).run(waveId);
+
+        logAudit(
+          username,
+          "REQUEST_QC_REVIEW",
+          "PROCUREMENT_PLAN_WAVE",
+          waveId,
+          `PPIC requested QC inspection & FG release review for Wave #${wave.wave_number} (${plan.project_id}).`,
+        );
+
+        res.json({
+          success: true,
+          fg_delivery_status: wave.fgr_id ? wave.fg_delivery_status : "QC_REVIEW_REQUESTED",
+          shippable_wots: wotStates,
+          message: `QC Review requested for Wave #${wave.wave_number}. QC/Warehouse will release verified WOT lots to Finished Goods.`,
+        });
+      } catch (error: any) {
+        if (error instanceof DeliveryArError) {
+          return res.status(error.status).json({
+            code: error.code,
+            error: error.message,
+            details: error.details,
+          });
+        }
+        res.status(500).json({
+          error: error.message || "Failed to request QC Review",
+        });
+      }
+    },
+  );
+
+  // 5i-handoff-2. Non-fabricating PPIC Handoff: Request Shipment to Sales Deliveries
+  purchasingRouter.post(
+    "/api/purchasing/procurement-plans/:planId/waves/:waveId/request-shipment",
+    requireRole(PROCUREMENT_PLAN_ROLES),
+    (req, res) => {
+      try {
+        ensureProcurementPlanSchema();
+        const { planId, waveId } = req.params;
+        const username =
+          (req as any).username ||
+          (req.headers["x-user-email"] as string) ||
+          "PPIC";
+
+        const plan = db
+          .prepare("SELECT * FROM procurement_plans WHERE id = ?")
+          .get(planId) as any;
+        const wave = db
+          .prepare(
+            "SELECT * FROM procurement_plan_waves WHERE id = ? AND plan_id = ?",
+          )
+          .get(waveId, planId) as any;
+
+        if (!plan || !wave) {
+          return res
+            .status(404)
+            .json({ error: "Procurement Plan or Wave not found" });
+        }
+
+        const wotStates = getShippableWotsForProject(plan.project_id);
+        const shippableWots = wotStates.filter((w) => w.shippable);
+        if (shippableWots.length === 0 && !wave.fgr_id) {
+          return res.status(409).json({
+            code: "WOT_NOT_FG_RELEASED",
+            error: `Wave #${wave.wave_number} has no QC-released Finished Goods WOTs ready for shipment yet.`,
+            shippable_wots: wotStates,
+          });
+        }
+
+        db.prepare(
+          `UPDATE procurement_plan_waves
+           SET fg_delivery_status = CASE
+             WHEN COALESCE(linked_dn_id, '') != '' THEN fg_delivery_status
+             ELSE 'SHIPMENT_REQUESTED'
+           END
+           WHERE id = ?`,
+        ).run(waveId);
+
+        logAudit(
+          username,
+          "REQUEST_SHIPMENT_HANDOFF",
+          "PROCUREMENT_PLAN_WAVE",
+          waveId,
+          `PPIC requested Sales/Warehouse shipment manifest for Wave #${wave.wave_number} (${shippableWots.length} shippable WOT(s)).`,
+        );
+
+        res.json({
+          success: true,
+          fg_delivery_status: wave.linked_dn_id ? wave.fg_delivery_status : "SHIPMENT_REQUESTED",
+          shippable_wots: wotStates,
+          message: `Shipment handoff sent to Sales & Warehouse for Wave #${wave.wave_number}. Issue the Delivery Manifest from Sales Deliveries -> Ready WOTs.`,
+        });
+      } catch (error: any) {
+        if (error instanceof DeliveryArError) {
+          return res.status(error.status).json({
+            code: error.code,
+            error: error.message,
+            details: error.details,
+          });
+        }
+        res.status(500).json({
+          error: error.message || "Failed to request Shipment handoff",
+        });
+      }
+    },
+  );
+
   purchasingRouter.post(
     "/api/purchasing/procurement-plans/:planId/waves/:waveId/release-wot-fg",
     requireRole(PROCUREMENT_PLAN_ROLES),
@@ -1520,7 +1671,7 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
       try {
         ensureProcurementPlanSchema();
         const { planId, waveId } = req.params;
-        const { fg_qty, target_warehouse, notes } = req.body || {};
+        const { wot_id, item_id, target_warehouse, notes } = req.body || {};
         const username =
           (req as any).username ||
           (req.headers["x-user-email"] as string) ||
@@ -1550,70 +1701,73 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
           });
         }
 
-        const fgrId = "FGR-" + Math.random().toString(36).substring(2, 10);
-        const dateToken = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-        const fgrNumber = `FGR-WOT-${dateToken}-W${wave.wave_number}-${Math.floor(100 + Math.random() * 900)}`;
-        const releaseQty =
-          Number(fg_qty) > 0
-            ? Number(fg_qty)
-            : Number(wave.target_fg_lot_qty) > 0
-              ? Number(wave.target_fg_lot_qty)
-              : Math.max(
-                  1,
-                  Math.round(
-                    Number(plan.master_lot_size || 10) *
-                      Number(plan.wot_lots_per_wave || 1),
-                  ),
-                );
-        const itemCode = `FG-${plan.project_id}-W${wave.wave_number}`;
-        const itemName = `${plan.project_name || plan.project_id} — Partial FG Batch (${wave.wot_lot_range || `Wave #${wave.wave_number}`})`;
+        const wotStates = getShippableWotsForProject(plan.project_id);
+        const targetWot = wot_id
+          ? wotStates.find((w) => w.wot_id === wot_id)
+          : wotStates.find((w) => w.promise_status === "READY_FOR_FG_RELEASE") ||
+            wotStates.find((w) => w.promise_status === "FG_RELEASED_READY_TO_SHIP");
 
-        db.transaction(() => {
-          db.prepare(
-            `INSERT INTO finish_good_records (
-               id, fgr_number, project_id, item_code, item_name,
-               serial_number, quantity, uom, status, notes, inspected_by, target_warehouse
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, 'SET', 'APPROVED', ?, ?, ?)`,
-          ).run(
-            fgrId,
-            fgrNumber,
-            plan.project_id,
-            itemCode,
-            itemName,
-            `${plan.plan_code}-W${wave.wave_number}`,
-            releaseQty,
+        if (!targetWot) {
+          const blockedSample = wotStates.find((w) => w.block_reason);
+          return res.status(409).json({
+            code: "WOT_NOT_READY_FOR_FG_RELEASE",
+            error: blockedSample?.block_reason
+              ? `Cannot release Wave #${wave.wave_number} to FG: ${blockedSample.block_reason}`
+              : `No completed, QC-cleared Work Order Ticket found for project '${plan.project_id}'. Complete final BOP execution and QC clearance first.`,
+            wots: wotStates,
+          });
+        }
+
+        const releaseRes = releaseFinishedWotToFg({
+          project_id: plan.project_id,
+          wot_id: targetWot.wot_id,
+          item_id,
+          target_warehouse: target_warehouse || "WAREHOUSE_FG_1",
+          actor: username,
+          notes:
             notes ||
-              `WOT Partial FG Release for ${wave.wot_lot_range || `Wave #${wave.wave_number}`} (${wave.station_focus})`,
-            username,
-            target_warehouse || "WAREHOUSE_FG_1",
-          );
+            `Verified WOT FG Release for Wave #${wave.wave_number} (${targetWot.wot_number})`,
+        });
 
-          db.prepare(
-            `UPDATE procurement_plan_waves
-             SET fgr_id = ?,
-                 fgr_number = ?,
-                 target_fg_lot_qty = ?,
-                 fg_delivery_status = 'FG_READY'
-             WHERE id = ?`,
-          ).run(fgrId, fgrNumber, releaseQty, waveId);
-        })();
+        db.prepare(
+          `UPDATE procurement_plan_waves
+           SET fgr_id = ?,
+               fgr_number = ?,
+               target_fg_lot_qty = ?,
+               fg_delivery_status = 'FG_READY'
+           WHERE id = ?`,
+        ).run(
+          releaseRes.fgr_id,
+          releaseRes.fgr_number,
+          releaseRes.released_qty,
+          waveId,
+        );
 
         logAudit(
           username,
           "RELEASE_WOT_PARTIAL_FG",
           "FINISH_GOOD_RECORD",
-          fgrId,
-          `Released WOT Lot Batch (${wave.wot_lot_range || `Wave #${wave.wave_number}`}) to Finished Goods ${fgrNumber} (${releaseQty} SET)`,
+          releaseRes.fgr_id,
+          `Released verified WOT ${targetWot.wot_number} to Finished Goods ${releaseRes.fgr_number} (${releaseRes.released_qty} ${releaseRes.uom || "PCS"})`,
         );
 
         res.json({
           success: true,
-          fgr_id: fgrId,
-          fgr_number: fgrNumber,
-          fg_qty: releaseQty,
-          message: `WOT Lot Batch (${wave.wot_lot_range || `Wave #${wave.wave_number}`}) passed Final QC & released to FG Warehouse as ${fgrNumber}.`,
+          release_id: releaseRes.release_id,
+          fgr_id: releaseRes.fgr_id,
+          fgr_number: releaseRes.fgr_number,
+          wot_id: targetWot.wot_id,
+          fg_qty: releaseRes.released_qty,
+          message: `Verified WOT ${targetWot.wot_number} passed Final QC & released to FG Warehouse as ${releaseRes.fgr_number}.`,
         });
       } catch (error: any) {
+        if (error instanceof DeliveryArError) {
+          return res.status(error.status).json({
+            code: error.code,
+            error: error.message,
+            details: error.details,
+          });
+        }
         console.error("Failed to release WOT FG:", error);
         res.status(500).json({
           error: error.message || "Failed to release WOT Lot to Finished Goods",
@@ -1622,7 +1776,7 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
     },
   );
 
-  // 5k. Issue Partial Delivery Order (DO / Surat Jalan Parsial) for a Wave WOT Batch
+  // 5k. Issue Partial Delivery Manifest Reservation (Draft DO) for a Wave's Verified FG WOTs
   purchasingRouter.post(
     "/api/purchasing/procurement-plans/:planId/waves/:waveId/create-partial-do",
     requireRole(PROCUREMENT_PLAN_ROLES),
@@ -1630,7 +1784,7 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
       try {
         ensureProcurementPlanSchema();
         const { planId, waveId } = req.params;
-        const { police_number, remarks } = req.body || {};
+        const { police_number, driver_name, remarks, wot_ids } = req.body || {};
         const username =
           (req as any).username ||
           (req.headers["x-user-email"] as string) ||
@@ -1640,6 +1794,7 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
           .prepare(
             `SELECT p.*,
                     prj.name as project_title,
+                    prj.quotation_id as project_quotation_id,
                     COALESCE(q.customer_id, c.id) as customer_id
              FROM procurement_plans p
              LEFT JOIN projects prj ON p.project_id = prj.id
@@ -1666,145 +1821,123 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
             success: true,
             dn_id: wave.linked_dn_id,
             dn_number: wave.linked_dn_number,
-            message: `Partial Delivery Order ${wave.linked_dn_number} is already issued for Wave #${wave.wave_number}.`,
+            message: `Delivery Manifest ${wave.linked_dn_number} is already linked to Wave #${wave.wave_number}.`,
           });
         }
 
-        // Resolve valid customer_id
-        let customerId = plan.customer_id;
-        if (!customerId) {
-          const firstCustomer = db
-            .prepare("SELECT id FROM customers ORDER BY created_at ASC LIMIT 1")
-            .get() as { id: string } | undefined;
-          if (firstCustomer) {
-            customerId = firstCustomer.id;
-          } else {
-            customerId = "CUST-DEFAULT";
-            db.prepare(
-              "INSERT OR IGNORE INTO customers (id, name, address, phone, email) VALUES (?, 'Industrial Project Client', 'Kawasan Industri Jababeka', '021-890000', 'client@industrial.co.id')",
-            ).run(customerId);
-          }
+        if (!plan.customer_id || plan.customer_id === "CUST-DEFAULT") {
+          return res.status(400).json({
+            code: "CUSTOMER_REQUIRED",
+            error: "Cannot create Delivery Manifest: project/quotation has no valid registered customer (CUST-DEFAULT placeholder is prohibited).",
+          });
         }
 
-        const dnId = "DN-" + Math.random().toString(36).substring(2, 10);
-        const dateToken = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-        const dnNumber = `DO-PART-${dateToken}-W${wave.wave_number}-${Math.floor(100 + Math.random() * 900)}`;
-        const deliveryQty =
-          Number(wave.target_fg_lot_qty) > 0
-            ? Number(wave.target_fg_lot_qty)
-            : Math.max(
-                1,
-                Math.round(
-                  Number(plan.master_lot_size || 10) *
-                    Number(plan.wot_lots_per_wave || 1),
-                ),
-              );
+        const wotStates = getShippableWotsForProject(plan.project_id);
+        const shippableWots = Array.isArray(wot_ids) && wot_ids.length > 0
+          ? wotStates.filter((w) => wot_ids.includes(w.wot_id) && w.shippable)
+          : wave.fgr_id
+            ? wotStates.filter(
+                (w) =>
+                  w.shippable &&
+                  (w.fgr_number === wave.fgr_number ||
+                    db
+                      .prepare("SELECT 1 FROM fg_wot_releases WHERE wot_id = ? AND fgr_id = ?")
+                      .get(w.wot_id, wave.fgr_id)),
+              )
+            : wotStates.filter((w) => w.shippable).slice(0, 1);
 
-        // Ensure an item exists in `items` for delivery_items foreign key
-        const fgItemId = `FG-ITEM-${plan.project_id}`;
-        db.prepare(
-          `INSERT OR IGNORE INTO items (id, item_code, name, category, type, stock_quantity, uom, unit_price)
-           VALUES (?, ?, ?, 'FINISH_GOOD', 'FINISHED', ?, 'SET', ?)`,
-        ).run(
-          fgItemId,
-          `FG-${plan.project_id}`,
-          `${plan.project_name || plan.project_title || plan.project_id} — Finished Goods Assembly`,
-          deliveryQty,
-          Number(wave.estimated_cost || 0),
-        );
+        if (shippableWots.length === 0) {
+          return res.status(409).json({
+            code: "WOT_NOT_FG_RELEASED",
+            error: `Cannot reserve Delivery Manifest for Wave #${wave.wave_number}: release a QC-cleared WOT to Finished Goods first (auto-fabrication is disabled).`,
+          });
+        }
+
+        const lines = shippableWots.map((w) => {
+          const rel = db
+            .prepare("SELECT item_id, uom, free_qty FROM fg_wot_releases WHERE id = ?")
+            .get(w.release_id) as any;
+          return {
+            wot_id: w.wot_id,
+            item_id: rel.item_id,
+            qty: Number(rel.free_qty || w.free_fg_qty),
+            uom: rel.uom || "PCS",
+            fulfillment_mode: "MTO" as const,
+            remarks: `Wave #${wave.wave_number} — ${w.wot_number}`,
+          };
+        });
+
+        const reserved = createAndReserveManifest({
+          customer_id: plan.customer_id,
+          quotation_id: plan.project_quotation_id || null,
+          project_id: plan.project_id,
+          police_number: police_number || null,
+          driver_name: driver_name || null,
+          remarks:
+            remarks ||
+            `Partial Delivery Manifest for Wave #${wave.wave_number} (${shippableWots.map((w) => w.wot_number).join(", ")})`,
+          is_partial: true,
+          lines,
+          actor: username,
+        });
 
         db.transaction(() => {
-          // Auto-release FG if not yet released
-          let fgrId = wave.fgr_id;
-          let fgrNumber = wave.fgr_number;
-          if (!fgrId) {
-            fgrId = "FGR-" + Math.random().toString(36).substring(2, 10);
-            fgrNumber = `FGR-WOT-${dateToken}-W${wave.wave_number}-${Math.floor(100 + Math.random() * 900)}`;
-            db.prepare(
-              `INSERT INTO finish_good_records (
-                 id, fgr_number, project_id, item_code, item_name,
-                 serial_number, quantity, uom, status, notes, inspected_by, target_warehouse
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, 'SET', 'APPROVED', ?, ?, 'WAREHOUSE_FG_1')`,
-            ).run(
-              fgrId,
-              fgrNumber,
-              plan.project_id,
-              `FG-${plan.project_id}-W${wave.wave_number}`,
-              `${plan.project_name || plan.project_id} — Partial FG (${wave.wot_lot_range || `Wave #${wave.wave_number}`})`,
-              `${plan.plan_code}-W${wave.wave_number}`,
-              deliveryQty,
-              `Auto-released with Partial DO ${dnNumber}`,
-              username,
-            );
-          }
-
           db.prepare(
-            `INSERT INTO delivery_notes (
-               id, dn_number, customer_id, project_id, status,
-               authorized_by, police_number, shipped_at, delivered_at, remarks,
-               is_partial, delivery_type, wave_id, wave_number, wot_lot_range, fgr_id
-             ) VALUES (?, ?, ?, ?, 'DELIVERED', ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, 1, 'PARTIAL', ?, ?, ?, ?)`,
+            `UPDATE delivery_notes
+             SET wave_id = ?, wave_number = ?, wot_lot_range = ?, fgr_id = COALESCE(fgr_id, ?)
+             WHERE id = ?`,
           ).run(
-            dnId,
-            dnNumber,
-            customerId,
-            plan.project_id,
-            username,
-            police_number || "B 9421 KXA",
-            remarks ||
-              `Partial Delivery for ${wave.wot_lot_range || `Wave #${wave.wave_number}`} (${deliveryQty} SET) — Ref Plan ${plan.plan_code}`,
             waveId,
             wave.wave_number,
             wave.wot_lot_range || `Wave #${wave.wave_number}`,
-            fgrId,
-          );
-
-          db.prepare(
-            `INSERT INTO delivery_items (id, dn_id, item_id, qty, uom, remarks)
-             VALUES (?, ?, ?, ?, 'SET', ?)`,
-          ).run(
-            "DNI-" + Math.random().toString(36).substring(2, 10),
-            dnId,
-            fgItemId,
-            deliveryQty,
-            `Partial Shipment ${wave.wot_lot_range || `Wave #${wave.wave_number}`} (${fgrNumber})`,
+            wave.fgr_id || null,
+            reserved.dn_id,
           );
 
           db.prepare(
             `UPDATE procurement_plan_waves
-             SET fgr_id = COALESCE(fgr_id, ?),
-                 fgr_number = COALESCE(fgr_number, ?),
-                 linked_dn_id = ?,
+             SET linked_dn_id = ?,
                  linked_dn_number = ?,
-                 fg_delivery_status = 'DO_DELIVERED'
+                 fg_delivery_status = 'MANIFEST_RESERVED'
              WHERE id = ?`,
-          ).run(fgrId, fgrNumber, dnId, dnNumber, waveId);
+          ).run(reserved.dn_id, reserved.dn_number, waveId);
         })();
+
+        quarantineLegacyWaveDeliveries();
 
         logAudit(
           username,
           "CREATE_PARTIAL_DO",
           "DELIVERY_NOTE",
-          dnId,
-          `Issued Partial Delivery Order ${dnNumber} for ${wave.wot_lot_range || `Wave #${wave.wave_number}`} (${deliveryQty} SET)`,
+          reserved.dn_id,
+          `Reserved Draft Delivery Manifest ${reserved.dn_number} for Wave #${wave.wave_number} (Authorize & Warehouse Dispatch required before billing)`,
         );
 
         res.json({
           success: true,
-          dn_id: dnId,
-          dn_number: dnNumber,
-          message: `Partial Delivery Order ${dnNumber} issued & delivered for ${wave.wot_lot_range || `Wave #${wave.wave_number}`}.`,
+          dn_id: reserved.dn_id,
+          dn_number: reserved.dn_number,
+          status: "DRAFT",
+          allocations: reserved.allocations,
+          message: `Draft Manifest ${reserved.dn_number} reserved (${shippableWots.length} WOT). Manager Authorization & Warehouse Dispatch required next.`,
         });
       } catch (error: any) {
+        if (error instanceof DeliveryArError) {
+          return res.status(error.status).json({
+            code: error.code,
+            error: error.message,
+            details: error.details,
+          });
+        }
         console.error("Failed to create partial DO:", error);
         res.status(500).json({
-          error: error.message || "Failed to create Partial Delivery Order",
+          error: error.message || "Failed to create Partial Delivery Manifest",
         });
       }
     },
   );
 
-  // 5l. Flexible Customer Invoicing for Partial Delivery (Single DO Immediate OR Consolidated Multi-DO Invoice)
+  // 5l. Customer Invoicing from Verified Billing Entitlements (Single or Consolidated Manifests)
   purchasingRouter.post(
     "/api/purchasing/procurement-plans/:planId/create-partial-invoice",
     requireRole(PROCUREMENT_PLAN_ROLES),
@@ -1812,7 +1945,8 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
       try {
         ensureProcurementPlanSchema();
         const { planId } = req.params;
-        const { billing_mode, wave_ids, payment_terms, ppn_rate } = req.body || {};
+        const { billing_mode, wave_ids, payment_terms, bank_account_id, tax_inclusive, pph_rate } =
+          req.body || {};
         const username =
           (req as any).username ||
           (req.headers["x-user-email"] as string) ||
@@ -1822,20 +1956,8 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
           billing_mode === "CONSOLIDATED_DO" ? "CONSOLIDATED_DO" : "SINGLE_DO";
 
         const plan = db
-          .prepare(
-            `SELECT p.*,
-                    prj.name as project_title,
-                    COALESCE(q.customer_id, c.id) as customer_id,
-                    COALESCE(q.grand_total, q.amount, 0) as project_contract_value
-             FROM procurement_plans p
-             LEFT JOIN projects prj ON p.project_id = prj.id
-             LEFT JOIN quotations q ON prj.quotation_id = q.id
-             LEFT JOIN customers c ON (q.customer_id = c.id OR LOWER(TRIM(c.name)) = LOWER(TRIM(prj.customer)))
-             WHERE p.id = ?
-             LIMIT 1`,
-          )
+          .prepare("SELECT * FROM procurement_plans WHERE id = ? LIMIT 1")
           .get(planId) as any;
-
         if (!plan) {
           return res.status(404).json({ error: "Procurement Plan not found" });
         }
@@ -1846,9 +1968,7 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
           )
           .all(planId) as any[];
 
-        const requestedWaveIds: string[] = Array.isArray(wave_ids)
-          ? wave_ids
-          : [];
+        const requestedWaveIds: string[] = Array.isArray(wave_ids) ? wave_ids : [];
         const targetWaves = allWaves.filter((w) =>
           requestedWaveIds.length > 0
             ? requestedWaveIds.includes(w.id)
@@ -1858,93 +1978,60 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
         if (targetWaves.length === 0) {
           return res.status(400).json({
             error:
-              "Select at least one delivered Partial DO wave that has not been invoiced yet.",
+              "Select at least one dispatched/verified Delivery Manifest wave that has not been invoiced yet.",
           });
         }
 
-        const missingDoWave = targetWaves.find((w) => !w.linked_dn_id);
-        if (missingDoWave) {
-          return res.status(400).json({
-            error: `Wave #${missingDoWave.wave_number} does not have a Partial Delivery Order (DO) yet. Issue Partial DO before invoicing.`,
+        const dnIds = targetWaves.map((w) => w.linked_dn_id).filter(Boolean) as string[];
+        if (dnIds.length === 0) {
+          return res.status(409).json({
+            code: "NO_MANIFEST_LINKED",
+            error: "Selected wave(s) have no Delivery Manifest linked yet.",
           });
         }
 
-        const alreadyInvoicedWave = targetWaves.find((w) => Boolean(w.linked_ci_id));
-        if (alreadyInvoicedWave) {
-          return res.status(400).json({
-            error: `Wave #${alreadyInvoicedWave.wave_number} is already invoiced under ${alreadyInvoicedWave.linked_ci_number}.`,
+        // Block legacy unverified DNs automatically
+        quarantineLegacyWaveDeliveries();
+        const quarantinedDns = db
+          .prepare(
+            `SELECT id, dn_number FROM delivery_notes
+             WHERE id IN (${dnIds.map(() => "?").join(",")}) AND COALESCE(is_legacy_quarantined, 0) = 1`,
+          )
+          .all(...dnIds) as Array<{ id: string; dn_number: string }>;
+        if (quarantinedDns.length > 0) {
+          return res.status(409).json({
+            code: "LEGACY_QUARANTINED_BLOCKED",
+            error: `Cannot invoice quarantined legacy Delivery Note(s): ${quarantinedDns.map((d) => d.dn_number).join(", ")}. Review in Legacy Audit Queue first.`,
           });
         }
 
-        // Resolve valid customer_id
-        let customerId = plan.customer_id;
-        if (!customerId) {
-          const firstCustomer = db
-            .prepare("SELECT id FROM customers ORDER BY created_at ASC LIMIT 1")
-            .get() as { id: string } | undefined;
-          customerId = firstCustomer?.id || "CUST-DEFAULT";
+        const openEntitlements = db
+          .prepare(
+            `SELECT id FROM billing_entitlements
+             WHERE dn_id IN (${dnIds.map(() => "?").join(",")})
+               AND COALESCE(is_locked_by_dispute, 0) = 0
+               AND (COALESCE(eligible_qty, 0) - COALESCE(billed_qty, 0)) > 1e-6`,
+          )
+          .all(...dnIds) as Array<{ id: string }>;
+
+        if (openEntitlements.length === 0) {
+          return res.status(409).json({
+            code: "NO_OPEN_BILLING_ENTITLEMENTS",
+            error:
+              "No open billing entitlements available for selected manifest(s). Dispatch the authorized manifest (or record customer POD acceptance if contract is BILL_ON_ACCEPTANCE) before invoicing.",
+          });
         }
 
-        const totalWavesCount = Math.max(1, allWaves.length);
-        const contractValue =
-          Number(plan.project_contract_value || 0) > 0
-            ? Number(plan.project_contract_value)
-            : Number(plan.total_estimated_budget || 0) * 1.45;
-
-        let dppAmount = 0;
-        for (const tw of targetWaves) {
-          const ratio =
-            Number(tw.wot_batch_ratio || 0) > 0
-              ? Number(tw.wot_batch_ratio)
-              : 1 / totalWavesCount;
-          dppAmount += Math.round(contractValue * ratio);
-        }
-
-        const taxRate = Number.isFinite(Number(ppn_rate)) ? Number(ppn_rate) : 11;
-        const ppnAmount = Math.round(dppAmount * (taxRate / 100));
-        const grandTotal = dppAmount + ppnAmount;
-
-        const ciId = "CI-" + Math.random().toString(36).substring(2, 10);
-        const dateToken = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-        const ciPrefix = mode === "CONSOLIDATED_DO" ? "INV-CONS" : "INV-PART";
-        const ciNumber = `${ciPrefix}-${dateToken}-${Math.floor(1000 + Math.random() * 9000)}`;
-
-        const primaryDnId = targetWaves[0].linked_dn_id;
-        const dnIds = targetWaves.map((w) => w.linked_dn_id);
-        const dnNumbers = targetWaves.map((w) => w.linked_dn_number);
-        const waveLabels = targetWaves
-          .map((w) => `Wave #${w.wave_number} (${w.wot_lot_range || "Lot Batch"})`)
-          .join(", ");
+        const result = postInvoiceFromEntitlements({
+          entitlement_ids: openEntitlements.map((e) => e.id),
+          payment_terms: payment_terms || "Net 30",
+          bank_account_id: bank_account_id || null,
+          tax_inclusive,
+          pph_rate,
+          actor: username,
+        });
 
         db.transaction(() => {
-          db.prepare(
-            `INSERT INTO commercial_invoices (
-               id, ci_number, dn_id, customer_id, project_id,
-               amount, status, payment_terms, job_description,
-               payment_status, ppn, ppn_rate, total_amount, gross_amount, dpp, grand_total,
-               sales_channel, billing_mode, consolidated_dn_ids_json, consolidated_dn_numbers_json, wave_ids_json
-             ) VALUES (?, ?, ?, ?, ?, ?, 'UNPAID', ?, ?, 'UNPAID', ?, ?, ?, ?, ?, ?, 'B2B_PROJECT', ?, ?, ?, ?)`,
-          ).run(
-            ciId,
-            ciNumber,
-            primaryDnId,
-            customerId,
-            plan.project_id,
-            grandTotal,
-            payment_terms || "Net 30",
-            `${mode === "CONSOLIDATED_DO" ? "Consolidated Partial Delivery Invoice" : "Partial Delivery Invoice"} — ${plan.project_name || plan.project_id}: ${waveLabels} [DO: ${dnNumbers.join(", ")}]`,
-            ppnAmount,
-            taxRate,
-            grandTotal,
-            dppAmount,
-            dppAmount,
-            grandTotal,
-            mode,
-            JSON.stringify(dnIds),
-            JSON.stringify(dnNumbers),
-            JSON.stringify(targetWaves.map((w) => w.id)),
-          );
-
           for (const tw of targetWaves) {
             db.prepare(
               `UPDATE procurement_plan_waves
@@ -1952,13 +2039,7 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
                    linked_ci_number = ?,
                    fg_delivery_status = 'INVOICED'
                WHERE id = ?`,
-            ).run(ciId, ciNumber, tw.id);
-
-            db.prepare(
-              `UPDATE delivery_notes
-               SET invoiced_at = CURRENT_TIMESTAMP
-               WHERE id = ?`,
-            ).run(tw.linked_dn_id);
+            ).run(result.ci_id, result.ci_number, tw.id);
           }
         })();
 
@@ -1966,23 +2047,31 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
           username,
           "CREATE_PARTIAL_INVOICE",
           "COMMERCIAL_INVOICE",
-          ciId,
-          `Created ${mode} Commercial Invoice ${ciNumber} (${grandTotal.toLocaleString("id-ID")}) for DO(s): ${dnNumbers.join(", ")}`,
+          result.ci_id,
+          `Created ${mode} Commercial Invoice ${result.ci_number} (Gross ${result.gross_amount}, DP Deducted ${result.dp_deducted}, Open AR ${result.open_ar_balance})`,
         );
 
         res.json({
           success: true,
-          ci_id: ciId,
-          ci_number: ciNumber,
+          ci_id: result.ci_id,
+          ci_number: result.ci_number,
           billing_mode: mode,
-          dpp_amount: dppAmount,
-          ppn_amount: ppnAmount,
-          grand_total: grandTotal,
+          dpp_amount: result.dpp,
+          ppn_amount: result.ppn,
+          dp_deducted: result.dp_deducted,
+          grand_total: result.net_after_dp,
+          open_ar_balance: result.open_ar_balance,
           invoiced_waves: targetWaves.map((w) => w.wave_number),
-          invoiced_dn_numbers: dnNumbers,
-          message: `${mode === "CONSOLIDATED_DO" ? "Consolidated Multi-DO Invoice" : "Partial DO Invoice"} ${ciNumber} issued for ${dnNumbers.join(", ")}.`,
+          message: `${mode === "CONSOLIDATED_DO" ? "Consolidated" : "Entitlement"} Invoice ${result.ci_number} issued.`,
         });
       } catch (error: any) {
+        if (error instanceof DeliveryArError) {
+          return res.status(error.status).json({
+            code: error.code,
+            error: error.message,
+            details: error.details,
+          });
+        }
         console.error("Failed to create partial invoice:", error);
         res.status(500).json({
           error: error.message || "Failed to create Customer Invoice",

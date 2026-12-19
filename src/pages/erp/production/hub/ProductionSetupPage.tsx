@@ -46,6 +46,7 @@ import {
   PcoHistoryPanel,
   type PcoHistoryRecord,
 } from "@/components/erp/production/setup/PcoHistoryPanel";
+import { OvertimeWorkOrderPanel } from "@/components/erp/production/setup/OvertimeWorkOrderPanel";
 import { AuthorizeDocModal } from "@/components/erp/AuthorizeDocModal";
 import { ReviseDocModal } from "@/components/erp/ReviseDocModal";
 import {
@@ -125,6 +126,20 @@ export const ProductionSetupAndMaster: React.FC<ProductionSetupAndMasterProps> =
   const [scheduleV2, setScheduleV2] = useState<any | null>(null);
   const [isSimulatingV2, setIsSimulatingV2] = useState<boolean>(false);
   const [isCommittingV2, setIsCommittingV2] = useState<boolean>(false);
+  const [scheduleConflictV2, setScheduleConflictV2] = useState<{
+    message: string;
+    lockWindowHours: number;
+    conflicts: Array<{
+      reservation_id: string;
+      bop_id?: string;
+      wot_number?: string;
+      resource_id?: string;
+      locked_start_wib?: string;
+      locked_end_wib?: string;
+      proposed_start_wib?: string | null;
+      proposed_end_wib?: string | null;
+    }>;
+  } | null>(null);
 
   const [activeSubView, setActiveSubView] = useState<"SETUP" | "PCO_HISTORY">("SETUP");
   const [pcoMeta, setPcoMeta] = useState<{
@@ -429,6 +444,7 @@ export const ProductionSetupAndMaster: React.FC<ProductionSetupAndMasterProps> =
   const handleSimulateScheduleV2 = useCallback(async () => {
     if (!projectId) return;
     setIsSimulatingV2(true);
+    setScheduleConflictV2(null);
     try {
       const res = await apiFetch(
         `/api/production/projects/${projectId}/schedule-v2/simulate`,
@@ -463,6 +479,7 @@ export const ProductionSetupAndMaster: React.FC<ProductionSetupAndMasterProps> =
   const handleCommitScheduleV2 = useCallback(async () => {
     if (!projectId) return;
     setIsCommittingV2(true);
+    setScheduleConflictV2(null);
     try {
       const res = await apiFetch(
         `/api/production/projects/${projectId}/schedule-v2/commit`,
@@ -480,14 +497,33 @@ export const ProductionSetupAndMaster: React.FC<ProductionSetupAndMasterProps> =
       );
       if (res.ok && res.data?.schedule) {
         setScheduleV2(res.data.schedule);
+        setScheduleConflictV2(null);
         showToast(
           `Scheduler V2 v${res.data.schedule.version_number} committed with resource reservations`,
           "success"
         );
         onRefresh(true);
-      } else if (res.data?.stale_schedule_conflict) {
+      } else if (res.code === "FROZEN_COMMITMENT_CONFLICT") {
+        const detailsObj =
+          typeof res.details === "object" && res.details ? (res.details as any) : null;
+        const lockWindowHours = Number(detailsObj?.lockWindowHours) || 48;
+        const conflicts = Array.isArray(detailsObj?.conflicts) ? detailsObj.conflicts : [];
+        const errMsg =
+          res.error ||
+          `Cannot shift frozen or within-${lockWindowHours}h locked machine reservation(s).`;
+        setScheduleConflictV2({
+          message: errMsg,
+          lockWindowHours,
+          conflicts,
+        });
+        showToast(errMsg, "error");
+      } else if (
+        res.data?.stale_schedule_conflict ||
+        (res.status === 409 &&
+          String(res.error || "").toLowerCase().includes("changed since simulation"))
+      ) {
         showToast(
-          res.data?.error || "Input hash changed since last simulation. Re-simulating...",
+          res.error || res.data?.error || "Input hash changed since last simulation. Re-simulating...",
           "error"
         );
         await handleSimulateScheduleV2();
@@ -2599,6 +2635,73 @@ export const ProductionSetupAndMaster: React.FC<ProductionSetupAndMasterProps> =
           </div>
         </div>
 
+        {scheduleConflictV2 && (
+          <div
+            data-testid="frozen_commitment_conflict_banner"
+            className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-300 dark:border-rose-800 space-y-2.5 text-xs"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <Lock className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="font-bold text-rose-900 dark:text-rose-200 flex items-center gap-2 flex-wrap">
+                    <span>{scheduleConflictV2.lockWindowHours}-Hour Schedule Lock Conflict</span>
+                    <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-900/60 border border-rose-300 text-[10px] font-mono">
+                      FROZEN_COMMITMENT_CONFLICT
+                    </span>
+                  </div>
+                  <p className="text-rose-800 dark:text-rose-300">
+                    {scheduleConflictV2.message}
+                  </p>
+                  <p className="text-[11px] text-rose-700 dark:text-rose-400">
+                    Changes inside the {scheduleConflictV2.lockWindowHours}h locked horizon cannot shift committed machine reservations silently. Issue an <strong>Urgent OWO (1–3 days)</strong> in the panel below or re-align dates outside the frozen window.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setScheduleConflictV2(null)}
+                className="text-[11px] font-semibold text-rose-700 hover:text-rose-900 underline shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+
+            {scheduleConflictV2.conflicts.length > 0 && (
+              <div className="overflow-x-auto border border-rose-200 dark:border-rose-800/80 rounded-lg bg-white dark:bg-stone-900">
+                <table className="w-full text-[11px] font-mono tabular-nums">
+                  <thead className="bg-rose-100/60 dark:bg-rose-950/50 text-rose-900 dark:text-rose-200">
+                    <tr>
+                      <th className="px-2.5 py-1.5 text-left font-sans font-bold">WOT / Op</th>
+                      <th className="px-2.5 py-1.5 text-left font-sans font-bold">Resource</th>
+                      <th className="px-2.5 py-1.5 text-left font-sans font-bold">Locked Window (WIB)</th>
+                      <th className="px-2.5 py-1.5 text-left font-sans font-bold">Proposed Shift</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-rose-100 dark:divide-rose-900/50">
+                    {scheduleConflictV2.conflicts.slice(0, 6).map((c, idx) => (
+                      <tr key={`${c.reservation_id}-${idx}`}>
+                        <td className="px-2.5 py-1.5 font-semibold text-stone-900 dark:text-stone-100">
+                          {c.wot_number || c.bop_id || c.reservation_id}
+                        </td>
+                        <td className="px-2.5 py-1.5 text-stone-700 dark:text-stone-300">
+                          {c.resource_id || "—"}
+                        </td>
+                        <td className="px-2.5 py-1.5 text-rose-800 dark:text-rose-300">
+                          {c.locked_start_wib || "?"} → {c.locked_end_wib || "?"}
+                        </td>
+                        <td className="px-2.5 py-1.5 text-stone-600 dark:text-stone-400">
+                          {c.proposed_start_wib ? `${c.proposed_start_wib} → ${c.proposed_end_wib || "?"}` : "Dropped / Rescheduled"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
         {scheduleV2 ? (
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs font-mono tabular-nums">
             <div className="p-3 rounded-xl bg-stone-50 dark:bg-stone-950 border border-stone-200 dark:border-stone-800">
@@ -2639,6 +2742,14 @@ export const ProductionSetupAndMaster: React.FC<ProductionSetupAndMasterProps> =
           </div>
         )}
       </div>
+
+      {/* OVERTIME WORK ORDERS (OWO) & 3-LAYER CAPACITY GOVERNANCE */}
+      <OvertimeWorkOrderPanel
+        projectId={projectId}
+        user={user}
+        stations={stations}
+        activeMachines={activeMachines}
+      />
       </div>
       )}
 

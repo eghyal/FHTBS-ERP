@@ -12,6 +12,8 @@ import {
   Search,
   Phone,
   Copy,
+  AlertTriangle,
+  ShieldAlert,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
@@ -55,6 +57,9 @@ interface AgingInvoice {
     | "LEGAL_PRE_NOTICE"
     | "CREDIT_HOLD_LEGAL"
     | "NONE";
+  dp_deducted?: number;
+  disputed_amount?: number;
+  dunning_blocked_reason?: string | null;
   payment_terms: string;
   created_at: string;
 }
@@ -67,6 +72,7 @@ export default function ReceivablesAging() {
   const [agingData, setAgingData] = useState<any>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedBucket, setSelectedBucket] = useState("ALL");
+  const [activeArTab, setActiveArTab] = useState<"COLLECTIBLE" | "QUARANTINED">("COLLECTIBLE");
   const [selectedInvoiceForDunning, setSelectedInvoiceForDunning] =
     useState<AgingInvoice | null>(null);
   const [customDunningMessage, setCustomDunningMessage] = useState("");
@@ -106,14 +112,33 @@ export default function ReceivablesAging() {
     setCustomDunningMessage(defaultMsg);
   };
 
-  const handleSendWhatsApp = () => {
+  const handleSendWhatsApp = async () => {
     if (!selectedInvoiceForDunning) return;
+    if (selectedInvoiceForDunning.dunning_blocked_reason) {
+      showToast(`Dunning blocked: ${selectedInvoiceForDunning.dunning_blocked_reason}`, "error");
+      return;
+    }
     const phone = selectedInvoiceForDunning.customer_phone?.replace(
       /[^0-9]/g,
       ""
     );
     if (!phone) {
       showToast("Customer contact number is not provided", "error");
+      return;
+    }
+    const remRes = await apiFetch(
+      "/api/finance/ar-reminders",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          invoice_id: selectedInvoiceForDunning.id,
+          channel: "WHATSAPP",
+        }),
+      },
+      user?.username,
+    );
+    if (!remRes.ok) {
+      showToast(remRes.error || "AR reminder blocked by server policy", "error");
       return;
     }
     const cleanPhone = phone.startsWith("0")
@@ -127,7 +152,7 @@ export default function ReceivablesAging() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    showToast("Opened WhatsApp Web for notice dispatch", "info");
+    showToast("Logged AR reminder & opened WhatsApp Web", "info");
     setSelectedInvoiceForDunning(null);
   };
 
@@ -136,19 +161,25 @@ export default function ReceivablesAging() {
     showToast("Notice message copied to clipboard", "success");
   };
 
-  const filteredInvoices: AgingInvoice[] = (agingData?.invoices || []).filter(
-    (inv: AgingInvoice) => {
-      const matchesBucket =
-        selectedBucket === "ALL" || inv.aging_bucket === selectedBucket;
-      const matchesSearch =
-        inv.ci_number.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (inv.customer_name || "")
-          .toLowerCase()
-          .includes(searchTerm.toLowerCase()) ||
-        (inv.dn_number || "").toLowerCase().includes(searchTerm.toLowerCase());
-      return matchesBucket && matchesSearch;
-    }
-  );
+  const filteredInvoices: AgingInvoice[] = (
+    activeArTab === "QUARANTINED"
+      ? agingData?.quarantined_invoices || []
+      : agingData?.invoices || []
+  ).filter((inv: AgingInvoice) => {
+    const matchesBucket =
+      activeArTab === "QUARANTINED" ||
+      selectedBucket === "ALL" ||
+      inv.aging_bucket === selectedBucket;
+    const matchesSearch =
+      inv.ci_number.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (inv.customer_name || "")
+        .toLowerCase()
+        .includes(searchTerm.toLowerCase()) ||
+      (inv.dn_number || "").toLowerCase().includes(searchTerm.toLowerCase());
+    return matchesBucket && matchesSearch;
+  });
+  const controlSummary = agingData?.control_summary || {};
+  const quarantinedList: AgingInvoice[] = agingData?.quarantined_invoices || [];
 
   const totalReceivables =
     (agingData?.buckets?.current || 0) +
@@ -189,8 +220,70 @@ export default function ReceivablesAging() {
         }
       />
 
+      {/* AR Control Tower KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="bg-white p-3.5 rounded-xl border border-stone-200 shadow-2xs">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
+            Delivered Not Billed
+          </div>
+          <div className="text-base font-mono font-bold text-stone-900 mt-1 tabular-nums">
+            {formatIDR(Number(controlSummary.delivered_not_billed_value || 0))}
+          </div>
+        </div>
+        <div className="bg-white p-3.5 rounded-xl border border-stone-200 shadow-2xs">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-amber-700">
+            Waiting Acceptance
+          </div>
+          <div className="text-base font-mono font-bold text-stone-900 mt-1 tabular-nums">
+            {formatIDR(Number(controlSummary.waiting_acceptance_value || 0))}
+          </div>
+        </div>
+        <div className="bg-white p-3.5 rounded-xl border border-stone-200 shadow-2xs">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+            Unapplied Cash
+          </div>
+          <div className="text-base font-mono font-bold text-stone-900 mt-1 tabular-nums">
+            {formatIDR(Number(controlSummary.unapplied_cash_amount || 0))}
+          </div>
+        </div>
+        <div className="bg-white p-3.5 rounded-xl border border-stone-200 shadow-2xs">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-rose-700">
+            Disputed AR
+          </div>
+          <div className="text-base font-mono font-bold text-stone-900 mt-1 tabular-nums">
+            {formatIDR(Number(controlSummary.disputed_amount || 0))}
+          </div>
+        </div>
+        <div className="bg-white p-3.5 rounded-xl border border-stone-200 shadow-2xs">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-stone-600">
+            Quarantined Legacy
+          </div>
+          <div className="text-base font-mono font-bold text-rose-700 mt-1 tabular-nums">
+            {Number(controlSummary.quarantined_legacy_count || quarantinedList.length || 0)} DN
+          </div>
+        </div>
+      </div>
+
       {/* Filter and Search Bar */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white p-4 rounded-xl border border-stone-200 shadow-xs">
+        <div className="flex items-center gap-2">
+          <Button
+            size="xs"
+            variant={activeArTab === "COLLECTIBLE" ? "primary" : "secondary"}
+            onClick={() => setActiveArTab("COLLECTIBLE")}
+          >
+            Collectible Aging ({(agingData?.invoices || []).length})
+          </Button>
+          <Button
+            size="xs"
+            variant={activeArTab === "QUARANTINED" ? "primary" : "secondary"}
+            onClick={() => setActiveArTab("QUARANTINED")}
+            leftIcon={<AlertTriangle className="w-3.5 h-3.5 text-rose-500" />}
+          >
+            Quarantined Legacy ({quarantinedList.length})
+          </Button>
+        </div>
+
         <div className="w-full sm:max-w-md">
           <Input
             type="text"
@@ -201,10 +294,11 @@ export default function ReceivablesAging() {
           />
         </div>
 
-        <div className="w-full sm:w-64">
+        <div className="w-full sm:w-56">
           <Select
             value={selectedBucket}
             onChange={(e) => setSelectedBucket(e.target.value)}
+            disabled={activeArTab === "QUARANTINED"}
           >
             <option value="ALL">All Aging Buckets</option>
             <option value="CURRENT">Current (Not Due)</option>
@@ -267,13 +361,27 @@ export default function ReceivablesAging() {
                     </div>
                   </TableCell>
                   <TableCell className="text-right font-mono text-stone-600 tabular-nums">
-                    {formatIDR(inv.grand_total)}
+                    <div>{formatIDR(inv.grand_total)}</div>
+                    {Number(inv.dp_deducted || 0) > 0 && (
+                      <div className="text-[10px] text-emerald-700 font-semibold">
+                        DP -{formatIDR(inv.dp_deducted)}
+                      </div>
+                    )}
                   </TableCell>
                   <TableCell className="text-right font-mono font-bold text-stone-900 tabular-nums">
-                    {formatIDR(inv.outstanding_amount)}
+                    <div>{formatIDR(inv.outstanding_amount)}</div>
+                    {Number(inv.disputed_amount || 0) > 0 && (
+                      <div className="text-[10px] text-rose-600 font-semibold">
+                        Disputed: {formatIDR(inv.disputed_amount)}
+                      </div>
+                    )}
                   </TableCell>
                   <TableCell className="text-center">
-                    {inv.days_overdue <= 0 ? (
+                    {inv.dunning_blocked_reason ? (
+                      <Badge variant="danger" size="sm">
+                        {inv.dunning_blocked_reason === "ACTIVE_DISPUTE" ? "Dispute Hold" : "Legacy Quarantine"}
+                      </Badge>
+                    ) : inv.days_overdue <= 0 ? (
                       <Badge variant="success" size="sm">
                         Current
                       </Badge>
@@ -287,14 +395,24 @@ export default function ReceivablesAging() {
                     )}
                   </TableCell>
                   <TableCell className="text-center">
-                    <Button
-                      size="xs"
-                      variant="secondary"
-                      onClick={() => openDunningModal(inv)}
-                      leftIcon={<MessageSquare className="w-3 h-3" />}
-                    >
-                      Send Notice
-                    </Button>
+                    {inv.dunning_blocked_reason ? (
+                      <span
+                        className="inline-flex items-center gap-1 text-[10px] font-mono font-bold text-rose-700 bg-rose-50 px-2 py-1 rounded border border-rose-200"
+                        title={`Dunning locked: ${inv.dunning_blocked_reason}`}
+                      >
+                        <ShieldAlert className="w-3 h-3" />
+                        Locked
+                      </span>
+                    ) : (
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        onClick={() => openDunningModal(inv)}
+                        leftIcon={<MessageSquare className="w-3 h-3" />}
+                      >
+                        Send Notice
+                      </Button>
+                    )}
                   </TableCell>
                 </TableRow>
               ))

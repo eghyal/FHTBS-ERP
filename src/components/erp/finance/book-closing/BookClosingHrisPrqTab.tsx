@@ -16,10 +16,14 @@ interface BookClosingHrisPrqTabProps {
   periodKey: string;
   prq: ClosingWorkspaceState["hris_prq_summary"];
   user?: any;
+  closingStatus?: string;
+  attendanceDbError?: string | null;
+  pendingOwoExecutions?: number;
 }
 
 export const BookClosingHrisPrqTab: React.FC<BookClosingHrisPrqTabProps> = React.memo(
-  ({ periodKey, prq }) => {
+  ({ periodKey, prq, closingStatus, attendanceDbError, pendingOwoExecutions = 0 }) => {
+    const isQuarantined = closingStatus === "QUARANTINED_INCOMPLETE" || Boolean(attendanceDbError);
     return (
       <div className="space-y-5">
         <div className="bg-white border border-stone-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-5">
@@ -28,9 +32,19 @@ export const BookClosingHrisPrqTab: React.FC<BookClosingHrisPrqTabProps> = React
               <h3 className="text-xs sm:text-sm font-bold text-stone-900">
                 Payroll &amp; GL Reconciliation ({periodKey})
               </h3>
+              {isQuarantined && (
+                <Badge variant="danger" size="sm" dot>
+                  QUARANTINED_INCOMPLETE
+                </Badge>
+              )}
               <Badge variant={prq.is_reconciled ? "success" : "warning"} size="sm" dot>
                 {prq.is_reconciled ? "RECONCILED" : "ACTION NEEDED"}
               </Badge>
+              {pendingOwoExecutions > 0 && (
+                <Badge variant="warning" size="sm">
+                  {pendingOwoExecutions} Pending OWO Verification
+                </Badge>
+              )}
             </div>
           </div>
 

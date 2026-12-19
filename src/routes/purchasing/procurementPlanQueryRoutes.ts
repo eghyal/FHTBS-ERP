@@ -42,6 +42,10 @@ import {
   syncPlanItemsSsotPricingAndAudit,
 } from "../../services/procurementPlanEngineService.ts";
 import { computeProjectPlanningInputHash } from "../../services/production/productionSchedulerV2.ts";
+import {
+  getShippableWotsForProject,
+  quarantineLegacyWaveDeliveries,
+} from "../../services/sales/deliveryManifestArService.ts";
 
 export function registerProcurementPlanQueryRoutes(purchasingRouter: Router) {
   ensureProcurementPlanSchema();
@@ -1213,11 +1217,15 @@ export function registerProcurementPlanQueryRoutes(purchasingRouter: Router) {
           return res.status(404).json({ error: "Procurement Plan not found" });
         }
 
+        quarantineLegacyWaveDeliveries();
+
         const waves = db
           .prepare(
             `SELECT w.*,
                     fgr.fgr_number as live_fgr_number, fgr.quantity as fgr_qty, fgr.status as fgr_status, fgr.created_at as fgr_created_at,
                     dn.dn_number as live_dn_number, dn.status as dn_status, dn.delivered_at as dn_delivered_at, dn.invoiced_at as dn_invoiced_at,
+                    COALESCE(dn.is_legacy_quarantined, 0) as dn_is_legacy_quarantined,
+                    dn.legacy_audit_status as dn_legacy_audit_status,
                     ci.ci_number as live_ci_number, ci.amount as ci_amount, ci.grand_total as ci_grand_total, ci.status as ci_status, ci.billing_mode as ci_billing_mode
              FROM procurement_plan_waves w
              LEFT JOIN finish_good_records fgr ON w.fgr_id = fgr.id
@@ -1248,18 +1256,22 @@ export function registerProcurementPlanQueryRoutes(purchasingRouter: Router) {
           )
           .all(plan.project_id) as any[];
 
+        let shippableWots: any[] = [];
+        try {
+          shippableWots = getShippableWotsForProject(plan.project_id);
+        } catch {
+          shippableWots = [];
+        }
+
         const totalWaves = Math.max(1, waves.length);
-        const contractValue =
-          Number(plan.project_contract_value || 0) > 0
-            ? Number(plan.project_contract_value)
-            : Number(plan.total_estimated_budget || 0) * 1.45;
+        const contractValue = Number(plan.project_contract_value || 0);
 
         const enrichedWaves = waves.map((w, idx) => {
           const batchRatio =
             Number(w.wot_batch_ratio || 0) > 0
               ? Number(w.wot_batch_ratio)
               : 1 / totalWaves;
-          const waveContractShare = Math.round(contractValue * batchRatio);
+          const waveContractShare = contractValue > 0 ? Math.round(contractValue * batchRatio) : 0;
           const fgLotQty =
             Number(w.target_fg_lot_qty) > 0
               ? Number(w.target_fg_lot_qty)
@@ -1277,7 +1289,6 @@ export function registerProcurementPlanQueryRoutes(purchasingRouter: Router) {
               3,
             );
 
-          // Determine current stage in the 4-step Partial Delivery chain
           let stage: "MATERIAL_WAVE" | "FG_RELEASED" | "DO_DELIVERED" | "INVOICED" =
             "MATERIAL_WAVE";
           if (w.linked_ci_id || w.live_ci_number) {
@@ -1304,6 +1315,7 @@ export function registerProcurementPlanQueryRoutes(purchasingRouter: Router) {
             estimated_material_cost: Number(w.estimated_cost || 0),
             estimated_billing_value: waveContractShare,
             stage,
+            fg_delivery_status: w.fg_delivery_status || "SCHEDULED",
             fgr_id: w.fgr_id || null,
             fgr_number: w.live_fgr_number || w.fgr_number || null,
             fgr_qty: Number(w.fgr_qty || fgLotQty),
@@ -1313,6 +1325,8 @@ export function registerProcurementPlanQueryRoutes(purchasingRouter: Router) {
             linked_dn_number: w.live_dn_number || w.linked_dn_number || null,
             dn_status: w.dn_status || null,
             dn_delivered_at: w.dn_delivered_at || null,
+            dn_is_legacy_quarantined: Boolean(w.dn_is_legacy_quarantined),
+            dn_legacy_audit_status: w.dn_legacy_audit_status || null,
             linked_ci_id: w.linked_ci_id || null,
             linked_ci_number: w.live_ci_number || w.linked_ci_number || null,
             ci_amount: Number(w.ci_grand_total || w.ci_amount || 0),
@@ -1329,8 +1343,13 @@ export function registerProcurementPlanQueryRoutes(purchasingRouter: Router) {
           ).length,
           invoiced_waves: enrichedWaves.filter((w) => w.stage === "INVOICED").length,
           ready_for_consolidated_invoice_count: enrichedWaves.filter(
-            (w) => w.stage === "DO_DELIVERED" && !w.linked_ci_id,
+            (w) =>
+              w.stage === "DO_DELIVERED" &&
+              !w.linked_ci_id &&
+              !w.dn_is_legacy_quarantined &&
+              ["IN_DELIVERY", "DELIVERED", "PARTIAL_ACCEPTED"].includes(String(w.dn_status || "").toUpperCase()),
           ).length,
+          legacy_quarantined_count: enrichedWaves.filter((w) => w.dn_is_legacy_quarantined).length,
           total_fg_units_planned: enrichedWaves.reduce(
             (s, w) => s + Number(w.target_fg_lot_qty || 0),
             0,
@@ -1341,7 +1360,7 @@ export function registerProcurementPlanQueryRoutes(purchasingRouter: Router) {
           total_project_contract_value: contractValue,
           total_invoiced_value: enrichedWaves
             .filter((w) => w.stage === "INVOICED")
-            .reduce((s, w) => s + Number(w.estimated_billing_value || 0), 0),
+            .reduce((s, w) => s + Number(w.ci_amount || w.estimated_billing_value || 0), 0),
         };
 
         res.json({
@@ -1349,13 +1368,14 @@ export function registerProcurementPlanQueryRoutes(purchasingRouter: Router) {
           plan_code: plan.plan_code,
           project_id: plan.project_id,
           project_name: plan.project_name || plan.project_title || plan.project_id,
-          customer_id: plan.customer_id || "CUST-DEFAULT",
-          customer_name: plan.customer_name || "Project Customer",
+          customer_id: plan.customer_id || null,
+          customer_name: plan.customer_name || "Unassigned Customer",
           spk_number: plan.spk_number || null,
           master_pr_id: plan.master_pr_id || null,
           master_pr_number: plan.master_pr_number || null,
           wot_header: wotHeader || null,
           wot_lots: wotLots,
+          shippable_wots: shippableWots,
           summary,
           waves: enrichedWaves,
         });

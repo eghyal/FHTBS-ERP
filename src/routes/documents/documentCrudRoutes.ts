@@ -313,7 +313,10 @@ documentCrudRouter.get("/api/workspace-documents/mail-merge-sources", (req, res)
           .prepare(
             `SELECT id, name, spk_number, customer, due_date, status, urgency
              FROM projects
-             WHERE deleted_at IS NULL AND (? = '' OR name LIKE ? OR COALESCE(spk_number,'') LIKE ? OR COALESCE(customer,'') LIKE ?)
+             WHERE deleted_at IS NULL
+               AND archived_at IS NULL
+               AND COALESCE(status, '') != 'CANCELLED'
+               AND (? = '' OR name LIKE ? OR COALESCE(spk_number,'') LIKE ? OR COALESCE(customer,'') LIKE ?)
              ORDER BY created_at DESC LIMIT ?`
           )
           .all(qRaw, qLike, qLike, qLike, limit) as any[];

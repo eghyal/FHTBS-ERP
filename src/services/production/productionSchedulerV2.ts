@@ -120,13 +120,27 @@ function safeJsonArray(val: unknown): string[] {
   return [];
 }
 
+export class SchedulerV2Error extends Error {
+  status: number;
+  code: string;
+  details?: Record<string, unknown>;
+  constructor(status: number, code: string, message: string, details?: Record<string, unknown>) {
+    super(message);
+    this.name = "SchedulerV2Error";
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
 /**
- * Computes a deterministic SHA-256 hash over a project's live engineering/supply inputs:
- * project qty/lot/shift/start_date, BOMs, BOP steps & edges, active machine NDPs, and open POs.
- * Used for both Scheduler V2 convergence tracking and Procurement Plan optimistic locking.
+ * Computes a deterministic SHA-256 hash over a project's live engineering/supply/capacity inputs:
+ * project qty/lot/shift/start_date, BOMs, supplier lead times & MOQs, inventory & floor stock,
+ * BOP steps & edges, active machine NDPs & broken machines, committed OWO overtime, and
+ * cross-project active/frozen resource reservations.
  */
-export function computeProjectPlanningInputHash(projectId: string): string {
-  const proj = db
+export function computeProjectPlanningInputHash(projectId: string, database: any = db): string {
+  const proj = database
     .prepare(
       `SELECT id, qty, lot_size, shift_hours, factory_factor, start_date, due_date, planned_completion_date, bom_status, bop_status
        FROM projects WHERE id = ? OR spk_number = ? LIMIT 1`,
@@ -135,34 +149,44 @@ export function computeProjectPlanningInputHash(projectId: string): string {
 
   const actualProjectId = proj?.id || projectId;
 
-  const boms = db
+  const boms = database
     .prepare(
-      `SELECT id, item_id, required_qty, COALESCE(reference, '') as bom_ref FROM boms WHERE project_id = ? ORDER BY id ASC`,
+      `SELECT b.id, b.item_id, b.required_qty, b.bop_process_id, COALESCE(b.reference, '') as bom_ref,
+              COALESCE(i.lead_time_days, 4) as item_lt, COALESCE(i.moq, 1) as item_moq,
+              COALESCE(i.order_multiple, 1) as item_mult
+       FROM boms b
+       LEFT JOIN items i ON i.id = b.item_id
+       WHERE b.project_id = ?
+       ORDER BY b.id ASC`,
     )
     .all(actualProjectId) as any[];
 
-  const bops = db
+  const bops = database
     .prepare(
-      `SELECT id, process_name, step_sequence, node_type, station_id, assigned_machine_id, machine_id,
-              cycle_time_minutes, setup_time_minutes, teardown_time_minutes, predecessor_ids, transfer_mode, bom_allocations
-       FROM bill_of_processes
-       WHERE project_id = ?
-       ORDER BY step_sequence ASC, id ASC`,
+      `SELECT b.id, b.process_name, b.step_sequence, b.node_type, b.station_id, b.assigned_machine_id, b.machine_id,
+              b.cycle_time_minutes, b.setup_time_minutes, b.teardown_time_minutes, b.predecessor_ids,
+              b.transfer_mode, b.bom_allocations,
+              m.operational_status as machine_op_status, m.machine_status as machine_hw_status
+       FROM bill_of_processes b
+       LEFT JOIN items m ON m.id = COALESCE(b.assigned_machine_id, b.machine_id)
+       WHERE b.project_id = ?
+       ORDER BY b.step_sequence ASC, b.id ASC`,
     )
     .all(actualProjectId) as any[];
 
-  const edges = db
+  const edges = database
     .prepare(
       `SELECT COALESCE(from_bop_id, from_step_id) as from_bop_id,
               COALESCE(to_bop_id, to_step_id) as to_bop_id,
-              edge_kind, transfer_mode, fixed_batch_qty, recipe_numerator, recipe_denominator
+              edge_kind, COALESCE(dependency_mode, 'CONSUMPTIVE') as dependency_mode,
+              transfer_mode, fixed_batch_qty, recipe_numerator, recipe_denominator
        FROM bop_dependency_edges
        WHERE project_id = ?
        ORDER BY from_bop_id ASC, to_bop_id ASC`,
     )
     .all(actualProjectId) as any[];
 
-  const openPos = db
+  const openPos = database
     .prepare(
       `SELECT po.id, po.status, po.expected_date, pri.item_id, pri.qty
        FROM pr_items pri
@@ -174,12 +198,81 @@ export function computeProjectPlanningInputHash(projectId: string): string {
     )
     .all(actualProjectId) as any[];
 
+  const itemIds = Array.from(new Set(boms.map((b) => String(b.item_id)).filter(Boolean)));
+  const stockSignals =
+    itemIds.length > 0
+      ? (database
+          .prepare(
+            `SELECT i.item_id, COALESCE(SUM(i.free_stock), 0) as free_stock, COALESCE(MAX(i.min_stock), 0) as min_stock
+             FROM inventory i
+             WHERE i.item_id IN (${itemIds.map(() => "?").join(",")})
+             GROUP BY i.item_id
+             ORDER BY i.item_id ASC`,
+          )
+          .all(...itemIds) as any[])
+      : [];
+
+  const supplierLeadTimes =
+    itemIds.length > 0
+      ? (database
+          .prepare(
+            `SELECT isp.item_id, isp.supplier_id, COALESCE(isp.lead_time_days, s.lead_time_days, 4) as lt,
+                    COALESCE(isp.moq, 1) as moq, COALESCE(isp.order_multiple, 1) as mult
+             FROM item_supplier_prices isp
+             LEFT JOIN suppliers s ON isp.supplier_id = s.id
+             WHERE isp.item_id IN (${itemIds.map(() => "?").join(",")})
+             ORDER BY isp.item_id ASC, isp.supplier_id ASC`,
+          )
+          .all(...itemIds) as any[])
+      : [];
+
+  const activeNdps = database
+    .prepare(
+      `SELECT id, machine_id, affected_machine_id, estimated_down_hours, status
+       FROM notice_to_down_processes
+       WHERE status IN ('ACTIVE', 'BLOCKED_PENDING_PROCUREMENT')
+       ORDER BY id ASC`,
+    )
+    .all() as any[];
+
+  let committedOt: any[] = [];
+  try {
+    committedOt = database
+      .prepare(
+        `SELECT o.id, o.revision, o.total_man_hours, o.total_machine_hours,
+                a.shift_date, a.start_time_wib, a.end_time_wib, a.planned_minutes, a.workday_pattern
+         FROM overtime_orders o
+         JOIN overtime_assignments a ON a.order_id = o.id
+         WHERE o.status = 'COMMITTED'
+           AND a.assignment_status IN ('ACCEPTED', 'CONFIRMED')
+           AND o.project_id = ?
+         ORDER BY a.shift_date ASC, o.id ASC, a.id ASC`,
+      )
+      .all(actualProjectId) as any[];
+  } catch {
+    committedOt = [];
+  }
+
+  const otherReservations = database
+    .prepare(
+      `SELECT resource_id, start_epoch_min, end_epoch_min, status, is_frozen
+       FROM resource_reservations
+       WHERE project_id != ? AND status IN ('PLANNED', 'FROZEN', 'ACTIVE')
+       ORDER BY resource_id ASC, start_epoch_min ASC`,
+    )
+    .all(actualProjectId) as any[];
+
   const payload = {
     project: proj || { id: actualProjectId },
     boms,
     bops,
     edges,
     openPos,
+    stockSignals,
+    supplierLeadTimes,
+    activeNdps,
+    committedOt,
+    otherReservations,
   };
 
   return crypto
@@ -299,9 +392,18 @@ export function runFiniteCapacitySchedulerV2(params: {
     (s) => String(s.node_type || "").toUpperCase() === "PRODUCT",
   );
 
-  // If no explicit PROCESS steps exist, fall back to stations so scheduler still produces a deterministic timeline
+  const isCommitMode = params.persistMode === "COMMITTED";
+
+  // In COMMITTED mode, refuse synthetic fallback routing or unconfigured cycle times
   let stepsToSchedule = processStepsRaw;
   if (stepsToSchedule.length === 0) {
+    if (isCommitMode) {
+      throw new SchedulerV2Error(
+        400,
+        "NO_PROCESS_STEPS_CONFIGURED",
+        `Cannot commit Master Production Plan for '${actualProjectId}': no Bill of Processes steps configured.`,
+      );
+    }
     const stations = db
       .prepare("SELECT * FROM stations ORDER BY station_sequence ASC")
       .all() as any[];
@@ -324,6 +426,27 @@ export function runFiniteCapacitySchedulerV2(params: {
         bypass_multi_station: 0,
       }),
     );
+  }
+
+  if (isCommitMode) {
+    if (!syncedEdges.dag.valid) {
+      throw new SchedulerV2Error(
+        400,
+        "INVALID_BOP_DAG",
+        `Cannot commit Master Production Plan: BOP dependency graph contains cycles or missing predecessors.`,
+      );
+    }
+    const invalidTimingSteps = stepsToSchedule.filter(
+      (s) => s.cycle_time_minutes === null || s.cycle_time_minutes === undefined || Number(s.cycle_time_minutes) <= 0,
+    );
+    if (invalidTimingSteps.length > 0) {
+      throw new SchedulerV2Error(
+        400,
+        "MISSING_STANDARD_CYCLE_TIME",
+        `Cannot commit Master Production Plan: process step(s) missing valid cycle_time_minutes: ${invalidTimingSteps.map((s) => s.process_name || s.id).join(", ")}.`,
+        { stepIds: invalidTimingSteps.map((s) => s.id) },
+      );
+    }
   }
 
   // Topological sort of process steps
@@ -467,14 +590,49 @@ export function runFiniteCapacitySchedulerV2(params: {
     }
   }
 
-  // Fallback: if project has BOM items not yet mapped to any process, assign to root process so scheduler tracks material delays
+  // Honor explicit boms.bop_process_id POU mappings first, then verify multi-step mapping in COMMITTED mode
   const assignedItemIds = new Set<string>();
   for (const list of itemReqsByProcessId.values()) {
     for (const req of list) assignedItemIds.add(req.itemId);
   }
+  const processStepIds = new Set(processOrder.map((p) => String(p.id)));
+  const unmappedBoms: any[] = [];
+  for (const b of projectBoms) {
+    if (assignedItemIds.has(String(b.item_id))) continue;
+    const explicitProcId = b.bop_process_id && processStepIds.has(String(b.bop_process_id))
+      ? String(b.bop_process_id)
+      : null;
+    if (explicitProcId) {
+      const meta = supMetaByItemId.get(String(b.item_id));
+      addReqToProcess(explicitProcId, {
+        itemId: String(b.item_id),
+        itemCode: b.item_code || String(b.item_id),
+        itemName: b.item_name || "Material",
+        uom: b.uom || "PCS",
+        totalQtyForProject: Math.max(0, Number(b.required_qty || b.qty || 1) * totalOrderQty),
+        leadTimeDays: meta?.leadTimeDays || 4,
+        moqQty: meta?.moq || 1,
+        orderMultipleQty: meta?.orderMultiple || 1,
+        supplierId: meta?.supplierId || null,
+        supplierName: meta?.supplierName || "Preferred Supplier",
+      });
+      assignedItemIds.add(String(b.item_id));
+    } else {
+      unmappedBoms.push(b);
+    }
+  }
+
+  if (unmappedBoms.length > 0 && isCommitMode && processOrder.length > 1) {
+    throw new SchedulerV2Error(
+      400,
+      "UNMAPPED_BOM_POU_ERROR",
+      `Cannot commit Master Production Plan: ${unmappedBoms.length} BOM item(s) lack Point-of-Use (bop_process_id / bom_allocations) mapping across multi-step routing: ${unmappedBoms.map((b) => b.item_code || b.item_id).join(", ")}.`,
+      { unmappedItemIds: unmappedBoms.map((b) => b.item_id) },
+    );
+  }
+
   if (processOrder[0]) {
-    for (const b of projectBoms) {
-      if (assignedItemIds.has(String(b.item_id))) continue;
+    for (const b of unmappedBoms) {
       const meta = supMetaByItemId.get(String(b.item_id));
       addReqToProcess(String(processOrder[0].id), {
         itemId: String(b.item_id),
@@ -644,10 +802,19 @@ export function runFiniteCapacitySchedulerV2(params: {
         mCount > 1 ? Math.max(1, Number(step.machine_efficiency_multiplier || 1.5)) : 1;
       const compoundDivisor = mCount > 1 ? Math.pow(speedMult, mCount - 1) : 1;
 
-      const baseCt = Math.max(1, Number(step.cycle_time_minutes || 20));
+      const baseCt = Math.max(
+        1,
+        Number(step.cycle_time_minutes !== null && step.cycle_time_minutes !== undefined ? step.cycle_time_minutes : 20),
+      );
       const effectiveUnitMin = baseCt / (compoundDivisor * ffRatio);
-      const stepSetupMin = Math.max(0, Number(step.setup_time_minutes || 15));
-      const stepTeardownMin = Math.max(0, Number(step.teardown_time_minutes || 10));
+      const stepSetupMin = Math.max(
+        0,
+        Number(step.setup_time_minutes !== null && step.setup_time_minutes !== undefined ? step.setup_time_minutes : 0),
+      );
+      const stepTeardownMin = Math.max(
+        0,
+        Number(step.teardown_time_minutes !== null && step.teardown_time_minutes !== undefined ? step.teardown_time_minutes : 0),
+      );
 
       const stepItems = itemReqsByProcessId.get(stepId) || [];
 
@@ -860,7 +1027,7 @@ export function runFiniteCapacitySchedulerV2(params: {
     let pushedAnyMaterial = false;
 
     for (const p of proposals) {
-      if (p.delayWorkingDays > 0 && p.orderedQty > 0) {
+      if (p.delayWorkingDays > 0) {
         delayedItems.push({
           item_id: p.itemId,
           item_code: p.itemCode,
@@ -916,6 +1083,14 @@ export function runFiniteCapacitySchedulerV2(params: {
   const inputHash = computeProjectPlanningInputHash(actualProjectId);
 
   const persistMode = params.persistMode || "NONE";
+  if (persistMode === "COMMITTED" && !converged) {
+    throw new SchedulerV2Error(
+      409,
+      "SCHEDULER_DID_NOT_CONVERGE",
+      `Master Production Plan did not converge within ${iterationsRun} material-feedback iterations; resolve material bottlenecks before committing.`,
+      { delayedItems: latestDelayedItems },
+    );
+  }
   const resultStatus: "SIMULATED" | "COMMITTED" =
     persistMode === "COMMITTED" ? "COMMITTED" : "SIMULATED";
 
@@ -964,14 +1139,76 @@ export function persistScheduleVersionV2(
     actor: string;
     anchorStartDate: string;
     cal: FactoryShiftCalendar;
+    allowFrozenOverride?: boolean;
+    lockWindowHours?: number;
   },
 ) {
   const anchorEpochMin = Math.floor(
     Date.parse(`${options.anchorStartDate}T08:00:00+07:00`) / 60000,
   );
+  const lockWindowHours = Math.max(1, Number(options.lockWindowHours ?? 48));
+  const nowEpochMin = Math.floor(Date.now() / 60000);
+  const lockHorizonEpochMin = nowEpochMin + lockWindowHours * 60;
 
   db.transaction(() => {
     if (options.commit) {
+      // Guard frozen / active / within-48h locked commitments against silent shifts
+      if (!options.allowFrozenOverride) {
+        const lockedReservations = db
+          .prepare(
+            `SELECT id, resource_id, bop_id, wot_number, start_wib, end_wib,
+                    start_epoch_min, end_epoch_min, is_frozen, status
+             FROM resource_reservations
+             WHERE project_id = ?
+               AND status IN ('PLANNED', 'FROZEN', 'ACTIVE')
+               AND (
+                 status IN ('FROZEN', 'ACTIVE')
+                 OR COALESCE(is_frozen, 0) = 1
+                 OR start_epoch_min <= ?
+               )`,
+          )
+          .all(sim.project_id, lockHorizonEpochMin) as any[];
+
+        const newOpByKey = new Map(
+          sim.operations.map((o) => [`${o.bop_id}::${o.wot_number}`, o]),
+        );
+        const conflicts: any[] = [];
+        for (const r of lockedReservations) {
+          const match = newOpByKey.get(`${r.bop_id}::${r.wot_number}`);
+          const newStartMin = match
+            ? Math.floor(Date.parse(match.planned_start_wib) / 60000)
+            : null;
+          const newEndMin = match
+            ? Math.floor(Date.parse(match.planned_end_wib) / 60000)
+            : null;
+          const shifted =
+            !match ||
+            String(match.machine_id || "") !== String(r.resource_id || "") ||
+            newStartMin !== Number(r.start_epoch_min) ||
+            newEndMin !== Number(r.end_epoch_min);
+          if (shifted) {
+            conflicts.push({
+              reservation_id: r.id,
+              bop_id: r.bop_id,
+              wot_number: r.wot_number,
+              resource_id: r.resource_id,
+              locked_start_wib: r.start_wib,
+              locked_end_wib: r.end_wib,
+              proposed_start_wib: match?.planned_start_wib || null,
+              proposed_end_wib: match?.planned_end_wib || null,
+            });
+          }
+        }
+        if (conflicts.length > 0) {
+          throw new SchedulerV2Error(
+            409,
+            "FROZEN_COMMITMENT_CONFLICT",
+            `Cannot silently shift ${conflicts.length} frozen or within-${lockWindowHours}h locked machine reservation(s). Create an approved Urgent OWO or schedule revision override instead.`,
+            { conflicts, lockWindowHours },
+          );
+        }
+      }
+
       db.prepare(
         `UPDATE manufacturing_plan_versions
          SET status = 'SUPERSEDED', is_frozen = 0
@@ -1032,8 +1269,8 @@ export function persistScheduleVersionV2(
       `INSERT INTO resource_reservations (
          id, plan_version_id, project_id, resource_type, resource_id,
          bop_id, wot_number, execution_id, start_wib, end_wib,
-         start_epoch_min, end_epoch_min, status
-       ) VALUES (?, ?, ?, 'MACHINE', ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+         start_epoch_min, end_epoch_min, is_frozen, locked_at, status
+       ) VALUES (?, ?, ?, 'MACHINE', ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
     );
 
     for (const op of sim.operations) {
@@ -1063,8 +1300,11 @@ export function persistScheduleVersionV2(
       );
 
       if (options.commit && op.machine_id) {
-        const startEpochMin = Math.floor(Date.parse(op.planned_start_wib) / 60000);
-        const endEpochMin = Math.floor(Date.parse(op.planned_end_wib) / 60000);
+        const parsedStart = Math.floor(Date.parse(op.planned_start_wib) / 60000);
+        const parsedEnd = Math.floor(Date.parse(op.planned_end_wib) / 60000);
+        const startEpochMin = Number.isFinite(parsedStart) ? parsedStart : anchorEpochMin + op.start_min;
+        const endEpochMin = Number.isFinite(parsedEnd) ? parsedEnd : anchorEpochMin + op.end_min;
+        const withinLockWindow = startEpochMin <= lockHorizonEpochMin ? 1 : 0;
         insertResv.run(
           `RESV-${sim.plan_version_id}-${op.bop_id}-${op.wot_sequence}`,
           sim.plan_version_id,
@@ -1074,9 +1314,11 @@ export function persistScheduleVersionV2(
           op.wot_number,
           op.planned_start_wib,
           op.planned_end_wib,
-          Number.isFinite(startEpochMin) ? startEpochMin : anchorEpochMin + op.start_min,
-          Number.isFinite(endEpochMin) ? endEpochMin : anchorEpochMin + op.end_min,
-          "PLANNED",
+          startEpochMin,
+          endEpochMin,
+          withinLockWindow,
+          withinLockWindow ? new Date().toISOString() : null,
+          withinLockWindow ? "FROZEN" : "PLANNED",
         );
       }
     }

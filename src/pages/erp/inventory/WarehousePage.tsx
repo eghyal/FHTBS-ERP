@@ -119,6 +119,7 @@ export default function Warehouse() {
   const {
     inventory: localInventory,
     isLoading,
+    removeLocalInventoryItem,
     refreshCloud,
   } = useInventoryLocal(user);
   const inventory = (localInventory || []) as unknown as WarehouseInventoryItem[];
@@ -785,8 +786,14 @@ export default function Warehouse() {
               { method: "DELETE" },
               user?.username
             );
-            if (res.ok) {
-              showToast(`Item ${itemCode} deleted successfully`, "success");
+            if (res.ok || res.status === 404) {
+              await removeLocalInventoryItem(id);
+              showToast(
+                res.status === 404
+                  ? `Removed stale item ${itemCode} from local cache`
+                  : `Item ${itemCode} deleted successfully`,
+                "success",
+              );
               fetchInventory();
             } else {
               showToast(res.error || "Failed to delete item", "error");
@@ -799,7 +806,7 @@ export default function Warehouse() {
         },
       });
     },
-    [fetchInventory, showToast, user?.username]
+    [fetchInventory, removeLocalInventoryItem, showToast, user?.username]
   );
 
   const handleOpenEditItem = useCallback((item: WarehouseInventoryItem) => {

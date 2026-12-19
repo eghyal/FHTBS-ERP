@@ -2,6 +2,7 @@ import { apiFetch } from "@/utils/api";
 import React, { useState, useEffect, useMemo } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
+import { clearAllLocalErpCaches } from "@/services/localOfflineDbService";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Loader } from "@/components/shared/Loader";
 import { ConfirmModal } from "@/components/shared/ConfirmModal";
@@ -794,11 +795,22 @@ export default function ManageAccounts() {
                       );
 
                       if (resFactory.ok && resHr.ok) {
+                        await clearAllLocalErpCaches({
+                          clearDrafts: true,
+                          clearNotifications: true,
+                        });
+                        const nextEpoch = (resFactory.data as any)?.dbResetEpoch;
+                        if (nextEpoch !== undefined && nextEpoch !== null) {
+                          localStorage.setItem(
+                            "erp_db_reset_epoch",
+                            String(nextEpoch),
+                          );
+                        }
                         showToast(
                           "Full Factory reset successful. System is now clean.",
                           "success",
                         );
-                        setTimeout(() => window.location.reload(), 2000);
+                        setTimeout(() => window.location.reload(), 1200);
                       } else {
                         showToast(
                           resFactory.error ||

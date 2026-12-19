@@ -73,6 +73,23 @@ export function isDiscreteUom(uom?: string | null): boolean {
   return DISCRETE_UOMS.has(normalizeUom(uom));
 }
 
+export function assertValidUomQty(
+  qty: number,
+  uom?: string | null,
+  fieldLabel = "quantity",
+): number {
+  if (!Number.isFinite(qty) || qty <= 0) {
+    throw new Error(`Invalid ${fieldLabel}: ${qty}`);
+  }
+  const norm = normalizeUom(uom);
+  if (isDiscreteUom(norm) && Math.abs(qty - Math.round(qty)) > 1e-6) {
+    throw new Error(
+      `DISCRETE_UOM_FRACTIONAL_ERROR: Discrete UOM '${norm}' requires an integer ${fieldLabel}, received ${qty}.`,
+    );
+  }
+  return isDiscreteUom(norm) ? Math.round(qty) : qty;
+}
+
 export function getUomScale(uom?: string | null): number {
   const norm = normalizeUom(uom);
   return UOM_SCALE_MAP[norm] ?? 1000;

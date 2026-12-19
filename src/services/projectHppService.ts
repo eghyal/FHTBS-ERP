@@ -106,19 +106,79 @@ export function calculateProjectLaborCost(
   let totalRegularCost = 0;
   let totalOvertimeCost = 0;
 
-  // 1. Fetch attendance records directly linked to this project (from attendance_db shard)
+  const countedOtByEmpDate = new Set<string>();
+  const countedRegByEmpDate = new Set<string>();
+
+  // 0. Prefer verified payable OWO executions for OT (single canonical OT source when OWO exists)
+  try {
+    const owoExecs = db
+      .prepare(
+        `SELECT e.id, e.employee_username, e.shift_date, e.verified_payable_minutes,
+                a.day_classification, a.workday_pattern,
+                u.name as employee_name, u.role as employee_role,
+                COALESCE(s.basic_salary, 0) as basic_salary, COALESCE(s.allowances, 0) as allowances,
+                COALESCE(pm.hourly_rate, 45000) as pm_rate
+         FROM overtime_executions e
+         LEFT JOIN overtime_assignments a ON a.id = e.assignment_id
+         LEFT JOIN users u ON LOWER(u.username) = LOWER(e.employee_username)
+         LEFT JOIN hr_salaries s ON LOWER(s.employee_username) = LOWER(e.employee_username)
+         LEFT JOIN production_manpower pm ON LOWER(pm.user_username) = LOWER(e.employee_username)
+         WHERE e.project_id = ? AND e.status = 'VERIFIED_PAYABLE' AND e.verified_payable_minutes > 0`,
+      )
+      .all(projectId) as any[];
+
+    for (const ex of owoExecs) {
+      const unameLower = String(ex.employee_username || "").toLowerCase();
+      const key = `${unameLower}::${ex.shift_date}`;
+      const monthlyWage =
+        Number(ex.basic_salary || 0) + Number(ex.allowances || 0) > 0
+          ? Number(ex.basic_salary || 0) + Number(ex.allowances || 0)
+          : Number(ex.pm_rate || 45000) * 173;
+      const otHrs = Number((Number(ex.verified_payable_minutes || 0) / 60).toFixed(2));
+      const otCalc = calculateTieredOvertimePay(
+        monthlyWage,
+        0,
+        otHrs,
+        ex.day_classification || "REGULAR_WORKDAY",
+        ex.workday_pattern || "FIVE_DAY",
+      );
+      overtimeSchedulesCost += otCalc.totalPay;
+      totalOvertimeHours += otHrs;
+      totalOvertimeCost += otCalc.totalPay;
+      countedOtByEmpDate.add(key);
+
+      entries.push({
+        type: "OVERTIME_SCHEDULE",
+        sourceId: ex.id,
+        personName: ex.employee_name || ex.employee_username,
+        username: ex.employee_username,
+        role: ex.employee_role || "Production Operator",
+        date: ex.shift_date,
+        hours: 0,
+        overtimeHours: otHrs,
+        hourlyRate: otCalc.hourlyRate,
+        cost: otCalc.totalPay,
+        status: "VERIFIED_PAYABLE",
+      });
+    }
+  } catch {
+    // non-blocking
+  }
+
+  // 1. Fetch attendance records directly linked to this project (never double-count OT already captured via OWO!)
   try {
     const attendances = db
       .prepare(
         `
       SELECT 
         a.id, a.employee_username, a.date, a.shift, a.work_hours, a.overtime_hours, 
-        a.overtime_status, a.hourly_rate, a.labor_cost,
+        a.overtime_status, a.hourly_rate, a.labor_cost, a.clock_out,
         u.name as employee_name, u.role as employee_role,
+        COALESCE(u.workday_pattern, 'FIVE_DAY') as workday_pattern,
         pm.hourly_rate as pm_rate
       FROM attendance_db.hr_attendances a
-      LEFT JOIN users u ON a.employee_username = u.username
-      LEFT JOIN production_manpower pm ON pm.user_username = a.employee_username
+      LEFT JOIN users u ON LOWER(a.employee_username) = LOWER(u.username)
+      LEFT JOIN production_manpower pm ON LOWER(pm.user_username) = LOWER(a.employee_username)
       WHERE a.project_id = ?
       ORDER BY a.date DESC
     `,
@@ -126,21 +186,34 @@ export function calculateProjectLaborCost(
       .all(projectId) as any[];
 
     for (const att of attendances) {
+      const unameLower = String(att.employee_username || "").toLowerCase();
+      const key = `${unameLower}::${att.date}`;
       const rate = Number(att.hourly_rate) || Number(att.pm_rate) || 45000;
-      const workHrs = Number(att.work_hours) || 8;
-      const otHrs = Number(att.overtime_hours) || 0;
-      const regHrs = Math.max(0, workHrs - otHrs);
+      const workHrs = att.work_hours !== null && att.work_hours !== undefined ? Number(att.work_hours) : 0;
+      const rawOtHrs = att.overtime_status === "REJECTED" ? 0 : Number(att.overtime_hours || 0);
+      const regHrs = Math.max(0, workHrs - rawOtHrs);
 
-      const regCost = regHrs * rate;
-      const otCalc = calculateTieredOvertimePay(rate * 173, 0, otHrs);
-      const otCost = otCalc.totalPay > 0 ? otCalc.totalPay : Math.round(otHrs * rate * 1.5);
-      const totalCost = Number(att.labor_cost) > 0 ? Number(att.labor_cost) : regCost + otCost;
+      // Avoid double counting if OWO verified execution already recorded OT for (employee, date)
+      const otHrsToCount = countedOtByEmpDate.has(key) ? 0 : rawOtHrs;
+      if (otHrsToCount > 0) countedOtByEmpDate.add(key);
+
+      const regCost = Math.round(regHrs * rate);
+      const otCalc = calculateTieredOvertimePay(
+        rate * 173,
+        0,
+        otHrsToCount,
+        "REGULAR_WORKDAY",
+        att.workday_pattern === "SIX_DAY" ? "SIX_DAY" : "FIVE_DAY",
+      );
+      const otCost = otCalc.totalPay;
+      const totalCost = regCost + otCost;
 
       attendanceLaborCost += totalCost;
       totalRegularHours += regHrs;
-      totalOvertimeHours += otHrs;
+      totalOvertimeHours += otHrsToCount;
       totalRegularCost += regCost;
       totalOvertimeCost += otCost;
+      countedRegByEmpDate.add(key);
 
       entries.push({
         type: "ATTENDANCE",
@@ -151,7 +224,7 @@ export function calculateProjectLaborCost(
         date: att.date,
         shift: att.shift || "SHIFT_1",
         hours: regHrs,
-        overtimeHours: otHrs,
+        overtimeHours: otHrsToCount,
         hourlyRate: rate,
         cost: totalCost,
         status: att.overtime_status || "PRESENT",
@@ -161,7 +234,7 @@ export function calculateProjectLaborCost(
     console.warn("Could not query attendance_db for project labor cost:", e);
   }
 
-  // 2. Fetch approved Project Overtime Schedules
+  // 2. Legacy Project Overtime Schedules ONLY if no OWO or Attendance OT already recorded for (username, date)
   try {
     const overtimeSchedules = db
       .prepare(
@@ -170,34 +243,31 @@ export function calculateProjectLaborCost(
         pos.id, pos.project_id, pos.manpower_id, pos.date, pos.overtime_hours, pos.reason, pos.status,
         pos.hourly_rate, pos.estimated_cost,
         pm.name as operator_name, pm.role_title as operator_role, pm.user_username,
-        COALESCE(pm.hourly_rate, 45000) as default_rate,
-        ps.station_name as station_name
+        COALESCE(pm.hourly_rate, 45000) as default_rate
       FROM project_overtime_schedules pos
       LEFT JOIN production_manpower pm ON pos.manpower_id = pm.id
-      LEFT JOIN project_stations ps ON pos.station_id = ps.id
-      WHERE pos.project_id = ?
+      WHERE pos.project_id = ? AND pos.status = 'APPROVED'
       ORDER BY pos.date DESC
     `,
       )
       .all(projectId) as any[];
 
     for (const ot of overtimeSchedules) {
-      if (ot.status === "REJECTED") continue;
+      const unameLower = String(ot.user_username || "").toLowerCase();
+      const key = `${unameLower}::${ot.date}`;
+      if (unameLower && countedOtByEmpDate.has(key)) continue;
+
       const rate = Number(ot.hourly_rate) || Number(ot.default_rate) || 45000;
-      const otHrs = Number(ot.overtime_hours) || 2;
+      const otHrs = Number(ot.overtime_hours) || 0;
+      if (otHrs <= 0) continue;
+
       const otCalc = calculateTieredOvertimePay(rate * 173, 0, otHrs);
-      const otCost = Number(ot.estimated_cost) > 0 ? Number(ot.estimated_cost) : (otCalc.totalPay > 0 ? otCalc.totalPay : Math.round(otHrs * rate * 1.5));
+      const otCost = Number(ot.estimated_cost) > 0 ? Number(ot.estimated_cost) : otCalc.totalPay;
 
-      // Avoid double-counting if already recorded by matching attendance record on the same date and username
-      const alreadyCountedInAttendance = entries.some(
-        (e) => e.type === "ATTENDANCE" && e.username === ot.user_username && e.date === ot.date && e.overtimeHours >= otHrs,
-      );
-
-      if (!alreadyCountedInAttendance) {
-        overtimeSchedulesCost += otCost;
-        totalOvertimeHours += otHrs;
-        totalOvertimeCost += otCost;
-      }
+      countedOtByEmpDate.add(key);
+      overtimeSchedulesCost += otCost;
+      totalOvertimeHours += otHrs;
+      totalOvertimeCost += otCost;
 
       entries.push({
         type: "OVERTIME_SCHEDULE",
@@ -217,7 +287,7 @@ export function calculateProjectLaborCost(
     console.warn("Could not query project_overtime_schedules for labor cost:", e);
   }
 
-  // 3. Fetch completed production manpower assignments
+  // 3. Completed production manpower assignments (only if not already captured in attendance)
   try {
     const assignments = db
       .prepare(
@@ -234,41 +304,39 @@ export function calculateProjectLaborCost(
       .all(projectId) as any[];
 
     for (const pma of assignments) {
+      const unameLower = String(pma.user_username || "").toLowerCase();
+      const key = `${unameLower}::${pma.assigned_date}`;
+      if (unameLower && countedRegByEmpDate.has(key)) continue;
+
       const rate = Number(pma.hourly_rate) || 45000;
-      const hours = Number(pma.actual_hours) || Number(pma.planned_hours) || 8;
+      const hours = Number(pma.actual_hours || pma.planned_hours || 0);
+      if (hours <= 0) continue;
+
       const cost = Math.round(hours * rate);
+      countedRegByEmpDate.add(key);
+      assignmentsCost += cost;
+      totalRegularHours += hours;
+      totalRegularCost += cost;
 
-      // Check if already captured in attendance
-      const alreadyInAttendance = entries.some(
-        (e) => e.type === "ATTENDANCE" && e.username === pma.user_username && e.date === pma.assigned_date,
-      );
-
-      if (!alreadyInAttendance) {
-        assignmentsCost += cost;
-        totalRegularHours += hours;
-        totalRegularCost += cost;
-
-        entries.push({
-          type: "MANPOWER_ASSIGNMENT",
-          sourceId: pma.id,
-          personName: pma.operator_name || "Assigned Operator",
-          username: pma.user_username,
-          role: pma.operator_role || "Operator",
-          date: pma.assigned_date,
-          shift: pma.shift || "SHIFT_1",
-          hours,
-          overtimeHours: 0,
-          hourlyRate: rate,
-          cost,
-          status: pma.status,
-        });
-      }
+      entries.push({
+        type: "MANPOWER_ASSIGNMENT",
+        sourceId: pma.id,
+        personName: pma.operator_name || "Assigned Operator",
+        username: pma.user_username,
+        role: pma.operator_role || "Operator",
+        date: pma.assigned_date,
+        shift: pma.shift || "SHIFT_1",
+        hours,
+        overtimeHours: 0,
+        hourlyRate: rate,
+        cost,
+        status: pma.status,
+      });
     }
   } catch (e) {
     console.warn("Could not query production_manpower_assignments for labor cost:", e);
   }
 
-  // Combined total direct labor cost (BTKL)
   const totalLaborCost = totalRegularCost + totalOvertimeCost;
 
   return {

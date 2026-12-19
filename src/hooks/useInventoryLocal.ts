@@ -16,16 +16,33 @@ export function useInventoryLocal(user: any) {
   const fetchFromCloud = useCallback(async () => {
     if (!isOnline || !user) return;
     try {
-      const res = await apiFetch("/api/inventory", {}, user?.username);
+      const res = await apiFetch(
+        "/api/inventory",
+        { skipCache: true },
+        user?.username,
+      );
       if (res.ok && Array.isArray(res.data)) {
         const cloudItemIds = new Set(res.data.map((item: any) => item.id));
+        const pendingActions = await localDb.offlineActions
+          .where("status")
+          .equals("pending")
+          .toArray();
+        const activePendingItemIds = new Set(
+          pendingActions
+            .filter((a) => a.entity === "inventory" && a.payload?.id)
+            .map((a) => String(a.payload.id)),
+        );
+
         const allLocal = await localDb.inventory.toArray();
         const idsToDelete = allLocal
           .filter(
             (item) =>
-              item.syncStatus !== "draft" &&
-              item.syncStatus !== "modified" &&
-              !cloudItemIds.has(item.id),
+              !cloudItemIds.has(item.id) &&
+              !(
+                (item.syncStatus === "draft" ||
+                  item.syncStatus === "modified") &&
+                activePendingItemIds.has(item.id)
+              ),
           )
           .map((item) => item.id);
         if (idsToDelete.length > 0) {
@@ -35,8 +52,8 @@ export function useInventoryLocal(user: any) {
         if (res.data.length > 0) {
           const toUpsert = res.data.map((item: any) => ({
             ...item,
-            syncStatus: "synced",
-            lastModified: new Date().getTime(),
+            syncStatus: "synced" as const,
+            lastModified: Date.now(),
           }));
           await localDb.inventory.bulkPut(toUpsert);
         }
@@ -53,6 +70,20 @@ export function useInventoryLocal(user: any) {
     }
   }, [isOnline, fetchFromCloud]);
 
+  const removeLocalInventoryItem = useCallback(async (id: string) => {
+    await localDb.inventory.delete(id);
+    const matchingActions = await localDb.offlineActions
+      .where("entity")
+      .equals("inventory")
+      .filter((a) => a.payload?.id === id)
+      .toArray();
+    if (matchingActions.length > 0) {
+      await localDb.offlineActions.bulkDelete(
+        matchingActions.map((a) => a.id!).filter(Boolean),
+      );
+    }
+  }, []);
+
   const addInventoryLocal = async (itemData: Partial<InventoryItem>) => {
     const tempId = "draft_" + Math.random().toString(36).substring(2, 11);
     const newItem = {
@@ -61,22 +92,19 @@ export function useInventoryLocal(user: any) {
       free_stock: itemData.quantity || 0,
       allocated_stock: 0,
       syncStatus: "draft" as const,
-      lastModified: new Date().getTime(),
-    } as any; // Type override for the simplified model vs real app
+      lastModified: Date.now(),
+    } as any;
 
-    // 1. Save to local DB instantly
     await localDb.inventory.add(newItem);
 
-    // 2. Queue offline action
     await localDb.offlineActions.add({
       entity: "inventory",
       action: "CREATE",
       payload: newItem,
-      timestamp: new Date().getTime(),
+      timestamp: Date.now(),
       status: "pending",
     });
 
-    // 3. Trigger sync in background if online
     if (isOnline) triggerSync();
   };
 
@@ -88,35 +116,31 @@ export function useInventoryLocal(user: any) {
     const item = await localDb.inventory.get(id);
     if (!item) return;
 
-    // Adjust in real data, inventory item structure is wider in app than in localDb interface
     const currentQty = (item as any).free_stock || item.quantity || 0;
     const newQty = currentQty + qtyDiff;
 
     const updated = {
       ...item,
       free_stock: newQty,
-      quantity: newQty, // Keep synced with local DB schema
+      quantity: newQty,
       syncStatus: "modified" as const,
-      lastModified: new Date().getTime(),
+      lastModified: Date.now(),
     };
 
-    // 1. Update local DB instantly
     await localDb.inventory.update(id, updated);
 
-    // 2. Queue offline action (API payload style)
     await localDb.offlineActions.add({
       entity: "inventory",
-      action: "UPDATE", // Or custom ADJUST action
+      action: "UPDATE",
       payload: {
         id,
         quantity_diff: qtyDiff,
         reason,
       },
-      timestamp: new Date().getTime(),
+      timestamp: Date.now(),
       status: "pending",
     });
 
-    // 3. Trigger sync
     if (isOnline) triggerSync();
   };
 
@@ -125,6 +149,7 @@ export function useInventoryLocal(user: any) {
     isLoading: localInventory === undefined,
     addInventoryLocal,
     adjustStockLocal,
+    removeLocalInventoryItem,
     refreshCloud: fetchFromCloud,
   };
 }

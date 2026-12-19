@@ -35,6 +35,13 @@ import bcrypt from "bcrypt";
 import crypto from "crypto";
 
 import { isExecutiveActor, requireFinanceManager, requireOperationalAuthAccess } from "./financeAuthHelpers.ts";
+import {
+  DeliveryArError,
+  computeCanonicalInvoiceBalance,
+  createArDunningReminder,
+  getUnifiedArControlSummary,
+  quarantineLegacyWaveDeliveries,
+} from "../../services/sales/deliveryManifestArService.ts";
 
 export const financeLedgerPeriodsRouter = Router();
 
@@ -429,19 +436,24 @@ export const financeLedgerPeriodsRouter = Router();
     financeLedgerPeriodsRouter.get(
       "/api/finance/ar-aging",
       requireRole(["FC", "SALES", "BOD", "ADMIN", "FINANCE"]),
-      (req, res) => {
+      (_req, res) => {
         try {
+          quarantineLegacyWaveDeliveries();
           const invoices = db.prepare(`
             SELECT 
               ci.*,
               c.name as customer_name,
               c.phone as customer_phone,
               c.email as customer_email,
-              dn.dn_number
+              dn.dn_number,
+              COALESCE(dn.is_legacy_quarantined, 0) as is_legacy_quarantined,
+              dn.legacy_audit_status
             FROM commercial_invoices ci
             LEFT JOIN customers c ON ci.customer_id = c.id
             LEFT JOIN delivery_notes dn ON ci.dn_id = dn.id
-            WHERE ci.status != 'PAID' AND ci.payment_status != 'PAID'
+            WHERE ci.status NOT IN ('PAID', 'VOID', 'CANCELLED')
+              AND ci.payment_status != 'PAID'
+              AND COALESCE(ci.invoice_category, 'STANDARD') != 'DOWN_PAYMENT'
             ORDER BY ci.created_at ASC
           `).all() as any[];
 
@@ -452,12 +464,14 @@ export const financeLedgerPeriodsRouter = Router();
           let bucket61_90 = 0;
           let bucketOver90 = 0;
 
-          const detailedInvoices = invoices.map(inv => {
-            const grandTotal = Number(inv.grand_total || inv.total_amount || 0);
-            const paid = Number(inv.amount_paid || 0);
-            const outstanding = Math.max(0, grandTotal - paid);
+          const detailedInvoices: any[] = [];
+          const quarantinedInvoices: any[] = [];
 
-            // Calculate due date based on payment terms
+          for (const inv of invoices) {
+            const canonical = computeCanonicalInvoiceBalance(inv);
+            const outstanding = canonical.openArBalance;
+            if (outstanding <= 0) continue;
+
             let termDays = 30;
             if (inv.payment_terms === "Net 14") termDays = 14;
             else if (inv.payment_terms === "Net 45") termDays = 45;
@@ -465,52 +479,68 @@ export const financeLedgerPeriodsRouter = Router();
             else if (inv.payment_terms === "Due on Receipt") termDays = 0;
 
             const issueDate = new Date(inv.created_at || Date.now());
-            const dueDate = new Date(issueDate);
-            dueDate.setDate(dueDate.getDate() + termDays);
-
+            const dueDate = inv.due_date ? new Date(inv.due_date) : new Date(issueDate.getTime() + termDays * 86400000);
             const diffTime = today.getTime() - dueDate.getTime();
             const daysOverdue = Math.floor(diffTime / (1000 * 60 * 60 * 24));
 
             let agingBucket = "CURRENT";
-            let dunningLevel = "NONE";
-
+            let dunningLevel = "NORMAL_REMINDER";
             if (daysOverdue <= 0) {
               agingBucket = "CURRENT";
-              currentTotal += outstanding;
               dunningLevel = "NORMAL_REMINDER";
             } else if (daysOverdue <= 30) {
               agingBucket = "1-30_DAYS";
-              bucket1_30 += outstanding;
               dunningLevel = "FIRST_NOTICE";
             } else if (daysOverdue <= 60) {
               agingBucket = "31-60_DAYS";
-              bucket31_60 += outstanding;
               dunningLevel = "SECOND_WARNING";
             } else if (daysOverdue <= 90) {
               agingBucket = "61-90_DAYS";
-              bucket61_90 += outstanding;
               dunningLevel = "LEGAL_PRE_NOTICE";
             } else {
               agingBucket = "OVER_90_DAYS";
-              bucketOver90 += outstanding;
               dunningLevel = "CREDIT_HOLD_LEGAL";
             }
 
-            return {
+            const isQuarantined = Number(inv.is_legacy_quarantined || 0) === 1;
+            const enrichedRow = {
               ...inv,
-              grand_total: grandTotal,
-              amount_paid: paid,
+              gross_billed: canonical.grossBilled,
+              dp_deducted: canonical.dpDeducted,
+              grand_total: canonical.netBilledAfterDp,
+              amount_paid: canonical.amountPaid,
+              disputed_amount: canonical.disputedAmount,
               outstanding_amount: outstanding,
+              collectible_balance: canonical.collectibleBalance,
               days_overdue: Math.max(0, daysOverdue),
               due_date: dueDate.toISOString().split("T")[0],
               aging_bucket: agingBucket,
-              dunning_level: dunningLevel,
+              dunning_level: canonical.disputedAmount > 0 || isQuarantined ? "NONE" : dunningLevel,
+              dunning_blocked_reason: isQuarantined
+                ? "LEGACY_QUARANTINED_BLOCKED"
+                : canonical.disputedAmount > 0
+                  ? "ACTIVE_DISPUTE"
+                  : null,
             };
-          });
+
+            if (isQuarantined) {
+              quarantinedInvoices.push(enrichedRow);
+            } else {
+              if (daysOverdue <= 0) currentTotal += outstanding;
+              else if (daysOverdue <= 30) bucket1_30 += outstanding;
+              else if (daysOverdue <= 60) bucket31_60 += outstanding;
+              else if (daysOverdue <= 90) bucket61_90 += outstanding;
+              else bucketOver90 += outstanding;
+              detailedInvoices.push(enrichedRow);
+            }
+          }
+
+          const controlSummary = getUnifiedArControlSummary(db);
 
           res.json({
             success: true,
             total_outstanding: currentTotal + bucket1_30 + bucket31_60 + bucket61_90 + bucketOver90,
+            control_summary: controlSummary,
             buckets: {
               current: currentTotal,
               days_1_30: bucket1_30,
@@ -519,11 +549,45 @@ export const financeLedgerPeriodsRouter = Router();
               days_over_90: bucketOver90,
             },
             invoices: detailedInvoices,
+            quarantined_invoices: quarantinedInvoices,
           });
         } catch (e: any) {
           res.status(500).json({ error: "Failed to generate AR aging report: " + e.message });
         }
       }
+    );
+
+    financeLedgerPeriodsRouter.get(
+      "/api/finance/ar-control-summary",
+      requireRole(["FC", "SALES", "BOD", "ADMIN", "FINANCE"]),
+      (_req, res) => {
+        try {
+          quarantineLegacyWaveDeliveries();
+          res.json({ success: true, data: getUnifiedArControlSummary(db) });
+        } catch (e: any) {
+          res.status(500).json({ error: e.message || "Failed to fetch AR control summary" });
+        }
+      },
+    );
+
+    financeLedgerPeriodsRouter.post(
+      "/api/finance/ar-reminders",
+      requireRole(["FC", "SALES", "BOD", "ADMIN", "FINANCE"]),
+      (req, res) => {
+        try {
+          const actor = getActor(req);
+          const { invoice_id, channel } = req.body || {};
+          if (!invoice_id) return res.status(400).json({ error: "invoice_id is required" });
+          const out = createArDunningReminder({ invoice_id, channel, actor });
+          logAudit(actor, "SEND_AR_REMINDER", "COMMERCIAL_INVOICE", invoice_id, `Reminder ${out.reminder_id} (${out.status})`);
+          res.json({ success: true, ...out });
+        } catch (e: any) {
+          if (e instanceof DeliveryArError) {
+            return res.status(e.status).json({ code: e.code, error: e.message, details: e.details });
+          }
+          res.status(500).json({ error: e.message || "Failed to create AR reminder" });
+        }
+      },
     );
 
     // --- CASHFLOW FORECASTING ENGINE API ---

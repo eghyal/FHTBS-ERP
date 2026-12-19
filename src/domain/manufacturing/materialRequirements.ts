@@ -74,10 +74,22 @@ export function computeTimePhasedNetRequirements(params: {
   const cal = params.calendar || createJakartaShiftCalendar();
   const todayIso = snapToWorkingDayJakarta(params.todayIso || getTodayJakartaIso(), "FORWARD", cal);
 
-  // Track running available minor pool per item (starts with free usable stock)
-  const carryMinorByItem = new Map<string, number>();
+  // Track dated available supply slices per item so carry-forward MOQ/PO surpluses
+  // retain their true availableDateIso when consumed by downstream buckets.
+  interface SupplySlice {
+    availableDateIso: string;
+    remainingMinor: number;
+    source: "STOCK" | "PO" | "MOQ_SURPLUS";
+  }
+
+  const supplySlicesByItem = new Map<string, SupplySlice[]>();
   for (const [itemId, qty] of Object.entries(params.initialFreeStockByItem || {})) {
-    carryMinorByItem.set(itemId, Math.max(0, toMinorUnits(qty)));
+    const minor = Math.max(0, toMinorUnits(qty));
+    if (minor > 0) {
+      supplySlicesByItem.set(itemId, [
+        { availableDateIso: todayIso, remainingMinor: minor, source: "STOCK" },
+      ]);
+    }
   }
 
   // Group open confirmed incoming supply by item
@@ -85,8 +97,9 @@ export function computeTimePhasedNetRequirements(params: {
   for (const inc of params.confirmedIncomingByItem || []) {
     if (!inc.itemId || inc.qty <= 0) continue;
     const list = incomingQueueByItem.get(inc.itemId) || [];
+    const snappedEta = snapToWorkingDayJakarta(String(inc.etaDateIso || todayIso).slice(0, 10), "FORWARD", cal);
     list.push({
-      etaDateIso: String(inc.etaDateIso || todayIso).slice(0, 10),
+      etaDateIso: snappedEta >= todayIso ? snappedEta : todayIso,
       qtyMinor: toMinorUnits(inc.qty),
     });
     list.sort((a, b) => a.etaDateIso.localeCompare(b.etaDateIso));
@@ -131,39 +144,46 @@ export function computeTimePhasedNetRequirements(params: {
   for (const [bucketKey, bucket] of sortedBuckets) {
     const s = bucket.sample;
     const uom = s.uom || "PCS";
-    const carryInMinor = carryMinorByItem.get(s.itemId) || 0;
+    const itemSlices = supplySlicesByItem.get(s.itemId) || [];
+    const carryInMinor = itemSlices.reduce((acc, sl) => acc + sl.remainingMinor, 0);
 
-    // Consume open PO incoming lots whose ETA <= needDateIso
-    let poArrivedMinor = 0;
+    // Move open PO incoming lots whose ETA <= needDateIso into dated supply slices
     const incList = incomingQueueByItem.get(s.itemId) || [];
     const remainingInc: Array<{ etaDateIso: string; qtyMinor: number }> = [];
     for (const inc of incList) {
       if (inc.etaDateIso <= s.needDateIso && inc.qtyMinor > 0) {
-        poArrivedMinor += inc.qtyMinor;
+        itemSlices.push({
+          availableDateIso: inc.etaDateIso,
+          remainingMinor: inc.qtyMinor,
+          source: "PO",
+        });
       } else {
         remainingInc.push(inc);
       }
     }
     incomingQueueByItem.set(s.itemId, remainingInc);
 
-    const availableBeforeOrderMinor = carryInMinor + poArrivedMinor;
-    const nettedMinor = Math.min(bucket.grossMinor, availableBeforeOrderMinor);
-    const netDemandMinor = Math.max(0, bucket.grossMinor - availableBeforeOrderMinor);
-    let carryAfterNetMinor = Math.max(0, availableBeforeOrderMinor - bucket.grossMinor);
+    // Sort supply slices chronologically so earliest available stock is consumed first
+    itemSlices.sort((a, b) => a.availableDateIso.localeCompare(b.availableDateIso));
 
-    let orderedMinor = 0;
-    if (netDemandMinor > 0) {
-      const moqMinor = Math.max(0, toMinorUnits(s.moqQty || 0, uom));
-      const multMinor = Math.max(0, toMinorUnits(s.orderMultipleQty || 0, uom));
+    let remainingToNet = bucket.grossMinor;
+    let nettedMinor = 0;
+    let latestConsumedDateIso: string | null = null;
 
-      orderedMinor = Math.max(netDemandMinor, moqMinor);
-      if (multMinor > 0) {
-        orderedMinor = Math.ceil(orderedMinor / multMinor) * multMinor;
+    for (const sl of itemSlices) {
+      if (remainingToNet <= 0) break;
+      if (sl.remainingMinor <= 0) continue;
+      const take = Math.min(remainingToNet, sl.remainingMinor);
+      sl.remainingMinor -= take;
+      remainingToNet -= take;
+      nettedMinor += take;
+      if (!latestConsumedDateIso || sl.availableDateIso > latestConsumedDateIso) {
+        latestConsumedDateIso = sl.availableDateIso;
       }
-      carryAfterNetMinor += Math.max(0, orderedMinor - netDemandMinor);
     }
 
-    carryMinorByItem.set(s.itemId, carryAfterNetMinor);
+    const activeSlices = itemSlices.filter((sl) => sl.remainingMinor > 0);
+    const netDemandMinor = Math.max(0, remainingToNet);
 
     // Calendar schedule math (Ideal vs Feasible)
     const leadDays = Math.max(0, Math.round(s.leadTimeDays || 0));
@@ -174,30 +194,59 @@ export function computeTimePhasedNetRequirements(params: {
     const idealArrivalDateIso = addWorkingDaysJakarta(idealQcReadyDateIso, -qcDays, cal);
     const idealOrderDateIso = addWorkingDaysJakarta(idealArrivalDateIso, -leadDays, cal);
 
-    const feasibleOrderDateIso =
-      orderedMinor === 0
-        ? todayIso
-        : idealOrderDateIso >= todayIso
-          ? idealOrderDateIso
-          : todayIso;
-    const feasibleArrivalDateIso =
-      orderedMinor === 0
-        ? todayIso
-        : addWorkingDaysJakarta(feasibleOrderDateIso, leadDays, cal);
-    const feasibleQcReadyDateIso =
-      orderedMinor === 0
-        ? todayIso
-        : addWorkingDaysJakarta(feasibleArrivalDateIso, qcDays, cal);
+    let orderedMinor = 0;
+    let feasibleOrderDateIso = todayIso;
+    let feasibleArrivalDateIso = todayIso;
+    let feasibleQcReadyDateIso = latestConsumedDateIso || todayIso;
 
-    const delayWorkingDays =
-      orderedMinor === 0
-        ? 0
-        : Math.max(0, workingDaysBetweenJakarta(s.needDateIso, feasibleQcReadyDateIso, cal));
-    const isExpediteRequired = orderedMinor > 0 && (idealOrderDateIso < todayIso || delayWorkingDays > 0);
+    if (netDemandMinor > 0) {
+      const moqMinor = Math.max(0, toMinorUnits(s.moqQty || 0, uom));
+      const multMinor = Math.max(0, toMinorUnits(s.orderMultipleQty || 0, uom));
+
+      orderedMinor = Math.max(netDemandMinor, moqMinor);
+      if (multMinor > 0) {
+        orderedMinor = Math.ceil(orderedMinor / multMinor) * multMinor;
+      }
+
+      feasibleOrderDateIso = idealOrderDateIso >= todayIso ? idealOrderDateIso : todayIso;
+      feasibleArrivalDateIso = addWorkingDaysJakarta(feasibleOrderDateIso, leadDays, cal);
+      const newOrderReadyIso = addWorkingDaysJakarta(feasibleArrivalDateIso, qcDays, cal);
+
+      feasibleQcReadyDateIso =
+        latestConsumedDateIso && latestConsumedDateIso > newOrderReadyIso
+          ? latestConsumedDateIso
+          : newOrderReadyIso;
+
+      const surplusMinor = Math.max(0, orderedMinor - netDemandMinor);
+      if (surplusMinor > 0) {
+        activeSlices.push({
+          availableDateIso: newOrderReadyIso,
+          remainingMinor: surplusMinor,
+          source: "MOQ_SURPLUS",
+        });
+      }
+    } else if (latestConsumedDateIso) {
+      feasibleQcReadyDateIso = latestConsumedDateIso;
+      feasibleArrivalDateIso = latestConsumedDateIso;
+      feasibleOrderDateIso = latestConsumedDateIso;
+    }
+
+    supplySlicesByItem.set(s.itemId, activeSlices);
+    const carryAfterNetMinor = activeSlices.reduce((acc, sl) => acc + sl.remainingMinor, 0);
+
+    const delayWorkingDays = Math.max(
+      0,
+      workingDaysBetweenJakarta(s.needDateIso, feasibleQcReadyDateIso, cal),
+    );
+    const isExpediteRequired =
+      (orderedMinor > 0 && idealOrderDateIso < todayIso) || delayWorkingDays > 0;
 
     let recoveryRecommendation: string | null = null;
     if (delayWorkingDays > 0) {
-      recoveryRecommendation = `Expedite LT ${delayWorkingDays}wd atau split pengiriman sebagian agar memenuhi tanggal butuh ${s.needDateIso}`;
+      recoveryRecommendation =
+        orderedMinor === 0
+          ? `Pasokan carry-forward/MOQ baru tersedia ${feasibleQcReadyDateIso} (terlambat ${delayWorkingDays}wd dari tanggal butuh ${s.needDateIso}) — split pengiriman supplier atau expedite batch awal`
+          : `Expedite LT ${delayWorkingDays}wd atau split pengiriman sebagian agar memenuhi tanggal butuh ${s.needDateIso}`;
     } else if (isExpediteRequired) {
       recoveryRecommendation = `Rilis PO hari ini (${todayIso}) — tanggal ideal (${idealOrderDateIso}) sudah terlewati`;
     }

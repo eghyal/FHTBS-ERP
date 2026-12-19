@@ -6,6 +6,18 @@ import { logAudit } from "../../utils/audit.ts";
 import { postDeliveryDispatchJournal, assertAccountingPeriodOpen } from "../../utils/accountingBridge.ts";
 import { outboxService } from "../../services/outboxService.ts";
 import { generateDNNumber, getDeliveryNoteItemsWithPrices } from "./helpers.ts";
+import {
+  DeliveryArError,
+  getShippableWotsForProject,
+  releaseFinishedWotToFg,
+  createAndReserveManifest,
+  reviseManifestMetadata,
+  authorizeManifest,
+  dispatchManifest,
+  recordDeliveryOutcome,
+  quarantineLegacyWaveDeliveries,
+  resolveLegacyDeliveryAudit,
+} from "../../services/sales/deliveryManifestArService.ts";
 import crypto from "crypto";
 
 export function registerDeliveriesRoutes(salesRouter: Router) {
@@ -32,12 +44,12 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
              q.quotation_number, 
              q.title as quotation_title,
              p.name as project_name,
-             (SELECT GROUP_CONCAT(p2.id, ', ') FROM projects p2 WHERE (dn.quotation_id IS NOT NULL AND p2.quotation_id = dn.quotation_id) OR (dn.project_id IS NOT NULL AND p2.id = dn.project_id)) as project_ids,
-             (SELECT GROUP_CONCAT(p2.name, ', ') FROM projects p2 WHERE (dn.quotation_id IS NOT NULL AND p2.quotation_id = dn.quotation_id) OR (dn.project_id IS NOT NULL AND p2.id = dn.project_id)) as project_names
+             (SELECT GROUP_CONCAT(p2.id, ', ') FROM projects p2 WHERE p2.deleted_at IS NULL AND COALESCE(p2.status, '') != 'CANCELLED' AND ((dn.quotation_id IS NOT NULL AND p2.quotation_id = dn.quotation_id) OR (dn.project_id IS NOT NULL AND p2.id = dn.project_id))) as project_ids,
+             (SELECT GROUP_CONCAT(p2.name, ', ') FROM projects p2 WHERE p2.deleted_at IS NULL AND COALESCE(p2.status, '') != 'CANCELLED' AND ((dn.quotation_id IS NOT NULL AND p2.quotation_id = dn.quotation_id) OR (dn.project_id IS NOT NULL AND p2.id = dn.project_id))) as project_names
       FROM delivery_notes dn
       LEFT JOIN customers c ON dn.customer_id = c.id
       LEFT JOIN quotations q ON dn.quotation_id = q.id
-      LEFT JOIN projects p ON dn.project_id = p.id
+      LEFT JOIN projects p ON dn.project_id = p.id AND p.deleted_at IS NULL AND COALESCE(p.status, '') != 'CANCELLED'
     `;
         let data;
         if (status) {
@@ -51,6 +63,123 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
       } catch (err) {
         console.error(err);
         res.status(500).json({ error: "Failed to fetch delivery notes" });
+      }
+    },
+  );
+
+  salesRouter.get(
+    "/api/sales/projects/:projectId/shippable-wots",
+    requireRole(["WAREHOUSE", "FC", "SALES", "PRODUCTION", "ADMIN", "SUPERADMIN"]),
+    (req, res) => {
+      try {
+        const wots = getShippableWotsForProject(req.params.projectId);
+        res.json({ success: true, data: wots });
+      } catch (err: any) {
+        if (err instanceof DeliveryArError) {
+          return res.status(err.status).json({ code: err.code, error: err.message, details: err.details });
+        }
+        res.status(500).json({ error: err.message || "Failed to fetch shippable WOTs" });
+      }
+    },
+  );
+
+  salesRouter.post(
+    "/api/sales/projects/:projectId/release-wot-fg",
+    requireRole(["WAREHOUSE", "PRODUCTION", "FC", "ADMIN", "SUPERADMIN"]),
+    (req, res) => {
+      try {
+        const actor = getActor(req);
+        const { wot_id, item_id, uom, target_warehouse, notes } = req.body || {};
+        if (!wot_id) {
+          return res.status(400).json({ error: "wot_id is required to release FG." });
+        }
+        const out = releaseFinishedWotToFg({
+          project_id: req.params.projectId,
+          wot_id,
+          item_id,
+          uom,
+          target_warehouse,
+          actor,
+          notes,
+        });
+        logAudit(actor, "RELEASE_WOT_FG", "FINISH_GOOD_RECORD", out.fgr_id, `Released WOT ${wot_id} -> ${out.fgr_number}`);
+        res.json({ success: true, data: out });
+      } catch (err: any) {
+        if (err instanceof DeliveryArError) {
+          return res.status(err.status).json({ code: err.code, error: err.message, details: err.details });
+        }
+        res.status(500).json({ error: err.message || "Failed to release WOT to FG" });
+      }
+    },
+  );
+
+  salesRouter.post(
+    "/api/sales/manifests/reserve",
+    requireRole(["FC", "SALES", "WAREHOUSE", "ADMIN", "SUPERADMIN"]),
+    (req, res) => {
+      try {
+        const actor = getActor(req);
+        const out = createAndReserveManifest({
+          ...req.body,
+          actor,
+        });
+        logAudit(actor, "RESERVE_MANIFEST", "DELIVERY_NOTE", out.dn_id, `Reserved manifest ${out.dn_number} with ${out.allocations.length} allocation line(s)`);
+        res.json({ success: true, ...out });
+      } catch (err: any) {
+        if (err instanceof DeliveryArError) {
+          return res.status(err.status).json({ code: err.code, error: err.message, details: err.details });
+        }
+        res.status(500).json({ error: err.message || "Failed to reserve delivery manifest" });
+      }
+    },
+  );
+
+  salesRouter.get(
+    "/api/sales/legacy-audit-queue",
+    requireRole(["FC", "SALES", "WAREHOUSE", "FINANCE", "BOD", "ADMIN", "SUPERADMIN"]),
+    (_req, res) => {
+      try {
+        quarantineLegacyWaveDeliveries();
+        const rows = db
+          .prepare(
+            `SELECT q.*, p.name as project_name, c.name as customer_name
+             FROM legacy_delivery_audit_queue q
+             LEFT JOIN projects p ON p.id = q.project_id
+             LEFT JOIN delivery_notes dn ON dn.id = q.dn_id
+             LEFT JOIN customers c ON c.id = dn.customer_id
+             ORDER BY CASE WHEN q.status = 'QUARANTINED_BLOCKED' THEN 0 ELSE 1 END, q.created_at DESC`,
+          )
+          .all();
+        res.json({ success: true, data: rows });
+      } catch (err: any) {
+        res.status(500).json({ error: err.message || "Failed to load legacy audit queue" });
+      }
+    },
+  );
+
+  salesRouter.post(
+    "/api/sales/legacy-audit-queue/:queueId/resolve",
+    requireRole(["FC", "BOD", "DIRECTOR", "ADMIN", "SUPERADMIN"]),
+    (req, res) => {
+      try {
+        const actor = getActor(req);
+        const { decision, notes } = req.body || {};
+        if (!["VERIFIED_VALID", "QUARANTINED_BLOCKED", "VOID"].includes(String(decision))) {
+          return res.status(400).json({ error: "Invalid audit decision" });
+        }
+        const out = resolveLegacyDeliveryAudit({
+          queueId: req.params.queueId,
+          decision,
+          reviewer: actor,
+          notes: String(notes || ""),
+        });
+        logAudit(actor, "RESOLVE_LEGACY_DELIVERY_AUDIT", "LEGACY_AUDIT", req.params.queueId, `Decision: ${decision} (${notes})`);
+        res.json({ success: true, ...out });
+      } catch (err: any) {
+        if (err instanceof DeliveryArError) {
+          return res.status(err.status).json({ code: err.code, error: err.message, details: err.details });
+        }
+        res.status(500).json({ error: err.message || "Failed to resolve legacy audit" });
       }
     },
   );
@@ -346,6 +475,18 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
           )
           .all(req.params.id);
 
+        dn.allocations = db
+          .prepare(
+            `SELECT * FROM manifest_wot_allocations WHERE dn_id = ? ORDER BY created_at ASC`,
+          )
+          .all(req.params.id);
+
+        dn.outcomes = db
+          .prepare(
+            `SELECT * FROM delivery_outcomes WHERE dn_id = ? ORDER BY recorded_at DESC`,
+          )
+          .all(req.params.id);
+
         res.json(dn);
       } catch (err) {
         console.error(err);
@@ -442,10 +583,12 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
         }
 
         db.transaction(() => {
+          const nextRev = Number(dn.revision_version || 1) + 1;
           db.prepare(
             `
             UPDATE delivery_notes 
-            SET customer_id = ?, quotation_id = ?, project_id = ?, remarks = ?, police_number = ?, status = 'DRAFT', revision_note = NULL
+            SET customer_id = ?, quotation_id = ?, project_id = ?, remarks = ?, police_number = ?,
+                status = 'DRAFT', revision_note = NULL, revision_version = ?, authorized_version = 0
             WHERE id = ?
           `,
           ).run(
@@ -454,6 +597,7 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
             project_id || null,
             remarks || null,
             police_number || null,
+            nextRev,
             dnId,
           );
 
@@ -480,10 +624,10 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
           "UPDATE_DELIVERY",
           "DELIVERY_NOTE",
           dnId,
-          `Revised delivery note ${dn.dn_number}`,
+          `Revised delivery note ${dn.dn_number} (bumped revision_version & reset authorization)`,
         );
 
-        res.json({ success: true, id: dnId });
+        res.json({ success: true, id: dnId, authorized_version: 0 });
       } catch (error: any) {
         console.error(error);
         res
@@ -492,6 +636,22 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
             error: "Failed to update delivery note",
             details: error.message,
           });
+      }
+    },
+  );
+
+  salesRouter.post(
+    "/api/sales/deliveries/:id/revise-metadata",
+    requireRole(["SALES", "FC", "WAREHOUSE", "ADMIN"]),
+    (req, res) => {
+      try {
+        const out = reviseManifestMetadata(req.params.id, req.body || {});
+        res.json({ success: true, ...out });
+      } catch (err: any) {
+        if (err instanceof DeliveryArError) {
+          return res.status(err.status).json({ code: err.code, error: err.message });
+        }
+        res.status(500).json({ error: err.message || "Failed to revise manifest metadata" });
       }
     },
   );
@@ -558,23 +718,25 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
           });
         }
 
-        db.prepare(
-          "UPDATE delivery_notes SET status = 'AUTHORIZED', authorized_at = CURRENT_TIMESTAMP, authorized_by = ?, revision_note = NULL WHERE id = ?",
-        ).run(username, dnId);
+        const out = authorizeManifest(dnId, username);
 
         logAudit(
           username,
           "AUTHORIZE_DELIVERY",
           "DELIVERY_NOTE",
           dnId,
-          `Authorized delivery note ${dn.dn_number} by Manager/Executive`,
+          `Authorized delivery note ${dn.dn_number} v${out.authorized_version} by Manager/Executive`,
         );
 
         res.json({
           success: true,
+          authorized_version: out.authorized_version,
           message: "Delivery note authorized successfully and forwarded to Warehouse.",
         });
       } catch (err: any) {
+        if (err instanceof DeliveryArError) {
+          return res.status(err.status).json({ code: err.code, error: err.message });
+        }
         console.error(err);
         res.status(500).json({
           error: "Failed to authorize delivery note",
@@ -654,6 +816,50 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
   );
 
   salesRouter.post(
+    "/api/sales/deliveries/:id/dispatch",
+    requireRole(["WAREHOUSE", "FC", "SALES", "ADMIN", "SUPERADMIN"]),
+    (req, res) => {
+      try {
+        const actor = getActor(req);
+        const out = dispatchManifest({
+          dn_id: req.params.id,
+          actor,
+          file_url: req.body?.file_url,
+        });
+        logAudit(actor, "DISPATCH_MANIFEST", "DELIVERY_NOTE", req.params.id, `Dispatched manifest ${out.dn_number} (${out.billing_trigger_mode})`);
+        res.json({ success: true, ...out });
+      } catch (err: any) {
+        if (err instanceof DeliveryArError) {
+          return res.status(err.status).json({ code: err.code, error: err.message, details: err.details });
+        }
+        res.status(err?.message?.includes("PERIOD") ? 400 : 500).json({ error: err.message || "Failed to dispatch manifest" });
+      }
+    },
+  );
+
+  salesRouter.post(
+    "/api/sales/deliveries/:id/pod-outcome",
+    requireRole(["WAREHOUSE", "FC", "SALES", "ADMIN", "SUPERADMIN"]),
+    (req, res) => {
+      try {
+        const actor = getActor(req);
+        const out = recordDeliveryOutcome({
+          ...req.body,
+          dn_id: req.params.id,
+          actor,
+        });
+        logAudit(actor, "RECORD_POD_OUTCOME", "DELIVERY_NOTE", req.params.id, `POD ${out.outcome_status} (accepted=${out.billable_qty})`);
+        res.json({ success: true, ...out });
+      } catch (err: any) {
+        if (err instanceof DeliveryArError) {
+          return res.status(err.status).json({ code: err.code, error: err.message, details: err.details });
+        }
+        res.status(500).json({ error: err.message || "Failed to record delivery outcome" });
+      }
+    },
+  );
+
+  salesRouter.post(
     "/api/sales/deliveries/:id/upload-dispatch",
     requireRole(["WAREHOUSE", "FC", "SALES"]),
     (req, res) => {
@@ -670,13 +876,37 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
       }
       try {
         const { file_url } = req.body;
-        const username = (req.headers["x-user-email"] ||
-          req.headers["remote-user"] ||
-          req.headers["x-forwarded-user"]) as string;
+        const username = getActor(req);
         const dn = db
           .prepare("SELECT * FROM delivery_notes WHERE id = ?")
           .get(req.params.id) as any;
         if (!dn) return res.status(404).json({ error: "Delivery not found" });
+
+        // Guard stale authorization & legacy quarantine before delegating or running legacy fallback
+        if (Number(dn.is_legacy_quarantined || 0) === 1) {
+          return res.status(409).json({
+            code: "LEGACY_QUARANTINED_BLOCKED",
+            error: `Quarantined manifest '${dn.dn_number}' cannot be dispatched.`,
+          });
+        }
+        if (Number(dn.authorized_version || 0) > 0 && Number(dn.authorized_version) !== Number(dn.revision_version || 1)) {
+          return res.status(409).json({
+            code: "STALE_AUTHORIZATION",
+            error: `Manifest '${dn.dn_number}' was edited after authorization (rev ${dn.revision_version} != auth ${dn.authorized_version}). Re-authorize required.`,
+          });
+        }
+
+        const allocCnt = Number(
+          (db.prepare("SELECT COUNT(*) as cnt FROM manifest_wot_allocations WHERE dn_id = ? AND status != 'CANCELLED'").get(dn.id) as any)?.cnt || 0,
+        );
+        if (allocCnt > 0) {
+          const out = dispatchManifest({
+            dn_id: dn.id,
+            actor: username,
+            file_url,
+          });
+          return res.json({ success: true, ...out });
+        }
 
         const dnStatusUpper = String(dn.status || "").toUpperCase();
         if (dnStatusUpper !== "AUTHORIZED") {
@@ -732,7 +962,6 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
             const availFree = Math.max(0, Number(invRow?.free_stock || 0));
             const availPhysical = Math.max(0, Number(invRow?.physical_qty || 0));
 
-            // Fix MTS deadlock: consume pre-reserved allocated_stock first when MTS or when allocated stock covers this DN, then free_stock
             const takeFromAllocated = isMtsDelivery ? Math.min(qtyNeeded, availAllocated) : 0;
             const takeFromFree = Math.max(0, Number((qtyNeeded - takeFromAllocated).toFixed(4)));
 
@@ -807,6 +1036,9 @@ export function registerDeliveriesRoutes(salesRouter: Router) {
 
         res.json({ success: true });
       } catch (err: any) {
+        if (err instanceof DeliveryArError) {
+          return res.status(err.status).json({ code: err.code, error: err.message, details: err.details });
+        }
         console.error(err);
         res
           .status(500)

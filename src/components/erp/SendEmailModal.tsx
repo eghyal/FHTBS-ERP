@@ -1,7 +1,8 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
-import { Mail, MessageCircle, Send, Loader2, Info } from "lucide-react";
+import { Input } from "@/components/ui/Input";
+import { Mail, Send, Loader2, Info, AlertCircle, Phone } from "lucide-react";
 import { cn } from "@/utils/format";
 
 export interface SendEmailModalProps {
@@ -31,9 +32,20 @@ export function SendEmailModal({
   onSend,
   onDownloadPdf
 }: SendEmailModalProps) {
+  const [recipientEmail, setRecipientEmail] = useState(defaultRecipientEmail);
+  const [recipientPhone, setRecipientPhone] = useState(defaultRecipientPhone);
   const [isSubmittingEmail, setIsSubmittingEmail] = useState(false);
   const [isSubmittingWa, setIsSubmittingWa] = useState(false);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setRecipientEmail(defaultRecipientEmail || "");
+      setRecipientPhone(defaultRecipientPhone || "");
+      setErrorMessage(null);
+    }
+  }, [isOpen, defaultRecipientEmail, defaultRecipientPhone, docNumber]);
 
   const formatWhatsAppNumber = (phone: string) => {
     if (!phone) return "";
@@ -44,35 +56,58 @@ export function SendEmailModal({
     return cleaned;
   };
 
+  const trimmedEmail = recipientEmail.trim();
+  const formattedWaPhone = formatWhatsAppNumber(recipientPhone.trim());
+  const hasEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail);
+  const hasPhone = formattedWaPhone.length >= 8;
+  const isBusy = isSubmittingEmail || isSubmittingWa || isDownloadingPdf;
+
   const handleEmailClick = async () => {
+    if (!hasEmail) {
+      setErrorMessage("Please enter a valid recipient email address before sending.");
+      return;
+    }
+    setErrorMessage(null);
     setIsSubmittingEmail(true);
     try {
       if (onDownloadPdf) {
         setIsDownloadingPdf(true);
-        try { await onDownloadPdf(); } catch(e) {}
-        setIsDownloadingPdf(false);
+        try {
+          await onDownloadPdf();
+        } finally {
+          setIsDownloadingPdf(false);
+        }
       }
       await onSend({
-        to: defaultRecipientEmail,
+        to: trimmedEmail,
         subject: defaultSubject,
         body: defaultBody
       });
+      onClose();
+    } catch (err: any) {
+      setErrorMessage(err?.message || "Failed to open email client. Please try again.");
     } finally {
       setIsSubmittingEmail(false);
-      onClose();
     }
   };
 
   const handleWaClick = async () => {
+    if (!hasPhone) {
+      setErrorMessage("Please enter a valid WhatsApp phone number before sending.");
+      return;
+    }
+    setErrorMessage(null);
     setIsSubmittingWa(true);
     try {
       if (onDownloadPdf) {
         setIsDownloadingPdf(true);
-        try { await onDownloadPdf(); } catch(e) {}
-        setIsDownloadingPdf(false);
+        try {
+          await onDownloadPdf();
+        } finally {
+          setIsDownloadingPdf(false);
+        }
       }
-      const waNumber = formatWhatsAppNumber(defaultRecipientPhone);
-      const waUrl = `https://wa.me/${waNumber}?text=${encodeURIComponent(defaultBody)}`;
+      const waUrl = `https://wa.me/${formattedWaPhone}?text=${encodeURIComponent(defaultBody)}`;
       const a = document.createElement("a");
       a.href = waUrl;
       a.target = "_blank";
@@ -80,14 +115,13 @@ export function SendEmailModal({
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
+      onClose();
+    } catch (err: any) {
+      setErrorMessage(err?.message || "Failed to open WhatsApp. Please try again.");
     } finally {
       setIsSubmittingWa(false);
-      onClose();
     }
   };
-
-  const hasEmail = Boolean(defaultRecipientEmail?.trim());
-  const hasPhone = Boolean(defaultRecipientPhone?.trim());
 
   return (
     <Modal
@@ -116,35 +150,75 @@ export function SendEmailModal({
             variant="secondary"
             type="button"
             onClick={onClose}
-            disabled={isSubmittingEmail || isSubmittingWa}
-            className="hover:bg-stone-200"
+            disabled={isBusy}
           >
             Close
           </Button>
         </div>
       }
     >
-      <div className="p-6 space-y-6">
-        
+      <div className="p-6 space-y-5">
         {/* Info Box */}
         <div className="p-4 bg-stone-50 rounded-2xl border border-stone-200 flex items-start gap-3">
           <Info className="w-5 h-5 text-stone-600 shrink-0 mt-0.5" />
           <div className="text-sm text-stone-800 leading-relaxed">
             <span className="font-semibold block mb-1">Forward to Partner</span>
-            This document has been authorized. You can share this document directly with <strong>{defaultRecipientName || (docType === "Quotation" ? "Customer" : "Supplier")}</strong>. The PDF document will be <strong>automatically downloaded</strong> for you to manually attach to your email or WhatsApp message.
+            This document has been authorized. You can share this document directly with{" "}
+            <strong>{defaultRecipientName || (docType === "Quotation" ? "Customer" : "Supplier")}</strong>.{" "}
+            The PDF document will be <strong>automatically downloaded</strong> for you to manually attach to your email or WhatsApp message.
           </div>
         </div>
+
+        {/* Recipient Contact Details (Pre-filled & Editable) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <Input
+            label="Recipient Email"
+            type="email"
+            value={recipientEmail}
+            onChange={(e) => {
+              setRecipientEmail(e.target.value);
+              if (errorMessage) setErrorMessage(null);
+            }}
+            placeholder="customer@company.com"
+            leftIcon={<Mail className="w-3.5 h-3.5" />}
+            disabled={isBusy}
+          />
+          <Input
+            label="WhatsApp Number"
+            type="tel"
+            value={recipientPhone}
+            onChange={(e) => {
+              setRecipientPhone(e.target.value);
+              if (errorMessage) setErrorMessage(null);
+            }}
+            placeholder="08xx / +628xx"
+            leftIcon={<Phone className="w-3.5 h-3.5" />}
+            disabled={isBusy}
+          />
+        </div>
+
+        {errorMessage && (
+          <div
+            role="alert"
+            className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-start gap-2"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{errorMessage}</span>
+          </div>
+        )}
 
         {/* Action Options */}
         <div className="flex items-stretch gap-3">
           <Button
             type="button"
-            variant="ghost"
+            variant={hasEmail ? "primary" : "secondary"}
             onClick={handleEmailClick}
-            disabled={isSubmittingEmail || isSubmittingWa || isDownloadingPdf}
+            disabled={!hasEmail || isBusy}
             className={cn(
-              "flex-1 flex items-center justify-center gap-2.5 py-3 h-auto rounded-xl shadow-xs transition-all !border-0 !border-transparent",
-              hasEmail ? "bg-stone-900 hover:bg-stone-800 text-white" : "bg-stone-300 text-white cursor-not-allowed"
+              "flex-1 flex items-center justify-center gap-2.5 py-3 h-auto rounded-xl shadow-xs transition-colors",
+              hasEmail
+                ? "bg-stone-900 hover:bg-stone-800 text-white hover:text-white border border-stone-900 hover:border-stone-800"
+                : "bg-stone-100 text-stone-600 hover:bg-stone-100 hover:text-stone-600 border border-stone-200 disabled:opacity-70"
             )}
           >
             {(isSubmittingEmail || isDownloadingPdf) ? (
@@ -156,21 +230,24 @@ export function SendEmailModal({
               <span className="font-semibold text-sm leading-tight">
                 Send via Email
               </span>
-              <span className="text-[10px] opacity-80 font-medium truncate w-full max-w-[180px]">
-                {hasEmail ? defaultRecipientEmail : 'Not Found'}
+              <span className="text-[11px] opacity-85 font-medium truncate w-full max-w-[200px]">
+                {hasEmail ? trimmedEmail : "Enter valid email above"}
               </span>
             </div>
           </Button>
 
           <Button
             type="button"
-            variant="ghost"
+            variant={hasPhone ? "success" : "secondary"}
             onClick={handleWaClick}
-            disabled={isSubmittingEmail || isSubmittingWa || isDownloadingPdf}
-            title={hasPhone ? `Send via WhatsApp (${defaultRecipientPhone})` : 'Send via WhatsApp'}
+            disabled={!hasPhone || isBusy}
+            aria-label={hasPhone ? `Send via WhatsApp (${recipientPhone.trim()})` : "Send via WhatsApp (number required)"}
+            title={hasPhone ? `Send via WhatsApp (${recipientPhone.trim()})` : "Enter a valid phone number above"}
             className={cn(
-              "w-16 flex-shrink-0 flex items-center justify-center self-stretch h-auto py-3 rounded-xl shadow-xs transition-all !border-0 !border-transparent",
-              hasPhone ? "bg-emerald-500 hover:bg-emerald-600 text-white" : "bg-emerald-300 text-white cursor-not-allowed"
+              "w-16 flex-shrink-0 flex items-center justify-center self-stretch h-auto py-3 rounded-xl shadow-xs transition-colors",
+              hasPhone
+                ? "bg-emerald-600 hover:bg-emerald-700 text-white hover:text-white border border-emerald-600 hover:border-emerald-700"
+                : "bg-stone-100 text-stone-600 hover:bg-stone-100 hover:text-stone-600 border border-stone-200 disabled:opacity-70"
             )}
           >
             {(isSubmittingWa && !isDownloadingPdf) ? (

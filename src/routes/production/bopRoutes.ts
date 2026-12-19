@@ -886,7 +886,7 @@ bopRouter.post("/api/production/projects/:id/executions/pause", requireRole(["PR
 bopRouter.put("/api/production/bop-edges/:edgeId", requireRole(["ENGINEERING", "PPIC", "PRODUCTION", "FC", "ADMIN", "SUPERADMIN"]), (req, res) => {
       try {
         const { edgeId } = req.params;
-        const { transfer_mode, fixed_batch_qty, allow_tail_flush } = req.body || {};
+        const { transfer_mode, fixed_batch_qty, allow_tail_flush, dependency_mode } = req.body || {};
         const edge = db.prepare(`SELECT * FROM bop_dependency_edges WHERE id = ?`).get(edgeId) as any;
         if (!edge) return res.status(404).json({ error: "BOP dependency edge not found." });
 
@@ -894,15 +894,19 @@ bopRouter.put("/api/production/bop-edges/:edgeId", requireRole(["ENGINEERING", "
         if (!["FULL_WOT", "PIECE_FLOW", "FIXED_BATCH"].includes(mode)) {
           return res.status(400).json({ error: "transfer_mode must be FULL_WOT, PIECE_FLOW, or FIXED_BATCH." });
         }
+        const depMode = String(dependency_mode || edge.dependency_mode || (edge.edge_kind === "CONTROL_ONLY" ? "CONTROL_ONLY" : "CONSUMPTIVE")).toUpperCase();
+        if (!["CONSUMPTIVE", "CONTROL_ONLY"].includes(depMode)) {
+          return res.status(400).json({ error: "dependency_mode must be CONSUMPTIVE or CONTROL_ONLY." });
+        }
         const batchQty = mode === "FIXED_BATCH" ? Math.max(1, Number(fixed_batch_qty || 1)) : null;
         const tailFlush = allow_tail_flush === false || allow_tail_flush === 0 ? 0 : 1;
 
         db.transaction(() => {
           db.prepare(
             `UPDATE bop_dependency_edges
-             SET transfer_mode = ?, fixed_batch_qty = ?, allow_tail_flush = ?, updated_at = CURRENT_TIMESTAMP
+             SET transfer_mode = ?, dependency_mode = ?, fixed_batch_qty = ?, allow_tail_flush = ?, updated_at = CURRENT_TIMESTAMP
              WHERE id = ?`
-          ).run(mode, batchQty, tailFlush, edgeId);
+          ).run(mode, depMode, batchQty, tailFlush, edgeId);
 
           db.prepare(
             `UPDATE bill_of_processes
@@ -1034,6 +1038,22 @@ bopRouter.post("/api/production/bop/:id/status", requireRole(["PRODUCTION", "PPI
                 error: `Tidak dapat menyelesaikan tahapan! Tahapan sebelumnya belum selesai secara menyeluruh: ${predCheck.incompleteNodeNames.join(", ")}`
               });
             }
+
+            // Guard against forging BOP COMPLETED when canonical operation_executions have pending qty/QC
+            const execAgg = db.prepare(
+              `SELECT COUNT(*) as total_execs,
+                      COALESCE(SUM(planned_qty), 0) as total_planned,
+                      COALESCE(SUM(good_qty), 0) as total_good
+               FROM operation_executions
+               WHERE project_id = ? AND bop_id = ?`
+            ).get(current.project_id, id) as { total_execs: number; total_planned: number; total_good: number } | undefined;
+
+            if ((execAgg?.total_execs || 0) > 0 && Number(execAgg?.total_good || 0) + 1e-6 < Number(execAgg?.total_planned || 0)) {
+              return res.status(409).json({
+                code: "BOP_COMPLETION_EVIDENCE_REQUIRED",
+                error: `Cannot mark step '${current.process_name}' COMPLETED directly: verified operation output is ${execAgg?.total_good || 0}/${execAgg?.total_planned || 0}. Record WOT outputs via execution endpoints first.`
+              });
+            }
           }
         }
 
@@ -1043,7 +1063,7 @@ bopRouter.post("/api/production/bop/:id/status", requireRole(["PRODUCTION", "PPI
         const newActualStart = actual_start_date || (status === 'RUNNING' && !current.actual_start_date ? new Date().toISOString() : current.actual_start_date);
         const newActualEnd = actual_end_date || (status === 'COMPLETED' ? new Date().toISOString() : current.actual_end_date);
         const newProgress = progress !== undefined ? progress : (status === 'COMPLETED' ? 100 : (status === 'RUNNING' ? (current.progress || 25) : current.progress));
-        const newCompletedQty = status === 'COMPLETED' ? totalProjectQty : current.completed_qty;
+        const newCompletedQty = status === 'COMPLETED' ? Math.max(Number(current.completed_qty || 0), totalProjectQty) : current.completed_qty;
 
         let predIds: string[] = [];
         try {

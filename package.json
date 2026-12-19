@@ -5,11 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "NODE_OPTIONS=--max-old-space-size=1536 vite build",
+    "build": "NODE_ENV=production NODE_OPTIONS=\"${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=1536\" vite build",
     "start": "tsx server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist build",
-    "lint": "NODE_OPTIONS=--max-old-space-size=1536 tsc --noEmit"
+    "lint": "NODE_OPTIONS=--max-old-space-size=2048 tsc --noEmit"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.118.0",

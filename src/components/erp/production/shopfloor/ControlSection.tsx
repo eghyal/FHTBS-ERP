@@ -160,7 +160,7 @@ export const ShopFloorControlSection: React.FC<ShopFloorControlSectionProps> = R
               { id: "MACHINE_REROUTE", label: "Machine Failover" },
               { id: "LOT_SPLIT", label: "Split WOT Lot" },
               { id: "QC_REWORK", label: "QC Hold & Rework" },
-              { id: "SHIFT_BOOST", label: "Overtime Boost" },
+              { id: "SHIFT_BOOST", label: "Urgent OWO Proposal" },
             ] as const
           ).map((tab) => (
             <button
@@ -599,11 +599,16 @@ export const ShopFloorControlSection: React.FC<ShopFloorControlSectionProps> = R
               onSubmit={handleShiftBoost}
               className="p-5 rounded-xl bg-stone-50 border border-stone-200 space-y-4"
             >
-              <h3 className="text-xs font-bold text-stone-900 uppercase tracking-wider">
-                Inline Overtime &amp; Shift Boost Injection
-              </h3>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold text-stone-900 uppercase tracking-wider">
+                  Urgent Overtime Work Order (PROPOSED_OT) Proposal
+                </h3>
+                <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-mono font-bold">
+                  HRIS Consent Required
+                </span>
+              </div>
               <p className="text-xs text-stone-600">
-                Inject extra overtime shift hours into the active schedule to recover from NDP downtime or compress bottleneck cycle times.
+                Issues an <strong>URGENT OWO (PROPOSED_OT)</strong> for 48-hour recovery without mutating base project shift hours. Machine-hours convert to <strong>COMMITTED_OT</strong> capacity only after assigned operators accept in HRIS Self-Service.
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
@@ -624,40 +629,45 @@ export const ShopFloorControlSection: React.FC<ShopFloorControlSectionProps> = R
                 </div>
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-stone-700 block">
-                    Overtime Shift Boost Hours
+                    Overtime Window (Max 4h/Day · PP 35/2021)
                   </label>
                   <select
                     value={boostHours}
-                    onChange={(e) => setBoostHours(Number(e.target.value) || 4)}
+                    onChange={(e) => setBoostHours(Math.min(4, Math.max(1, Number(e.target.value) || 2)))}
                     className="w-full bg-white border border-stone-300 rounded-lg px-3 py-2 text-xs font-mono font-bold text-stone-900"
                   >
-                    <option value={2}>+2 Hours Inline Overtime</option>
-                    <option value={4}>+4 Hours Half-Shift Boost</option>
-                    <option value={8}>+8 Hours Extra Full Shift</option>
+                    <option value={1}>+1 Hour Urgent OWO (1h/worker)</option>
+                    <option value={2}>+2 Hours Urgent OWO (2h/worker)</option>
+                    <option value={3}>+3 Hours Urgent OWO (3h/worker)</option>
+                    <option value={4}>+4 Hours Max Daily OT (Meal Facility ≥4h)</option>
                   </select>
                 </div>
               </div>
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-stone-700 block">
-                  Authorization Reason
+                  Urgent OWO Justification
                 </label>
                 <input
                   type="text"
                   value={boostReason}
                   onChange={(e) => setBoostReason(e.target.value)}
-                  placeholder="e.g. Recover NTP deadline buffer after station downtime"
+                  placeholder="e.g. Recover NTP deadline buffer after station downtime (within 48h lock)"
                   className="w-full bg-white border border-stone-300 rounded-lg px-3 py-2 text-xs text-stone-900"
                 />
               </div>
-              <div className="flex items-center justify-end">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <span className="text-[11px] font-mono text-stone-500">
+                  Est. +{boostHours}h machine window · man-hours = {boostHours}h × assigned operators
+                </span>
                 <Button
                   type="submit"
                   disabled={isSubmittingBoost}
+                  data-testid="issue_urgent_owo_button"
                   className="h-9 px-5 bg-stone-900 hover:bg-stone-800 text-white rounded-lg text-xs font-bold"
                 >
                   {isSubmittingBoost
-                    ? "Injecting Boost..."
-                    : `Inject +${boostHours}h Shift Boost`}
+                    ? "Issuing Urgent OWO..."
+                    : `Issue Urgent OWO (+${boostHours}h PROPOSED_OT)`}
                 </Button>
               </div>
             </form>

@@ -47,6 +47,7 @@ export interface ClosingWorkspaceState {
     reopen_count?: number;
     notes?: string;
   };
+  closing_status?: "OPEN" | "SOFT_LOCKED" | "HARD_CLOSED" | "QUARANTINED_INCOMPLETE";
   window_status: {
     is_open: boolean;
     current_day: number;

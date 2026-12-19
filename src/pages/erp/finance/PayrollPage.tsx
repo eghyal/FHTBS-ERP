@@ -2,8 +2,12 @@ import React, { useState, useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { AuthorizeDocModal } from "@/components/erp/AuthorizeDocModal";
 import { ClosingReminderBanner } from "@/components/erp/finance/ClosingReminderBanner";
+import {
+  SettlePayrollModal,
+  RetryFailedTransfersModal,
+  AdjustmentRunModal,
+} from "@/components/erp/finance/PayrollSettlementModals";
 import { ConfirmModal } from "@/components/shared/ConfirmModal";
 import { PageHeader } from "@/components/shared/PageHeader";
 import {
@@ -26,6 +30,8 @@ import {
   QrCode,
   Printer,
   ShieldCheck,
+  RefreshCw,
+  PlusCircle,
 } from "lucide-react";
 import { apiFetch } from "@/utils/api";
 import { useToast } from "@/contexts/ToastContext";
@@ -78,6 +84,8 @@ export default function Payroll() {
 
   const [isGenerateModalOpen, setIsGenerateModalOpen] = useState(false);
   const [selectedPayrollToPay, setSelectedPayrollToPay] = useState<any>(null);
+  const [selectedPayrollToRetry, setSelectedPayrollToRetry] = useState<any>(null);
+  const [selectedPayrollForAdjustment, setSelectedPayrollForAdjustment] = useState<any>(null);
   const [selectedPayrollHeader, setSelectedPayrollHeader] = useState<any>(null);
   const [viewDetailsData, setViewDetailsData] = useState<any[]>([]);
   const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
@@ -302,7 +310,7 @@ export default function Payroll() {
     }
   };
 
-  const handlePay = async (submittedPin: string) => {
+  const handlePay = async (submittedPin: string, failedUsernames: string[] = []) => {
     if (!selectedPayrollToPay) return;
     if (!requireDailyPin("Payroll Payment")) return;
     if (!/^\d{6}$/.test(submittedPin)) {
@@ -315,12 +323,21 @@ export default function Payroll() {
         `/api/finance/payrolls/${selectedPayrollToPay.id}/pay`,
         {
           method: "PUT",
-          body: JSON.stringify({ pin: submittedPin }),
+          body: JSON.stringify({
+            pin: submittedPin,
+            failed_usernames: failedUsernames,
+          }),
         },
         user?.username,
       );
       if (res.ok) {
-        showToast("Payroll marked as PAID (FINISHED)", "success");
+        const isPartial = res.data?.run_status === "PARTIALLY_PAID";
+        showToast(
+          isPartial
+            ? `Partial disbursement recorded (${res.data?.settled_usernames?.length || 0} settled, ${res.data?.failed_usernames?.length || 0} failed)`
+            : "Payroll marked as PAID (FINISHED)",
+          isPartial ? "warning" : "success",
+        );
         setSelectedPayrollToPay(null);
         setAuthPin("");
         fetchPayrolls();
@@ -329,6 +346,87 @@ export default function Payroll() {
       }
     } catch (err) {
       showToast("Error processing payment", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleRetryFailedTransfers = async (runId: string, submittedPin: string) => {
+    if (!requireDailyPin("Retry Failed Bank Transfers")) return;
+    if (!/^\d{6}$/.test(submittedPin)) {
+      showToast("Please enter a valid 6-digit Daily Auth PIN.", "error");
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      const res = await apiFetch(
+        `/api/finance/payroll-runs/${runId}/retry-failed`,
+        {
+          method: "POST",
+          body: JSON.stringify({ pin: submittedPin }),
+        },
+        user?.username,
+      );
+      if (res.ok) {
+        showToast(
+          `Retried bank settlement for ${res.data?.retried_usernames?.length || 0} employee(s). Status: ${res.data?.run_status}`,
+          "success",
+        );
+        setSelectedPayrollToRetry(null);
+        fetchPayrolls();
+      } else {
+        showToast(res.error || "Failed to retry failed transfers", "error");
+      }
+    } catch {
+      showToast("Error retrying failed bank transfers", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleCreateAdjustmentRun = async (payload: {
+    runId: string;
+    pin: string;
+    employee_username: string;
+    component_code: string;
+    component_name: string;
+    delta_amount: number;
+    reason: string;
+  }) => {
+    if (!requireDailyPin("Post-Payment Adjustment Run")) return;
+    setIsSubmitting(true);
+    try {
+      const res = await apiFetch(
+        `/api/finance/payroll-runs/${payload.runId}/adjustment-run`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            pin: payload.pin,
+            reason: payload.reason,
+            adjustments: [
+              {
+                employee_username: payload.employee_username,
+                component_code: payload.component_code,
+                component_name: payload.component_name,
+                delta_amount: payload.delta_amount,
+              },
+            ],
+          }),
+        },
+        user?.username,
+      );
+      if (res.ok) {
+        showToast(
+          `Adjustment Run ${res.data?.adjustment_run_number || ""} issued (Delta: ${formatIDR(res.data?.total_delta || 0)})`,
+          "success",
+        );
+        setSelectedPayrollForAdjustment(null);
+        fetchPayrolls();
+      } else {
+        showToast(res.error || "Failed to issue adjustment run", "error");
+      }
+    } catch {
+      showToast("Error issuing adjustment run", "error");
     } finally {
       setIsSubmitting(false);
     }
@@ -454,10 +552,15 @@ export default function Payroll() {
                                 {payroll.period_name ||
                                   `${months[(payroll.period_month || 1) - 1] || ""} ${payroll.period_year || ""}`}
                               </div>
-                              <div className="flex items-center gap-2 mt-1">
+                              <div className="flex items-center gap-2 mt-1 flex-wrap">
                                 <Badge variant="warning" size="sm">
                                   {payroll.status}
                                 </Badge>
+                                {payroll.payroll_run?.status === "PARTIALLY_PAID" && (
+                                  <Badge variant="danger" size="sm">
+                                    PARTIALLY_PAID · {payroll.payroll_run.failed_count} Failed
+                                  </Badge>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -467,7 +570,7 @@ export default function Payroll() {
                             <div className="text-sm font-black font-mono tabular-nums tracking-tight text-amber-600">
                               {formatIDR(payroll.total_amount)}
                             </div>
-                            <div className="flex items-center gap-1.5 justify-end">
+                            <div className="flex items-center gap-1.5 justify-end flex-wrap">
                               <Button
                                 size="xs"
                                 variant="secondary"
@@ -476,17 +579,29 @@ export default function Payroll() {
                               >
                                 <Eye className="w-3.5 h-3.5" />
                               </Button>
-                              <Button
-                                size="xs"
-                                variant="success"
-                                leftIcon={<Coins className="w-3.5 h-3.5" />}
-                                onClick={() => {
-                                  setSelectedPayrollToPay(payroll);
-                                  setAuthPin("");
-                                }}
-                              >
-                                {t("Pay Now")}
-                              </Button>
+                              {payroll.payroll_run?.failed_count > 0 ? (
+                                <Button
+                                  size="xs"
+                                  variant="primary"
+                                  leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
+                                  data-testid="retry_failed_payroll_button"
+                                  onClick={() => setSelectedPayrollToRetry(payroll)}
+                                >
+                                  Retry Failed ({payroll.payroll_run.failed_count})
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="xs"
+                                  variant="success"
+                                  leftIcon={<Coins className="w-3.5 h-3.5" />}
+                                  onClick={() => {
+                                    setSelectedPayrollToPay(payroll);
+                                    setAuthPin("");
+                                  }}
+                                >
+                                  {t("Pay Now")}
+                                </Button>
+                              )}
                             </div>
                           </div>
                         </TableCell>
@@ -536,13 +651,21 @@ export default function Payroll() {
                               `${months[(payroll.period_month || 1) - 1] || ""} ${payroll.period_year || ""}`}
                             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
                           </div>
-                          <div className="text-[10px] font-mono tabular-nums font-bold text-stone-400 mt-1 uppercase">
-                            ID: {payroll.id.split("-")[0]}
+                          <div className="text-[10px] font-mono tabular-nums font-bold text-stone-400 mt-1 uppercase flex items-center gap-1.5 flex-wrap">
+                            <span>ID: {payroll.id.split("-")[0]}</span>
+                            {payroll.payroll_run?.run_number && (
+                              <span className="text-stone-500">· {payroll.payroll_run.run_number}</span>
+                            )}
+                            {Array.isArray(payroll.adjustment_runs) && payroll.adjustment_runs.length > 0 && (
+                              <Badge variant="info" size="sm">
+                                {payroll.adjustment_runs.length} Adj Run
+                              </Badge>
+                            )}
                           </div>
                         </TableCell>
                         <TableCell className="text-right font-mono tabular-nums font-bold text-stone-900">
                           <div>{formatIDR(payroll.total_amount)}</div>
-                          <div className="flex items-center justify-end gap-1.5 mt-1.5">
+                          <div className="flex items-center justify-end gap-1.5 mt-1.5 flex-wrap">
                             <Button
                               size="xs"
                               variant="secondary"
@@ -551,6 +674,18 @@ export default function Payroll() {
                             >
                               <Eye className="w-3.5 h-3.5" />
                             </Button>
+                            {payroll.payroll_run?.id && (
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                leftIcon={<PlusCircle className="w-3.5 h-3.5" />}
+                                data-testid="adjustment_run_button"
+                                onClick={() => setSelectedPayrollForAdjustment(payroll)}
+                                title="Issue Post-Payment Adjustment Run (PRUN-ADJ)"
+                              >
+                                Adjustment
+                              </Button>
+                            )}
                             <Button
                               size="xs"
                               variant="danger_soft"
@@ -579,20 +714,31 @@ export default function Payroll() {
         </div>
       </div>
 
-      {/* Pay Modal */}
-      <AuthorizeDocModal
-        isOpen={!!selectedPayrollToPay}
+      {/* Pay / Partial Failure Settlement Modal */}
+      <SettlePayrollModal
+        payroll={selectedPayrollToPay}
+        isSubmitting={isSubmitting}
         onClose={() => {
           setSelectedPayrollToPay(null);
           setAuthPin("");
         }}
-        docType="Mass Payroll Disbursement"
-        docNumber={selectedPayrollToPay?.id || ""}
-        status={selectedPayrollToPay?.status}
-        amount={selectedPayrollToPay?.total_amount}
-        subtitle="Log payroll expense and centrally record it in the Finance Hub."
+        onConfirmSettle={handlePay}
+      />
+
+      {/* Retry Failed Bank Transfers Modal */}
+      <RetryFailedTransfersModal
+        payroll={selectedPayrollToRetry}
         isSubmitting={isSubmitting}
-        onAuthorize={handlePay}
+        onClose={() => setSelectedPayrollToRetry(null)}
+        onConfirmRetry={handleRetryFailedTransfers}
+      />
+
+      {/* Post-Payment Adjustment Run Modal */}
+      <AdjustmentRunModal
+        payroll={selectedPayrollForAdjustment}
+        isSubmitting={isSubmitting}
+        onClose={() => setSelectedPayrollForAdjustment(null)}
+        onConfirmAdjustment={handleCreateAdjustmentRun}
       />
 
       {/* PRq List Modal */}

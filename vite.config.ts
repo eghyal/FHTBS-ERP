@@ -173,6 +173,7 @@ export default defineConfig({
   plugins: [
     {
       name: "disable-vite-client-ws",
+      apply: "serve",
       enforce: "post",
       transform(code, id) {
         if (id.includes("vite/dist/client/client.mjs")) {

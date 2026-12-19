@@ -12,6 +12,10 @@
 @source not "../docs";
 @source not "../tests";
 @source not "../data";
+@source not "../dist";
+@source not "../build";
+@source not "../uploads";
+@source not "../logs";
 
 @custom-variant dark (&:where(.tw-dark-disabled));
 

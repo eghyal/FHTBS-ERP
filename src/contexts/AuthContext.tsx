@@ -9,6 +9,7 @@ import React, {
 } from "react";
 import { apiFetch, setApiAuthSession } from "../utils/api";
 import { invalidateSmartCache } from "../utils/clientCache";
+import { clearAllLocalErpCaches } from "../services/localOfflineDbService";
 
 export type Role =
   | "FC"
@@ -190,6 +191,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [isAuthChecking]);
 
+  // Synchronize client IndexedDB / SmartCache with backend db_reset_epoch so wiped/reset records never linger
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/health", { cache: "no-store" });
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        const serverEpoch = data?.dbResetEpoch;
+        if (serverEpoch !== undefined && serverEpoch !== null) {
+          const serverEpochStr = String(serverEpoch);
+          const storedEpoch = localStorage.getItem("erp_db_reset_epoch");
+          if (storedEpoch !== serverEpochStr) {
+            await clearAllLocalErpCaches({
+              clearDrafts: storedEpoch !== null,
+              clearNotifications: storedEpoch !== null,
+            });
+            localStorage.setItem("erp_db_reset_epoch", serverEpochStr);
+          }
+        }
+      } catch {
+        // Ignore offline health check failures
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const login = useCallback(
     (userData: User, authToken?: string, _serverDailyAuthKey?: string) => {
       setIsAuthChecking(false);
@@ -226,6 +256,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     } catch {}
     setApiAuthSession(null, null);
     invalidateSmartCache();
+    void clearAllLocalErpCaches({ clearDrafts: false });
   }, []);
 
   const openProfileModal = useCallback(

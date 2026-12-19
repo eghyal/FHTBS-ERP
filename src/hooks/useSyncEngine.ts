@@ -116,30 +116,69 @@ export function useSyncEngine() {
           );
 
           if (!res.ok) {
-            throw new Error(res.error || "Failed to sync");
+            const errObj: any = new Error(res.error || "Failed to sync");
+            errObj.status = res.status;
+            throw errObj;
           }
 
           // Mark action successfully synced
           await localDb.offlineActions.update(action.id!, { status: "synced" });
 
-          // Update entity sync status locally
+          // Replace temporary draft row or mark existing entity synced
           if (action.entity === "customers" && action.payload.id) {
-            await localDb.customers.update(action.payload.id, {
-              syncStatus: "synced",
-            });
+            if (action.action === "CREATE" && String(action.payload.id).startsWith("draft_")) {
+              await localDb.customers.delete(action.payload.id);
+              const created = (res.data as any)?.id ? (res.data as any) : null;
+              if (created) {
+                await localDb.customers.put({
+                  ...created,
+                  syncStatus: "synced",
+                  lastModified: Date.now(),
+                });
+              }
+            } else {
+              await localDb.customers.update(action.payload.id, {
+                syncStatus: "synced",
+              });
+            }
           } else if (action.entity === "inventory" && action.payload.id) {
-            await localDb.inventory.update(action.payload.id, {
-              syncStatus: "synced",
-            });
+            if (action.action === "CREATE" && String(action.payload.id).startsWith("draft_")) {
+              await localDb.inventory.delete(action.payload.id);
+              const created = (res.data as any)?.id ? (res.data as any) : null;
+              if (created) {
+                await localDb.inventory.put({
+                  ...created,
+                  syncStatus: "synced",
+                  lastModified: Date.now(),
+                });
+              }
+            } else {
+              await localDb.inventory.update(action.payload.id, {
+                syncStatus: "synced",
+              });
+            }
           }
 
           successCount++;
         } catch (err: any) {
           console.error("[SyncEngine] Failed to sync action:", action, err);
-          await localDb.offlineActions.update(action.id!, {
-            status: "failed",
-            error: err.message || "Unknown error",
-          });
+          const status = err?.status;
+          const isPermanentClientError =
+            typeof status === "number" && status >= 400 && status < 500 && status !== 429;
+          if (isPermanentClientError && action.payload?.id) {
+            const targetId = String(action.payload.id);
+            if (action.entity === "customers") {
+              await localDb.customers.delete(targetId);
+            } else if (action.entity === "inventory") {
+              await localDb.inventory.delete(targetId);
+            }
+            await localDb.offlineActions.delete(action.id!);
+          } else {
+            await localDb.offlineActions.update(action.id!, {
+              status: "failed",
+              error: err.message || "Unknown error",
+            });
+          }
           failCount++;
         }
       }

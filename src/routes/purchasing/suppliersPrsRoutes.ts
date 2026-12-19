@@ -375,6 +375,11 @@ export function registerSuppliersPrsRoutes(purchasingRouter: Router) {
             error: "Cannot delete supplier with active purchase orders.",
           });
         }
+        const existingSup = db.prepare("SELECT id FROM suppliers WHERE id = ?").get(req.params.id);
+        if (!existingSup) {
+          cacheService.invalidateNamespace("suppliers");
+          return res.status(404).json({ error: "Supplier not found." });
+        }
         db.transaction(() => {
           db.prepare(
             "DELETE FROM item_supplier_prices WHERE supplier_id = ?",
@@ -384,6 +389,16 @@ export function registerSuppliersPrsRoutes(purchasingRouter: Router) {
           ).run(req.params.id);
           db.prepare("DELETE FROM suppliers WHERE id = ?").run(req.params.id);
         })();
+        cacheService.invalidateNamespace("suppliers");
+        cacheService.invalidateNamespace("items");
+        outboxService.enqueue(
+          db,
+          "SUPPLIERS",
+          req.params.id,
+          "DELETE",
+          { id: req.params.id },
+          "BOTH",
+        );
         res.json({ success: true });
       } catch (error) {
         console.error(error);

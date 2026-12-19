@@ -24,6 +24,7 @@ import {
   assertProjectReadyForUnlockMaster,
   assertProjectReadyForShopFloorStart,
 } from "../../services/isa95GateService.ts";
+import { createOvertimeOrder } from "../../services/production/overtimeWorkOrderService.ts";
 
 export const oeeRouter = Router();
 
@@ -1830,55 +1831,88 @@ oeeRouter.post("/api/production/control/split-wot", async (req, res) => {
 });
 
 
-// Tactical Control 4: Inline Overtime & Shift Boost Injection
+// Tactical Control 4: Inline Overtime Boost -> creates an URGENT PROPOSED_OT Overtime Work Order (never mutates base projects.shift_hours)
 oeeRouter.post("/api/production/control/shift-boost", (req, res) => {
   try {
-    const { project_id, bop_id, extra_hours, boost_date, reason, authorized_by } = req.body;
+    const {
+      project_id,
+      bop_id,
+      extra_hours,
+      boost_date,
+      reason,
+      employee_usernames,
+      start_time_wib,
+    } = req.body;
     if (!project_id) return res.status(400).json({ error: "project_id is required" });
 
-    const hours = Math.max(1, Math.min(16, Number(extra_hours) || 2));
+    const hours = Math.max(1, Math.min(4, Number(extra_hours) || 2));
     const dateStr = boost_date || new Date().toISOString().slice(0, 10);
+    const startWib = start_time_wib || "17:00";
+    const startH = Number(String(startWib).split(":")[0]) || 17;
+    const endH = (startH + hours) % 24;
+    const endWib = `${String(endH).padStart(2, "0")}:${String(startWib).split(":")[1] || "00"}`;
 
-    db.transaction(() => {
-      if (bop_id) {
-        db.prepare(`
-          UPDATE bill_of_processes
-          SET overtime_hours = COALESCE(overtime_hours, 0) + ?
-          WHERE id = ?
-        `).run(hours, bop_id);
-      }
+    let assignUsernames: string[] = Array.isArray(employee_usernames)
+      ? employee_usernames.filter(Boolean)
+      : [];
 
-      db.prepare(`
-        UPDATE projects
-        SET shift_hours = MIN(24, COALESCE(shift_hours, 8) + ?)
-        WHERE id = ?
-      `).run(hours, project_id);
+    if (assignUsernames.length === 0) {
+      const assigned = db
+        .prepare(
+          `SELECT DISTINCT COALESCE(pm.user_username, pm.name) as uname
+           FROM production_manpower_assignments pma
+           JOIN production_manpower pm ON pm.id = pma.manpower_id
+           WHERE pma.project_id = ?
+           LIMIT 5`,
+        )
+        .all(project_id) as any[];
+      assignUsernames = assigned.map((r) => r.uname).filter(Boolean);
+    }
 
-      try {
-        db.prepare(`
-          INSERT INTO project_overtime_schedules (
-            id, project_id, station_id, date, overtime_hours, reason, status, created_by
-          ) VALUES (?, ?, ?, ?, ?, ?, 'APPROVED', ?)
-        `).run(
-          `OT-${Date.now()}`,
-          project_id,
-          bop_id || "ALL",
-          dateStr,
-          hours,
-          reason || "Shop Floor Bottleneck Recovery Boost",
-          authorized_by || getActor(req) || "Production Lead"
-        );
-      } catch (e) {}
-    })();
+    if (assignUsernames.length === 0) {
+      const fallbackOp = db
+        .prepare("SELECT COALESCE(user_username, name) as uname FROM production_manpower WHERE status = 'ON_DUTY' LIMIT 1")
+        .get() as any;
+      if (fallbackOp?.uname) assignUsernames = [fallbackOp.uname];
+    }
+
+    if (assignUsernames.length === 0) {
+      return res.status(409).json({
+        error: "No operators available to assign to Urgent Overtime Work Order. Assign operators to the project first.",
+      });
+    }
+
+    const actor = getActor(req) || "Production Lead";
+    const order = createOvertimeOrder(
+      db,
+      {
+        project_id,
+        order_type: "URGENT",
+        reason: reason || "Shop Floor Bottleneck Recovery Boost",
+        issue_immediately: true,
+        allow_urgent_override: true,
+        assignments: assignUsernames.map((uname) => ({
+          employee_username: uname,
+          bop_id: bop_id || null,
+          shift_date: dateStr,
+          start_time_wib: startWib,
+          end_time_wib: endWib,
+          day_classification: "REGULAR_WORKDAY",
+          is_mandatory_role: true,
+        })),
+      },
+      actor,
+    );
 
     invalidatePlanningCache();
-    emitProductionUpdate("SHIFT_BOOST_INJECTED", { project_id, bop_id, extra_hours: hours });
+    emitProductionUpdate("SHIFT_BOOST_INJECTED", { project_id, bop_id, extra_hours: hours, owo_id: order.id });
     res.json({
       ok: true,
-      message: `+${hours}h Overtime / Shift Boost injected successfully.`,
+      order,
+      message: `Urgent OWO ${order.owo_number} (+${hours}h) issued as PROPOSED_OT. Workers must consent in HRIS before capacity commits.`,
     });
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    res.status(err?.statusCode || 500).json({ error: err.message, code: err?.code });
   }
 });
 

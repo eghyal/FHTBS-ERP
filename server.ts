@@ -5,7 +5,7 @@ import fs from "fs";
 import cookieParser from "cookie-parser";
 import compression from "compression";
 import { createServer } from "http";
-import sqliteDb, { initDb } from "./src/db/database.ts";
+import sqliteDb, { initDb, getDbResetEpoch } from "./src/db/database.ts";
 import { populateUserSession } from "./src/middleware/auth.ts";
 import { idempotencyMiddleware } from "./src/middleware/idempotency.ts";
 import {
@@ -88,7 +88,7 @@ app.use(createStrictCorsMiddleware());
 // Fast-path health & clock endpoints before rate-limiters and session DB checks
 app.get(["/api/health", "/health", "/healthz"], (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  res.json({ status: "ok", timestamp: new Date().toISOString() });
+  res.json({ status: "ok", timestamp: new Date().toISOString(), dbResetEpoch: getDbResetEpoch() });
 });
 
 app.get("/api/time", (_req, res) => {
