@@ -361,6 +361,7 @@ export default defineConfig({
     chunkSizeWarningLimit: 1500,
     rollupOptions: {
       maxParallelFileOps: 4,
+      treeshake: false,
       external: ["three", /^three\/examples\/jsm\//, "three-pathfinding"],
       output: {
         manualChunks(id) {

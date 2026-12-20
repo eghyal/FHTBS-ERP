@@ -99,3 +99,33 @@ export function getPrivacyShortLabel(mode: MusicPrivacyMode): string {
   if (mode === "PUBLIC_PASSWORD") return "Protected";
   return "Private";
 }
+
+const PUBLIC_MUSIC_EXCLUDED_ROUTES = [
+  "/",
+  "/careers",
+  "/shop",
+  "/login",
+  "/hr-login",
+  "/register",
+  "/about",
+  "/contact",
+  "/portfolio",
+  "/track",
+  "/privacy",
+  "/terms",
+] as const;
+
+export function isPublicMusicExcludedPath(pathname: string): boolean {
+  const normalized = (pathname || "/").replace(/\/+$/, "") || "/";
+  return PUBLIC_MUSIC_EXCLUDED_ROUTES.some((route) =>
+    route === "/" ? normalized === "/" : normalized === route || normalized.startsWith(`${route}/`),
+  );
+}
+
+export function isErpOrHrisMusicScope(
+  pathname: string,
+  username?: string | null,
+  isAuthChecking?: boolean,
+): boolean {
+  return Boolean(username && !isAuthChecking && !isPublicMusicExcludedPath(pathname));
+}

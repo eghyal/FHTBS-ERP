@@ -17,26 +17,10 @@ import { cn } from "@/utils/format";
 import { useAuth } from "@/shared/contexts/AuthContext";
 import { useMeetingSession } from "@/shared/contexts/MeetingSessionContext";
 import { useMusicPlayer, useMusicProgressControl } from "@/shared/contexts/MusicPlayerContext";
-import {
-  formatTrackTime,
-  getPrivacyShortLabel,
-} from "./musicTypes";
-
-const PUBLIC_OR_HIDDEN_PATHS = new Set([
-  "/",
-  "/login",
-  "/register",
-  "/shop",
-  "/about",
-  "/contact",
-  "/portfolio",
-  "/track",
-  "/privacy",
-  "/terms",
-]);
+import { formatTrackTime, getPrivacyShortLabel, isErpOrHrisMusicScope } from "./musicTypes";
 
 export const GlobalMusicMiniBar: React.FC = React.memo(() => {
-  const { user } = useAuth();
+  const { user, isAuthChecking } = useAuth();
   const { activeSession } = useMeetingSession();
   const { pathname } = useLocation();
   const { subscribeProgress, getProgressSnapshot } = useMusicProgressControl();
@@ -68,14 +52,13 @@ export const GlobalMusicMiniBar: React.FC = React.memo(() => {
   }, [track?.artworkUrl]);
 
   const normalizedPath = pathname.replace(/\/+$/, "") || "/";
+  const inErpOrHrisScope = isErpOrHrisMusicScope(normalizedPath, user?.username, isAuthChecking);
   const isVisible = Boolean(
-    user?.username &&
-      !activeSession &&
-      !miniBarDismissed &&
-      normalizedPath !== "/overview" &&
-      !PUBLIC_OR_HIDDEN_PATHS.has(normalizedPath) &&
-      !normalizedPath.startsWith("/track") &&
-      track,
+    inErpOrHrisScope &&
+    !activeSession &&
+    !miniBarDismissed &&
+    normalizedPath !== "/overview" &&
+    track,
   );
 
   useEffect(() => {
@@ -85,11 +68,9 @@ export const GlobalMusicMiniBar: React.FC = React.memo(() => {
 
     const syncDom = () => {
       const snap = getProgressSnapshot();
-      const totalDur = snap.detectedDurationSec > 0 ? snap.detectedDurationSec : track.durationSec || 0;
-      const ratio =
-        totalDur > 0
-          ? Math.max(0, Math.min(1, snap.currentPositionSec / totalDur))
-          : 0;
+      const totalDur =
+        snap.detectedDurationSec > 0 ? snap.detectedDurationSec : track.durationSec || 0;
+      const ratio = totalDur > 0 ? Math.max(0, Math.min(1, snap.currentPositionSec / totalDur)) : 0;
       if (fillRef.current) {
         fillRef.current.style.transform = `scaleX(${ratio})`;
       }

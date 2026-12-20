@@ -7,19 +7,21 @@ import React, {
   useCallback,
   useMemo,
 } from "react";
+import { useLocation } from "react-router-dom";
 import { apiFetch } from "@/utils/api";
 import { useAuth } from "./AuthContext";
 import { useToast } from "./ToastContext";
 import { useMeetingSession } from "./MeetingSessionContext";
-import type {
-  MusicPrivacyMode,
-  MusicTrack,
-  MusicRoomSummary,
-  HydratedMusicRoomState,
-  MusicLyricsData,
-  MusicPlaylist,
-  MusicPlaylistDetail,
-  MusicLikedTrack,
+import {
+  isErpOrHrisMusicScope,
+  type MusicPrivacyMode,
+  type MusicTrack,
+  type MusicRoomSummary,
+  type HydratedMusicRoomState,
+  type MusicLyricsData,
+  type MusicPlaylist,
+  type MusicPlaylistDetail,
+  type MusicLikedTrack,
 } from "@/features/workspace/components/music/musicTypes";
 
 import {
@@ -152,21 +154,25 @@ const MusicPlayerContext = createContext<MusicPlayerContextValue | null>(null);
 const MusicPlayerActionsContext = createContext<MusicPlayerActionsContextValue | null>(null);
 const MusicPlaybackProgressContext = createContext<MusicPlaybackProgressContextValue | null>(null);
 
-export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
-  children,
-}) => {
-  const { user } = useAuth();
+export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user, isAuthChecking } = useAuth();
+  const { pathname } = useLocation();
   const { showToast } = useToast();
-  const { socket, isConnected, activeSession, incomingCall, outgoingCall } =
-    useMeetingSession();
+  const { socket, isConnected, activeSession, incomingCall, outgoingCall } = useMeetingSession();
+
+  const isMusicScopeActive = useMemo(
+    () => isErpOrHrisMusicScope(pathname, user?.username, isAuthChecking),
+    [pathname, user?.username, isAuthChecking],
+  );
+  const isMusicScopeActiveRef = useRef(isMusicScopeActive);
+  isMusicScopeActiveRef.current = isMusicScopeActive;
 
   const [rooms, setRooms] = useState<MusicRoomSummary[]>([]);
   const [activeRoom, setActiveRoom] = useState<HydratedMusicRoomState | null>(null);
   const [loadingRooms, setLoadingRooms] = useState(false);
   const [joiningRoomId, setJoiningRoomId] = useState<string | null>(null);
   const [deletingRoomId, setDeletingRoomId] = useState<string | null>(null);
-  const [passwordPromptRoom, setPasswordPromptRoom] =
-    useState<MusicRoomSummary | null>(null);
+  const [passwordPromptRoom, setPasswordPromptRoom] = useState<MusicRoomSummary | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
 
   const detectedDurationRef = useRef(0);
@@ -266,8 +272,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Compute expected server playback position at current wall time
   const getExpectedPosition = useCallback(
-    (room: HydratedMusicRoomState | null): number =>
-      computeExpectedPlaybackPosition(room),
+    (room: HydratedMusicRoomState | null): number => computeExpectedPlaybackPosition(room),
     [],
   );
 
@@ -296,11 +301,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
       };
     }
 
-    if (
-      track.trackSource === "DIRECT_AUDIO" &&
-      audioElRef.current &&
-      !audioElRef.current.paused
-    ) {
+    if (track.trackSource === "DIRECT_AUDIO" && audioElRef.current && !audioElRef.current.paused) {
       const pos = Math.max(0, audioElRef.current.currentTime || 0);
       currentPositionRef.current = pos;
       return {
@@ -315,7 +316,10 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
       ytSampleRef.current.videoId === track.externalId &&
       ytSampleRef.current.sampledAtPerf > 0
     ) {
-      const elapsedSec = Math.max(0, (performance.now() - ytSampleRef.current.sampledAtPerf) / 1000);
+      const elapsedSec = Math.max(
+        0,
+        (performance.now() - ytSampleRef.current.sampledAtPerf) / 1000,
+      );
       const maxDur = detectedDurationRef.current || track.durationSec || 0;
       const raw = ytSampleRef.current.posSec + elapsedSec;
       const pos = maxDur > 0 ? Math.min(raw, maxDur) : raw;
@@ -357,7 +361,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const refreshRooms = useCallback(async () => {
-    if (!user?.username) return;
+    if (!user?.username || !isMusicScopeActiveRef.current) return;
     setLoadingRooms(true);
     try {
       const res = await apiFetch("/api/music/rooms");
@@ -372,7 +376,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [user?.username]);
 
   const refreshPlaylists = useCallback(async () => {
-    if (!user?.username) return;
+    if (!user?.username || !isMusicScopeActiveRef.current) return;
     setLoadingPlaylists(true);
     try {
       const res = await apiFetch("/api/music/playlists");
@@ -387,7 +391,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [user?.username]);
 
   const refreshLikes = useCallback(async () => {
-    if (!user?.username) return;
+    if (!user?.username || !isMusicScopeActiveRef.current) return;
     setLoadingLikes(true);
     try {
       const res = await apiFetch("/api/music/likes");
@@ -484,10 +488,13 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
   const addTrackToPlaylist = useCallback(
     async (playlistId: string, track: MusicTrack): Promise<boolean> => {
       try {
-        const res = await apiFetch(`/api/music/playlists/${encodeURIComponent(playlistId)}/tracks`, {
-          method: "POST",
-          body: JSON.stringify({ track }),
-        });
+        const res = await apiFetch(
+          `/api/music/playlists/${encodeURIComponent(playlistId)}/tracks`,
+          {
+            method: "POST",
+            body: JSON.stringify({ track }),
+          },
+        );
         if (res.ok && res.data?.success) {
           showToast(`Added "${track.title}" to playlist`, "success");
           await refreshPlaylists();
@@ -529,9 +536,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
 
       // Optimistic update
       if (isCurrentlyLiked) {
-        setLikedTracks((prev) =>
-          prev.filter((t) => `${t.trackSource}:${t.externalId}` !== key),
-        );
+        setLikedTracks((prev) => prev.filter((t) => `${t.trackSource}:${t.externalId}` !== key));
       } else {
         setLikedTracks((prev) => [track, ...prev]);
       }
@@ -558,7 +563,9 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const joinSocketChannel = useCallback(
-    (roomId: string): Promise<{ ok: boolean; roomState?: HydratedMusicRoomState; error?: string }> => {
+    (
+      roomId: string,
+    ): Promise<{ ok: boolean; roomState?: HydratedMusicRoomState; error?: string }> => {
       return new Promise((resolve) => {
         if (!socket || !isConnected) {
           resolve({ ok: false, error: "Real-time channel connecting" });
@@ -800,13 +807,10 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
 
       // HTTP REST fallback when Socket.IO is connecting or unavailable
       try {
-        const res = await apiFetch(
-          `/api/music/rooms/${encodeURIComponent(room.id)}/playback`,
-          {
-            method: "POST",
-            body: JSON.stringify(payload),
-          },
-        );
+        const res = await apiFetch(`/api/music/rooms/${encodeURIComponent(room.id)}/playback`, {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
         if (res.data?.roomState) {
           applyRoomState(res.data.roomState);
         }
@@ -829,8 +833,12 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
         showToast("Join a room first", "info");
         return;
       }
-      const cleanUser = String(user?.username || "").trim().toLowerCase();
-      const roomHost = String(room.hostUsername || room.ownerUsername || "").trim().toLowerCase();
+      const cleanUser = String(user?.username || "")
+        .trim()
+        .toLowerCase();
+      const roomHost = String(room.hostUsername || room.ownerUsername || "")
+        .trim()
+        .toLowerCase();
       if (!isHostRef.current && roomHost !== cleanUser) {
         showToast(
           `Only room host (${room.hostUsername || room.ownerUsername}) can change autoplay`,
@@ -838,8 +846,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
         );
         return;
       }
-      const nextEnabled =
-        typeof enabled === "boolean" ? enabled : !room.autoplayEnabled;
+      const nextEnabled = typeof enabled === "boolean" ? enabled : !room.autoplayEnabled;
       setActiveRoom((prev) =>
         prev && prev.id === room.id ? { ...prev, autoplayEnabled: nextEnabled } : prev,
       );
@@ -855,9 +862,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
           showToast(socketAck.error, "error");
         } else {
           showToast(
-            nextEnabled
-              ? "Autoplay on: trending & same-genre queue continuation"
-              : "Autoplay off",
+            nextEnabled ? "Autoplay on: trending & same-genre queue continuation" : "Autoplay off",
             "info",
           );
         }
@@ -865,21 +870,16 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       try {
-        const res = await apiFetch(
-          `/api/music/rooms/${encodeURIComponent(room.id)}/autoplay`,
-          {
-            method: "POST",
-            body: JSON.stringify({ enabled: nextEnabled }),
-          },
-        );
+        const res = await apiFetch(`/api/music/rooms/${encodeURIComponent(room.id)}/autoplay`, {
+          method: "POST",
+          body: JSON.stringify({ enabled: nextEnabled }),
+        });
         if (res.data?.roomState) applyRoomState(res.data.roomState);
         if (!res.ok) {
           showToast(res.error || res.data?.error || "Failed to update autoplay", "error");
         } else {
           showToast(
-            nextEnabled
-              ? "Autoplay on: trending & same-genre queue continuation"
-              : "Autoplay off",
+            nextEnabled ? "Autoplay on: trending & same-genre queue continuation" : "Autoplay off",
             "info",
           );
         }
@@ -892,7 +892,8 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const emitQueueMutation = useCallback(
     async (payload: {
-      op: "ADD" | "PLAY_NOW" | "PLAY_NEXT" | "REMOVE" | "CLEAR" | "RESHUFFLE_NEXT" | "LOAD_PLAYLIST";
+      op:
+        "ADD" | "PLAY_NOW" | "PLAY_NEXT" | "REMOVE" | "CLEAR" | "RESHUFFLE_NEXT" | "LOAD_PLAYLIST";
       track?: MusicTrack;
       tracks?: MusicTrack[];
       trackId?: string;
@@ -920,13 +921,10 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
 
       // HTTP REST fallback when Socket.IO is connecting or unavailable
       try {
-        const res = await apiFetch(
-          `/api/music/rooms/${encodeURIComponent(room.id)}/queue`,
-          {
-            method: "POST",
-            body: JSON.stringify(payload),
-          },
-        );
+        const res = await apiFetch(`/api/music/rooms/${encodeURIComponent(room.id)}/queue`, {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
         if (res.data?.roomState) applyRoomState(res.data.roomState);
         if (!res.ok) {
           showToast(res.error || res.data?.error || "Queue update failed", "error");
@@ -1211,6 +1209,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
   // Auto-advance & Two-Tier Trending/Same-Genre Autoplay when a track finishes playing
   // Non-host listeners never skip/advance tracks early while host is active
   const handleLocalTrackEnded = useCallback(() => {
+    if (!isMusicScopeActiveRef.current) return;
     const room = activeRoomRef.current;
     if (!room || !room.currentTrack || !room.isPlaying) return;
     if (!isHostRef.current) {
@@ -1257,7 +1256,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [setProgressPosition]);
 
-  // Reset when user logs out
+  // Reset when user logs out, and pause / skip background music when outside ERP & HRIS scope
   useEffect(() => {
     if (!user?.username) {
       setRooms([]);
@@ -1278,14 +1277,39 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
       }
       return;
     }
+    if (!isMusicScopeActive) {
+      setAutoplayBlocked(false);
+      if (audioElRef.current && !audioElRef.current.paused) {
+        audioElRef.current.pause();
+      }
+      if (ytPlayerRef.current && ytReadyRef.current) {
+        try {
+          ytPlayerRef.current.pauseVideo();
+        } catch {}
+      }
+      return;
+    }
     refreshRooms();
     refreshPlaylists();
     refreshLikes();
-  }, [user?.username, refreshRooms, refreshPlaylists, refreshLikes]);
+  }, [
+    user?.username,
+    isMusicScopeActive,
+    refreshRooms,
+    refreshPlaylists,
+    refreshLikes,
+    setProgressPosition,
+  ]);
 
-  // Auto-join default or previously used accessible room immediately via HTTP REST
+  // Auto-join default or previously used accessible room immediately via HTTP REST (ERP & HRIS only)
   useEffect(() => {
-    if (!user?.username || activeRoomRef.current || autoJoinedOnceRef.current || rooms.length === 0) {
+    if (
+      !user?.username ||
+      !isMusicScopeActive ||
+      activeRoomRef.current ||
+      autoJoinedOnceRef.current ||
+      rooms.length === 0
+    ) {
       return;
     }
 
@@ -1306,17 +1330,26 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
       autoJoinedOnceRef.current = true;
       joinRoom(target.id);
     }
-  }, [user?.username, rooms, joinRoom]);
+  }, [user?.username, isMusicScopeActive, rooms, joinRoom]);
 
-  // Subscribe/re-subscribe active room on Socket.IO whenever socket connects or reconnects
+  // Subscribe/re-subscribe active room on Socket.IO whenever socket connects or reconnects inside ERP & HRIS
   useEffect(() => {
-    if (!user?.username || !isConnected || !socket || !activeRoom?.id) return;
+    if (!user?.username || !isMusicScopeActive || !isConnected || !socket || !activeRoom?.id)
+      return;
     joinSocketChannel(activeRoom.id).then((ack) => {
       if (ack?.ok && ack.roomState) {
         applyRoomState(ack.roomState);
       }
     });
-  }, [user?.username, isConnected, socket, activeRoom?.id, joinSocketChannel, applyRoomState]);
+  }, [
+    user?.username,
+    isMusicScopeActive,
+    isConnected,
+    socket,
+    activeRoom?.id,
+    joinSocketChannel,
+    applyRoomState,
+  ]);
 
   // Listen for real-time music room events over shared team Socket.IO channel
   useEffect(() => {
@@ -1433,6 +1466,12 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
               onStateChange: (evt: any) => {
                 const state = evt?.data;
                 if (state === YT.PlayerState.PLAYING) {
+                  if (!isMusicScopeActiveRef.current) {
+                    try {
+                      player.pauseVideo();
+                    } catch {}
+                    return;
+                  }
                   setAutoplayBlocked(false);
                   try {
                     const dur = Number(player.getDuration?.() || 0);
@@ -1443,22 +1482,28 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
                       posSec: Math.max(0, cur),
                       sampledAtPerf: performance.now(),
                     };
-                    setProgressPosition(
-                      cur,
-                      dur > 0 ? dur : detectedDurationRef.current,
-                      true,
-                    );
+                    setProgressPosition(cur, dur > 0 ? dur : detectedDurationRef.current, true);
                   } catch {}
                 } else if (state === YT.PlayerState.ENDED) {
-                  handleLocalTrackEndedRef.current();
+                  if (isMusicScopeActiveRef.current) {
+                    handleLocalTrackEndedRef.current();
+                  }
                 }
               },
               onError: () => {
                 // Only the room host advances past a broken/unembeddable YouTube track
-                if (isHostRef.current && activeRoomRef.current?.isPlaying) {
+                if (
+                  isMusicScopeActiveRef.current &&
+                  isHostRef.current &&
+                  activeRoomRef.current?.isPlaying
+                ) {
                   setAutoplayBlocked(false);
                   window.setTimeout(() => {
-                    if (isHostRef.current && activeRoomRef.current?.isPlaying) {
+                    if (
+                      isMusicScopeActiveRef.current &&
+                      isHostRef.current &&
+                      activeRoomRef.current?.isPlaying
+                    ) {
                       handleLocalTrackEndedRef.current();
                     }
                   }, 900);
@@ -1490,6 +1535,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   prewarmYouTubeRef.current = () => {
+    if (!isMusicScopeActiveRef.current) return;
     void ensureYouTubePlayer();
   };
 
@@ -1512,15 +1558,29 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [volume, muted, duckedForCall]);
 
-  // Synchronize underlying HTML5 / YouTube engines with server-authoritative room state
+  // Synchronize underlying HTML5 / YouTube engines with server-authoritative room state (ERP & HRIS only)
   useEffect(() => {
     const room = activeRoom;
     const track = room?.currentTrack || null;
     const shouldPlay = Boolean(
-      room?.isPlaying && track && !duckedForCall && !miniBarDismissed,
+      isMusicScopeActive && room?.isPlaying && track && !duckedForCall && !miniBarDismissed,
     );
     const targetPos = getExpectedPosition(room);
     const audio = audioElRef.current;
+
+    if (!isMusicScopeActive) {
+      if (audio && !audio.paused) {
+        audio.pause();
+      }
+      if (ytPlayerRef.current && ytReadyRef.current) {
+        try {
+          ytPlayerRef.current.pauseVideo();
+        } catch {}
+      }
+      setAutoplayBlocked(false);
+      ytSampleRef.current = { videoId: null, posSec: 0, sampledAtPerf: 0 };
+      return;
+    }
 
     if (!track) {
       ytLoadedVideoIdRef.current = null;
@@ -1628,9 +1688,17 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => {
       cancelled = true;
     };
-  }, [activeRoom, duckedForCall, miniBarDismissed, ensureYouTubePlayer, getExpectedPosition]);
+  }, [
+    activeRoom,
+    isMusicScopeActive,
+    duckedForCall,
+    miniBarDismissed,
+    ensureYouTubePlayer,
+    getExpectedPosition,
+  ]);
 
   const resumeBlockedAudio = useCallback(() => {
+    if (!isMusicScopeActiveRef.current) return;
     setAutoplayBlocked(false);
     const room = activeRoomRef.current;
     if (!room?.currentTrack) return;
@@ -1654,6 +1722,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
   // Visibility-aware background engine sampler (0 React re-renders)
   useEffect(() => {
     const syncEngineSample = () => {
+      if (!isMusicScopeActiveRef.current) return;
       if (typeof document !== "undefined" && document.hidden) return;
       const room = activeRoomRef.current;
       const track = room?.currentTrack;
@@ -1669,7 +1738,11 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
         return;
       }
 
-      if (track.trackSource === "DIRECT_AUDIO" && audioElRef.current && !audioElRef.current.paused) {
+      if (
+        track.trackSource === "DIRECT_AUDIO" &&
+        audioElRef.current &&
+        !audioElRef.current.paused
+      ) {
         setProgressPosition(audioElRef.current.currentTime || 0, undefined, false);
         return;
       }
@@ -1686,7 +1759,11 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
               posSec: Math.max(0, cur),
               sampledAtPerf: performance.now(),
             };
-            setProgressPosition(cur, dur > 0 ? dur : prevDur, dur > 0 && Math.abs(dur - prevDur) > 0.2);
+            setProgressPosition(
+              cur,
+              dur > 0 ? dur : prevDur,
+              dur > 0 && Math.abs(dur - prevDur) > 0.2,
+            );
             return;
           }
         } catch {}
@@ -1694,6 +1771,8 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
 
       setProgressPosition(getExpectedPosition(room), undefined, false);
     };
+
+    if (!isMusicScopeActive) return;
 
     syncEngineSample();
     const timer = window.setInterval(syncEngineSample, 500);
@@ -1706,12 +1785,12 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [getExpectedPosition, setProgressPosition]);
+  }, [isMusicScopeActive, getExpectedPosition, setProgressPosition]);
 
-  // Fetch synced lyrics cleanly whenever active track changes
+  // Fetch synced lyrics cleanly whenever active track changes inside ERP & HRIS
   useEffect(() => {
     const track = activeRoom?.currentTrack;
-    if (!track || !user?.username) {
+    if (!track || !user?.username || !isMusicScopeActive) {
       lastLyricsKeyRef.current = "";
       setLyrics({ synced: [], plain: null });
       return;
@@ -1751,7 +1830,7 @@ export const MusicPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => {
       cancelled = true;
     };
-  }, [activeRoom?.currentTrack, user?.username]);
+  }, [activeRoom?.currentTrack, user?.username, isMusicScopeActive]);
 
   const playerContextValue = useMemo<MusicPlayerContextValue>(
     () => ({
