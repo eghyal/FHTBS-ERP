@@ -13,6 +13,7 @@ import { runWarehouseLayoutsMigrations } from "./12_warehouse_layouts.ts";
 import { runManufacturingIntegrityV2Migrations } from "./13_manufacturing_integrity_v2.ts";
 import { runShopCustomerAuthOtpMigrations } from "./14_shop_customer_auth_otp.ts";
 import { runAuditIntegrityDeliveryArOwoPayrollMigrations } from "./15_audit_integrity_delivery_ar_owo_payroll.ts";
+import { runRecruitmentOverhaulMigrations } from "./16_recruitment_master_and_pipeline.ts";
 
 // Helper to safely execute schema migrations without noisy error logs for duplicate columns/indexes
 export const safeExec = (targetDb: any, sql: string) => {
@@ -774,4 +775,5 @@ export function runAllMigrations(db: any) {
   runManufacturingIntegrityV2Migrations(db);
   runShopCustomerAuthOtpMigrations(db);
   runAuditIntegrityDeliveryArOwoPayrollMigrations(db);
+  runRecruitmentOverhaulMigrations(db);
 }

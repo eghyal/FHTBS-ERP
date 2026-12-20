@@ -25,20 +25,22 @@ export function getCachedData<T = any>(key: string, maxAgeMs = 5 * 60 * 1000): {
     };
   }
 
-  try {
-    const raw = sessionStorage.getItem(STORAGE_PREFIX + key);
-    if (raw) {
-      const parsed: CacheEntry<T> = JSON.parse(raw);
-      if (parsed && parsed.timestamp) {
-        memoryCache.set(key, parsed);
-        return {
-          data: parsed.data,
-          isFresh: now - parsed.timestamp < maxAgeMs,
-        };
+  if (typeof sessionStorage !== "undefined") {
+    try {
+      const raw = sessionStorage.getItem(STORAGE_PREFIX + key);
+      if (raw) {
+        const parsed: CacheEntry<T> = JSON.parse(raw);
+        if (parsed && parsed.timestamp) {
+          memoryCache.set(key, parsed);
+          return {
+            data: parsed.data,
+            isFresh: now - parsed.timestamp < maxAgeMs,
+          };
+        }
       }
+    } catch {
+      // Ignore storage quota or private browsing errors
     }
-  } catch {
-    // Ignore storage quota or private browsing errors
   }
 
   return { data: null, isFresh: false };
@@ -50,6 +52,7 @@ export function getCachedData<T = any>(key: string, maxAgeMs = 5 * 60 * 1000): {
 export function setCachedData<T = any>(key: string, data: T): void {
   const entry: CacheEntry<T> = { data, timestamp: Date.now() };
   memoryCache.set(key, entry);
+  if (typeof sessionStorage === "undefined") return;
   try {
     const serialized = JSON.stringify(entry);
     // Avoid exceeding sessionStorage limits for very large payloads (>350KB)
@@ -67,11 +70,13 @@ export function setCachedData<T = any>(key: string, data: T): void {
 export function invalidateSmartCache(keyOrPrefix?: string): void {
   if (!keyOrPrefix) {
     memoryCache.clear();
-    try {
-      Object.keys(sessionStorage).forEach((k) => {
-        if (k.startsWith(STORAGE_PREFIX)) sessionStorage.removeItem(k);
-      });
-    } catch {}
+    if (typeof sessionStorage !== "undefined") {
+      try {
+        Object.keys(sessionStorage).forEach((k) => {
+          if (k.startsWith(STORAGE_PREFIX)) sessionStorage.removeItem(k);
+        });
+      } catch {}
+    }
     return;
   }
 
@@ -81,16 +86,18 @@ export function invalidateSmartCache(keyOrPrefix?: string): void {
     }
   }
 
-  try {
-    Object.keys(sessionStorage).forEach((k) => {
-      if (k.startsWith(STORAGE_PREFIX)) {
-        const rawKey = k.slice(STORAGE_PREFIX.length);
-        if (rawKey === keyOrPrefix || rawKey.startsWith(keyOrPrefix)) {
-          sessionStorage.removeItem(k);
+  if (typeof sessionStorage !== "undefined") {
+    try {
+      Object.keys(sessionStorage).forEach((k) => {
+        if (k.startsWith(STORAGE_PREFIX)) {
+          const rawKey = k.slice(STORAGE_PREFIX.length);
+          if (rawKey === keyOrPrefix || rawKey.startsWith(keyOrPrefix)) {
+            sessionStorage.removeItem(k);
+          }
         }
-      }
-    });
-  } catch {}
+      });
+    } catch {}
+  }
 }
 
 /**

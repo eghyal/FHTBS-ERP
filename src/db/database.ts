@@ -450,6 +450,10 @@ export function resetFactoryData() {
       safeResetRun("DELETE FROM users WHERE LOWER(TRIM(username)) NOT IN ('eghy', 'ludy', 'admin')");
       safeResetRun("DELETE FROM hr_jobs");
       safeResetRun("DELETE FROM hr_applications");
+      safeResetRun("DELETE FROM hr_onboarding_tasks");
+      safeResetRun("DELETE FROM hr_referral_links");
+      safeResetRun("DELETE FROM career_candidate_otps");
+      safeResetRun("DELETE FROM career_candidate_sessions");
       safeResetRun("DELETE FROM hr_kpis");
       safeResetRun("DELETE FROM finance_payroll");
       safeResetRun("DELETE FROM payroll_requisitions");
@@ -501,6 +505,10 @@ export function resetHrData() {
       safeResetRun("DELETE FROM attendance_db.hr_attendances");
       safeResetRun("DELETE FROM hr_jobs");
       safeResetRun("DELETE FROM hr_applications");
+      safeResetRun("DELETE FROM hr_onboarding_tasks");
+      safeResetRun("DELETE FROM hr_referral_links");
+      safeResetRun("DELETE FROM career_candidate_otps");
+      safeResetRun("DELETE FROM career_candidate_sessions");
       safeResetRun("DELETE FROM hr_kpis");
       safeResetRun("DELETE FROM finance_payroll");
       safeResetRun("DELETE FROM payroll_requisitions");

@@ -16,6 +16,22 @@
 @source not "../build";
 @source not "../uploads";
 @source not "../logs";
+@source not "../.aistudio";
+@source not "../eslint.config.js";
+@source not "../vitest.config.ts";
+@source not "./__tests__";
+@source not "./**/__tests__";
+@source not "./**/*.test.ts";
+@source not "./**/*.test.tsx";
+@source not "./**/*.spec.ts";
+@source not "./**/*.spec.tsx";
+@source not "./test";
+@source not "./schemas";
+@source not "./repositories";
+@source not "./domain";
+@source not "../public";
+@source not "../debug.keystore";
+@source not "../metadata.json";
 
 @custom-variant dark (&:where(.tw-dark-disabled));
 

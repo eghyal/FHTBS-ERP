@@ -68,9 +68,10 @@ analyticsRouter.get("/api/production/hub/:id/summary", (req, res) => {
           itemsCatalog: items,
           lots: lotsWithExecs
         });
-      } catch (err) {
+      } catch (err: unknown) {
         console.error("Error in production hub summary:", err);
-        res.status(500).json({ error: err.message });
+        const message = err instanceof Error ? err.message : String(err);
+        res.status(500).json({ error: message });
       }
     });
 

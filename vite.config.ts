@@ -2,6 +2,80 @@ import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
+import fs from "fs";
+
+function lucideTreeShakePlugin(): Plugin {
+  const iconExportMap = new Map<string, string>();
+  let loaded = false;
+
+  const loadMap = () => {
+    if (loaded) return;
+    loaded = true;
+    const entryPath = path.resolve(__dirname, "node_modules/lucide-react/dist/esm/lucide-react.js");
+    if (!fs.existsSync(entryPath)) return;
+    const content = fs.readFileSync(entryPath, "utf8");
+    const re = /export\s*\{([^}]+)\}\s*from\s*['"](\.[^'"]+)['"]/g;
+    for (const m of content.matchAll(re)) {
+      const target = path.resolve(path.dirname(entryPath), m[2]).replace(/\\/g, "/");
+      for (const spec of m[1].split(",")) {
+        const parts = spec.trim().split(/\s+as\s+/);
+        const exported = (parts[1] || parts[0] || "").trim();
+        if (exported && exported !== "icons") {
+          iconExportMap.set(exported, target);
+        }
+      }
+    }
+  };
+
+  return {
+    name: "lucide-react-direct-imports",
+    apply: "build",
+    buildStart() {
+      loadMap();
+    },
+    transform(code, id) {
+      if (id.includes("node_modules") || !code.includes("lucide-react")) {
+        return null;
+      }
+      if (!/\.(tsx?|jsx?|mjs)$/.test(id.split("?")[0])) return null;
+      loadMap();
+      if (iconExportMap.size === 0) return null;
+
+      let changed = false;
+      const next = code.replace(
+        /import\s*\{([^}]+)\}\s*from\s*(['"])lucide-react\2\s*;?/g,
+        (fullMatch, specifiers: string) => {
+          const lines: string[] = [];
+          const fallback: string[] = [];
+          for (const raw of specifiers.split(",")) {
+            const trimmed = raw.trim();
+            if (!trimmed) continue;
+            if (trimmed.startsWith("type ")) {
+              fallback.push(trimmed);
+              continue;
+            }
+            const parts = trimmed.split(/\s+as\s+/);
+            const imported = parts[0].trim();
+            const local = (parts[1] || parts[0]).trim();
+            const target = iconExportMap.get(imported);
+            if (target) {
+              lines.push(`import ${local} from "${target}";`);
+            } else {
+              fallback.push(trimmed);
+            }
+          }
+          if (lines.length === 0) return fullMatch;
+          changed = true;
+          if (fallback.length > 0) {
+            lines.push(`import { ${fallback.join(", ")} } from "lucide-react";`);
+          }
+          return lines.join("\n");
+        },
+      );
+      return changed ? { code: next, map: null } : null;
+    },
+  };
+}
 
 function lightweightPwaPlugin(): Plugin {
   const manifest = {
@@ -144,7 +218,7 @@ self.addEventListener('fetch', (event) => {
       if (!next.includes("registerSW.js")) {
         next = next.replace(
           "</head>",
-          '    <script id="vite-plugin-pwa:register-sw" src="/registerSW.js"></script>\n  </head>'
+          '    <script id="vite-plugin-pwa:register-sw" src="/registerSW.js"></script>\n  </head>',
         );
       }
       return next;
@@ -180,7 +254,7 @@ export default defineConfig({
           return {
             code: code.replace(
               "transport.connect(createHMRHandler(handleMessage));",
-              "/* HMR WebSocket connection disabled */"
+              "/* HMR WebSocket connection disabled */",
             ),
             map: null,
           };
@@ -199,6 +273,7 @@ export default defineConfig({
         }
       },
     },
+    lucideTreeShakePlugin(),
     react(),
     tailwindcss(),
     lightweightPwaPlugin(),
@@ -258,13 +333,23 @@ export default defineConfig({
     ],
   },
   resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "./src"),
-      react: path.resolve(__dirname, "./node_modules/react"),
-      "react-dom": path.resolve(__dirname, "./node_modules/react-dom"),
-      "react/jsx-runtime": path.resolve(__dirname, "./node_modules/react/jsx-runtime"),
-      "react/jsx-dev-runtime": path.resolve(__dirname, "./node_modules/react/jsx-dev-runtime"),
-    },
+    alias: [
+      {
+        find: /^pdfjs-dist$/,
+        replacement: path.resolve(__dirname, "./node_modules/pdfjs-dist/build/pdf.min.mjs"),
+      },
+      { find: "@", replacement: path.resolve(__dirname, "./src") },
+      { find: "react", replacement: path.resolve(__dirname, "./node_modules/react") },
+      { find: "react-dom", replacement: path.resolve(__dirname, "./node_modules/react-dom") },
+      {
+        find: "react/jsx-runtime",
+        replacement: path.resolve(__dirname, "./node_modules/react/jsx-runtime"),
+      },
+      {
+        find: "react/jsx-dev-runtime",
+        replacement: path.resolve(__dirname, "./node_modules/react/jsx-dev-runtime"),
+      },
+    ],
     dedupe: ["react", "react-dom", "react/jsx-runtime", "react/jsx-dev-runtime"],
   },
   build: {
@@ -275,6 +360,7 @@ export default defineConfig({
     reportCompressedSize: false,
     chunkSizeWarningLimit: 1500,
     rollupOptions: {
+      maxParallelFileOps: 4,
       external: ["three", /^three\/examples\/jsm\//, "three-pathfinding"],
       output: {
         manualChunks(id) {
@@ -283,14 +369,19 @@ export default defineConfig({
               id.includes("/node_modules/react/") ||
               id.includes("/node_modules/react-dom/") ||
               id.includes("/node_modules/react-router/") ||
-              id.includes("/node_modules/react-router-dom/")
+              id.includes("/node_modules/react-router-dom/") ||
+              id.includes("/node_modules/clsx/") ||
+              id.includes("/node_modules/tailwind-merge/")
             ) {
               return "vendor-react";
             }
             if (id.includes("/node_modules/lucide-react/")) {
               return "vendor-icons";
             }
-            if (id.includes("/node_modules/motion/") || id.includes("/node_modules/framer-motion/")) {
+            if (
+              id.includes("/node_modules/motion/") ||
+              id.includes("/node_modules/framer-motion/")
+            ) {
               return "vendor-motion";
             }
             if (

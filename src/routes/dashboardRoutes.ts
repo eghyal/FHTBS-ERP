@@ -174,7 +174,13 @@ export const router = Router();
       ]),
       (req, res) => {
         try {
-          const actions = [];
+          const actions: Array<{
+            type: string;
+            title: string;
+            description: string;
+            link: string;
+            priority: string;
+          }> = [];
 
           // 1. URGENT PRs waiting for authorization
           const urgentPrs = db

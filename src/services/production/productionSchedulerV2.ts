@@ -874,7 +874,7 @@ export function runFiniteCapacitySchedulerV2(params: {
         const earliestStart = Math.max(predReadyMin, matReadyMin, machineDownMin);
 
         let actualStart = earliestStart;
-        if (primaryMachineId && !Boolean(step.bypass_multi_station)) {
+        if (primaryMachineId && !step.bypass_multi_station) {
           const busyList = machineBusy.get(primaryMachineId) || [];
           const slottedStart = findNextAvailableSlot(earliestStart, totalDurMin, busyList);
           if (slottedStart > earliestStart) {

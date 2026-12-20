@@ -1581,7 +1581,7 @@ documentWorkflowExportRouter.post("/api/workspace-documents/:id/callback", (req,
         department: doc.department,
         layout_preset: doc.layout_preset || "A4_PORTRAIT",
         status: doc.status,
-        blocks: updatedBlocks,
+        blocks: updatedBlocks ?? [],
       });
       const docxPath = saveDocxArtifactToDisk(doc.id, nextVersion, docxArtifact.buffer);
 

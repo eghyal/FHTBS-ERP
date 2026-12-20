@@ -6,6 +6,20 @@ import { requireRole, getActor } from "../middleware/auth.ts";
 import { logAudit } from "../utils/audit.ts";
 import { syncCollectionToCloud } from "../db/cloudSync.ts";
 import { parseCandidateBankInfo } from "./hr/helpers.ts";
+import {
+  authorizeCandidateOfferLetter,
+  buildRecruitmentAnalytics,
+  findApplicationsForCareerTarget,
+  listMasterPositions,
+  provisionEmployeeFromApplication,
+  RecruitmentError,
+  requestCareerPortalOtp,
+  toggleOnboardingTaskStatus,
+  transitionCandidateStage,
+  upsertMasterPosition,
+  verifyCareerPortalOtp,
+} from "../services/recruitmentService.ts";
+import { getStageSlaHours, normalizeRecruitmentStatus } from "../constants/recruitment.ts";
 
 export const hrRouter = Router();
     // HR Salaries API - Strictly restricted to Executive & HR roles
@@ -82,11 +96,76 @@ export const hrRouter = Router();
       }
     });
 
+    // Master Position Blueprints & Position Mapping Bridge
+    hrRouter.get("/api/hr/positions", (req, res) => {
+      try {
+        res.json(listMasterPositions(db));
+      } catch (e: any) {
+        console.error("Fetch master positions failed:", e);
+        res.status(500).json({ error: "Failed to fetch master positions" });
+      }
+    });
+
+    hrRouter.post(
+      "/api/hr/positions",
+      requireRole(["FC", "HR", "ADMIN", "BOD"]),
+      (req, res) => {
+        try {
+          const saved = upsertMasterPosition(db, req.body, getActor(req));
+          res.json({ success: true, data: saved });
+        } catch (e: any) {
+          if (e instanceof RecruitmentError) {
+            return res.status(e.status).json({ error: e.message, code: e.code });
+          }
+          console.error("Save master position failed:", e);
+          res.status(500).json({ error: e.message || "Failed to save master position" });
+        }
+      },
+    );
+
+    hrRouter.put(
+      "/api/hr/positions/:id",
+      requireRole(["FC", "HR", "ADMIN", "BOD"]),
+      (req, res) => {
+        try {
+          const saved = upsertMasterPosition(
+            db,
+            { ...(req.body || {}), id: req.params.id },
+            getActor(req),
+          );
+          res.json({ success: true, data: saved });
+        } catch (e: any) {
+          if (e instanceof RecruitmentError) {
+            return res.status(e.status).json({ error: e.message, code: e.code });
+          }
+          console.error("Update master position failed:", e);
+          res.status(500).json({ error: e.message || "Failed to update master position" });
+        }
+      },
+    );
+
     hrRouter.get("/api/hr/jobs", (req, res) => {
       try {
         const jobs = db
           .prepare(
-            "SELECT * FROM hr_jobs WHERE archived_at IS NULL ORDER BY created_at DESC",
+            `SELECT j.*,
+                    p.code as position_code,
+                    p.title as position_title,
+                    pm.default_department as pos_default_department,
+                    pm.default_grade as pos_default_grade,
+                    pm.default_level as pos_default_level,
+                    pm.default_contract_type as pos_default_contract_type,
+                    pm.default_work_schedule as pos_default_work_schedule,
+                    pm.salary_band_min as pos_salary_band_min,
+                    pm.salary_band_max as pos_salary_band_max,
+                    pm.default_allowances as pos_default_allowances,
+                    pm.erp_role_id as pos_erp_role_id,
+                    pm.payroll_component_set as pos_payroll_component_set
+             FROM hr_jobs j
+             LEFT JOIN hr_positions p ON j.position_id = p.id
+             LEFT JOIN hr_position_map pm ON j.position_id = pm.position_id
+             WHERE j.archived_at IS NULL
+             ORDER BY j.created_at DESC`,
           )
           .all();
         res.json(jobs);
@@ -135,16 +214,22 @@ export const hrRouter = Router();
             a.ptkp_status,
             a.bank_name,
             a.bank_account_number,
+            a.offer_letter_status,
+            a.offer_authorized_by,
+            a.offer_authorized_at,
+            a.offer_stamp_hash,
+            a.stage_entered_at,
+            a.sla_due_at,
             j.id as job_id,
             j.title as job_title, 
             j.department,
+            j.grade_level,
             j.location,
-            j.type as job_type,
+            COALESCE(j.work_schedule, j.type) as job_type,
             j.salary_string,
             j.salary_min,
             j.salary_max,
-            j.employment_type_default,
-            j.target_work_center_id
+            j.employment_type_default
           FROM hr_applications a
           JOIN hr_jobs j ON a.job_id = j.id
           WHERE LOWER(TRIM(a.email)) = LOWER(TRIM(?)) AND UPPER(TRIM(a.id)) = UPPER(TRIM(?))
@@ -163,12 +248,14 @@ export const hrRouter = Router();
       }
     });
 
-    // Self-Service Candidate Offer Acceptance & Onboarding Dossier Submission from Careers Portal
+    // Self-Service Candidate Offer Acceptance/Decline & Onboarding Dossier Submission from Careers Portal
     hrRouter.post("/api/hr/track/respond", (req, res) => {
       try {
         const {
           email,
           tracking_id,
+          decision,
+          decline_reason,
           join_date,
           id_card_number,
           nik_ktp,
@@ -197,9 +284,51 @@ export const hrRouter = Router();
           return res.status(404).json({ error: "Data lamaran tidak ditemukan." });
         }
 
-        if (!["OFFER_MADE", "ACCEPTED", "INTERVIEW"].includes(application.status)) {
+        const normCurrent = normalizeRecruitmentStatus(application.status);
+        if (!["OFFERED", "ACCEPTED", "INTERVIEW"].includes(normCurrent)) {
           return res.status(400).json({
             error: `Konfirmasi tawaran kerja hanya dapat dilakukan pada tahap Offering (status saat ini: ${application.status}).`,
+          });
+        }
+
+        if (String(decision || "").toUpperCase() === "DECLINE") {
+          const reason = String(decline_reason || candidate_notes || "Candidate declined offer").trim();
+          db.prepare(
+            `UPDATE hr_applications
+             SET status = 'OFFER_DECLINED',
+                 offer_letter_status = 'DECLINED',
+                 rejection_reason = ?,
+                 rejection_stage = 'OFFERED',
+                 last_transition_reason = ?,
+                 last_transition_by = ?,
+                 stage_entered_at = CURRENT_TIMESTAMP,
+                 sla_due_at = NULL
+             WHERE id = ?`,
+          ).run(reason, reason, application.email, application.id);
+
+          logAudit(
+            "CANDIDATE_PORTAL",
+            "DECLINE_OFFERING",
+            "APPLICATION",
+            application.id,
+            `Candidate ${application.name} declined job offer for ${application.job_title}: ${reason}`,
+          );
+
+          const refreshedDeclined = db
+            .prepare(
+              `SELECT a.*, j.id as job_id, j.title as job_title, j.department, j.location,
+                      COALESCE(j.work_schedule, j.type) as job_type, j.salary_string,
+                      j.salary_min, j.salary_max, j.employment_type_default
+               FROM hr_applications a
+               JOIN hr_jobs j ON a.job_id = j.id
+               WHERE a.id = ?`,
+            )
+            .get(application.id);
+
+          return res.json({
+            success: true,
+            message: "Penolakan Offering Letter telah dicatat ke sistem HRIS.",
+            data: refreshedDeclined,
           });
         }
 
@@ -235,15 +364,16 @@ export const hrRouter = Router();
           ? `${application.notes}\n${dossierSummary}`
           : dossierSummary;
 
-        const nextStatus =
-          application.status === "OFFER_MADE" ? "ACCEPTED" : application.status;
+        const nextStatus = normCurrent === "OFFERED" ? "ACCEPTED" : application.status;
         const token =
           application.onboarding_token ||
-          "TKN-" + Math.random().toString(36).substring(2, 9).toUpperCase();
+          "TKN-" + Math.random().toString(36).substring(2, 11).toUpperCase();
 
         db.prepare(
           `UPDATE hr_applications
            SET status = ?, notes = ?, onboarding_token = ?,
+               offer_letter_status = 'ACCEPTED',
+               stage_entered_at = CURRENT_TIMESTAMP,
                planned_join_date = COALESCE(NULLIF(?, ''), planned_join_date),
                nik_ktp = COALESCE(NULLIF(?, ''), nik_ktp),
                npwp = COALESCE(NULLIF(?, ''), npwp),
@@ -276,8 +406,9 @@ export const hrRouter = Router();
           .prepare(
             `SELECT 
               a.*,
-              j.id as job_id, j.title as job_title, j.department, j.location, j.type as job_type,
-              j.salary_string, j.salary_min, j.salary_max, j.employment_type_default, j.target_work_center_id
+              j.id as job_id, j.title as job_title, j.department, j.location,
+              COALESCE(j.work_schedule, j.type) as job_type,
+              j.salary_string, j.salary_min, j.salary_max, j.employment_type_default
              FROM hr_applications a
              JOIN hr_jobs j ON a.job_id = j.id
              WHERE a.id = ?`,
@@ -731,11 +862,17 @@ export const hrRouter = Router();
       try {
         const jobs = db
           .prepare(
-            `SELECT * FROM hr_jobs
-             WHERE status = 'OPEN'
-               AND archived_at IS NULL
-               AND COALESCE(hired_count, 0) < COALESCE(NULLIF(headcount_quota, 0), 1)
-             ORDER BY created_at DESC`,
+            `SELECT j.*,
+                    p.code as position_code,
+                    pm.default_grade as pos_default_grade,
+                    pm.erp_role_id as pos_erp_role_id
+             FROM hr_jobs j
+             LEFT JOIN hr_positions p ON j.position_id = p.id
+             LEFT JOIN hr_position_map pm ON j.position_id = pm.position_id
+             WHERE j.status IN ('PUBLISHED', 'OPEN')
+               AND j.archived_at IS NULL
+               AND COALESCE(j.hired_count, 0) < COALESCE(NULLIF(j.headcount_quota, 0), 1)
+             ORDER BY j.created_at DESC`,
           )
           .all();
         res.json(jobs);
@@ -745,92 +882,10 @@ export const hrRouter = Router();
       }
     });
 
-    hrRouter.post("/api/hr/jobs", (req, res) => {
+    hrRouter.post("/api/hr/jobs", requireRole(["FC", "HR", "ADMIN", "BOD"]), (req, res) => {
       try {
         const {
-          title,
-          department,
-          location,
-          type,
-          description,
-          requirements,
-          benefits,
-          salary_string,
-          salary_min,
-          salary_max,
-          headcount_quota,
-          employment_type_default,
-          target_work_center_id,
-          closing_date,
-          pamphlet_bg_color,
-          pamphlet_accent_color,
-        } = req.body;
-        if (!title || !department || !description) {
-          return res
-            .status(400)
-            .json({ error: "Title, Department and Description are required" });
-        }
-        const id =
-          "JOB-" + Math.random().toString(36).substr(2, 9).toUpperCase();
-
-        const quota = Math.max(1, Number(headcount_quota) || 1);
-        const salMin = Math.max(0, Number(salary_min) || 0);
-        const salMax = Math.max(salMin, Number(salary_max) || salMin);
-        const computedSalaryStr =
-          salary_string ||
-          (salMin > 0
-            ? salMax > salMin
-              ? `Rp ${salMin.toLocaleString("id-ID")} - Rp ${salMax.toLocaleString("id-ID")}`
-              : `Rp ${salMin.toLocaleString("id-ID")}`
-            : "");
-
-        db.prepare(
-          `
-          INSERT INTO hr_jobs (
-            id, title, department, location, type, description, requirements, benefits,
-            salary_string, salary_min, salary_max, headcount_quota, hired_count,
-            employment_type_default, target_work_center_id, closing_date,
-            pamphlet_bg_color, pamphlet_accent_color
-          )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
-        `,
-        ).run(
-          id,
-          title,
-          department,
-          location || "Head Office",
-          type || "Full-time",
-          description,
-          requirements || "[]",
-          benefits || "[]",
-          computedSalaryStr,
-          salMin,
-          salMax,
-          quota,
-          employment_type_default || "PKWT",
-          target_work_center_id || null,
-          closing_date || null,
-          pamphlet_bg_color || "#1c1917",
-          pamphlet_accent_color || "#ca8a04",
-        );
-
-        logAudit(
-          getActor(req),
-          "CREATE_JOB",
-          "JOB",
-          id,
-          `Created job vacancy ${title} for ${department} (Quota: ${quota}, Budget: ${computedSalaryStr || "N/A"})`,
-        );
-        res.json({ success: true, id });
-      } catch (e: any) {
-        console.error("Create HR job failed:", e);
-        res.status(500).json({ error: "Failed to create job vacancy" });
-      }
-    });
-
-    hrRouter.put("/api/hr/jobs/:id", (req, res) => {
-      try {
-        const {
+          position_id,
           title,
           department,
           location,
@@ -842,11 +897,158 @@ export const hrRouter = Router();
           salary_string,
           salary_min,
           salary_max,
+          salary_override_reason,
+          headcount_quota,
+          employment_type_default,
+          closing_date,
+          target_join_date,
+          pamphlet_bg_color,
+          pamphlet_accent_color,
+        } = req.body;
+
+        let posRow: any = null;
+        if (position_id) {
+          posRow = db
+            .prepare(
+              `SELECT p.*, pm.default_department, pm.default_grade, pm.default_contract_type,
+                      pm.default_work_schedule, pm.salary_band_min, pm.salary_band_max
+               FROM hr_positions p
+               JOIN hr_position_map pm ON pm.position_id = p.id
+               WHERE p.id = ?`,
+            )
+            .get(position_id);
+          if (!posRow) {
+            return res.status(400).json({ error: "Selected Master Position Blueprint was not found." });
+          }
+        }
+
+        const resolvedTitle = posRow ? posRow.title : String(title || "").trim();
+        const resolvedDepartment = posRow
+          ? posRow.default_department
+          : String(department || "").trim();
+        const resolvedContract = posRow
+          ? posRow.default_contract_type
+          : String(employment_type_default || "PKWT");
+        const resolvedSchedule = posRow
+          ? posRow.default_work_schedule
+          : String(type || "Full-time");
+        const resolvedGrade = posRow ? posRow.default_grade : "G2";
+
+        if (!resolvedTitle || !resolvedDepartment || !description) {
+          return res
+            .status(400)
+            .json({ error: "Position Blueprint (or Title/Department) and Description are required" });
+        }
+
+        const salMin = Math.max(
+          0,
+          Number(salary_min ?? posRow?.salary_band_min ?? 0) || 0,
+        );
+        const salMax = Math.max(
+          salMin,
+          Number(salary_max ?? posRow?.salary_band_max ?? salMin) || salMin,
+        );
+
+        if (posRow) {
+          const bandMin = Number(posRow.salary_band_min || 0);
+          const bandMax = Number(posRow.salary_band_max || 0);
+          const isOverridden =
+            Math.abs(salMin - bandMin) > 1 || Math.abs(salMax - bandMax) > 1;
+          if (isOverridden && !String(salary_override_reason || "").trim()) {
+            return res.status(400).json({
+              error: "Override Salary Band di luar standar grade wajib mencantumkan alasan tertulis.",
+              code: "SALARY_OVERRIDE_REASON_REQUIRED",
+            });
+          }
+        }
+
+        const id =
+          "JOB-" + Math.random().toString(36).substr(2, 9).toUpperCase();
+        const quota = Math.max(1, Number(headcount_quota) || 1);
+        const normalizedStatus = ["DRAFT", "PUBLISHED", "OPEN", "CLOSED"].includes(
+          String(status || "").toUpperCase(),
+        )
+          ? String(status).toUpperCase()
+          : "PUBLISHED";
+
+        const computedSalaryStr =
+          salary_string ||
+          (salMin > 0
+            ? salMax > salMin
+              ? `Rp ${salMin.toLocaleString("id-ID")} - Rp ${salMax.toLocaleString("id-ID")}`
+              : `Rp ${salMin.toLocaleString("id-ID")}`
+            : "");
+
+        db.prepare(
+          `
+          INSERT INTO hr_jobs (
+            id, position_id, title, department, grade_level, location, type, work_schedule, status,
+            description, requirements, benefits, salary_string, salary_min, salary_max, salary_override_reason,
+            headcount_quota, hired_count, employment_type_default, target_work_center_id,
+            closing_date, target_join_date, pamphlet_bg_color, pamphlet_accent_color
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?, ?, ?)
+        `,
+        ).run(
+          id,
+          posRow?.id || null,
+          resolvedTitle,
+          resolvedDepartment,
+          resolvedGrade,
+          location || "Head Office / Plant",
+          resolvedSchedule,
+          resolvedSchedule,
+          normalizedStatus,
+          description,
+          requirements || posRow?.requirements_template || "[]",
+          benefits || posRow?.benefits_template || "[]",
+          computedSalaryStr,
+          salMin,
+          salMax,
+          salary_override_reason ? String(salary_override_reason).trim() : null,
+          quota,
+          resolvedContract,
+          closing_date || target_join_date || null,
+          target_join_date || closing_date || null,
+          pamphlet_bg_color || "#1c1917",
+          pamphlet_accent_color || "#ca8a04",
+        );
+
+        logAudit(
+          getActor(req),
+          "CREATE_JOB",
+          "JOB",
+          id,
+          `Created ${normalizedStatus} vacancy ${resolvedTitle} (${resolvedDepartment} • ${resolvedGrade}) Quota ${quota}${salary_override_reason ? ` | Salary Override Reason: ${salary_override_reason}` : ""}`,
+        );
+        res.json({ success: true, id, status: normalizedStatus });
+      } catch (e: any) {
+        console.error("Create HR job failed:", e);
+        res.status(500).json({ error: "Failed to create job vacancy" });
+      }
+    });
+
+    hrRouter.put("/api/hr/jobs/:id", requireRole(["FC", "HR", "ADMIN", "BOD"]), (req, res) => {
+      try {
+        const {
+          position_id,
+          title,
+          department,
+          location,
+          type,
+          status,
+          description,
+          requirements,
+          benefits,
+          salary_string,
+          salary_min,
+          salary_max,
+          salary_override_reason,
           headcount_quota,
           hired_count,
           employment_type_default,
-          target_work_center_id,
           closing_date,
+          target_join_date,
           pamphlet_bg_color,
           pamphlet_accent_color,
         } = req.body;
@@ -854,6 +1056,36 @@ export const hrRouter = Router();
         const existingJob = db
           .prepare("SELECT * FROM hr_jobs WHERE id = ?")
           .get(req.params.id) as any;
+        if (!existingJob) {
+          return res.status(404).json({ error: "Job vacancy not found" });
+        }
+
+        const effectivePosId = position_id ?? existingJob.position_id;
+        const posRow = effectivePosId
+          ? (db
+              .prepare(
+                `SELECT p.*, pm.default_department, pm.default_grade, pm.default_contract_type,
+                        pm.default_work_schedule, pm.salary_band_min, pm.salary_band_max
+                 FROM hr_positions p
+                 JOIN hr_position_map pm ON pm.position_id = p.id
+                 WHERE p.id = ?`,
+              )
+              .get(effectivePosId) as any)
+          : null;
+
+        const resolvedTitle = posRow ? posRow.title : title || existingJob.title;
+        const resolvedDepartment = posRow
+          ? posRow.default_department
+          : department || existingJob.department;
+        const resolvedGrade = posRow
+          ? posRow.default_grade
+          : existingJob.grade_level || "G2";
+        const resolvedContract = posRow
+          ? posRow.default_contract_type
+          : employment_type_default || existingJob.employment_type_default || "PKWT";
+        const resolvedSchedule = posRow
+          ? posRow.default_work_schedule
+          : type || existingJob.work_schedule || existingJob.type || "Full-time";
 
         const quota = Math.max(
           1,
@@ -871,51 +1103,77 @@ export const hrRouter = Router();
           salMin,
           Number(salary_max ?? existingJob?.salary_max) || salMin,
         );
+
+        if (posRow) {
+          const bandMin = Number(posRow.salary_band_min || 0);
+          const bandMax = Number(posRow.salary_band_max || 0);
+          const isOverridden =
+            Math.abs(salMin - bandMin) > 1 || Math.abs(salMax - bandMax) > 1;
+          const finalOverrideReason =
+            salary_override_reason ?? existingJob.salary_override_reason;
+          if (isOverridden && !String(finalOverrideReason || "").trim()) {
+            return res.status(400).json({
+              error: "Override Salary Band di luar standar grade wajib mencantumkan alasan tertulis.",
+              code: "SALARY_OVERRIDE_REASON_REQUIRED",
+            });
+          }
+        }
+
         const computedSalaryStr =
           salary_string !== undefined && String(salary_string).trim() !== ""
             ? salary_string
             : salMin > 0
-            ? salMax > salMin
-              ? `Rp ${salMin.toLocaleString("id-ID")} - Rp ${salMax.toLocaleString("id-ID")}`
-              : `Rp ${salMin.toLocaleString("id-ID")}`
-            : existingJob?.salary_string || "";
+              ? salMax > salMin
+                ? `Rp ${salMin.toLocaleString("id-ID")} - Rp ${salMax.toLocaleString("id-ID")}`
+                : `Rp ${salMin.toLocaleString("id-ID")}`
+              : existingJob?.salary_string || "";
 
+        const requestedStatus = status
+          ? String(status).toUpperCase()
+          : existingJob?.status || "PUBLISHED";
+        const isLive = requestedStatus === "OPEN" || requestedStatus === "PUBLISHED";
         const finalStatus =
-          hired >= quota && status !== "OPEN"
-            ? "CLOSED"
-            : status || existingJob?.status || "OPEN";
+          hired >= quota && !isLive ? "CLOSED" : requestedStatus;
 
         db.prepare(
           `
           UPDATE hr_jobs 
-          SET title = ?, department = ?, location = ?, type = ?, status = ?,
+          SET position_id = ?, title = ?, department = ?, grade_level = ?,
+              location = ?, type = ?, work_schedule = ?, status = ?,
               description = ?, requirements = ?, benefits = ?, salary_string = ?,
-              salary_min = ?, salary_max = ?, headcount_quota = ?, hired_count = ?,
-              employment_type_default = ?, target_work_center_id = ?, closing_date = ?,
+              salary_min = ?, salary_max = ?, salary_override_reason = ?,
+              headcount_quota = ?, hired_count = ?, employment_type_default = ?,
+              closing_date = ?, target_join_date = ?,
               pamphlet_bg_color = ?, pamphlet_accent_color = ?
           WHERE id = ?
         `,
         ).run(
-          title,
-          department,
-          location,
-          type,
+          posRow?.id || existingJob.position_id || null,
+          resolvedTitle,
+          resolvedDepartment,
+          resolvedGrade,
+          location ?? existingJob.location,
+          resolvedSchedule,
+          resolvedSchedule,
           finalStatus,
-          description,
-          requirements,
-          benefits,
+          description ?? existingJob.description,
+          requirements ?? existingJob.requirements,
+          benefits ?? existingJob.benefits,
           computedSalaryStr,
           salMin,
           salMax,
+          salary_override_reason !== undefined
+            ? salary_override_reason || null
+            : existingJob.salary_override_reason || null,
           quota,
           hired,
-          employment_type_default || existingJob?.employment_type_default || "PKWT",
-          target_work_center_id !== undefined
-            ? target_work_center_id || null
-            : existingJob?.target_work_center_id || null,
+          resolvedContract,
           closing_date !== undefined
             ? closing_date || null
             : existingJob?.closing_date || null,
+          target_join_date !== undefined
+            ? target_join_date || null
+            : existingJob?.target_join_date || null,
           pamphlet_bg_color || "#1c1917",
           pamphlet_accent_color || "#ca8a04",
           req.params.id,
@@ -926,7 +1184,7 @@ export const hrRouter = Router();
           "UPDATE_JOB",
           "JOB",
           req.params.id,
-          `Updated job vacancy ${title} (Quota: ${hired}/${quota}, Status: ${finalStatus})`,
+          `Updated job vacancy ${resolvedTitle} (Quota: ${hired}/${quota}, Status: ${finalStatus})`,
         );
         res.json({ success: true, status: finalStatus });
       } catch (e: any) {
@@ -935,7 +1193,85 @@ export const hrRouter = Router();
       }
     });
 
-    hrRouter.delete("/api/hr/jobs/:id", (req, res) => {
+    // Sprint 4: Create Employee Referral Link & Optionally Share to Internal Forum
+    hrRouter.post("/api/hr/jobs/:id/referral", (req, res) => {
+      try {
+        const job = db
+          .prepare("SELECT * FROM hr_jobs WHERE id = ? AND archived_at IS NULL")
+          .get(req.params.id) as any;
+        if (!job) {
+          return res.status(404).json({ error: "Vacancy not found" });
+        }
+
+        const actor = getActor(req);
+        const actorUser = db
+          .prepare("SELECT username, name, role FROM users WHERE LOWER(username) = LOWER(?)")
+          .get(actor) as any;
+        const referrerUsername = actorUser?.username || actor;
+        const referrerName = actorUser?.name || referrerUsername;
+
+        let link = db
+          .prepare(
+            "SELECT * FROM hr_referral_links WHERE job_id = ? AND LOWER(referrer_username) = LOWER(?)",
+          )
+          .get(job.id, referrerUsername) as any;
+
+        if (!link) {
+          const refCode = `REF-${referrerUsername.slice(0, 4).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+          const linkId = "REFL-" + Math.random().toString(36).slice(2, 10).toUpperCase();
+          db.prepare(
+            `INSERT INTO hr_referral_links (id, code, job_id, referrer_username, referrer_name)
+             VALUES (?, ?, ?, ?, ?)`,
+          ).run(linkId, refCode, job.id, referrerUsername, referrerName);
+          link = db.prepare("SELECT * FROM hr_referral_links WHERE id = ?").get(linkId);
+        }
+
+        let forumPostId = link.forum_post_id || null;
+        if (req.body?.share_to_forum) {
+          forumPostId = "POST-" + Math.random().toString(36).slice(2, 11).toUpperCase();
+          const shareUrl = `/careers?job=${encodeURIComponent(job.id)}&ref=${encodeURIComponent(link.code)}`;
+          const content =
+            String(req.body?.message || "").trim() ||
+            `[PROGRAM REFERRAL KARYAWAN] Dibuka lowongan ${job.title} (${job.department} • ${job.employment_type_default || "PKWT"}).\nSilakan bagikan tautan lamaran khusus ini kepada kandidat potensial Anda:\n${shareUrl}\nKode Referral: ${link.code} (Direferensikan oleh ${referrerName})`;
+          db.prepare(
+            `INSERT INTO forum_posts (
+               id, title, content, author_username, author_role, category, shared_resource_type, shared_resource_id
+             ) VALUES (?, ?, ?, ?, ?, 'GENERAL', 'JOB_REFERRAL', ?)`,
+          ).run(
+            forumPostId,
+            `Referral Lowongan: ${job.title}`,
+            content,
+            referrerUsername,
+            actorUser?.role || "STAFF",
+            job.id,
+          );
+          db.prepare("UPDATE hr_referral_links SET forum_post_id = ? WHERE id = ?").run(
+            forumPostId,
+            link.id,
+          );
+        }
+
+        logAudit(
+          referrerUsername,
+          "CREATE_JOB_REFERRAL",
+          "JOB",
+          job.id,
+          `Generated referral code ${link.code} for ${job.title}${forumPostId ? ` (Shared to Forum ${forumPostId})` : ""}`,
+        );
+
+        res.json({
+          success: true,
+          code: link.code,
+          referral_url: `/careers?job=${encodeURIComponent(job.id)}&ref=${encodeURIComponent(link.code)}`,
+          forum_post_id: forumPostId,
+        });
+      } catch (e: any) {
+        console.error("Create job referral failed:", e);
+        res.status(500).json({ error: "Failed to generate referral link" });
+      }
+    });
+
+    hrRouter.delete("/api/hr/jobs/:id", requireRole(["FC", "HR", "ADMIN", "BOD"]), (req, res) => {
       try {
         db.prepare(
           "UPDATE hr_jobs SET archived_at = CURRENT_TIMESTAMP WHERE id = ?",
@@ -963,7 +1299,9 @@ export const hrRouter = Router();
           SELECT a.*,
                  COALESCE(j.title, 'Position') as job_title,
                  j.department as job_department,
+                 j.grade_level as job_grade_level,
                  j.location as job_location,
+                 COALESCE(j.work_schedule, j.type) as job_work_schedule,
                  j.salary_string as job_salary_string,
                  j.salary_string as job_salary_range,
                  j.salary_min as job_salary_min,
@@ -971,11 +1309,22 @@ export const hrRouter = Router();
                  j.employment_type_default as job_contract_type,
                  j.employment_type_default as job_employment_type_default,
                  j.target_work_center_id as job_work_center_id,
-                 j.target_work_center_id as target_work_center_id,
                  j.headcount_quota as job_headcount_quota,
-                 j.hired_count as job_hired_count
+                 j.hired_count as job_hired_count,
+                 j.position_id as job_position_id,
+                 pm.erp_role_id as pos_erp_role_id,
+                 pm.default_level as pos_default_level,
+                 pm.default_contract_type as pos_default_contract_type,
+                 pm.salary_band_min as pos_salary_band_min,
+                 pm.salary_band_max as pos_salary_band_max,
+                 pm.default_allowances as pos_default_allowances,
+                 pm.payroll_component_set as pos_payroll_component_set,
+                 (SELECT COUNT(*) FROM hr_onboarding_tasks t WHERE t.application_id = a.id) as onboarding_tasks_total,
+                 (SELECT COUNT(*) FROM hr_onboarding_tasks t WHERE t.application_id = a.id AND t.status = 'COMPLETED') as onboarding_tasks_completed
           FROM hr_applications a
           LEFT JOIN hr_jobs j ON a.job_id = j.id
+          LEFT JOIN hr_position_map pm ON j.position_id = pm.position_id
+          WHERE a.archived_at IS NULL
           ORDER BY a.applied_at DESC
         `,
           )
@@ -999,6 +1348,8 @@ export const hrRouter = Router();
           linkedin_url,
           experience,
           resume_text,
+          referral_code,
+          source_channel,
         } = req.body;
         if (!job_id || !name || !email || !phone) {
           return res
@@ -1008,20 +1359,29 @@ export const hrRouter = Router();
             });
         }
 
-        // Check vacancy status & quota
         const job = db
-          .prepare("SELECT * FROM hr_jobs WHERE id = ?")
+          .prepare(
+            `SELECT j.*, pm.default_allowances, pm.default_contract_type, pm.salary_band_min
+             FROM hr_jobs j
+             LEFT JOIN hr_position_map pm ON j.position_id = pm.position_id
+             WHERE j.id = ?`,
+          )
           .get(job_id) as any;
-        if (job && job.status === "CLOSED") {
+        if (!job) {
+          return res.status(404).json({ error: "Lowongan tidak ditemukan." });
+        }
+        if (job.status === "CLOSED" || job.status === "DRAFT") {
           return res.status(400).json({
-            error: "Lowongan pekerjaan ini telah ditutup (kuota terpenuhi).",
+            error:
+              job.status === "DRAFT"
+                ? "Lowongan ini masih berstatus DRAFT dan belum dibuka untuk pelamar."
+                : "Lowongan pekerjaan ini telah ditutup (kuota terpenuhi).",
           });
         }
 
-        // Anti-Dumping & Duplication Check (Missing Link 1 Solved)
         const existingApp = db
           .prepare(
-            `SELECT id FROM hr_applications WHERE email = ? AND job_id = ?`,
+            `SELECT id FROM hr_applications WHERE LOWER(TRIM(email)) = LOWER(TRIM(?)) AND job_id = ?`,
           )
           .get(email, job_id);
         if (existingApp) {
@@ -1033,15 +1393,35 @@ export const hrRouter = Router();
             });
         }
 
+        let resolvedSource = source_channel || "CAREERS_DIRECT";
+        let resolvedReferrer: string | null = null;
+        const cleanRefCode = String(referral_code || "").trim().toUpperCase();
+        if (cleanRefCode) {
+          const refRow = db
+            .prepare("SELECT * FROM hr_referral_links WHERE UPPER(code) = ?")
+            .get(cleanRefCode) as any;
+          if (refRow) {
+            resolvedSource = "REFERRAL";
+            resolvedReferrer = refRow.referrer_username;
+            db.prepare("UPDATE hr_referral_links SET clicks = clicks + 1 WHERE id = ?").run(
+              refRow.id,
+            );
+          }
+        }
+
         const id =
           "APP-" + Math.random().toString(36).substr(2, 9).toUpperCase();
+        const slaHours = getStageSlaHours("APPLIED");
+        const slaDueAt = new Date(Date.now() + slaHours * 3600000).toISOString();
+
         db.prepare(
           `
           INSERT INTO hr_applications (
             id, job_id, name, email, phone, linkedin_url, experience, resume_text, status,
-            offered_basic_salary, contract_type
+            offered_basic_salary, offered_allowances, contract_type,
+            stage_entered_at, sla_due_at, source_channel, referral_employee_username, referral_code
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'APPLIED', ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'APPLIED', ?, ?, ?, CURRENT_TIMESTAMP, ?, ?, ?, ?)
         `,
         ).run(
           id,
@@ -1052,38 +1432,27 @@ export const hrRouter = Router();
           linkedin_url || "",
           experience || "",
           resume_text || "",
-          Number(job?.salary_min || 0),
-          job?.employment_type_default || "PKWT",
+          Number(job?.salary_min || job?.salary_band_min || 0),
+          Number(job?.default_allowances || 500000),
+          job?.employment_type_default || job?.default_contract_type || "PKWT",
+          slaDueAt,
+          resolvedSource,
+          resolvedReferrer,
+          cleanRefCode || null,
         );
 
         logAudit(
-          "PUBLIC",
+          resolvedReferrer || "PUBLIC",
           "SUBMIT_APPLICATION",
           "APPLICATION",
           id,
-          `Candidate ${name} applied for job ID ${job_id}`,
-        );
-
-        console.log(
-          `-----------------------------------------------------------`,
-        );
-        console.log(
-          `[MAIL SERVICE] MENSIMULASIKAN PENGIRIMAN EMAIL PENDAFTARAN`,
-        );
-        console.log(`To: ${email}`);
-        console.log(`Subject: Application Received - CV Batu Emas Group`);
-        console.log(
-          `Body: Halo ${name}, Terimakasih telah melamar. Anda bisa melacak status lamaran dengan ID: ${id}`,
-        );
-        console.log(`Status: Sukses`);
-        console.log(
-          `-----------------------------------------------------------`,
+          `Candidate ${name} applied for ${job.title} (${resolvedSource}${resolvedReferrer ? ` via @${resolvedReferrer}` : ""})`,
         );
 
         res.json({
           success: true,
           id,
-          message: "Application submitted and email tracking ID sent",
+          message: "Application submitted and tracking ID assigned",
         });
       } catch (e: any) {
         console.error("Submit application failed:", e);
@@ -1093,132 +1462,16 @@ export const hrRouter = Router();
 
     hrRouter.put("/api/hr/applications/:id/status", async (req, res) => {
       try {
-        const {
-          status,
-          notes,
-          interview_date,
-          interviewer_name,
-          score_technical,
-          score_communication,
-          score_reliability,
-          score_culture_fit,
-          offered_basic_salary,
-          offered_allowances,
-          contract_type,
-          contract_duration_months,
-          planned_join_date,
-        } = req.body;
-
-        const existing = db
-          .prepare("SELECT * FROM hr_applications WHERE id = ?")
-          .get(req.params.id) as any;
-
-        if (!existing) {
-          return res.status(404).json({ error: "Application not found" });
-        }
-
-        const sTech =
-          score_technical !== undefined
-            ? Number(score_technical)
-            : Number(existing.score_technical || 0);
-        const sComm =
-          score_communication !== undefined
-            ? Number(score_communication)
-            : Number(existing.score_communication || 0);
-        const sRel =
-          score_reliability !== undefined
-            ? Number(score_reliability)
-            : Number(existing.score_reliability || 0);
-        const sCult =
-          score_culture_fit !== undefined
-            ? Number(score_culture_fit)
-            : Number(existing.score_culture_fit || 0);
-        const hasScores = sTech > 0 || sComm > 0 || sRel > 0 || sCult > 0;
-        const overallScore = hasScores
-          ? Number(((sTech + sComm + sRel + sCult) / 4).toFixed(1))
-          : Number(existing.interview_overall_score || 0);
-
-        db.prepare(
-          `
-          UPDATE hr_applications
-          SET status = ?,
-              notes = ?,
-              interview_date = COALESCE(?, interview_date),
-              interviewer_name = COALESCE(?, interviewer_name),
-              score_technical = ?,
-              score_communication = ?,
-              score_reliability = ?,
-              score_culture_fit = ?,
-              interview_overall_score = ?,
-              offered_basic_salary = COALESCE(?, offered_basic_salary),
-              offered_allowances = COALESCE(?, offered_allowances),
-              contract_type = COALESCE(?, contract_type),
-              contract_duration_months = COALESCE(?, contract_duration_months),
-              planned_join_date = COALESCE(?, planned_join_date)
-          WHERE id = ?
-        `,
-        ).run(
-          status || existing.status,
-          notes !== undefined ? notes : existing.notes,
-          interview_date ?? null,
-          interviewer_name ?? null,
-          sTech,
-          sComm,
-          sRel,
-          sCult,
-          overallScore,
-          offered_basic_salary !== undefined ? Number(offered_basic_salary) : null,
-          offered_allowances !== undefined ? Number(offered_allowances) : null,
-          contract_type ?? null,
-          contract_duration_months !== undefined ? Number(contract_duration_months) : null,
-          planned_join_date ?? null,
-          req.params.id,
-        );
-
-        // Real-time Email Notifications
-        if (
-          ["SCREENING", "INTERVIEW", "REJECTED", "OFFER_MADE", "ACCEPTED"].includes(status)
-        ) {
-          console.log(
-            `[EMAIL GATEWAY] Sending email notification to candidate for Application ${req.params.id}. Status changed to ${status}.`,
-          );
-          logAudit(
-            "SYSTEM",
-            "EMAIL_SENT",
-            "APPLICATION",
-            req.params.id,
-            `Notified candidate of status ${status}`,
-          );
-        }
-
-        // Gap 2 Solved: Automasi Onboarding HRIS ke ERP Master Data (users table)
-        if (status === "ACCEPTED" && !existing.onboarding_token) {
-          const token =
-            "TKN-" + Math.random().toString(36).substr(2, 9).toUpperCase();
-          db.prepare(
-            `UPDATE hr_applications SET onboarding_token = ? WHERE id = ?`,
-          ).run(token, req.params.id);
-          console.log(
-            `[EMAIL GATEWAY] Sending Onboarding Token to candidate for Application ${req.params.id}: ${token}`,
-          );
-          logAudit(
-            "SYSTEM",
-            "TOKEN_GENERATED",
-            "APPLICATION",
-            req.params.id,
-            `Generated onboarding token for candidate.`,
-          );
-        }
-
-        logAudit(
-          getActor(req),
-          "UPDATE_APPLICATION_STATUS",
-          "APPLICATION",
-          req.params.id,
-          `Updated candidate application status to ${status}`,
-        );
-        res.json({ success: true, interview_overall_score: overallScore });
+        const result = transitionCandidateStage(db, req, req.params.id, req.body);
+        res.json(result);
       } catch (e: any) {
+        if (e instanceof RecruitmentError) {
+          return res.status(e.status).json({
+            error: e.message,
+            code: e.code,
+            ...(e.meta || {}),
+          });
+        }
         console.error("Update application status failed:", e);
         res
           .status(500)
@@ -1229,118 +1482,108 @@ export const hrRouter = Router();
     // Dedicated Endpoint for Structured Interview Scorecard & Commercial Offering (PKWT/PKWTT)
     hrRouter.put("/api/hr/applications/:id/evaluation", (req, res) => {
       try {
-        const {
-          status,
-          notes,
-          interview_date,
-          interviewer_name,
-          score_technical,
-          score_communication,
-          score_reliability,
-          score_culture_fit,
-          offered_basic_salary,
-          offered_allowances,
-          contract_type,
-          contract_duration_months,
-          planned_join_date,
-          nik_ktp,
-          npwp,
-          ptkp_status,
-          bank_name,
-          bank_account_number,
-        } = req.body;
-
-        const existing = db
-          .prepare("SELECT * FROM hr_applications WHERE id = ?")
-          .get(req.params.id) as any;
-
-        if (!existing) {
-          return res.status(404).json({ error: "Candidate application not found" });
-        }
-
-        const sTech = Math.max(0, Math.min(100, Number(score_technical ?? existing.score_technical ?? 0)));
-        const sComm = Math.max(0, Math.min(100, Number(score_communication ?? existing.score_communication ?? 0)));
-        const sRel = Math.max(0, Math.min(100, Number(score_reliability ?? existing.score_reliability ?? 0)));
-        const sCult = Math.max(0, Math.min(100, Number(score_culture_fit ?? existing.score_culture_fit ?? 0)));
-        const overallScore =
-          sTech > 0 || sComm > 0 || sRel > 0 || sCult > 0
-            ? Number(((sTech + sComm + sRel + sCult) / 4).toFixed(1))
-            : Number(existing.interview_overall_score || 0);
-
-        const nextStatus = status || existing.status;
-        const token =
-          nextStatus === "ACCEPTED" && !existing.onboarding_token
-            ? "TKN-" + Math.random().toString(36).substr(2, 9).toUpperCase()
-            : existing.onboarding_token;
-
-        db.prepare(
-          `UPDATE hr_applications
-           SET status = ?,
-               notes = ?,
-               onboarding_token = ?,
-               interview_date = ?,
-               interviewer_name = ?,
-               score_technical = ?,
-               score_communication = ?,
-               score_reliability = ?,
-               score_culture_fit = ?,
-               interview_overall_score = ?,
-               offered_basic_salary = ?,
-               offered_allowances = ?,
-               contract_type = ?,
-               contract_duration_months = ?,
-               planned_join_date = ?,
-               nik_ktp = COALESCE(NULLIF(?, ''), nik_ktp),
-               npwp = COALESCE(NULLIF(?, ''), npwp),
-               ptkp_status = COALESCE(NULLIF(?, ''), ptkp_status),
-               bank_name = COALESCE(NULLIF(?, ''), bank_name),
-               bank_account_number = COALESCE(NULLIF(?, ''), bank_account_number)
-           WHERE id = ?`,
-        ).run(
-          nextStatus,
-          notes !== undefined ? notes : existing.notes,
-          token,
-          interview_date ?? existing.interview_date ?? new Date().toISOString().split("T")[0],
-          interviewer_name ?? existing.interviewer_name ?? getActor(req),
-          sTech,
-          sComm,
-          sRel,
-          sCult,
-          overallScore,
-          Number(offered_basic_salary ?? existing.offered_basic_salary ?? 0),
-          Number(offered_allowances ?? existing.offered_allowances ?? 0),
-          contract_type || existing.contract_type || "PKWT",
-          Number(contract_duration_months ?? existing.contract_duration_months ?? 12),
-          planned_join_date || existing.planned_join_date || null,
-          nik_ktp ?? "",
-          npwp ?? "",
-          ptkp_status ?? "",
-          bank_name ?? "",
-          bank_account_number ?? "",
-          req.params.id,
-        );
-
-        logAudit(
-          getActor(req),
-          "EVALUATE_CANDIDATE",
-          "APPLICATION",
-          req.params.id,
-          `Evaluated ${existing.name}: Interview Score ${overallScore}/100, Offer Rp ${Number(offered_basic_salary || existing.offered_basic_salary || 0).toLocaleString("id-ID")} (${contract_type || existing.contract_type || "PKWT"}), Status -> ${nextStatus}`,
-        );
-
-        res.json({
-          success: true,
-          interview_overall_score: overallScore,
-          status: nextStatus,
-        });
+        const result = transitionCandidateStage(db, req, req.params.id, req.body);
+        res.json(result);
       } catch (e: any) {
+        if (e instanceof RecruitmentError) {
+          return res.status(e.status).json({
+            error: e.message,
+            code: e.code,
+            ...(e.meta || {}),
+          });
+        }
         console.error("Save candidate evaluation failed:", e);
         res.status(500).json({ error: e.message || "Failed to save candidate evaluation" });
       }
     });
 
-    // Direct 1-Click HR Onboarding for ACCEPTED Candidates
-    // Atomically synchronizes: users (NIP, KTP, NPWP, PTKP, Bank, Contract, Work Center) + hr_salaries + production_manpower + hr_kpis (Initial Probation Baseline) + hr_jobs (Quota Auto-Close)
+    // Offer Letter Digital Authorization & Stamp (HR Manager / FC 6-digit Daily Auth PIN)
+    hrRouter.post(
+      "/api/hr/applications/:id/authorize-offer",
+      requireRole(["FC", "HR", "BOD", "ADMIN"]),
+      (req, res) => {
+        try {
+          const result = authorizeCandidateOfferLetter(
+            db,
+            req,
+            req.params.id,
+            String(req.body?.pin || ""),
+          );
+          res.json(result);
+        } catch (e: any) {
+          if (e instanceof RecruitmentError) {
+            return res.status(e.status).json({ error: e.message, code: e.code });
+          }
+          console.error("Authorize offer letter failed:", e);
+          res.status(500).json({ error: "Failed to authorize offer letter" });
+        }
+      },
+    );
+
+    // Record Real Outreach Dispatch from SendEmailModal
+    hrRouter.post("/api/hr/applications/:id/notify", (req, res) => {
+      try {
+        const existing = db
+          .prepare("SELECT * FROM hr_applications WHERE id = ?")
+          .get(req.params.id) as any;
+        if (!existing) {
+          return res.status(404).json({ error: "Application not found" });
+        }
+        const channel = String(req.body?.channel || "EMAIL").toUpperCase();
+        const subject = String(req.body?.subject || "Recruitment Update").trim();
+        const to = String(req.body?.to || existing.email || existing.phone).trim();
+        const norm = normalizeRecruitmentStatus(existing.status);
+        if (norm === "OFFERED" && existing.offer_letter_status === "AUTHORIZED") {
+          db.prepare(
+            "UPDATE hr_applications SET offer_letter_status = 'SENT' WHERE id = ?",
+          ).run(existing.id);
+        }
+        logAudit(
+          getActor(req),
+          channel === "WHATSAPP" ? "WHATSAPP_SENT" : "EMAIL_SENT",
+          "APPLICATION",
+          existing.id,
+          `Dispatched ${channel} notification to ${to}: ${subject}`,
+        );
+        res.json({ success: true });
+      } catch (e: any) {
+        res.status(500).json({ error: "Failed to log notification" });
+      }
+    });
+
+    // Onboarding Task Checklists
+    hrRouter.get("/api/hr/applications/:id/onboarding-tasks", (req, res) => {
+      try {
+        const tasks = db
+          .prepare(
+            "SELECT * FROM hr_onboarding_tasks WHERE application_id = ? ORDER BY created_at ASC",
+          )
+          .all(req.params.id);
+        res.json(tasks);
+      } catch (e: any) {
+        res.status(500).json({ error: "Failed to load onboarding tasks" });
+      }
+    });
+
+    hrRouter.put("/api/hr/onboarding-tasks/:taskId", (req, res) => {
+      try {
+        const completed = Boolean(req.body?.completed);
+        const result = toggleOnboardingTaskStatus(
+          db,
+          req.params.taskId,
+          completed,
+          getActor(req),
+        );
+        res.json(result);
+      } catch (e: any) {
+        if (e instanceof RecruitmentError) {
+          return res.status(e.status).json({ error: e.message, code: e.code });
+        }
+        res.status(500).json({ error: "Failed to update onboarding task" });
+      }
+    });
+
+    // Direct 1-Click HR Onboarding for ACCEPTED/OFFERED Candidates
     hrRouter.post(
       "/api/hr/applications/:id/onboard",
       requireRole(["FC", "HR", "ADMIN", "BOD", "DIRECTOR"]),
@@ -1355,315 +1598,209 @@ export const hrRouter = Router();
                       j.employment_type_default as job_contract_type,
                       j.target_work_center_id as job_work_center_id,
                       j.headcount_quota as job_headcount_quota,
-                      j.hired_count as job_hired_count
+                      j.hired_count as job_hired_count,
+                      pm.erp_role_id as pos_erp_role_id,
+                      pm.default_level as pos_default_level,
+                      pm.default_contract_type as pos_default_contract_type,
+                      pm.salary_band_min as pos_salary_band_min,
+                      pm.default_allowances as pos_default_allowances
                FROM hr_applications a
                JOIN hr_jobs j ON a.job_id = j.id
+               LEFT JOIN hr_position_map pm ON j.position_id = pm.position_id
                WHERE a.id = ?`,
             )
             .get(req.params.id) as any;
 
-          if (!application) {
-            return res.status(404).json({ error: "Application not found" });
-          }
-
-          const rawUsername = (
-            req.body.username ||
-            application.email?.split("@")[0] ||
-            application.name?.toLowerCase().replace(/[^a-z0-9]/g, "")
-          )
-            .trim()
-            .toLowerCase();
-
-          const existingUser = db
-            .prepare(`SELECT id, username FROM users WHERE LOWER(username) = LOWER(?)`)
-            .get(rawUsername) as any;
-
-          if (existingUser) {
-            return res.status(400).json({
-              error: `Account with username '${rawUsername}' already exists in Directory.`,
-            });
-          }
-
-          let role = req.body.role || "";
-          if (!role) {
-            const dept = (application.department || "").toUpperCase();
-            if (dept.includes("ENG")) role = "ENGINEERING";
-            else if (dept.includes("SALES")) role = "SALES";
-            else if (dept.includes("PURCHAS") || dept.includes("PROC")) role = "PURCHASING";
-            else if (dept.includes("WARE") || dept.includes("GUDANG") || dept.includes("LOGIST")) role = "WAREHOUSE";
-            else if (dept.includes("PROD") || dept.includes("FABRIK") || dept.includes("PABRIK")) role = "PRODUCTION";
-            else if (dept.includes("FIN")) role = "FINANCE";
-            else if (dept.includes("HR") || dept.includes("SDM")) role = "HR";
-            else role = "PRODUCTION";
-          }
-
-          const level = req.body.level || "STAFF";
-          const basicSalary =
-            Number(req.body.basic_salary) ||
-            Number(application.offered_basic_salary) ||
-            Number(application.job_salary_min) ||
-            5000000;
-          const allowances =
-            req.body.allowances !== undefined
-              ? Number(req.body.allowances)
-              : Number(application.offered_allowances) || 500000;
-          const hourlyRate =
-            Number(req.body.hourly_rate) || Math.round(basicSalary / 173);
-
-          const year = new Date().getFullYear();
-          const totalUsersCount =
-            ((db.prepare("SELECT COUNT(*) as cnt FROM users").get() as any)?.cnt || 0) + 1;
-          const employeeNo =
-            String(req.body.employee_no || "").trim() ||
-            `EMP-${year}-${String(totalUsersCount).padStart(4, "0")}`;
-
-          const nikKtp = String(req.body.nik_ktp ?? application.nik_ktp ?? "").trim();
-          const npwp = String(req.body.npwp ?? application.npwp ?? "").trim();
-          const ptkpStatus = String(
-            req.body.ptkp_status || application.ptkp_status || "TK/0",
-          ).trim();
-          const bankName = String(
-            req.body.bank_name ?? application.bank_name ?? "",
-          ).trim();
-          const bankAccountNumber = String(
-            req.body.bank_account_number ?? application.bank_account_number ?? "",
-          ).trim();
-          const contractType = String(
-            req.body.contract_type ||
-              application.contract_type ||
-              application.job_contract_type ||
-              "PKWT",
-          ).trim();
-          const contractDurationMonths = Math.max(
-            1,
-            Number(
-              req.body.contract_duration_months ??
-                application.contract_duration_months ??
-                12,
-            ) || 12,
-          );
-          const joinDate =
-            String(
-              req.body.join_date ||
-                application.planned_join_date ||
-                new Date().toISOString().split("T")[0],
-            ).trim();
-
-          let contractEndDate = String(req.body.contract_end_date || "").trim();
-          if (
-            !contractEndDate &&
-            (contractType === "PKWT" || contractType === "PROBATION")
-          ) {
-            const d = new Date(joinDate);
-            if (!isNaN(d.getTime())) {
-              d.setMonth(d.getMonth() + contractDurationMonths);
-              contractEndDate = d.toISOString().split("T")[0];
-            }
-          }
-
-          const workCenterId =
-            role === "PRODUCTION"
-              ? String(
-                  req.body.work_center_id ||
-                    application.job_work_center_id ||
-                    "WC-FAB",
-                ).trim()
-              : null;
-
-          const defaultPassword = req.body.password || "paving123";
-          const hashedPassword = await bcrypt.hash(defaultPassword, 12);
-          const userId =
-            "USR-" + Math.random().toString(36).substr(2, 9).toUpperCase();
-
-          let jobAutoClosed = false;
-          let initialKpiCreated = false;
-
-          db.transaction(() => {
-            // 1. Insert Master Employee into users
-            db.prepare(
-              `INSERT INTO users (
-                 id, username, password, name, role, level, status, is_approved,
-                 employee_no, nik_ktp, npwp, ptkp_status, bank_name, bank_account_number,
-                 contract_type, join_date, contract_end_date, work_center_id
-               )
-               VALUES (?, ?, ?, ?, ?, ?, 'APPROVED', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            ).run(
-              userId,
-              rawUsername,
-              hashedPassword,
-              application.name,
-              role,
-              level,
-              employeeNo,
-              nikKtp || null,
-              npwp || null,
-              ptkpStatus,
-              bankName || null,
-              bankAccountNumber || null,
-              contractType,
-              joinDate,
-              contractEndDate || null,
-              workCenterId,
-            );
-
-            // 2. Insert Master Compensation & Tax Profile into hr_salaries
-            db.prepare(
-              `INSERT INTO hr_salaries (
-                 employee_username, basic_salary, allowances, deductions,
-                 ptkp_status, bpjs_kesehatan_active, bpjs_tk_active, updated_at
-               )
-               VALUES (?, ?, ?, 0, ?, 1, 1, CURRENT_TIMESTAMP)
-               ON CONFLICT(employee_username) DO UPDATE SET
-                 basic_salary = excluded.basic_salary,
-                 allowances = excluded.allowances,
-                 ptkp_status = excluded.ptkp_status,
-                 updated_at = CURRENT_TIMESTAMP`,
-            ).run(rawUsername, basicSalary, allowances, ptkpStatus);
-
-            // 3. Register Shop Floor Operator in production_manpower ONLY when role is OPERATOR
-            if (role === "OPERATOR") {
-              const mpId =
-                "MP-" + Math.random().toString(36).substr(2, 9).toUpperCase();
-              db.prepare(
-                `INSERT INTO production_manpower (
-                   id, user_username, name, role, skill_level, status, hourly_rate, work_center_id
-                 )
-                 VALUES (?, ?, ?, ?, ?, 'AVAILABLE', ?, ?)
-                 ON CONFLICT(id) DO NOTHING`,
-              ).run(
-                mpId,
-                rawUsername,
-                application.name,
-                application.job_title || "Operator Produksi",
-                level === "MANAGER" ? "Supervisor" : "Senior",
-                hourlyRate,
-                workCenterId,
-              );
-            }
-
-            // 4. Seed Initial Probation Baseline KPI from Interview Scorecard
-            const sTechRaw = Number(application.score_technical || 0);
-            const sCommRaw = Number(application.score_communication || 0);
-            const sRelRaw = Number(application.score_reliability || 0);
-            const sCultRaw = Number(application.score_culture_fit || 0);
-            if (sTechRaw > 0 || sCommRaw > 0 || sRelRaw > 0 || sCultRaw > 0) {
-              const toFive = (v: number) =>
-                v > 5
-                  ? Math.max(1, Math.min(5, Math.round(v / 20)))
-                  : Math.max(1, Math.min(5, Math.round(v || 4)));
-              const kpiComm = toFive(sCommRaw || 80);
-              const kpiTech = toFive(sTechRaw || 80);
-              const kpiRel = toFive(sRelRaw || 80);
-              const kpiProd = toFive(Math.round(((sTechRaw || 80) + (sRelRaw || 80)) / 2));
-              const kpiLead = toFive(sCultRaw || 80);
-              const kpiOverall = Number(
-                ((kpiComm + kpiProd + kpiRel + kpiLead + kpiTech) / 5).toFixed(2),
-              );
-
-              const actorName = getActor(req);
-              const validEvaluator =
-                (
-                  db
-                    .prepare(
-                      "SELECT username FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1",
-                    )
-                    .get(actorName) as any
-                )?.username ||
-                (
-                  db
-                    .prepare(
-                      "SELECT username FROM users WHERE role IN ('HR', 'FC', 'ADMIN') LIMIT 1",
-                    )
-                    .get() as any
-                )?.username ||
-                rawUsername;
-
-              const kpiId =
-                "KPI-" + Math.random().toString(36).substr(2, 9).toUpperCase();
-              db.prepare(
-                `INSERT INTO hr_kpis (
-                   id, employee_username, evaluator_username, period_name,
-                   score_communication, score_productivity, score_reliability, score_leadership, score_technical,
-                   overall_score, evaluation_notes
-                 )
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-              ).run(
-                kpiId,
-                rawUsername,
-                validEvaluator,
-                `Initial Onboarding Baseline (${year})`,
-                kpiComm,
-                kpiProd,
-                kpiRel,
-                kpiLead,
-                kpiTech,
-                kpiOverall,
-                `Otomatis dikonversi dari Scorecard Interview Rekrutmen (${application.interview_overall_score || 80}/100) untuk evaluasi masa percobaan (${contractType}).`,
-              );
-              initialKpiCreated = true;
-            }
-
-            // 5. Mark application as ACCEPTED + Onboarded
-            db.prepare(
-              `UPDATE hr_applications
-               SET status = 'ACCEPTED',
-                   token_used = 1,
-                   nik_ktp = COALESCE(NULLIF(?, ''), nik_ktp),
-                   npwp = COALESCE(NULLIF(?, ''), npwp),
-                   ptkp_status = COALESCE(NULLIF(?, ''), ptkp_status),
-                   bank_name = COALESCE(NULLIF(?, ''), bank_name),
-                   bank_account_number = COALESCE(NULLIF(?, ''), bank_account_number)
-               WHERE id = ?`,
-            ).run(
-              nikKtp,
-              npwp,
-              ptkpStatus,
-              bankName,
-              bankAccountNumber,
-              application.id,
-            );
-
-            // 6. Increment Vacancy hired_count & Auto-Close if Quota Reached
-            const currentJob = db
-              .prepare("SELECT id, headcount_quota, hired_count, status FROM hr_jobs WHERE id = ?")
-              .get(application.job_id) as any;
-            if (currentJob) {
-              const quota = Math.max(1, Number(currentJob.headcount_quota) || 1);
-              const newHired = (Number(currentJob.hired_count) || 0) + 1;
-              const nextJobStatus = newHired >= quota ? "CLOSED" : currentJob.status;
-              if (nextJobStatus === "CLOSED" && currentJob.status === "OPEN") {
-                jobAutoClosed = true;
-              }
-              db.prepare(
-                `UPDATE hr_jobs SET hired_count = ?, status = ? WHERE id = ?`,
-              ).run(newHired, nextJobStatus, currentJob.id);
-            }
-          })();
-
-          logAudit(
-            getActor(req),
-            "ONBOARD_CANDIDATE",
-            "USER",
-            userId,
-            `Onboarded candidate ${application.name} (@${rawUsername}, NIP: ${employeeNo}) to ${role} (${contractType}) with salary Rp ${basicSalary.toLocaleString("id-ID")}`,
-          );
-
-          res.json({
-            success: true,
-            user_id: userId,
-            username: rawUsername,
-            employee_no: employeeNo,
-            role,
-            job_auto_closed: jobAutoClosed,
-            initial_kpi_created: initialKpiCreated,
-            message: `Kandidat ${application.name} (@${rawUsername} • ${employeeNo}) berhasil di-onboard ke Master Karyawan, Payroll${role === "OPERATOR" ? `, ManPower & Work Center ${workCenterId}` : ""}${initialKpiCreated ? ", & Baseline KPI" : ""}!${jobAutoClosed ? " Kuota lowongan terpenuhi dan otomatis ditutup (CLOSED)." : ""}`,
+          const out = await provisionEmployeeFromApplication(db, {
+            application,
+            actor: getActor(req),
+            ...(req.body || {}),
           });
+          res.json(out);
         } catch (e: any) {
+          if (e instanceof RecruitmentError) {
+            return res.status(e.status).json({ error: e.message, code: e.code });
+          }
           console.error("Candidate direct onboarding failed:", e);
           res.status(500).json({ error: e.message || "Failed to onboard candidate" });
         }
       },
     );
+
+    // Sprint 4: Talent Pool & Re-engagement + Recruitment Analytics + Careers OTP
+    hrRouter.get("/api/hr/talent-pool", (req, res) => {
+      try {
+        const pool = db
+          .prepare(
+            `SELECT a.*, j.title as job_title, j.department as job_department
+             FROM hr_applications a
+             LEFT JOIN hr_jobs j ON a.job_id = j.id
+             WHERE a.archived_at IS NULL
+               AND (a.talent_pool_status = 'POOL_ACTIVE' OR a.status IN ('REJECTED', 'OFFER_DECLINED'))
+               AND a.name != 'REDACTED'
+             ORDER BY a.applied_at DESC`,
+          )
+          .all();
+        res.json(pool);
+      } catch (e: any) {
+        res.status(500).json({ error: "Failed to fetch talent pool" });
+      }
+    });
+
+    hrRouter.post(
+      "/api/hr/talent-pool/:id/invite",
+      requireRole(["FC", "HR", "ADMIN", "BOD"]),
+      (req, res) => {
+        try {
+          const sourceApp = db
+            .prepare("SELECT * FROM hr_applications WHERE id = ?")
+            .get(req.params.id) as any;
+          if (!sourceApp) {
+            return res.status(404).json({ error: "Talent pool candidate not found" });
+          }
+          const targetJobId = String(req.body?.target_job_id || "").trim();
+          const targetJob = db
+            .prepare(
+              `SELECT j.*, pm.default_allowances, pm.default_contract_type, pm.salary_band_min
+               FROM hr_jobs j
+               LEFT JOIN hr_position_map pm ON j.position_id = pm.position_id
+               WHERE j.id = ? AND j.status IN ('PUBLISHED', 'OPEN')`,
+            )
+            .get(targetJobId) as any;
+          if (!targetJob) {
+            return res.status(400).json({ error: "Target vacancy must be published/open." });
+          }
+          const duplicate = db
+            .prepare(
+              "SELECT id FROM hr_applications WHERE LOWER(TRIM(email)) = LOWER(TRIM(?)) AND job_id = ?",
+            )
+            .get(sourceApp.email, targetJob.id);
+          if (duplicate) {
+            return res.status(400).json({ error: "Candidate already exists on that vacancy pipeline." });
+          }
+
+          const newId = "APP-" + Math.random().toString(36).slice(2, 11).toUpperCase();
+          const slaHours = getStageSlaHours("SHORTLISTED");
+          const slaDueAt = new Date(Date.now() + slaHours * 3600000).toISOString();
+          const actor = getActor(req);
+
+          db.prepare(
+            `INSERT INTO hr_applications (
+               id, job_id, name, email, phone, linkedin_url, experience, resume_text, status,
+               notes, offered_basic_salary, offered_allowances, contract_type,
+               stage_entered_at, sla_due_at, source_channel, skill_tags, last_transition_by, last_transition_reason
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'SHORTLISTED', ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, 'TALENT_POOL', ?, ?, ?)`,
+          ).run(
+            newId,
+            targetJob.id,
+            sourceApp.name,
+            sourceApp.email,
+            sourceApp.phone,
+            sourceApp.linkedin_url || "",
+            sourceApp.experience || "",
+            sourceApp.resume_text || "",
+            `Re-engaged from Talent Pool (source ref: ${sourceApp.id}) by ${actor}.`,
+            Number(targetJob.salary_min || targetJob.salary_band_min || 0),
+            Number(targetJob.default_allowances || 500000),
+            targetJob.employment_type_default || targetJob.default_contract_type || "PKWT",
+            slaDueAt,
+            sourceApp.skill_tags || "[]",
+            actor,
+            `Invited from Talent Pool (${sourceApp.id})`,
+          );
+
+          logAudit(
+            actor,
+            "REENGAGE_TALENT_POOL",
+            "APPLICATION",
+            newId,
+            `Invited ${sourceApp.name} from Talent Pool to ${targetJob.title} as SHORTLISTED`,
+          );
+
+          res.json({ success: true, id: newId, status: "SHORTLISTED" });
+        } catch (e: any) {
+          console.error("Talent pool invite failed:", e);
+          res.status(500).json({ error: "Failed to invite candidate from talent pool" });
+        }
+      },
+    );
+
+    hrRouter.get("/api/hr/recruitment-analytics", (req, res) => {
+      try {
+        res.json(buildRecruitmentAnalytics(db));
+      } catch (e: any) {
+        console.error("Recruitment analytics failed:", e);
+        res.status(500).json({ error: "Failed to build recruitment analytics" });
+      }
+    });
+
+    hrRouter.post("/api/careers/otp/request", async (req, res) => {
+      try {
+        const result = await requestCareerPortalOtp(db, {
+          channel: req.body?.channel,
+          target: String(req.body?.target || ""),
+          requesterIp: req.ip,
+        });
+        res.json({ success: true, data: result });
+      } catch (e: any) {
+        if (e instanceof RecruitmentError) {
+          return res.status(e.status).json({ error: e.message, code: e.code });
+        }
+        res.status(500).json({ error: "Gagal mengirim kode OTP pelamar." });
+      }
+    });
+
+    hrRouter.post("/api/careers/otp/verify", (req, res) => {
+      try {
+        const result = verifyCareerPortalOtp(db, {
+          challenge_id: req.body?.challenge_id,
+          channel: req.body?.channel,
+          target: String(req.body?.target || ""),
+          otp_code: String(req.body?.otp_code || ""),
+        });
+        res.json({ success: true, data: result });
+      } catch (e: any) {
+        if (e instanceof RecruitmentError) {
+          return res.status(e.status).json({ error: e.message, code: e.code });
+        }
+        res.status(500).json({ error: "Gagal memverifikasi OTP pelamar." });
+      }
+    });
+
+    hrRouter.get("/api/careers/session", (req, res) => {
+      try {
+        const token = String(req.headers["x-career-session"] || req.query.token || "").trim();
+        if (!token) {
+          return res.status(401).json({ error: "Career session token missing" });
+        }
+        const sess = db
+          .prepare(
+            `SELECT * FROM career_candidate_sessions
+             WHERE id = ? AND revoked_at IS NULL AND token_expires_at > CURRENT_TIMESTAMP`,
+          )
+          .get(token) as any;
+        if (!sess) {
+          return res.status(401).json({ error: "Career session expired" });
+        }
+        db.prepare(
+          "UPDATE career_candidate_sessions SET last_seen_at = CURRENT_TIMESTAMP WHERE id = ?",
+        ).run(token);
+        const channel = sess.auth_channel === "WHATSAPP" ? "WHATSAPP" : "EMAIL";
+        const applications = findApplicationsForCareerTarget(
+          db,
+          channel,
+          sess.target_normalized,
+        );
+        res.json({
+          success: true,
+          channel,
+          target: sess.target_normalized,
+          applications,
+        });
+      } catch (e: any) {
+        res.status(500).json({ error: "Failed to restore career session" });
+      }
+    });
 
     // HR Directory Employee Creation & Profile Management (Syncs users + hr_salaries + production_manpower)
     hrRouter.post(
@@ -2037,7 +2174,23 @@ export const hrRouter = Router();
         const { token, password } = req.body;
         const application = db
           .prepare(
-            `SELECT a.*, j.title as job_title, j.department FROM hr_applications a JOIN hr_jobs j ON a.job_id = j.id WHERE a.onboarding_token = ? AND a.token_used = 0 AND a.status = 'ACCEPTED'`,
+            `SELECT a.*,
+                    j.title as job_title,
+                    j.department,
+                    j.salary_min as job_salary_min,
+                    j.employment_type_default as job_contract_type,
+                    j.target_work_center_id as job_work_center_id,
+                    pm.erp_role_id as pos_erp_role_id,
+                    pm.default_level as pos_default_level,
+                    pm.default_contract_type as pos_default_contract_type,
+                    pm.salary_band_min as pos_salary_band_min,
+                    pm.default_allowances as pos_default_allowances
+             FROM hr_applications a
+             JOIN hr_jobs j ON a.job_id = j.id
+             LEFT JOIN hr_position_map pm ON j.position_id = pm.position_id
+             WHERE a.onboarding_token = ?
+               AND COALESCE(a.token_used, 0) = 0
+               AND a.status IN ('ACCEPTED', 'OFFERED', 'OFFER_MADE', 'HIRED')`,
           )
           .get(token) as any;
 
@@ -2047,74 +2200,24 @@ export const hrRouter = Router();
             .json({ error: "Invalid, expired, or already used token." });
         }
 
-        const existingUser = db
-          .prepare(`SELECT id FROM users WHERE username = ?`)
-          .get(application.email);
-        if (existingUser) {
-          return res
-            .status(400)
-            .json({ error: "Account already exists for this email." });
-        }
+        const out = await provisionEmployeeFromApplication(db, {
+          application,
+          actor: application.email,
+          username: application.email,
+          password: password || "paving123",
+        });
 
-        const userId =
-          "USR-" + Math.random().toString(36).substr(2, 9).toUpperCase();
-        const hashedPassword = await bcrypt.hash(password, 12);
-
-        let role = "STAFF";
-        const dept = (application.department || "").toUpperCase();
-        if (dept.includes("ENG")) role = "ENGINEERING";
-        else if (dept.includes("SALES")) role = "SALES";
-        else if (dept.includes("PURCHAS") || dept.includes("PROC")) role = "PURCHASING";
-        else if (dept.includes("WARE") || dept.includes("GUDANG")) role = "WAREHOUSE";
-        else if (dept.includes("PROD") || dept.includes("FABRIK")) role = "PRODUCTION";
-        else if (dept.includes("HR") || dept.includes("SDM")) role = "HR";
-        else role = "STAFF";
-
-        db.transaction(() => {
-          db.prepare(
-            `
-            INSERT INTO users (id, username, password, name, role, level, status, is_approved)
-            VALUES (?, ?, ?, ?, ?, 'STAFF', 'APPROVED', 1)
-          `,
-          ).run(
-            userId,
-            application.email,
-            hashedPassword,
-            application.name,
-            role,
-          );
-
-          db.prepare(
-            `INSERT INTO hr_salaries (employee_username, basic_salary, allowances, deductions, updated_at)
-             VALUES (?, 5000000, 500000, 0, CURRENT_TIMESTAMP)
-             ON CONFLICT(employee_username) DO NOTHING`,
-          ).run(application.email);
-
-          if (role === "OPERATOR") {
-            const mpId = "MP-" + Math.random().toString(36).substr(2, 9).toUpperCase();
-            db.prepare(
-              `INSERT INTO production_manpower (id, user_username, name, role, skill_level, status, hourly_rate)
-               VALUES (?, ?, ?, ?, 'Senior', 'AVAILABLE', 45000)`,
-            ).run(mpId, application.email, application.name, application.job_title || "Operator Produksi");
-          }
-
-          db.prepare(
-            `UPDATE hr_applications SET token_used = 1 WHERE id = ?`,
-          ).run(application.id);
-        })();
-
-        logAudit(
-          application.email,
-          "ONBOARDING_TOKEN_EXCHANGED",
-          "USER",
-          userId,
-          `User created account using onboarding token.`,
-        );
         res.json({
           success: true,
-          message: "Account created successfully. You can now login.",
+          username: out.username,
+          employee_no: out.employee_no,
+          role: out.role,
+          message: "Account created successfully with synchronized compensation & onboarding tasks. You can now login.",
         });
       } catch (e: any) {
+        if (e instanceof RecruitmentError) {
+          return res.status(e.status).json({ error: e.message, code: e.code });
+        }
         console.error("Token exchange failed:", e);
         res.status(500).json({ error: "Failed to exchange token" });
       }

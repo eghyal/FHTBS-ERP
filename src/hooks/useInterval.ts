@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import {
   isAnyLenisScrolling,
   subscribeLenisScrollSettled,
-} from "@/contexts/SmoothScrollContext";
+} from "@/shared/contexts/SmoothScrollContext";
 
 let lastActivityTime = Date.now();
 

@@ -1,0 +1,92 @@
+import React from "react";
+import { Modal } from "@/shared/ui/Modal";
+import { Button } from "@/shared/ui/Button";
+import { Upload } from "lucide-react";
+import { cn } from "@/utils/format";
+
+interface LoadPresetModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  handleLoadPresetConfirm: (e: React.FormEvent) => void;
+  setLoadPresetFile: (file: File | null) => void;
+  setLoadPresetFileName: (name: string) => void;
+  loadPresetFileName: string;
+  loadPresetFile: File | null;
+}
+
+export const LoadPresetModal: React.FC<LoadPresetModalProps> = ({
+  isOpen,
+  onClose,
+  handleLoadPresetConfirm,
+  setLoadPresetFile,
+  setLoadPresetFileName,
+  loadPresetFileName,
+  loadPresetFile,
+}) => {
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Load BOM Preset"
+      maxWidth="md"
+      footer={
+        <div className="flex flex-wrap justify-end gap-2.5 w-full">
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={onClose}
+          >
+            Cancel
+          </Button>
+          <Button
+            disabled={!loadPresetFile}
+            type="submit"
+            form="load-preset-form"
+            className="bg-stone-900 text-white hover:bg-stone-800"
+          >
+            Load Preset
+          </Button>
+        </div>
+      }
+    >
+      <form id="load-preset-form" onSubmit={handleLoadPresetConfirm} className="space-y-4">
+        <div className="space-y-2">
+          <label className="block text-[10px] font-bold text-stone-400 uppercase tracking-widest px-1">
+            Upload BOM Preset File (.json)
+          </label>
+          <div className="relative group">
+            <input
+              required
+              type="file"
+              accept=".json,application/json"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) {
+                  setLoadPresetFile(file);
+                  setLoadPresetFileName(file.name);
+                }
+              }}
+              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+            />
+            <div className="w-full border-2 border-dashed border-stone-200 rounded-3xl px-4 py-8 flex flex-col items-center justify-center bg-stone-50/50 group-hover:border-stone-300 transition-all">
+              <div className="w-10 h-10 bg-white rounded-2xl shadow-sm border border-stone-100 flex items-center justify-center mb-3 group-hover:scale-110 transition-transform">
+                <Upload className="w-5 h-5 text-stone-400" />
+              </div>
+              <span
+                className={cn(
+                  "text-[10px] font-bold tracking-widest uppercase text-center break-all px-2",
+                  loadPresetFileName ? "text-stone-900" : "text-stone-400"
+                )}
+              >
+                {loadPresetFileName || "Click or drag preset file..."}
+              </span>
+            </div>
+          </div>
+          <p className="text-[10px] text-stone-400 font-medium tracking-wide text-center uppercase mt-2">
+            * Only accepts .json files generated from the Save Preset feature
+          </p>
+        </div>
+      </form>
+    </Modal>
+  );
+};

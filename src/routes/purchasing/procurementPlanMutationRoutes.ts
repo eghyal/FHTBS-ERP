@@ -2177,7 +2177,7 @@ export function registerProcurementPlanMutationRoutes(purchasingRouter: Router) 
             supplier_npwp: supObj?.npwp || null,
             tax_scheme: (supObj?.tax_scheme as TaxScheme) || "DPP_NILAI_LAIN",
             payment_terms: supObj?.payment_terms || "Net 30 Days",
-            items: [],
+            items: [] as any[],
           };
 
           existingGroup.items.push(wItem);

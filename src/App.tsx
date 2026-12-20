@@ -12,16 +12,16 @@ import {
   useLocation,
 } from "react-router-dom";
 import { MotionConfig, AnimatePresence, motion } from "motion/react";
-import Layout from "@/components/layouts/Layout";
-import { ErrorBoundary } from "@/components/shared/ErrorBoundary";
-import { Loader } from "@/components/shared/Loader";
-import { AuthProvider, useAuth, Role } from "./contexts/AuthContext";
-import { ToastProvider } from "./contexts/ToastContext";
-import { ShareProvider } from "./contexts/ShareContext";
-import { NotificationProvider } from "./contexts/NotificationContext";
-import { LanguageProvider } from "./contexts/LanguageContext";
-import { LenisRootProvider } from "./contexts/SmoothScrollContext";
-import { AttendanceReminder } from "@/components/shared/AttendanceReminder";
+import Layout from "@/shared/layouts/Layout";
+import { ErrorBoundary } from "@/shared/components/ErrorBoundary";
+import { Loader } from "@/shared/components/Loader";
+import { AuthProvider, useAuth, Role } from "@/shared/contexts/AuthContext";
+import { ToastProvider } from "@/shared/contexts/ToastContext";
+import { ShareProvider } from "@/shared/contexts/ShareContext";
+import { NotificationProvider } from "@/shared/contexts/NotificationContext";
+import { LanguageProvider } from "@/shared/contexts/LanguageContext";
+import { LenisRootProvider } from "@/shared/contexts/SmoothScrollContext";
+import { AttendanceReminder } from "@/shared/components/AttendanceReminder";
 import { useOfflineSyncStore } from "@/stores/offlineSyncStore";
 
 // Helper to handle dynamic chunk load retries when Vite updates bundles
@@ -76,62 +76,62 @@ function lazyRetry<T extends React.ComponentType<any>>(
 }
 
 // Lazy load pages
-const Overview = lazyRetry(() => import("./pages/erp/core/DashboardPage"));
-const Quotations = lazyRetry(() => import("./pages/erp/sales/QuotationsPage"));
-const DataCenter = lazyRetry(() => import("./pages/erp/admin/DataCenterPage"));
-const ShopFloorExecution = lazyRetry(() => import("./pages/erp/production/ShopFloorExecutionPage"));
-const ManPower = lazyRetry(() => import("./pages/erp/production/ManPowerPage"));
-const MachineFleet = lazyRetry(() => import("./pages/erp/production/MachineFleetPage"));
-const Procurement = lazyRetry(() => import("./pages/erp/procurement/ProcurementPage"));
-const ProcurementPlan = lazyRetry(() => import("./pages/erp/procurement/ProcurementPlanPage"));
-const PpicPlanningHub = lazyRetry(() => import("./pages/erp/ppic/PpicPlanningHubPage"));
-const PpicProjectDetail = lazyRetry(() => import("./pages/erp/ppic/PpicProjectDetailPage"));
-const Engineering = lazyRetry(() => import("./pages/erp/production/EngineeringPage"));
-const BopEngineeringPage = lazyRetry(() => import("./pages/erp/production/BopPage"));
-const ProjectDetails = lazyRetry(() => import("./pages/erp/production/ProjectDetailsPage"));
-const ShopFloorProjectDetail = lazyRetry(() => import("./pages/erp/production/ShopFloorProjectDetailPage"));
-const ShopFloorTerminal = lazyRetry(() => import("./pages/erp/production/terminal/FloorTerminalPage"));
-const IncomingMaterial = lazyRetry(() => import("./pages/erp/qc/IncomingMaterialQcPage"));
-const ProcessQualityControl = lazyRetry(() => import("./pages/erp/qc/ProcessQualityControlPage"));
-const Customers = lazyRetry(() => import("./pages/erp/sales/CustomersPage"));
-const Deliveries = lazyRetry(() => import("./pages/erp/sales/DeliveriesPage"));
-const Pricing = lazyRetry(() => import("./pages/erp/procurement/PricingPage"));
-const Warehouse = lazyRetry(() => import("./pages/erp/inventory/WarehousePage"));
-const WarehouseExplorer = lazyRetry(() => import("./pages/erp/inventory/WarehouseExplorerPage"));
-const Vendors = lazyRetry(() => import("./pages/erp/procurement/VendorsPage"));
-const Logs = lazyRetry(() => import("./pages/erp/admin/LogsPage"));
-const Login = lazyRetry(() => import("./pages/auth/LoginPage"));
-const Team = lazyRetry(() => import("./pages/erp/core/TeamPage"));
-const ManageAccounts = lazyRetry(() => import("./pages/erp/admin/AccountsPage"));
-const CloudMigrationHub = lazyRetry(() => import("./pages/erp/admin/MigrationHubPage"));
-const Workflow = lazyRetry(() => import("./pages/erp/admin/WorkflowPage"));
-const Invoices = lazyRetry(() => import("./pages/erp/sales/InvoicesPage"));
-const Payables = lazyRetry(() => import("./pages/erp/finance/PayablesPage"));
-const Payroll = lazyRetry(() => import("./pages/erp/finance/PayrollPage"));
-const Finance = lazyRetry(() => import("./pages/erp/finance/FinancePage"));
-const GeneralLedger = lazyRetry(() => import("./pages/erp/finance/GeneralLedgerPage"));
-const ReceivablesAging = lazyRetry(() => import("./pages/erp/finance/ReceivablesPage"));
-const CashflowForecasting = lazyRetry(() => import("./pages/erp/finance/CashflowPage"));
-const BookClosing = lazyRetry(() => import("./pages/erp/finance/BookClosingPage"));
-const ImportData = lazyRetry(() => import("./pages/erp/admin/ImportDataPage"));
-const HumanResource = lazyRetry(() => import("./pages/hris/HrPortalPage"));
+const Overview = lazyRetry(() => import("@/features/dashboard/pages/DashboardPage"));
+const Quotations = lazyRetry(() => import("@/features/sales/pages/QuotationsPage"));
+const DataCenter = lazyRetry(() => import("@/features/admin/pages/DataCenterPage"));
+const ShopFloorExecution = lazyRetry(() => import("@/features/production/pages/ShopFloorExecutionPage"));
+const ManPower = lazyRetry(() => import("@/features/production/pages/ManPowerPage"));
+const MachineFleet = lazyRetry(() => import("@/features/production/pages/MachineFleetPage"));
+const Procurement = lazyRetry(() => import("@/features/procurement/pages/ProcurementPage"));
+const ProcurementPlan = lazyRetry(() => import("@/features/procurement/pages/ProcurementPlanPage"));
+const PpicPlanningHub = lazyRetry(() => import("@/features/ppic/pages/PpicPlanningHubPage"));
+const PpicProjectDetail = lazyRetry(() => import("@/features/ppic/pages/PpicProjectDetailPage"));
+const Engineering = lazyRetry(() => import("@/features/production/pages/EngineeringPage"));
+const BopEngineeringPage = lazyRetry(() => import("@/features/production/pages/BopPage"));
+const ProjectDetails = lazyRetry(() => import("@/features/production/pages/ProjectDetailsPage"));
+const ShopFloorProjectDetail = lazyRetry(() => import("@/features/production/pages/ShopFloorProjectDetailPage"));
+const ShopFloorTerminal = lazyRetry(() => import("@/features/production/pages/terminal/FloorTerminalPage"));
+const IncomingMaterial = lazyRetry(() => import("@/features/qc/pages/IncomingMaterialQcPage"));
+const ProcessQualityControl = lazyRetry(() => import("@/features/qc/pages/ProcessQualityControlPage"));
+const Customers = lazyRetry(() => import("@/features/sales/pages/CustomersPage"));
+const Deliveries = lazyRetry(() => import("@/features/sales/pages/DeliveriesPage"));
+const Pricing = lazyRetry(() => import("@/features/procurement/pages/PricingPage"));
+const Warehouse = lazyRetry(() => import("@/features/inventory/pages/WarehousePage"));
+const WarehouseExplorer = lazyRetry(() => import("@/features/inventory/pages/WarehouseExplorerPage"));
+const Vendors = lazyRetry(() => import("@/features/procurement/pages/VendorsPage"));
+const Logs = lazyRetry(() => import("@/features/admin/pages/LogsPage"));
+const Login = lazyRetry(() => import("@/features/auth/pages/LoginPage"));
+const Team = lazyRetry(() => import("@/features/workspace/pages/TeamPage"));
+const ManageAccounts = lazyRetry(() => import("@/features/admin/pages/AccountsPage"));
+const CloudMigrationHub = lazyRetry(() => import("@/features/admin/pages/MigrationHubPage"));
+const Workflow = lazyRetry(() => import("@/features/admin/pages/WorkflowPage"));
+const Invoices = lazyRetry(() => import("@/features/sales/pages/InvoicesPage"));
+const Payables = lazyRetry(() => import("@/features/finance/pages/PayablesPage"));
+const Payroll = lazyRetry(() => import("@/features/finance/pages/PayrollPage"));
+const Finance = lazyRetry(() => import("@/features/finance/pages/FinancePage"));
+const GeneralLedger = lazyRetry(() => import("@/features/finance/pages/GeneralLedgerPage"));
+const ReceivablesAging = lazyRetry(() => import("@/features/finance/pages/ReceivablesPage"));
+const CashflowForecasting = lazyRetry(() => import("@/features/finance/pages/CashflowPage"));
+const BookClosing = lazyRetry(() => import("@/features/finance/pages/BookClosingPage"));
+const ImportData = lazyRetry(() => import("@/features/admin/pages/ImportDataPage"));
+const HumanResource = lazyRetry(() => import("@/features/hris/pages/HrPortalPage"));
 const EmployeeSelfService = lazyRetry(
-  () => import("./pages/hris/SelfServicePage"),
+  () => import("@/features/hris/pages/SelfServicePage"),
 );
-const PublicHome = lazyRetry(() => import("./pages/public/LandingPage"));
-const Careers = lazyRetry(() => import("./pages/public/CareersPage"));
-const Shop = lazyRetry(() => import("./pages/public/StorefrontPage"));
-const ShopManagement = lazyRetry(() => import("./pages/erp/sales/ShopAdminPage"));
-const PotentialCustomers = lazyRetry(() => import("./pages/erp/sales/LeadsPage"));
-const HrLogin = lazyRetry(() => import("./pages/auth/HrLoginPage"));
-const NotFound = lazyRetry(() => import("./pages/NotFoundPage"));
-const GeneralRequest = lazyRetry(() => import("./pages/erp/production/GeneralRequestPage"));
-const Operational = lazyRetry(() => import("./pages/erp/hr/HrOperationalPage"));
-const DocumentWorkspace = lazyRetry(() => import("./pages/erp/workspace/DocumentWorkspacePage").then(m => ({ default: m.DocumentWorkspace })));
-const StampIt = lazyRetry(() => import("./pages/erp/general/StampItPage"));
-const PublicCmsAdmin = lazyRetry(() => import("./pages/erp/admin/PublicCmsAdminPage"));
+const PublicHome = lazyRetry(() => import("@/features/public/pages/LandingPage"));
+const Careers = lazyRetry(() => import("@/features/public/pages/CareersPage"));
+const Shop = lazyRetry(() => import("@/features/public/pages/StorefrontPage"));
+const ShopManagement = lazyRetry(() => import("@/features/sales/pages/ShopAdminPage"));
+const PotentialCustomers = lazyRetry(() => import("@/features/sales/pages/LeadsPage"));
+const HrLogin = lazyRetry(() => import("@/features/auth/pages/HrLoginPage"));
+const NotFound = lazyRetry(() => import("@/features/public/pages/NotFoundPage"));
+const GeneralRequest = lazyRetry(() => import("@/features/production/pages/GeneralRequestPage"));
+const Operational = lazyRetry(() => import("@/features/hris/pages/HrOperationalPage"));
+const DocumentWorkspace = lazyRetry(() => import("@/features/workspace/pages/DocumentWorkspacePage").then(m => ({ default: m.DocumentWorkspace })));
+const StampIt = lazyRetry(() => import("@/features/workspace/pages/StampItPage"));
+const PublicCmsAdmin = lazyRetry(() => import("@/features/admin/pages/PublicCmsAdminPage"));
 
-import HrLayout from "@/components/layouts/HrLayout";
+import HrLayout from "@/shared/layouts/HrLayout";
 import { Action, hasGodMode, hasPermission } from "./utils/permissions";
 
 function ProtectedRoute({
@@ -1077,18 +1077,18 @@ function IdleRoutePrefetcher() {
 
     return scheduleIdle(() => {
       if (path === "/erp" || path === "/overview") {
-        runPrefetch("warehouse", () => import("./pages/erp/inventory/WarehousePage"));
-        runPrefetch("procurement-plan", () => import("./pages/erp/procurement/ProcurementPlanPage"));
-        runPrefetch("finance", () => import("./pages/erp/finance/FinancePage"));
-        runPrefetch("stamp", () => import("./pages/erp/general/StampItPage"));
+        runPrefetch("warehouse", () => import("@/features/inventory/pages/WarehousePage"));
+        runPrefetch("procurement-plan", () => import("@/features/procurement/pages/ProcurementPlanPage"));
+        runPrefetch("finance", () => import("@/features/finance/pages/FinancePage"));
+        runPrefetch("stamp", () => import("@/features/workspace/pages/StampItPage"));
       } else if (path.startsWith("/procurement")) {
-        runPrefetch("procurement-plan", () => import("./pages/erp/procurement/ProcurementPlanPage"));
-        runPrefetch("vendors", () => import("./pages/erp/procurement/VendorsPage"));
+        runPrefetch("procurement-plan", () => import("@/features/procurement/pages/ProcurementPlanPage"));
+        runPrefetch("vendors", () => import("@/features/procurement/pages/VendorsPage"));
       } else if (path.startsWith("/production")) {
-        runPrefetch("bop", () => import("./pages/erp/production/BopPage"));
-        runPrefetch("ppic", () => import("./pages/erp/ppic/PpicPlanningHubPage"));
+        runPrefetch("bop", () => import("@/features/production/pages/BopPage"));
+        runPrefetch("ppic", () => import("@/features/ppic/pages/PpicPlanningHubPage"));
       } else if (path.startsWith("/workspace")) {
-        runPrefetch("stamp", () => import("./pages/erp/general/StampItPage"));
+        runPrefetch("stamp", () => import("@/features/workspace/pages/StampItPage"));
       }
     });
   }, [location.pathname, user]);
@@ -1154,15 +1154,15 @@ function OfflineSyncManager() {
   return null;
 }
 
-import { MobileMonitoringProvider } from "./contexts/MonitoringContext";
-import { ThemeProvider } from "./contexts/ThemeContext";
+import { MobileMonitoringProvider } from "@/shared/contexts/MonitoringContext";
+import { ThemeProvider } from "@/shared/contexts/ThemeContext";
 import {
   MeetingSessionProvider,
   FloatingMeetingHost,
-} from "./contexts/MeetingSessionContext";
-import { MusicPlayerProvider } from "./contexts/MusicPlayerContext";
-import { GlobalMusicMiniBar } from "./components/erp/music/GlobalMusicMiniBar";
-import { UserProfileHost } from "./components/auth/UserProfileHost";
+} from "@/shared/contexts/MeetingSessionContext";
+import { MusicPlayerProvider } from "@/shared/contexts/MusicPlayerContext";
+import { GlobalMusicMiniBar } from "@/features/workspace/components/music/GlobalMusicMiniBar";
+import { UserProfileHost } from "@/features/auth/components/UserProfileHost";
 
 export default function App() {
   return (

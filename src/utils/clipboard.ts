@@ -16,10 +16,12 @@ export const copyToClipboard = async (text: string): Promise<boolean> => {
 
     // Strategy 2: copy-to-clipboard battle-tested library
     try {
-      const success = copy(text, {
-        debug: false,
-        message: 'Press #{key} to copy',
-      });
+      const success = await Promise.resolve(
+        copy(text, {
+          debug: false,
+          message: 'Press #{key} to copy',
+        }),
+      );
       if (success) {
         return true;
       }

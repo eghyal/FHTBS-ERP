@@ -27,9 +27,22 @@ router.get("/time", (_req, res) => {
 router.get(["/audit-trail", "/logs"], (req, res) => {
   try {
     const limit = Math.min(Number(req.query.limit) || 500, 2000);
+    const resourceId = typeof req.query.resource_id === "string" ? req.query.resource_id.trim() : "";
+    const resourceType = typeof req.query.resource_type === "string" ? req.query.resource_type.trim() : "";
+    const clauses: string[] = [];
+    const params: any[] = [];
+    if (resourceId) {
+      clauses.push("resource_id = ?");
+      params.push(resourceId);
+    }
+    if (resourceType) {
+      clauses.push("resource_type = ?");
+      params.push(resourceType);
+    }
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
     const rows = db
-      .prepare("SELECT * FROM audit_trail ORDER BY created_at DESC LIMIT ?")
-      .all(limit);
+      .prepare(`SELECT * FROM audit_trail ${whereSql} ORDER BY created_at DESC LIMIT ?`)
+      .all(...params, limit);
     res.json(rows);
   } catch (err: any) {
     res.status(500).json({ error: err?.message || "Failed to fetch audit trail" });

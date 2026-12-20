@@ -70,6 +70,8 @@ export async function clearHrCloudData(): Promise<number> {
   const hrCollections = [
     "hr_jobs",
     "hr_applications",
+    "hr_onboarding_tasks",
+    "hr_referral_links",
     "hr_kpis",
     "hr_leaves",
     "hr_salaries",
@@ -197,6 +199,8 @@ export async function purgeNonCoreUserProfilesAll(): Promise<{
         "hr_payslips",
         "hr_handovers",
         "hr_applications",
+        "hr_onboarding_tasks",
+        "hr_referral_links",
         "user_drafts",
       ]],
     );

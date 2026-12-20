@@ -156,7 +156,7 @@ export const WORKFLOW_SIGNER_OPTIONS = [
 /**
  * Normalizes any legacy department string or role code to one of the official ERP RBAC Roles.
  */
-export function normalizeDepartmentToRole(deptOrRole?: string): ERPDepartmentRole {
+export function normalizeDepartmentToRole(deptOrRole?: string | null): ERPDepartmentRole {
   if (!deptOrRole) return "FC";
   const upper = deptOrRole.trim().toUpperCase();
 
@@ -240,7 +240,7 @@ export function normalizeDepartmentToRole(deptOrRole?: string): ERPDepartmentRol
 /**
  * Returns the official label for display in dropdowns & tables.
  */
-export function getDepartmentLabel(deptOrRole?: string): string {
+export function getDepartmentLabel(deptOrRole?: string | null): string {
   const role = normalizeDepartmentToRole(deptOrRole);
   const opt = ERP_DEPARTMENT_OPTIONS.find((o) => o.value === role);
   return opt ? opt.label : "FC";
@@ -252,9 +252,9 @@ export function getDepartmentLabel(deptOrRole?: string): string {
  * Also supports SUPERVISOR and MANAGER level checks.
  */
 export function canUserApproveDepartment(
-  userRole?: string,
-  targetDeptOrRole?: string,
-  userLevel?: string,
+  userRole?: string | null,
+  targetDeptOrRole?: string | null,
+  userLevel?: string | null,
 ): boolean {
   if (!userRole) return false;
   const rawRole = userRole.trim().toUpperCase();

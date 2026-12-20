@@ -42,6 +42,7 @@ const PUBLIC_API_PREFIXES = [
   "/api/shop",
   "/api/media",
   "/api/public",
+  "/api/careers",
 ];
 
 const SIGNED_WORKSPACE_GATEWAY_REGEX =

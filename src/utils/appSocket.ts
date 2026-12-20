@@ -17,7 +17,8 @@ export function acquireAppSocket(): Socket {
   if (!sharedSocket) {
     const token =
       typeof window !== "undefined" ? localStorage.getItem("erp_token") || undefined : undefined;
-    sharedSocket = io(window.location.origin, {
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    sharedSocket = io(origin, {
       path: "/socket.io",
       transports: ["websocket", "polling"],
       auth: token ? { token } : undefined,

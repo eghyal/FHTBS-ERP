@@ -96,5 +96,5 @@ export function maskPriceText(text: string): string {
   );
 }
 
-export { ConfidentialBadge } from "@/components/shared/ConfidentialBadge";
+export { ConfidentialBadge } from "@/shared/components/ConfidentialBadge";
 

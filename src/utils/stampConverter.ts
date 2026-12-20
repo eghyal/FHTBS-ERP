@@ -16,7 +16,7 @@ export type {
   WatermarkMeta,
 };
 
-export interface StampPlacementItem extends StampPlacementBase {}
+export type StampPlacementItem = StampPlacementBase;
 
 export interface ConvertedStampResult {
   dataUrl: string;

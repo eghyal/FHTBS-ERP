@@ -1,4 +1,4 @@
-import { User, Role, Level } from "../contexts/AuthContext.tsx";
+import { User, Role, Level } from "@/shared/contexts/AuthContext.tsx";
 
 export const Action = {
   // Accounts & Workflow Engine

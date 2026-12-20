@@ -1,14 +1,17 @@
 import { useEffect, useState, useCallback } from "react";
 import { localDb } from "../services/localOfflineDbService";
-import { useNotifications } from "../contexts/NotificationContext";
+import { useNotifications } from "@/shared/contexts/NotificationContext";
 
 export function useSyncEngine() {
-  const [isOnline, setIsOnline] = useState(navigator.onLine);
+  const [isOnline, setIsOnline] = useState(
+    typeof navigator !== "undefined" ? navigator.onLine : true,
+  );
   const [isSyncing, setIsSyncing] = useState(false);
   const { addNotification } = useNotifications();
 
   // Network listener
   useEffect(() => {
+    if (typeof window === "undefined") return;
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
 
@@ -204,11 +207,6 @@ export function useSyncEngine() {
       setIsSyncing(false);
     }
   }, [isOnline, isSyncing, addNotification]);
-
-  // Auto-sync interval disabled to prevent continuous refresh glitches
-  useEffect(() => {
-    // No-op background polling
-  }, []);
 
   return { isOnline, isSyncing, triggerSync };
 }

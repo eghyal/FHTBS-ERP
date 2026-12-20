@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { apiFetch } from "./api";
-import type { User } from "../contexts/AuthContext";
+import type { User } from "@/shared/contexts/AuthContext";
 import { formatDepartmentLevel, normalizeDepartmentTitle } from "./departmentFormat";
 
 export { formatDepartmentLevel, normalizeDepartmentTitle };

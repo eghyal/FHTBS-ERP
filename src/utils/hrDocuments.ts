@@ -175,11 +175,11 @@ export const printOfferingLetter = (candidate: any, customSalary?: number) => {
   const offeredAllowances = Number(candidate.offered_allowances || 500000);
   const totalPackage = offeredSalary + offeredAllowances;
   const contractType =
-    candidate.contract_type || candidate.job_contract_type || "FIXED_TERM";
+    candidate.contract_type || candidate.job_contract_type || "PKWT";
   const contractDuration = Number(candidate.contract_duration_months || 12);
   const contractLabel =
     contractType === "PKWTT" || contractType === "PERMANENT"
-      ? "Permanent Employment"
+      ? "Permanent Employment (PKWTT)"
       : contractType === "PROBATION"
       ? `Probation Period (${contractDuration} Months)`
       : `Fixed-Term Employment Contract (${contractDuration} Months)`;
@@ -190,6 +190,23 @@ export const printOfferingLetter = (candidate: any, customSalary?: number) => {
         year: "numeric",
       })
     : "Immediate / Upon Agreement";
+
+  const rawScore = Number(candidate.interview_overall_score || 0);
+  const scoreFive =
+    rawScore > 5
+      ? Math.max(1, Math.min(5, rawScore / 20))
+      : rawScore > 0
+      ? rawScore
+      : 0;
+  const scoreHundred = scoreFive > 0 ? Math.round(scoreFive * 20) : 0;
+
+  const workCenterLabel = candidate.work_center_id
+    ? ` • Work Center: ${candidate.work_center_id}`
+    : "";
+  const stampSeal = candidate.offer_stamp_hash
+    ? `<div style="margin-top:8px;display:inline-block;padding:4px 10px;border-radius:6px;background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;font-family:monospace;font-size:10px;font-weight:800;">DIGITAL AUTH SEAL: ${candidate.offer_stamp_hash}${candidate.offer_authorized_by ? ` · BY @${candidate.offer_authorized_by}` : ""}</div>`
+    : `<div style="margin-top:8px;display:inline-block;padding:4px 10px;border-radius:6px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-family:monospace;font-size:10px;font-weight:800;">DRAFT — PENDING HR MANAGER PIN AUTHORIZATION</div>`;
+
   const letterNo = `OL/HR-BEG/${new Date().getFullYear()}/${String(new Date().getMonth() + 1).padStart(2, "0")}/${String(candidate.id || "001").slice(-4)}`;
   const todayFormatted = new Date().toLocaleDateString("en-GB", {
     day: "numeric",
@@ -227,7 +244,8 @@ export const printOfferingLetter = (candidate: any, customSalary?: number) => {
     <div class="header">
       <div>
         <div class="brand">CV BATU EMAS GROUP • PAVING JOSS</div>
-        <div class="sub">Human Capital & Talent Acquisition Department</div>
+        <div class="sub">Human Capital &amp; Talent Acquisition Department</div>
+        ${stampSeal}
       </div>
       <div style="text-align:right;font-size:12px;font-weight:700;color:#57534e;">
         ${todayFormatted}
@@ -240,7 +258,7 @@ export const printOfferingLetter = (candidate: any, customSalary?: number) => {
     <p>To:<br/><strong>${candidateName}</strong><br/>${candidate.email || ""} • ${candidate.phone || ""}</p>
 
     <p>Dear ${candidateName},</p>
-    <p>Following the completion of your evaluation and interview process${Number(candidate.interview_overall_score) > 0 ? ` (Competency Score: <strong>${candidate.interview_overall_score}/100</strong>)` : ""}, Management of <strong>CV Batu Emas Group (Paving Joss)</strong> is pleased to extend a formal employment offer with the following position and compensation details:</p>
+    <p>Following the completion of your evaluation and interview process${scoreFive > 0 ? ` (Competency Score: <strong>${scoreFive.toFixed(1)}/5.0 (${scoreHundred}/100)</strong>)` : ""}, Management of <strong>CV Batu Emas Group (Paving Joss)</strong> is pleased to extend a formal employment offer with the following position and compensation details:</p>
 
     <div class="terms-box">
       <div class="term-row">
@@ -249,7 +267,7 @@ export const printOfferingLetter = (candidate: any, customSalary?: number) => {
       </div>
       <div class="term-row">
         <span class="term-label">Department / Division</span>
-        <span class="term-val">${department}${candidate.job_work_center_id ? ` • Work Center: ${candidate.job_work_center_id}` : ""}</span>
+        <span class="term-val">${department}${workCenterLabel}</span>
       </div>
       <div class="term-row">
         <span class="term-label">Employment Type</span>
@@ -272,8 +290,8 @@ export const printOfferingLetter = (candidate: any, customSalary?: number) => {
         <span class="term-val" style="font-family:monospace;color:#1c1917;">${formatRupiah(totalPackage)} / Month</span>
       </div>
       <div class="term-row">
-        <span class="term-label">Insurance & Benefits</span>
-        <span class="term-val">Health Insurance, Social Security, KPI Incentives & Overtime Pay</span>
+        <span class="term-label">Insurance &amp; Benefits</span>
+        <span class="term-val">Health Insurance, Social Security, KPI Incentives &amp; Overtime Pay</span>
       </div>
       <div class="term-row">
         <span class="term-label">Annual Leave Quota</span>
@@ -290,7 +308,7 @@ export const printOfferingLetter = (candidate: any, customSalary?: number) => {
         <div class="sig-line">Head of Human Capital</div>
       </div>
       <div>
-        <div>Accepted & Agreed By,</div>
+        <div>Accepted &amp; Agreed By,</div>
         <div style="color:#57534e;font-weight:600;">Candidate</div>
         <div class="sig-line">${candidateName}</div>
       </div>

@@ -126,66 +126,69 @@ if (typeof window !== "undefined") {
 }
 
 // Resilient fetch interceptor for /api/ authentication headers
-try {
-  const originalFetch = window.fetch;
-  Object.defineProperty(window, "fetch", {
-    configurable: true,
-    enumerable: true,
-    writable: true,
-    value: async function (resource: RequestInfo | URL, config?: RequestInit) {
-      try {
-        const url =
-          typeof resource === "string"
-            ? resource
-            : resource instanceof URL
-              ? resource.pathname
-              : (resource as Request)?.url || "";
+if (typeof window !== "undefined") {
+  try {
+    const originalFetch = window.fetch;
+    Object.defineProperty(window, "fetch", {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: async function (resource: RequestInfo | URL, config?: RequestInit) {
+        try {
+          const url =
+            typeof resource === "string"
+              ? resource
+              : resource instanceof URL
+                ? resource.pathname
+                : (resource as Request)?.url || "";
 
-        if (url.startsWith("/api/") || url.includes("/api/")) {
-          const email = getUserEmail();
-          config = config || {};
-          if (config.headers instanceof Headers) {
-            if (!config.headers.has("X-Requested-With")) {
-              config.headers.set("X-Requested-With", "XMLHttpRequest");
+          if (url.startsWith("/api/") || url.includes("/api/")) {
+            const email = getUserEmail();
+            config = config || {};
+            if (config.headers instanceof Headers) {
+              if (!config.headers.has("X-Requested-With")) {
+                config.headers.set("X-Requested-With", "XMLHttpRequest");
+              }
+              if (email) config.headers.set("x-user-email", email);
+            } else if (Array.isArray(config.headers)) {
+              config.headers.push(["X-Requested-With", "XMLHttpRequest"]);
+              if (email) config.headers.push(["x-user-email", email]);
+            } else {
+              config.headers = {
+                "X-Requested-With": "XMLHttpRequest",
+                ...config.headers,
+                ...(email ? { "x-user-email": email } : {}),
+              };
             }
-            if (email) config.headers.set("x-user-email", email);
-          } else if (Array.isArray(config.headers)) {
-            config.headers.push(["X-Requested-With", "XMLHttpRequest"]);
-            if (email) config.headers.push(["x-user-email", email]);
-          } else {
-            config.headers = {
-              "X-Requested-With": "XMLHttpRequest",
-              ...config.headers,
-              ...(email ? { "x-user-email": email } : {}),
-            };
           }
+        } catch (err) {
+          console.warn("[Fetch Interceptor] Non-fatal header injection warning:", err);
         }
-      } catch (err) {
-        console.warn("[Fetch Interceptor] Non-fatal header injection warning:", err);
-      }
 
-      const methodUpper = String(config?.method || "GET").toUpperCase();
-      const isIdempotentRead = methodUpper === "GET" || methodUpper === "HEAD";
-      const maxRateRetries = isIdempotentRead ? 2 : 0;
+        const methodUpper = String(config?.method || "GET").toUpperCase();
+        const isIdempotentRead = methodUpper === "GET" || methodUpper === "HEAD";
+        const maxRateRetries = isIdempotentRead ? 2 : 0;
 
-      for (let attempt = 0; attempt <= maxRateRetries; attempt++) {
-        const res = await originalFetch.call(window, resource, config);
-        if (res.status === 429 && attempt < maxRateRetries) {
-          const retryAfter = Number(res.headers.get("retry-after") || "0");
-          const baseDelay =
-            Number.isFinite(retryAfter) && retryAfter > 0
-              ? Math.min(retryAfter * 1000, 8000)
-              : 1400 * (attempt + 1);
-          await new Promise((r) => setTimeout(r, baseDelay + Math.round(Math.random() * 500)));
-          continue;
+        for (let attempt = 0; attempt <= maxRateRetries; attempt++) {
+          const res = await originalFetch.call(window, resource, config);
+          if (res.status === 429 && attempt < maxRateRetries && !config?.signal?.aborted) {
+            const retryAfter = Number(res.headers.get("retry-after") || "0");
+            const baseDelay =
+              Number.isFinite(retryAfter) && retryAfter > 0
+                ? Math.min(retryAfter * 1000, 8000)
+                : 1400 * (attempt + 1);
+            await new Promise((r) => setTimeout(r, baseDelay + Math.round(Math.random() * 500)));
+            if (config?.signal?.aborted) return res;
+            continue;
+          }
+          return res;
         }
-        return res;
-      }
-      return originalFetch.call(window, resource, config);
-    },
-  });
-} catch {
-  // In environments where window.fetch is non-configurable, apiFetch handles auth headers directly
+        return originalFetch.call(window, resource, config);
+      },
+    });
+  } catch {
+    // In environments where window.fetch is non-configurable, apiFetch handles auth headers directly
+  }
 }
 
 if (typeof window !== "undefined") {

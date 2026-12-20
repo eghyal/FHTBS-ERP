@@ -1,0 +1,12 @@
+dist
+build
+node_modules
+.aistudio
+data
+uploads
+logs
+pwa
+public
+*.db
+*.sqlite
+*.log

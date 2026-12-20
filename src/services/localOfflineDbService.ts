@@ -1,6 +1,6 @@
 import Dexie, { type Table } from "dexie";
 import { del } from "idb-keyval";
-import type { NotificationItem } from "../contexts/NotificationContext";
+import type { NotificationItem } from "@/shared/contexts/NotificationContext";
 import { invalidateSmartCache } from "../utils/clientCache";
 
 export interface OfflineAction {

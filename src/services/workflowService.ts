@@ -308,14 +308,14 @@ function matchesRoleAndLevel(
   if (reqToken === "SUPERVISOR") {
     const hasLevel = userLevel === "SUPERVISOR" || userLevel === "MANAGER";
     if (!hasLevel) return false;
-    if (!normDocDept || normDocDept === "GENERAL") return true;
+    if (!normDocDept || (normDocDept as string) === "GENERAL") return true;
     return normUserDept === normDocDept || canUserApproveDepartment(userRole, normDocDept);
   }
 
   // Generic MANAGER step (must be Manager in the document's department)
   if (reqToken === "MANAGER") {
     if (userLevel !== "MANAGER") return false;
-    if (!normDocDept || normDocDept === "GENERAL") return true;
+    if (!normDocDept || (normDocDept as string) === "GENERAL") return true;
     return normUserDept === normDocDept || canUserApproveDepartment(userRole, normDocDept);
   }
 

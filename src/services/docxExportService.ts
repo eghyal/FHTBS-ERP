@@ -962,11 +962,8 @@ function evaluateFormulaInternal(
         const cond = coerceToBoolean(args[0] ?? false);
         const whenTrue = args[1] ?? 0;
         const whenFalse = args[2] ?? 0;
-        return Array.isArray(cond ? whenTrue : whenFalse)
-          ? (cond ? whenTrue : whenFalse)[0] ?? ''
-          : cond
-          ? whenTrue
-          : whenFalse;
+        const chosen = cond ? whenTrue : whenFalse;
+        return Array.isArray(chosen) ? chosen[0] ?? '' : chosen;
       }
       case 'AND': {
         const flat = flattenFormulaValues(args);

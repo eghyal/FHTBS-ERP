@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { PresenceStatus } from "@/components/erp/team/teamTypes";
+import type { PresenceStatus } from "@/features/workspace/components/team/teamTypes";
 
 export interface PresenceEntry {
   status: PresenceStatus;

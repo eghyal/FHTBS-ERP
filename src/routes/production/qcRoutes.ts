@@ -1181,14 +1181,14 @@ qcRouter.get("/api/production/wots/:id/genealogy", (req, res) => {
           SELECT * FROM wot_history WHERE wot_id = ? ORDER BY completed_at ASC
         `).all(wotId);
         
-        let logs = [];
+        let logs: any[] = [];
         try {
           logs = db.prepare(`
             SELECT * FROM wot_travel_logs WHERE wot_id = ? ORDER BY created_at ASC
           `).all(wotId);
         } catch(e) {}
         
-        let tags = [];
+        let tags: any[] = [];
         try {
           tags = db.prepare(`
             SELECT * FROM task_travel_tags WHERE lot_id = ? OR lot_id = ? ORDER BY created_at ASC

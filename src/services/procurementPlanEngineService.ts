@@ -2451,7 +2451,7 @@ export function resolveProjectManufacturingContext(projectId: string): {
       1,
       Number(
         matchedProductAllocs
-          .reduce((sum, a) => sum + Number(a.fraction || 0), 0)
+          .reduce((sum: number, a: any) => sum + Number(a.fraction || 0), 0)
           .toFixed(4),
       ),
     );

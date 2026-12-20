@@ -164,6 +164,7 @@ export const generatePDF = async (
     console.error("Print Engine Failure:", error);
     throw new Error(
       `Print generation failed: ${error?.message || String(error)}`,
+      { cause: error },
     );
   }
 };
