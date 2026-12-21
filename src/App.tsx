@@ -121,6 +121,7 @@ const EmployeeSelfService = lazyRetry(
 const PublicHome = lazyRetry(() => import("@/features/public/pages/LandingPage"));
 const Careers = lazyRetry(() => import("@/features/public/pages/CareersPage"));
 const Shop = lazyRetry(() => import("@/features/public/pages/StorefrontPage"));
+const ShopOAuthCallback = lazyRetry(() => import("@/features/public/pages/ShopOAuthCallbackPage"));
 const ShopManagement = lazyRetry(() => import("@/features/sales/pages/ShopAdminPage"));
 const PotentialCustomers = lazyRetry(() => import("@/features/sales/pages/LeadsPage"));
 const HrLogin = lazyRetry(() => import("@/features/auth/pages/HrLoginPage"));
@@ -231,9 +232,14 @@ function AnimatedRoutes() {
   const location = useLocation();
   const { user, isAuthChecking } = useAuth();
 
-  const isPublicOrAuthRoute = ["/", "/careers", "/shop", "/login", "/hr-login"].includes(
-    location.pathname,
-  );
+  const isPublicOrAuthRoute = [
+    "/",
+    "/careers",
+    "/shop",
+    "/shop/auth-callback",
+    "/login",
+    "/hr-login",
+  ].includes(location.pathname);
   const isHrRoute =
     location.pathname === "/hr" ||
     location.pathname.startsWith("/hr/") ||
@@ -280,6 +286,14 @@ function AnimatedRoutes() {
               <PageWrapper>
                 <Shop />
               </PageWrapper>
+            </Suspense>
+          }
+        />
+        <Route
+          path="/shop/auth-callback"
+          element={
+            <Suspense fallback={<Loader fullScreen text="Verifying Sign-In..." />}>
+              <ShopOAuthCallback />
             </Suspense>
           }
         />

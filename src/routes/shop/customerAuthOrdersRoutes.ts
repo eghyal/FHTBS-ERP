@@ -1,18 +1,47 @@
 import { Router, type Request, type Response } from "express";
 import db from "../../db/database.ts";
+import { replicateToPostgres } from "../../db/postgresBridge.ts";
 import {
   SHOP_CUSTOMER_COOKIE_NAME,
   SHOP_SESSION_TTL_MS,
   ShopAuthError,
+  authenticateWithSupabaseOAuth,
   buildCustomerSessionPayload,
   normalizeShopPhone,
   requestLoginOtp,
   requestRegisterOtp,
   resolveAuthenticatedShopCustomer,
   revokeShopCustomerSession,
+  updateAuthenticatedCustomerProfile,
   verifyLoginOtp,
   verifyRegisterOtp,
 } from "../../services/shopCustomerAuthService.ts";
+
+function syncShopCustomerRecordToSupabase(customerData: any) {
+  if (!customerData || (!customerData.id && !customerData.email)) return;
+  const docId = String(customerData.id || customerData.email).replace(/\//g, "_");
+  const safePayload = {
+    id: customerData.id,
+    shop_customer_id: customerData.shop_customer_id || customerData.id,
+    supabase_user_id: customerData.supabase_user_id || null,
+    potential_customer_id: customerData.potential_customer_id || null,
+    erp_customer_id: customerData.erp_customer_id || null,
+    customer_name: customerData.customer_name,
+    email: customerData.email || null,
+    phone: customerData.phone || null,
+    company: customerData.company || "",
+    auth_provider: customerData.auth_provider || "OTP",
+    primary_auth_channel: customerData.primary_auth_channel || "WHATSAPP",
+    verified_at: customerData.verified_at || null,
+    profiling_consent: Boolean(customerData.profiling_consent),
+    marketing_consent: Boolean(customerData.marketing_consent),
+    updated_at: new Date().toISOString(),
+    source: "PUBLIC_STOREFRONT",
+  };
+  void replicateToPostgres("shop_customers", docId, safePayload).catch((err) => {
+    console.warn("[ShopAuth] Non-blocking Supabase replication notice:", err?.message || err);
+  });
+}
 
 function isHttpsRequest(req: Request): boolean {
   return (
@@ -215,6 +244,7 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
         ip_address: getRequestIp(req),
       });
       setShopCustomerCookie(req, res, result.token);
+      syncShopCustomerRecordToSupabase(result.customer);
       return res.json({
         success: true,
         data: result.customer,
@@ -248,6 +278,7 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
         ip_address: getRequestIp(req),
       });
       setShopCustomerCookie(req, res, result.token);
+      syncShopCustomerRecordToSupabase(result.customer);
       return res.json({
         success: true,
         data: result.customer,
@@ -255,6 +286,56 @@ export function registerCustomerAuthOrdersRoutes(shopRouter: Router) {
       });
     } catch (err: any) {
       return handleShopAuthError(res, err, "Gagal memverifikasi kode OTP masuk.");
+    }
+  });
+
+  shopRouter.post("/api/shop/auth/oauth/exchange", async (req, res) => {
+    try {
+      const result = await authenticateWithSupabaseOAuth(db, {
+        ...(req.body || {}),
+        user_agent: String(req.headers["user-agent"] || ""),
+        ip_address: getRequestIp(req),
+      });
+      setShopCustomerCookie(req, res, result.token);
+      syncShopCustomerRecordToSupabase(result.customer);
+      return res.json({
+        success: true,
+        data: result.customer,
+        is_new_account: result.isNewAccount,
+        session_expires_at: result.session_expires_at,
+      });
+    } catch (err: any) {
+      return handleShopAuthError(
+        res,
+        err,
+        "Gagal menghubungkan akun Google dengan sesi Toko Pabrik.",
+      );
+    }
+  });
+
+  shopRouter.patch("/api/shop/customer-profile", (req, res) => {
+    try {
+      const authSession = resolveAuthenticatedShopCustomer(db, extractShopCustomerToken(req));
+      if (!authSession) {
+        return res.status(401).json({
+          success: false,
+          code: "SESSION_REQUIRED",
+          error: "Masuk akun diperlukan untuk memperbarui profil pelanggan.",
+        });
+      }
+
+      const updatedCustomer = updateAuthenticatedCustomerProfile(
+        db,
+        authSession.shopCustomer.id,
+        req.body || {},
+      );
+      syncShopCustomerRecordToSupabase(updatedCustomer);
+      return res.json({
+        success: true,
+        data: updatedCustomer,
+      });
+    } catch (err: any) {
+      return handleShopAuthError(res, err, "Gagal memperbarui profil pelanggan.");
     }
   });
 

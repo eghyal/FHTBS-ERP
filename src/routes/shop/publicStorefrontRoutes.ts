@@ -6,7 +6,11 @@ import {
   getNextEntitySequence,
   generateSmartCustomerCode,
 } from "../../utils/autoCoding.ts";
-import { resolveAuthenticatedShopCustomer } from "../../services/shopCustomerAuthService.ts";
+import {
+  formatDisplayPhone,
+  normalizeShopPhone,
+  resolveAuthenticatedShopCustomer,
+} from "../../services/shopCustomerAuthService.ts";
 import { extractShopCustomerToken } from "./customerAuthOrdersRoutes.ts";
 
 // Helper to generate unique order number e.g. SO-2609-AB482
@@ -799,12 +803,41 @@ export function registerPublicStorefrontRoutes(shopRouter: Router) {
           Number(delivery_distance) || 0
         );
 
-        if (activeShopCustomerId && resolvedCustomerId) {
+        if (activeShopCustomerId) {
+          const normalizedCheckoutPhone = cleanPhone ? normalizeShopPhone(cleanPhone) : null;
+          let safePhoneDisplay: string | null = null;
+          let safePhoneNormalized: string | null = null;
+
+          if (normalizedCheckoutPhone) {
+            const phoneOwner = db
+              .prepare(
+                `SELECT id FROM shop_customers
+                 WHERE phone_normalized = ? AND id != ? AND status != 'DELETED'
+                 LIMIT 1`,
+              )
+              .get(normalizedCheckoutPhone, activeShopCustomerId) as any;
+
+            if (!phoneOwner) {
+              safePhoneNormalized = normalizedCheckoutPhone;
+              safePhoneDisplay = formatDisplayPhone(normalizedCheckoutPhone);
+            }
+          }
+
           db.prepare(
             `UPDATE shop_customers
-             SET erp_customer_id = COALESCE(erp_customer_id, ?)
+             SET erp_customer_id = COALESCE(erp_customer_id, ?),
+                 phone = CASE WHEN phone IS NULL OR TRIM(phone) = '' THEN COALESCE(?, phone) ELSE phone END,
+                 phone_normalized = CASE WHEN phone_normalized IS NULL OR TRIM(phone_normalized) = '' THEN COALESCE(?, phone_normalized) ELSE phone_normalized END,
+                 customer_name = COALESCE(NULLIF(customer_name, ''), ?),
+                 updated_at = CURRENT_TIMESTAMP
              WHERE id = ?`,
-          ).run(resolvedCustomerId, activeShopCustomerId);
+          ).run(
+            resolvedCustomerId || null,
+            safePhoneDisplay,
+            safePhoneNormalized,
+            cleanName,
+            activeShopCustomerId,
+          );
         }
 
         const itemInsert = db.prepare(`

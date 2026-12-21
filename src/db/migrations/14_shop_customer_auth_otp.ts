@@ -100,4 +100,14 @@ export function runShopCustomerAuthOtpMigrations(db: any) {
     db,
     "CREATE INDEX IF NOT EXISTS idx_shop_orders_shop_cust ON shop_orders(shop_customer_id);",
   );
+
+  safeExec(db, "ALTER TABLE shop_customers ADD COLUMN supabase_user_id TEXT;");
+  safeExec(
+    db,
+    "ALTER TABLE shop_customers ADD COLUMN auth_provider TEXT NOT NULL DEFAULT 'OTP';",
+  );
+  safeExec(
+    db,
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_shop_cust_supabase_uid_unique ON shop_customers(supabase_user_id) WHERE supabase_user_id IS NOT NULL AND supabase_user_id != '' AND status != 'DELETED';",
+  );
 }

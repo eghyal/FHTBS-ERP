@@ -81,10 +81,13 @@ export function isOriginAllowed(
     return true;
   }
 
-  // AI Studio / Cloud Run preview domains (HTTPS only)
+  // AI Studio / Cloud Run preview domains & published custom domain (HTTPS only)
   if (
     parsed.protocol === "https:" &&
-    (hostname.endsWith(".run.app") || hostname.endsWith(".googleusercontent.com"))
+    (hostname.endsWith(".run.app") ||
+      hostname.endsWith(".googleusercontent.com") ||
+      hostname === "pavingjoss.ai.studio" ||
+      hostname === "www.pavingjoss.ai.studio")
   ) {
     return true;
   }
@@ -133,6 +136,7 @@ export function createSecurityHeadersMiddleware(): express.RequestHandler[] {
       "'wasm-unsafe-eval'",
       "blob:",
       "https://cdn.jsdelivr.net",
+      "https://accounts.google.com",
       "https://www.youtube.com",
       "https://s.ytimg.com",
     ],
@@ -141,6 +145,7 @@ export function createSecurityHeadersMiddleware(): express.RequestHandler[] {
       "'self'",
       "'unsafe-inline'",
       "https://fonts.googleapis.com",
+      "https://accounts.google.com",
     ],
     fontSrc: ["'self'", "data:", "https://fonts.gstatic.com"],
     imgSrc: ["'self'", "data:", "blob:", "https:"],
@@ -148,6 +153,7 @@ export function createSecurityHeadersMiddleware(): express.RequestHandler[] {
     connectSrc: ["'self'", "https:", "wss:", "ws:", "blob:", "data:"],
     frameSrc: [
       "'self'",
+      "https://accounts.google.com",
       "https://www.youtube.com",
       "https://www.youtube-nocookie.com",
     ],

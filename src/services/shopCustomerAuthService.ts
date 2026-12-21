@@ -1,10 +1,23 @@
 import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import { JWT_SECRET } from "../middleware/auth.ts";
+import { supabaseServerClient } from "../db/postgresBridge.ts";
 import { isCorporateBusinessEmail } from "./leadIntelligenceService.ts";
 
 export type OtpChannel = "WHATSAPP" | "EMAIL";
+export type OAuthProvider = "GOOGLE";
+export type ShopAuthProvider = "OTP" | OAuthProvider;
+export type AuthSessionChannel = OtpChannel | OAuthProvider;
 export type OtpPurpose = "REGISTER" | "SIGN_IN";
+
+export interface SupabaseVerifiedIdentity {
+  supabaseUserId: string;
+  email: string;
+  emailVerified: boolean;
+  provider: OAuthProvider;
+  fullName?: string | null;
+  avatarUrl?: string | null;
+}
 
 export const OTP_EXPIRY_MS = 5 * 60 * 1000; // 5 minutes
 export const OTP_RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds
@@ -413,16 +426,21 @@ export function buildCustomerSessionPayload(shopCustomer: any, leadRow: any) {
     }
   } catch {}
 
+  const resolvedAuthProvider = String(
+    shopCustomer.auth_provider || leadRow?.auth_provider || "OTP",
+  ).toUpperCase();
+
   return {
     id: shopCustomer.id,
     shop_customer_id: shopCustomer.id,
+    supabase_user_id: shopCustomer.supabase_user_id || null,
     potential_customer_id: leadRow?.id || shopCustomer.potential_customer_id || null,
     erp_customer_id: shopCustomer.erp_customer_id || leadRow?.customer_id || null,
     customer_name: shopCustomer.customer_name,
     email: shopCustomer.email,
-    phone: shopCustomer.phone,
-    company: shopCustomer.company,
-    auth_provider: "OTP",
+    phone: shopCustomer.phone || null,
+    company: shopCustomer.company || "",
+    auth_provider: resolvedAuthProvider,
     primary_auth_channel: shopCustomer.primary_auth_channel || "WHATSAPP",
     verified_at: shopCustomer.verified_at,
     avatar_url: shopCustomer.avatar_url || null,
@@ -440,7 +458,7 @@ export function buildCustomerSessionPayload(shopCustomer: any, leadRow: any) {
 function issueShopCustomerSession(
   db: any,
   shopCustomerId: string,
-  channel: OtpChannel,
+  channel: AuthSessionChannel,
   nowMs: number,
   userAgent?: string | null,
   ipAddress?: string | null,
@@ -896,10 +914,10 @@ export function verifyRegisterOtp(
     db.prepare(
       `INSERT INTO shop_customers (
          id, customer_name, email, email_normalized, phone, phone_normalized,
-         company, avatar_url, status, primary_auth_channel, verified_at, last_login_at,
+         company, avatar_url, status, auth_provider, primary_auth_channel, verified_at, last_login_at,
          potential_customer_id, erp_customer_id, profiling_consent, marketing_consent,
          terms_accepted_at, privacy_policy_version, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?, ?, ?, 'v1.0', ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 'OTP', ?, ?, ?, ?, ?, ?, ?, ?, 'v1.0', ?, ?)`,
     ).run(
       shopCustomerId,
       profile.customer_name,
@@ -1445,4 +1463,785 @@ export function revokeShopCustomerSession(
   db.prepare(
     `UPDATE shop_customer_sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?`,
   ).run(nowIso, sessionId);
+}
+
+function normalizeOAuthProvider(raw?: string | null): OAuthProvider | null {
+  const upper = String(raw || "").trim().toUpperCase();
+  if (upper === "GOOGLE") {
+    return upper;
+  }
+  return null;
+}
+
+function normalizeSupabaseUserIdentity(
+  user: any,
+  requestedProvider?: string | null,
+): SupabaseVerifiedIdentity {
+  const rawProviders: string[] = [
+    String(user?.app_metadata?.provider || ""),
+    ...(Array.isArray(user?.app_metadata?.providers)
+      ? user.app_metadata.providers.map((p: any) => String(p || ""))
+      : []),
+    ...(Array.isArray(user?.identities)
+      ? user.identities.map((id: any) => String(id?.provider || ""))
+      : []),
+    String(requestedProvider || ""),
+  ];
+
+  const resolvedProvider =
+    rawProviders.map((p) => normalizeOAuthProvider(p)).find((p) => p !== null) || null;
+
+  if (!resolvedProvider) {
+    throw new ShopAuthError(
+      400,
+      "UNSUPPORTED_OAUTH_PROVIDER",
+      "Hanya Quick Sign-In Google yang didukung pada Toko Pabrik.",
+    );
+  }
+
+  const emailNormalized = normalizeShopEmail(user?.email);
+  if (!emailNormalized) {
+    throw new ShopAuthError(
+      400,
+      "OAUTH_EMAIL_REQUIRED",
+      "Akun Anda tidak membagikan alamat email. Pastikan izin email disetujui saat masuk.",
+    );
+  }
+
+  const meta = (user?.user_metadata || {}) as Record<string, any>;
+  const emailVerified = Boolean(
+    user?.email_confirmed_at ||
+      user?.confirmed_at ||
+      meta.email_verified === true ||
+      meta.verified_email === true,
+  );
+
+  const displayNameRaw =
+    meta.full_name ||
+    meta.name ||
+    [meta.given_name, meta.family_name].filter(Boolean).join(" ") ||
+    emailNormalized.split("@")[0];
+
+  const fullName = String(displayNameRaw || "").trim() || "Pelanggan Toko Pabrik";
+  const avatarUrl =
+    typeof meta.avatar_url === "string" && meta.avatar_url.trim()
+      ? meta.avatar_url.trim()
+      : typeof meta.picture === "string" && meta.picture.trim()
+      ? meta.picture.trim()
+      : `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(fullName)}&backgroundColor=1c1917,b02524,2563eb`;
+
+  return {
+    supabaseUserId: user.id,
+    email: emailNormalized,
+    emailVerified,
+    provider: resolvedProvider,
+    fullName,
+    avatarUrl,
+  };
+}
+
+export async function verifySupabaseOAuthToken(
+  accessToken: string,
+  requestedProvider?: string | null,
+): Promise<SupabaseVerifiedIdentity> {
+  const cleanToken = typeof accessToken === "string" ? accessToken.trim() : "";
+  if (!cleanToken) {
+    throw new ShopAuthError(
+      400,
+      "OAUTH_TOKEN_REQUIRED",
+      "Token autentikasi Supabase tidak ditemukan.",
+    );
+  }
+
+  const { data, error } = await supabaseServerClient.auth.getUser(cleanToken);
+  if (error || !data?.user) {
+    throw new ShopAuthError(
+      401,
+      "INVALID_SUPABASE_TOKEN",
+      error?.message || "Sesi login Google tidak valid atau telah kedaluwarsa.",
+    );
+  }
+
+  return normalizeSupabaseUserIdentity(data.user, requestedProvider);
+}
+
+export async function verifySupabaseGoogleIdToken(
+  idToken: string,
+  nonce?: string | null,
+  requestedProvider?: string | null,
+): Promise<SupabaseVerifiedIdentity> {
+  const provider = normalizeOAuthProvider(requestedProvider || "GOOGLE");
+  if (!provider) {
+    throw new ShopAuthError(
+      400,
+      "UNSUPPORTED_OAUTH_PROVIDER",
+      "Hanya Quick Sign-In Google yang didukung pada Toko Pabrik.",
+    );
+  }
+
+  const cleanIdToken = typeof idToken === "string" ? idToken.trim() : "";
+  if (!cleanIdToken) {
+    throw new ShopAuthError(
+      400,
+      "OAUTH_TOKEN_REQUIRED",
+      "Token kredensial Google tidak ditemukan.",
+    );
+  }
+
+  const cleanNonce = typeof nonce === "string" && nonce.trim() ? nonce.trim() : undefined;
+  const { data, error } = await supabaseServerClient.auth.signInWithIdToken({
+    provider: "google",
+    token: cleanIdToken,
+    ...(cleanNonce ? { nonce: cleanNonce } : {}),
+  });
+
+  if (error || !data?.user) {
+    throw new ShopAuthError(
+      401,
+      "INVALID_GOOGLE_ID_TOKEN",
+      error?.message || "Verifikasi Google ID Token ke server Supabase gagal.",
+    );
+  }
+
+  return normalizeSupabaseUserIdentity(data.user, "GOOGLE");
+}
+
+export async function authenticateWithSupabaseOAuth(
+  db: any,
+  input: {
+    access_token?: string;
+    id_token?: string;
+    nonce?: string;
+    provider?: string;
+    cart_items?: any[];
+    session_id?: string;
+    consents?: { terms?: boolean; marketing?: boolean; profiling?: boolean };
+    user_agent?: string | null;
+    ip_address?: string | null;
+  },
+  options?: {
+    nowMs?: number;
+    verifyToken?: (
+      accessToken: string,
+      requestedProvider?: string | null,
+    ) => Promise<SupabaseVerifiedIdentity>;
+    verifyIdToken?: (
+      idToken: string,
+      nonce?: string | null,
+      requestedProvider?: string | null,
+    ) => Promise<SupabaseVerifiedIdentity>;
+  },
+) {
+  const nowMs = options?.nowMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  const hasIdToken = typeof input.id_token === "string" && input.id_token.trim().length > 0;
+  const identity = hasIdToken
+    ? await (options?.verifyIdToken || verifySupabaseGoogleIdToken)(
+        input.id_token || "",
+        input.nonce,
+        input.provider || "GOOGLE",
+      )
+    : await (options?.verifyToken || verifySupabaseOAuthToken)(
+        input.access_token || "",
+        input.provider,
+      );
+
+  const emailNormalized = normalizeShopEmail(identity.email);
+  if (!emailNormalized) {
+    throw new ShopAuthError(
+      400,
+      "OAUTH_EMAIL_REQUIRED",
+      "Email akun Google tidak valid.",
+    );
+  }
+
+  const provider = normalizeOAuthProvider(identity.provider);
+  if (!provider) {
+    throw new ShopAuthError(
+      400,
+      "UNSUPPORTED_OAUTH_PROVIDER",
+      "Provider login tidak didukung.",
+    );
+  }
+
+  const cleanName =
+    String(identity.fullName || "").trim() ||
+    emailNormalized.split("@")[0] ||
+    "Pelanggan Toko Pabrik";
+
+  const avatarUrl =
+    String(identity.avatarUrl || "").trim() ||
+    `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(cleanName)}&backgroundColor=1c1917,b02524,2563eb`;
+
+  const cleanSessionId =
+    typeof input.session_id === "string" && input.session_id.trim()
+      ? input.session_id.trim()
+      : null;
+
+  const profilingConsent = input.consents?.profiling !== false ? 1 : 0;
+  const marketingConsent = input.consents?.marketing !== false ? 1 : 0;
+
+  let responseData: any = null;
+  let sessionResult: { sessionId: string; token: string; expiresAtIso: string } | null = null;
+  let isNewAccount = false;
+
+  db.transaction(() => {
+    let account = db
+      .prepare(
+        `SELECT * FROM shop_customers
+         WHERE supabase_user_id = ? AND status != 'DELETED'
+         LIMIT 1`,
+      )
+      .get(identity.supabaseUserId) as any;
+
+    if (!account && identity.emailVerified) {
+      account = db
+        .prepare(
+          `SELECT * FROM shop_customers
+           WHERE email_normalized = ? AND status != 'DELETED'
+           LIMIT 1`,
+        )
+        .get(emailNormalized) as any;
+    } else if (!account && !identity.emailVerified) {
+      throw new ShopAuthError(
+        403,
+        "OAUTH_EMAIL_UNVERIFIED",
+        "Email pada akun ini belum terverifikasi. Silakan verifikasi email Anda atau gunakan OTP WhatsApp/Email.",
+      );
+    }
+
+    if (account && account.status !== "ACTIVE") {
+      throw new ShopAuthError(
+        403,
+        "ACCOUNT_SUSPENDED",
+        "Akun pelanggan sedang dinonaktifkan. Hubungi tim kami untuk bantuan.",
+      );
+    }
+
+    if (account) {
+      // Auto-merge with existing account (preserving phone, company, ERP link, and order history)
+      let leadRow = account.potential_customer_id
+        ? (db
+            .prepare(`SELECT * FROM potential_customers WHERE id = ? LIMIT 1`)
+            .get(account.potential_customer_id) as any)
+        : null;
+
+      if (!leadRow) {
+        leadRow = db
+          .prepare(`SELECT * FROM potential_customers WHERE shop_customer_id = ? LIMIT 1`)
+          .get(account.id) as any;
+      }
+      if (!leadRow) {
+        leadRow = findLegacyPotentialCustomer(
+          db,
+          emailNormalized,
+          account.phone_normalized || null,
+        );
+      }
+
+      const { snapshotItems, cartTotalValue, cartTotalItems } = buildCartSnapshot(
+        leadRow?.cart_snapshot || null,
+        input.cart_items || [],
+      );
+
+      const potentialCustomerId =
+        leadRow?.id ||
+        `POT-${nowMs.toString(36).toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+
+      if (leadRow) {
+        db.prepare(
+          `UPDATE potential_customers
+           SET shop_customer_id = ?,
+               avatar_url = COALESCE(NULLIF(avatar_url, ''), ?),
+               cart_snapshot = ?,
+               cart_total_value = ?,
+               cart_total_items = ?,
+               visitor_session_id = COALESCE(?, visitor_session_id),
+               customer_segment = 'CART_ACTIVE',
+               last_active_at = ?
+           WHERE id = ?`,
+        ).run(
+          account.id,
+          avatarUrl,
+          JSON.stringify(snapshotItems),
+          cartTotalValue,
+          cartTotalItems,
+          cleanSessionId,
+          nowIso,
+          potentialCustomerId,
+        );
+      } else {
+        db.prepare(
+          `INSERT INTO potential_customers (
+             id, customer_name, email, phone, company, auth_provider, avatar_url,
+             shop_customer_id, cart_snapshot, cart_total_value, cart_total_items,
+             status, potential_score, lead_grade, customer_segment, lifecycle_stage,
+             scout_status, profiling_consent, marketing_consent, terms_accepted_at,
+             privacy_policy_version, persona_tag, visitor_session_id, created_at, last_active_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'NEW_INTENT', 60, 'B', 'CART_ACTIVE', 'LEAD', 'NOT_SCOUTED', ?, ?, ?, 'v1.0', 'Verified Storefront Buyer', ?, ?, ?)`,
+        ).run(
+          potentialCustomerId,
+          account.customer_name || cleanName,
+          account.email || emailNormalized,
+          account.phone || null,
+          account.company || "",
+          provider,
+          account.avatar_url || avatarUrl,
+          account.id,
+          JSON.stringify(snapshotItems),
+          cartTotalValue,
+          cartTotalItems,
+          account.profiling_consent,
+          account.marketing_consent,
+          account.terms_accepted_at || nowIso,
+          cleanSessionId,
+          nowIso,
+          nowIso,
+        );
+      }
+
+      if (cleanSessionId) {
+        db.prepare(
+          `UPDATE visitor_activities
+           SET customer_id = ?
+           WHERE session_id = ? AND (customer_id IS NULL OR customer_id = '')`,
+        ).run(potentialCustomerId, cleanSessionId);
+      }
+
+      const actRow = db
+        .prepare(
+          `SELECT COUNT(*) as cnt FROM visitor_activities
+           WHERE customer_id = ? OR (session_id = ? AND session_id IS NOT NULL)`,
+        )
+        .get(potentialCustomerId, cleanSessionId) as any;
+
+      db.prepare(`UPDATE potential_customers SET activity_count = ? WHERE id = ?`).run(
+        actRow?.cnt || 0,
+        potentialCustomerId,
+      );
+
+      db.prepare(
+        `UPDATE shop_customers
+         SET supabase_user_id = COALESCE(NULLIF(supabase_user_id, ''), ?),
+             auth_provider = ?,
+             avatar_url = COALESCE(NULLIF(avatar_url, ''), ?),
+             customer_name = COALESCE(NULLIF(customer_name, ''), ?),
+             potential_customer_id = ?,
+             verified_at = ?,
+             last_login_at = ?,
+             updated_at = ?
+         WHERE id = ?`,
+      ).run(
+        identity.supabaseUserId,
+        provider,
+        avatarUrl,
+        cleanName,
+        potentialCustomerId,
+        nowIso,
+        nowIso,
+        nowIso,
+        account.id,
+      );
+
+      sessionResult = issueShopCustomerSession(
+        db,
+        account.id,
+        provider,
+        nowMs,
+        input.user_agent,
+        input.ip_address,
+      );
+
+      const savedCustomer = db
+        .prepare(`SELECT * FROM shop_customers WHERE id = ?`)
+        .get(account.id);
+      const savedLead = db
+        .prepare(`SELECT * FROM potential_customers WHERE id = ?`)
+        .get(potentialCustomerId);
+
+      responseData = buildCustomerSessionPayload(savedCustomer, savedLead);
+    } else {
+      isNewAccount = true;
+      const shopCustomerId = `SHC-${nowMs.toString(36).toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+      const existingLead = findLegacyPotentialCustomer(db, emailNormalized, null);
+
+      const { snapshotItems, cartTotalValue, cartTotalItems } = buildCartSnapshot(
+        existingLead?.cart_snapshot || null,
+        input.cart_items || [],
+      );
+
+      const { isCorporate, domain } = isCorporateBusinessEmail(emailNormalized);
+      const resolvedCompany =
+        existingLead?.company && String(existingLead.company).trim()
+          ? String(existingLead.company).trim()
+          : isCorporate
+          ? inferCorporateNameFromDomain(domain) || ""
+          : "";
+
+      const resolvedPhoneNormalized = existingLead?.phone
+        ? normalizeShopPhone(existingLead.phone)
+        : null;
+      const resolvedPhoneDisplay = resolvedPhoneNormalized
+        ? formatDisplayPhone(resolvedPhoneNormalized)
+        : null;
+
+      let initialScore = Number(existingLead?.potential_score) || 50;
+      let initialPersona = existingLead?.persona_tag || "Retail Homeowner";
+      let initialBuyingPower = existingLead?.buying_power_est || "Skala Retail";
+
+      if (isCorporate) {
+        initialScore = Math.max(initialScore, 88);
+        initialPersona = resolvedCompany ? "Enterprise Corporate" : "B2B Verified Partner";
+        initialBuyingPower = resolvedCompany
+          ? "Skala Korporat / Kontraktor Utama"
+          : `Skala Menengah - Besar (@${domain})`;
+      } else if (resolvedCompany) {
+        initialScore = Math.max(initialScore, 75);
+        initialPersona = "Kontraktor Sipil / Instansi";
+        initialBuyingPower = "Skala Menengah / Proyek";
+      } else if (cartTotalValue > 15000000) {
+        initialScore = Math.max(initialScore, 68);
+        initialPersona = "Developer Properti";
+        initialBuyingPower = "Skala Menengah";
+      }
+
+      const initialGrade =
+        initialScore >= 80 ? "A" : initialScore >= 60 ? "B" : initialScore >= 40 ? "C" : "D";
+
+      const potentialCustomerId =
+        existingLead?.id ||
+        `POT-${nowMs.toString(36).toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+
+      if (existingLead) {
+        db.prepare(
+          `UPDATE potential_customers
+           SET customer_name = COALESCE(NULLIF(customer_name, ''), ?),
+               email = ?,
+               phone = COALESCE(phone, ?),
+               company = COALESCE(NULLIF(company, ''), ?),
+               auth_provider = ?,
+               avatar_url = ?,
+               shop_customer_id = ?,
+               cart_snapshot = ?,
+               cart_total_value = ?,
+               cart_total_items = ?,
+               potential_score = ?,
+               lead_grade = ?,
+               persona_tag = ?,
+               buying_power_est = ?,
+               visitor_session_id = COALESCE(?, visitor_session_id),
+               profiling_consent = ?,
+               marketing_consent = ?,
+               terms_accepted_at = COALESCE(terms_accepted_at, ?),
+               privacy_policy_version = 'v1.0',
+               customer_segment = 'CART_ACTIVE',
+               last_active_at = ?
+           WHERE id = ?`,
+        ).run(
+          cleanName,
+          emailNormalized,
+          resolvedPhoneDisplay,
+          resolvedCompany,
+          provider,
+          avatarUrl,
+          shopCustomerId,
+          JSON.stringify(snapshotItems),
+          cartTotalValue,
+          cartTotalItems,
+          initialScore,
+          initialGrade,
+          initialPersona,
+          initialBuyingPower,
+          cleanSessionId,
+          profilingConsent,
+          marketingConsent,
+          nowIso,
+          nowIso,
+          potentialCustomerId,
+        );
+      } else {
+        db.prepare(
+          `INSERT INTO potential_customers (
+             id, customer_name, email, phone, company, auth_provider, avatar_url,
+             shop_customer_id, cart_snapshot, cart_total_value, cart_total_items,
+             status, potential_score, lead_grade, customer_segment, lifecycle_stage,
+             scout_status, profiling_consent, marketing_consent, terms_accepted_at,
+             privacy_policy_version, persona_tag, buying_power_est, visitor_session_id,
+             created_at, last_active_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'NEW_INTENT', ?, ?, 'CART_ACTIVE', 'LEAD', 'NOT_SCOUTED', ?, ?, ?, 'v1.0', ?, ?, ?, ?, ?)`,
+        ).run(
+          potentialCustomerId,
+          cleanName,
+          emailNormalized,
+          resolvedPhoneDisplay,
+          resolvedCompany,
+          provider,
+          avatarUrl,
+          shopCustomerId,
+          JSON.stringify(snapshotItems),
+          cartTotalValue,
+          cartTotalItems,
+          initialScore,
+          initialGrade,
+          profilingConsent,
+          marketingConsent,
+          nowIso,
+          initialPersona,
+          initialBuyingPower,
+          cleanSessionId,
+          nowIso,
+          nowIso,
+        );
+      }
+
+      db.prepare(
+        `INSERT INTO shop_customers (
+           id, supabase_user_id, customer_name, email, email_normalized, phone, phone_normalized,
+           company, avatar_url, status, auth_provider, primary_auth_channel, verified_at, last_login_at,
+           potential_customer_id, erp_customer_id, profiling_consent, marketing_consent,
+           terms_accepted_at, privacy_policy_version, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'v1.0', ?, ?)`,
+      ).run(
+        shopCustomerId,
+        identity.supabaseUserId,
+        cleanName,
+        emailNormalized,
+        emailNormalized,
+        resolvedPhoneDisplay,
+        resolvedPhoneNormalized,
+        resolvedCompany,
+        avatarUrl,
+        provider,
+        provider,
+        nowIso,
+        nowIso,
+        potentialCustomerId,
+        existingLead?.customer_id || null,
+        profilingConsent,
+        marketingConsent,
+        nowIso,
+        nowIso,
+        nowIso,
+      );
+
+      const consentSuffix = crypto.randomBytes(2).toString("hex").toUpperCase();
+      db.prepare(
+        `INSERT INTO customer_consents (id, customer_id, consent_type, granted, policy_version, granted_at)
+         VALUES (?, ?, 'TERMS', 1, 'v1.0', ?)`,
+      ).run(`CST-${nowMs}-${consentSuffix}-1`, potentialCustomerId, nowIso);
+      db.prepare(
+        `INSERT INTO customer_consents (id, customer_id, consent_type, granted, policy_version, granted_at)
+         VALUES (?, ?, 'MARKETING', ?, 'v1.0', ?)`,
+      ).run(`CST-${nowMs}-${consentSuffix}-2`, potentialCustomerId, marketingConsent, nowIso);
+      db.prepare(
+        `INSERT INTO customer_consents (id, customer_id, consent_type, granted, policy_version, granted_at)
+         VALUES (?, ?, 'PROFILING', ?, 'v1.0', ?)`,
+      ).run(`CST-${nowMs}-${consentSuffix}-3`, potentialCustomerId, profilingConsent, nowIso);
+
+      if (cleanSessionId) {
+        db.prepare(
+          `UPDATE visitor_activities
+           SET customer_id = ?
+           WHERE session_id = ? AND (customer_id IS NULL OR customer_id = '')`,
+        ).run(potentialCustomerId, cleanSessionId);
+      }
+
+      const actRow = db
+        .prepare(
+          `SELECT COUNT(*) as cnt FROM visitor_activities
+           WHERE customer_id = ? OR (session_id = ? AND session_id IS NOT NULL)`,
+        )
+        .get(potentialCustomerId, cleanSessionId) as any;
+
+      db.prepare(`UPDATE potential_customers SET activity_count = ? WHERE id = ?`).run(
+        actRow?.cnt || 0,
+        potentialCustomerId,
+      );
+
+      sessionResult = issueShopCustomerSession(
+        db,
+        shopCustomerId,
+        provider,
+        nowMs,
+        input.user_agent,
+        input.ip_address,
+      );
+
+      const savedCustomer = db
+        .prepare(`SELECT * FROM shop_customers WHERE id = ?`)
+        .get(shopCustomerId);
+      const savedLead = db
+        .prepare(`SELECT * FROM potential_customers WHERE id = ?`)
+        .get(potentialCustomerId);
+
+      responseData = buildCustomerSessionPayload(savedCustomer, savedLead);
+    }
+  })();
+
+  return {
+    customer: responseData,
+    token: sessionResult!.token,
+    session_expires_at: sessionResult!.expiresAtIso,
+    isNewAccount,
+  };
+}
+
+export function updateAuthenticatedCustomerProfile(
+  db: any,
+  shopCustomerId: string,
+  input: {
+    customer_name?: string;
+    phone?: string | null;
+    company?: string | null;
+  },
+  options?: { nowMs?: number },
+) {
+  const nowMs = options?.nowMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  const existing = db
+    .prepare(`SELECT * FROM shop_customers WHERE id = ? AND status = 'ACTIVE' LIMIT 1`)
+    .get(shopCustomerId) as any;
+
+  if (!existing) {
+    throw new ShopAuthError(404, "ACCOUNT_NOT_FOUND", "Akun pelanggan tidak ditemukan.");
+  }
+
+  const nextName =
+    typeof input.customer_name === "string"
+      ? input.customer_name.trim()
+      : existing.customer_name;
+  if (!nextName || nextName.length < 2) {
+    throw new ShopAuthError(
+      400,
+      "VALIDATION_ERROR",
+      "Nama lengkap pemesan minimal 2 karakter.",
+    );
+  }
+
+  let nextPhoneNormalized: string | null = existing.phone_normalized || null;
+  let nextPhoneDisplay: string | null = existing.phone || null;
+
+  if (input.phone !== undefined) {
+    const rawPhone = typeof input.phone === "string" ? input.phone.trim() : "";
+    if (!rawPhone) {
+      nextPhoneNormalized = null;
+      nextPhoneDisplay = null;
+    } else {
+      const normalized = normalizeShopPhone(rawPhone);
+      if (!normalized) {
+        throw new ShopAuthError(
+          400,
+          "VALIDATION_ERROR",
+          "Format nomor WhatsApp tidak valid (contoh: 081234567890).",
+        );
+      }
+
+      const phoneConflict = db
+        .prepare(
+          `SELECT id FROM shop_customers
+           WHERE phone_normalized = ? AND id != ? AND status != 'DELETED'
+           LIMIT 1`,
+        )
+        .get(normalized, shopCustomerId) as any;
+
+      if (phoneConflict) {
+        throw new ShopAuthError(
+          409,
+          "PHONE_ALREADY_IN_USE",
+          "Nomor WhatsApp ini sudah terhubung ke akun pelanggan lain.",
+        );
+      }
+
+      nextPhoneNormalized = normalized;
+      nextPhoneDisplay = formatDisplayPhone(normalized);
+    }
+  }
+
+  const nextCompany =
+    input.company !== undefined
+      ? typeof input.company === "string"
+        ? input.company.trim()
+        : ""
+      : existing.company || "";
+
+  let updatedPayload: any = null;
+
+  db.transaction(() => {
+    db.prepare(
+      `UPDATE shop_customers
+       SET customer_name = ?,
+           phone = ?,
+           phone_normalized = ?,
+           company = ?,
+           updated_at = ?
+       WHERE id = ?`,
+    ).run(
+      nextName,
+      nextPhoneDisplay,
+      nextPhoneNormalized,
+      nextCompany,
+      nowIso,
+      shopCustomerId,
+    );
+
+    const leadRow = existing.potential_customer_id
+      ? (db
+          .prepare(`SELECT * FROM potential_customers WHERE id = ? LIMIT 1`)
+          .get(existing.potential_customer_id) as any)
+      : (db
+          .prepare(`SELECT * FROM potential_customers WHERE shop_customer_id = ? LIMIT 1`)
+          .get(shopCustomerId) as any);
+
+    if (leadRow) {
+      const { isCorporate } = isCorporateBusinessEmail(existing.email_normalized);
+      let nextScore = Number(leadRow.potential_score) || 50;
+      let nextPersona = leadRow.persona_tag || "Retail Homeowner";
+
+      if (nextCompany && !isCorporate) {
+        nextScore = Math.max(nextScore, 75);
+        nextPersona = "Kontraktor Sipil / Instansi";
+      }
+
+      const nextGrade =
+        nextScore >= 80 ? "A" : nextScore >= 60 ? "B" : nextScore >= 40 ? "C" : "D";
+
+      db.prepare(
+        `UPDATE potential_customers
+         SET customer_name = ?,
+             phone = ?,
+             company = ?,
+             potential_score = ?,
+             lead_grade = ?,
+             persona_tag = ?,
+             last_active_at = ?
+         WHERE id = ?`,
+      ).run(
+        nextName,
+        nextPhoneDisplay,
+        nextCompany,
+        nextScore,
+        nextGrade,
+        nextPersona,
+        nowIso,
+        leadRow.id,
+      );
+    }
+
+    const savedCustomer = db
+      .prepare(`SELECT * FROM shop_customers WHERE id = ?`)
+      .get(shopCustomerId);
+    const savedLead = existing.potential_customer_id
+      ? db
+          .prepare(`SELECT * FROM potential_customers WHERE id = ?`)
+          .get(existing.potential_customer_id)
+      : db
+          .prepare(`SELECT * FROM potential_customers WHERE shop_customer_id = ?`)
+          .get(shopCustomerId);
+
+    updatedPayload = buildCustomerSessionPayload(savedCustomer, savedLead);
+  })();
+
+  return updatedPayload;
 }

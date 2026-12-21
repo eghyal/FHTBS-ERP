@@ -12,6 +12,7 @@ import { CheckoutModal } from "@/features/public/components/shop/CheckoutModal";
 import { OrderSuccessModal } from "@/features/public/components/shop/OrderSuccessModal";
 import { OrderTrackingModal } from "@/features/public/components/shop/OrderTrackingModal";
 import { CustomerAuthModal, PendingAuthAction } from "@/features/public/components/shop/CustomerAuthModal";
+import { CustomerProfileModal } from "@/features/public/components/shop/CustomerProfileModal";
 import { StorefrontRfqModal } from "@/features/public/components/shop/StorefrontRfqModal";
 import { Badge } from "@/shared/ui/Badge";
 import { useShopCart } from "@/hooks/useShopCart";
@@ -62,7 +63,8 @@ export default function Shop() {
       const raw = localStorage.getItem("shop_customer_session_v1");
       if (!raw) return null;
       const parsed = JSON.parse(raw);
-      if (String(parsed?.auth_provider || "").toUpperCase() !== "OTP") {
+      const provider = String(parsed?.auth_provider || "").toUpperCase();
+      if (!["OTP", "GOOGLE"].includes(provider)) {
         localStorage.removeItem("shop_customer_session_v1");
         return null;
       }
@@ -126,6 +128,7 @@ export default function Shop() {
   const activeSecondaryColor = harmonized.secondary;
 
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [pendingAuthAction, setPendingAuthAction] = useState<PendingAuthAction | null>(null);
 
   // Modals state
@@ -201,7 +204,8 @@ export default function Shop() {
           return;
         }
         const parsed = JSON.parse(raw);
-        if (String(parsed?.auth_provider || "").toUpperCase() !== "OTP") {
+        const provider = String(parsed?.auth_provider || "").toUpperCase();
+        if (!["OTP", "GOOGLE"].includes(provider)) {
           localStorage.removeItem("shop_customer_session_v1");
           setCustomer(null);
           return;
@@ -727,6 +731,7 @@ export default function Shop() {
           setPendingAuthAction(null);
           setIsAuthModalOpen(true);
         }}
+        onOpenProfile={() => setIsProfileModalOpen(true)}
         onLogoutCustomer={handleLogoutCustomer}
       />
 
@@ -1277,6 +1282,17 @@ export default function Shop() {
         }}
         pendingProduct={pendingAuthAction}
         onSuccess={handleAuthSuccess}
+      />
+
+      {/* Customer Profile Modal (Complete/Update WhatsApp & Company post-OAuth) */}
+      <CustomerProfileModal
+        isOpen={isProfileModalOpen}
+        onClose={() => setIsProfileModalOpen(false)}
+        customer={customer}
+        onUpdated={(updatedCustomer) => {
+          setCustomer(updatedCustomer);
+          showToast("Profil pelanggan berhasil diperbarui.", "success");
+        }}
       />
 
       {/* Order Confirmation Screen */}

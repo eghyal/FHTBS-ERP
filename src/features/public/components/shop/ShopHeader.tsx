@@ -12,6 +12,7 @@ interface ShopHeaderProps {
   onOpenTracking: () => void;
   customer?: any | null;
   onOpenAuth?: () => void;
+  onOpenProfile?: () => void;
   onLogoutCustomer?: () => void;
 }
 
@@ -24,6 +25,7 @@ export function ShopHeader({
   onOpenTracking,
   customer,
   onOpenAuth,
+  onOpenProfile,
   onLogoutCustomer,
 }: ShopHeaderProps) {
   const [isSearchFocused, setIsSearchFocused] = useState(false);
@@ -103,34 +105,47 @@ export function ShopHeader({
         <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
           {/* 1. Customer Authentication Chip / Sign In Button */}
           {customer ? (
-            <div className="flex items-center gap-1.5 p-1 bg-stone-50 border border-stone-200 rounded-lg shrink-0 min-h-[42px]">
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-md overflow-hidden bg-stone-200 shrink-0 border border-white">
-                <img
-                  src={
-                    customer.avatar_url ||
-                    `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(
-                      customer.customer_name || "C"
-                    )}`
-                  }
-                  alt={customer.customer_name}
-                  className="w-full h-full object-cover"
-                />
-              </div>
-              <div className="hidden lg:block text-left px-1 min-w-0 max-w-[120px]">
-                <div className="text-[11px] font-bold text-stone-900 truncate">
-                  {customer.customer_name}
+            <div className="flex items-center gap-1 p-1 bg-stone-50 border border-stone-200 rounded-lg shrink-0 min-h-[42px]">
+              <button
+                type="button"
+                onClick={onOpenProfile}
+                data-testid="shop-customer-profile-btn"
+                title={
+                  customer.phone
+                    ? "Lihat & Lengkapi Profil Pelanggan"
+                    : "Lengkapi Nomor WhatsApp & Perusahaan di Profil"
+                }
+                aria-label="Profil Pelanggan"
+                className="public-focus-ring flex items-center gap-1.5 px-1 py-0.5 rounded-md hover:bg-white transition-colors cursor-pointer min-h-[34px]"
+              >
+                <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-md overflow-hidden bg-stone-200 shrink-0 border border-white">
+                  <img
+                    src={
+                      customer.avatar_url ||
+                      `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(
+                        customer.customer_name || "C",
+                      )}`
+                    }
+                    alt={customer.customer_name}
+                    className="w-full h-full object-cover"
+                  />
                 </div>
-                <div className="text-[10px] text-stone-500 truncate">
-                  {customer.company || "Customer"}
+                <div className="hidden lg:block text-left px-1 min-w-0 max-w-[130px]">
+                  <div className="text-[11px] font-bold text-stone-900 truncate">
+                    {customer.customer_name}
+                  </div>
+                  <div className="text-[10px] text-stone-500 truncate">
+                    {customer.company || (!customer.phone ? "Lengkapi WA" : "Profil Pelanggan")}
+                  </div>
                 </div>
-              </div>
+              </button>
               {onLogoutCustomer && (
                 <button
                   type="button"
                   onClick={onLogoutCustomer}
                   title="Sign Out"
                   aria-label="Sign Out"
-                  className="public-focus-ring p-1.5 text-stone-500 hover:text-[#b02524] hover:bg-white rounded-md transition-colors cursor-pointer shrink-0"
+                  className="public-focus-ring p-1.5 text-stone-500 hover:text-[#b02524] hover:bg-white rounded-md transition-colors cursor-pointer shrink-0 min-w-[32px] min-h-[32px] flex items-center justify-center"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                 </button>

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   X,
   User,
@@ -16,6 +16,12 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { syncCustomerToCloud } from "@/services/shopCustomerSyncService";
+import { googleOAuthClientId, supabase } from "@/utils/supabase";
+import {
+  SHOP_OAUTH_CHANNEL,
+  SHOP_OAUTH_STORAGE_KEY,
+  ShopOAuthPopupPayload,
+} from "@/features/public/pages/ShopOAuthCallbackPage";
 import { ShopProduct } from "@/types/shop";
 import { formatIDR } from "@/utils/format";
 import { getVisitorSessionId } from "@/services/visitorAnalyticsService";
@@ -39,12 +45,126 @@ interface CustomerAuthModalProps {
 type AuthMode = "REGISTER" | "SIGN_IN";
 type AuthStep = "FORM" | "OTP";
 type OtpChannel = "WHATSAPP" | "EMAIL";
+type OAuthProviderType = "GOOGLE";
+
+function GoogleLogoSvg() {
+  return (
+    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+      />
+    </svg>
+  );
+}
 
 function formatCountdown(totalSeconds: number): string {
   const safe = Math.max(0, totalSeconds);
   const mins = Math.floor(safe / 60);
   const secs = safe % 60;
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        id?: {
+          initialize: (config: Record<string, any>) => void;
+          renderButton: (parent: HTMLElement, options: Record<string, any>) => void;
+          cancel?: () => void;
+        };
+      };
+    };
+  }
+}
+
+let googleGsiLoadPromise: Promise<boolean> | null = null;
+
+function isGoogleGisEligibleHost(): boolean {
+  if (typeof window === "undefined") return false;
+  const host = window.location.hostname.toLowerCase();
+  return host === "pavingjoss.ai.studio" || host === "www.pavingjoss.ai.studio";
+}
+
+function loadGoogleGsiScript(): Promise<boolean> {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return Promise.resolve(false);
+  }
+  if (window.google?.accounts?.id) {
+    return Promise.resolve(true);
+  }
+  if (googleGsiLoadPromise) {
+    return googleGsiLoadPromise;
+  }
+
+  googleGsiLoadPromise = new Promise<boolean>((resolve) => {
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src^="https://accounts.google.com/gsi/client"]',
+    );
+    if (existing) {
+      if (window.google?.accounts?.id) {
+        resolve(true);
+        return;
+      }
+      existing.addEventListener("load", () => resolve(Boolean(window.google?.accounts?.id)), {
+        once: true,
+      });
+      existing.addEventListener("error", () => resolve(false), { once: true });
+      window.setTimeout(() => resolve(Boolean(window.google?.accounts?.id)), 4000);
+      return;
+    }
+
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    script.defer = true;
+    script.onload = () => resolve(Boolean(window.google?.accounts?.id));
+    script.onerror = () => resolve(false);
+    document.head.appendChild(script);
+  });
+
+  return googleGsiLoadPromise;
+}
+
+async function createOAuthNoncePair(): Promise<{ rawNonce: string; hashedNonce?: string }> {
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  const rawNonce = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+
+  if (typeof crypto !== "undefined" && crypto.subtle && typeof TextEncoder !== "undefined") {
+    try {
+      const digest = await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(rawNonce),
+      );
+      const hashedNonce = Array.from(new Uint8Array(digest), (b) =>
+        b.toString(16).padStart(2, "0"),
+      ).join("");
+      return { rawNonce, hashedNonce };
+    } catch {
+      return { rawNonce };
+    }
+  }
+  return { rawNonce };
 }
 
 export function CustomerAuthModal({
@@ -57,8 +177,22 @@ export function CustomerAuthModal({
   const [step, setStep] = useState<AuthStep>("FORM");
   const [otpChannel, setOtpChannel] = useState<OtpChannel>("WHATSAPP");
   const [loading, setLoading] = useState(false);
+  const [oauthLoadingProvider, setOauthLoadingProvider] = useState<OAuthProviderType | null>(null);
+  const [gisReady, setGisReady] = useState(false);
+  const [gisFailed, setGisFailed] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const oauthCleanupRef = useRef<(() => void) | null>(null);
+  const googleGisContainerRef = useRef<HTMLDivElement | null>(null);
+  const googleGisRawNonceRef = useRef<string | undefined>(undefined);
+  const completeOAuthExchangeRef = useRef<
+    ((payload: {
+      access_token?: string;
+      id_token?: string;
+      nonce?: string;
+      provider: OAuthProviderType;
+    }) => Promise<void>) | null
+  >(null);
 
   // Form Fields
   const [fullName, setFullName] = useState("");
@@ -86,10 +220,23 @@ export function CustomerAuthModal({
       setChallengeId(null);
       setSandboxPreviewCode(null);
       setDeliveryMode(null);
+      setOauthLoadingProvider(null);
       setErrorMsg(null);
       setInfoMsg(null);
+    } else if (oauthCleanupRef.current) {
+      oauthCleanupRef.current();
+      oauthCleanupRef.current = null;
     }
   }, [pendingProduct?.product?.id, isOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (oauthCleanupRef.current) {
+        oauthCleanupRef.current();
+        oauthCleanupRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOpen || step !== "OTP") return;
@@ -129,6 +276,129 @@ export function CustomerAuthModal({
           },
         ]
       : [];
+
+  const completeBackendOAuthExchange = async (payload: {
+    access_token?: string;
+    id_token?: string;
+    nonce?: string;
+    provider: OAuthProviderType;
+  }) => {
+    setErrorMsg(null);
+    setInfoMsg(null);
+    setOauthLoadingProvider(payload.provider);
+    try {
+      const res = await fetch("/api/shop/auth/oauth/exchange", {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+        },
+        body: JSON.stringify({
+          ...(payload.id_token ? { id_token: payload.id_token } : {}),
+          ...(payload.nonce ? { nonce: payload.nonce } : {}),
+          ...(payload.access_token ? { access_token: payload.access_token } : {}),
+          provider: payload.provider,
+          session_id: getVisitorSessionId(),
+          cart_items: buildCartPayload(),
+          consents: {
+            terms: true,
+            marketing: true,
+            profiling: consentProfiling,
+          },
+        }),
+      });
+
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(
+          json?.error || "Gagal menyinkronkan akun dengan server Toko Pabrik.",
+        );
+      }
+
+      localStorage.setItem("shop_customer_session_v1", JSON.stringify(json.data));
+      window.dispatchEvent(new Event("shop_customer_auth_changed"));
+      syncCustomerToCloud(json.data).catch(() => {});
+      onSuccess(json.data);
+      onClose();
+    } catch (err: any) {
+      setErrorMsg(
+        err?.message || "Terjadi kendala saat menyelesaikan login Google.",
+      );
+    } finally {
+      setOauthLoadingProvider(null);
+    }
+  };
+
+  completeOAuthExchangeRef.current = completeBackendOAuthExchange;
+
+  const useDirectGoogleGis =
+    Boolean(googleOAuthClientId) && isGoogleGisEligibleHost() && !gisFailed;
+
+  useEffect(() => {
+    if (!isOpen || step !== "FORM" || !useDirectGoogleGis) return;
+    let cancelled = false;
+
+    const initGisButton = async () => {
+      const loaded = await loadGoogleGsiScript();
+      if (cancelled) return;
+      if (!loaded || !window.google?.accounts?.id) {
+        setGisFailed(true);
+        setGisReady(false);
+        return;
+      }
+
+      const { rawNonce, hashedNonce } = await createOAuthNoncePair();
+      if (cancelled) return;
+      googleGisRawNonceRef.current = rawNonce;
+
+      window.google.accounts.id.initialize({
+        client_id: googleOAuthClientId,
+        ux_mode: "popup",
+        context: "signin",
+        auto_select: false,
+        itp_support: true,
+        ...(hashedNonce ? { nonce: hashedNonce } : {}),
+        callback: (response: { credential?: string }) => {
+          const credential = typeof response?.credential === "string" ? response.credential.trim() : "";
+          if (!credential) {
+            setErrorMsg("Kredensial Google tidak diterima. Silakan coba lagi.");
+            return;
+          }
+          void completeOAuthExchangeRef.current?.({
+            id_token: credential,
+            nonce: googleGisRawNonceRef.current,
+            provider: "GOOGLE",
+          });
+        },
+      });
+
+      setGisReady(true);
+      window.requestAnimationFrame(() => {
+        if (cancelled || !googleGisContainerRef.current || !window.google?.accounts?.id) {
+          return;
+        }
+        const hostWidth = googleGisContainerRef.current.clientWidth || 360;
+        const btnWidth = Math.max(240, Math.min(400, hostWidth));
+        googleGisContainerRef.current.innerHTML = "";
+        window.google.accounts.id.renderButton(googleGisContainerRef.current, {
+          theme: "outline",
+          size: "large",
+          type: "standard",
+          shape: "rectangular",
+          text: "continue_with",
+          logo_alignment: "center",
+          width: btnWidth,
+        });
+      });
+    };
+
+    void initGisButton();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, step, useDirectGoogleGis]);
 
   const handleRequestOtp = async (isResend = false) => {
     setErrorMsg(null);
@@ -325,6 +595,211 @@ export function CustomerAuthModal({
     }
   };
 
+  const handleQuickOAuthSignIn = async (provider: OAuthProviderType) => {
+    if (loading || oauthLoadingProvider) return;
+    setErrorMsg(null);
+    setInfoMsg(null);
+
+    if (oauthCleanupRef.current) {
+      oauthCleanupRef.current();
+      oauthCleanupRef.current = null;
+    }
+
+    const requestId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `oauth-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+    const width = 500;
+    const height = 640;
+    const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - width) / 2));
+    const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - height) / 2));
+
+    // Open popup synchronously inside user click so modern browsers allow it
+    const popup = window.open(
+      "about:blank",
+      "pavingjoss_shop_oauth",
+      `popup=yes,width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes`,
+    );
+
+    if (!popup || popup.closed) {
+      setErrorMsg(
+        "Jendela popup Google diblokir oleh browser. Izinkan popup untuk situs ini lalu coba kembali.",
+      );
+      return;
+    }
+
+    try {
+      popup.document.title = "Masuk dengan Google";
+      popup.document.body.innerHTML = `<div style="font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:92vh;background:#fafaf9;color:#1c1917;text-align:center;padding:24px;"><div><div style="font-size:15px;font-weight:700;margin-bottom:6px;">Menghubungkan ke Google...</div><div style="font-size:12px;color:#78716c;">Jangan tutup jendela ini. Anda akan kembali ke Toko Pabrik secara otomatis.</div></div></div>`;
+    } catch {}
+
+    setOauthLoadingProvider(provider);
+
+    let settled = false;
+    let bc: BroadcastChannel | null = null;
+    let closePollTimer: number | null = null;
+    let closeGraceTimer: number | null = null;
+
+    const cleanupListeners = () => {
+      window.removeEventListener("message", onMessage);
+      window.removeEventListener("storage", onStorage);
+      if (bc) {
+        try {
+          bc.close();
+        } catch {}
+        bc = null;
+      }
+      if (closePollTimer !== null) {
+        window.clearInterval(closePollTimer);
+        closePollTimer = null;
+      }
+      if (closeGraceTimer !== null) {
+        window.clearTimeout(closeGraceTimer);
+        closeGraceTimer = null;
+      }
+    };
+
+    const handlePopupPayload = async (payload: ShopOAuthPopupPayload) => {
+      if (settled || !payload || payload.type !== "SHOP_OAUTH_RESULT") return;
+      if (payload.requestId && payload.requestId !== requestId) return;
+
+      settled = true;
+      cleanupListeners();
+      oauthCleanupRef.current = null;
+
+      try {
+        localStorage.removeItem(SHOP_OAUTH_STORAGE_KEY);
+      } catch {}
+
+      try {
+        if (!payload.success || !payload.access_token) {
+          setErrorMsg(
+            payload.error || "Masuk dengan Google dibatalkan atau gagal.",
+          );
+          setOauthLoadingProvider(null);
+          return;
+        }
+
+        await completeBackendOAuthExchange({
+          access_token: payload.access_token,
+          provider: "GOOGLE",
+        });
+      } catch (err: any) {
+        setOauthLoadingProvider(null);
+        setErrorMsg(
+          err?.message || "Terjadi kendala saat menyelesaikan login Google.",
+        );
+      }
+    };
+
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      if (event.data?.type === "SHOP_OAUTH_RESULT") {
+        void handlePopupPayload(event.data);
+      }
+    };
+
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== SHOP_OAUTH_STORAGE_KEY || !event.newValue) return;
+      try {
+        const parsed = JSON.parse(event.newValue);
+        if (parsed?.type === "SHOP_OAUTH_RESULT") {
+          void handlePopupPayload(parsed);
+        }
+      } catch {}
+    };
+
+    window.addEventListener("message", onMessage);
+    window.addEventListener("storage", onStorage);
+
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        bc = new BroadcastChannel(SHOP_OAUTH_CHANNEL);
+        bc.onmessage = (event) => {
+          if (event.data?.type === "SHOP_OAUTH_RESULT") {
+            void handlePopupPayload(event.data);
+          }
+        };
+      } catch {}
+    }
+
+    try {
+      localStorage.removeItem(SHOP_OAUTH_STORAGE_KEY);
+    } catch {}
+
+    closePollTimer = window.setInterval(() => {
+      if (settled) return;
+      if (popup.closed) {
+        if (closePollTimer !== null) {
+          window.clearInterval(closePollTimer);
+          closePollTimer = null;
+        }
+        // Grace period for BroadcastChannel/localStorage final flush before treating close as manual cancel
+        closeGraceTimer = window.setTimeout(() => {
+          if (settled) return;
+          try {
+            const raw = localStorage.getItem(SHOP_OAUTH_STORAGE_KEY);
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (parsed?.type === "SHOP_OAUTH_RESULT") {
+                void handlePopupPayload(parsed);
+                return;
+              }
+            }
+          } catch {}
+          settled = true;
+          cleanupListeners();
+          oauthCleanupRef.current = null;
+          setOauthLoadingProvider(null);
+        }, 450);
+      }
+    }, 450);
+
+    oauthCleanupRef.current = () => {
+      settled = true;
+      cleanupListeners();
+      try {
+        if (!popup.closed) popup.close();
+      } catch {}
+    };
+
+    try {
+      const redirectTo = `${window.location.origin}/shop/auth-callback?provider=google&req=${encodeURIComponent(requestId)}`;
+      const { data, error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo,
+          skipBrowserRedirect: true,
+          queryParams: { prompt: "select_account" },
+        },
+      });
+
+      if (error || !data?.url) {
+        throw new Error(
+          error?.message ||
+            "Provider Google belum aktif pada proyek Supabase ini.",
+        );
+      }
+
+      if (settled) return;
+      popup.location.href = data.url;
+      popup.focus();
+    } catch (err: any) {
+      settled = true;
+      cleanupListeners();
+      oauthCleanupRef.current = null;
+      try {
+        if (!popup.closed) popup.close();
+      } catch {}
+      setOauthLoadingProvider(null);
+      setErrorMsg(
+        err?.message ||
+          "Gagal memulai Quick Sign-In Google. Pastikan provider Google telah diaktifkan di Supabase Auth.",
+      );
+    }
+  };
+
   const productPrice =
     pendingProduct?.product
       ? (pendingProduct.product.promo_price > 0
@@ -365,14 +840,14 @@ export function CustomerAuthModal({
               {step === "OTP"
                 ? `Demi keamanan akun, konfirmasikan kode OTP yang dikirim ke ${otpChannel === "WHATSAPP" ? "WhatsApp" : "Email"} Anda.`
                 : isOpenRfqAction
-                ? "Daftar atau masuk dengan verifikasi OTP WhatsApp/Email untuk mengajukan permintaan penawaran proyek (RFQ)."
+                ? "Masuk instan dengan Google atau OTP WhatsApp/Email untuk mengajukan penawaran proyek (RFQ)."
                 : isOpenOrdersAction
-                ? "Masuk dengan OTP WhatsApp/Email untuk melihat riwayat pesanan terverifikasi dan mencetak invoice."
+                ? "Masuk instan dengan Google atau OTP WhatsApp/Email untuk melihat riwayat pesanan & invoice."
                 : isViewDetailAction
-                ? "Daftar atau masuk via OTP untuk membuka spesifikasi teknis dan penawaran pabrik."
+                ? "Masuk dengan Google atau OTP untuk membuka spesifikasi teknis dan penawaran pabrik."
                 : hasPendingProduct
-                ? "Verifikasi sekali dengan OTP WhatsApp/Email untuk harga pabrik resmi, PPN, dan pelacakan pengiriman."
-                : "Daftar akun baru atau masuk kembali secara aman menggunakan kode OTP WhatsApp / Email."}
+                ? "Masuk sekali via Google atau OTP untuk harga pabrik resmi, PPN, dan pelacakan pengiriman."
+                : "Masuk cepat menggunakan Google atau daftar dengan verifikasi OTP WhatsApp / Email."}
             </p>
           </div>
           <button
@@ -480,7 +955,67 @@ export function CustomerAuthModal({
         )}
 
         {step === "FORM" ? (
-          <form onSubmit={handleFormSubmit} className="space-y-3">
+          <div className="space-y-3.5">
+            {/* Quick Sign-In Google (Direct GIS on pavingjoss.ai.studio, Supabase popup fallback elsewhere) */}
+            <div className="space-y-2">
+              {useDirectGoogleGis && oauthLoadingProvider !== "GOOGLE" ? (
+                <div className="space-y-1.5">
+                  <div
+                    ref={googleGisContainerRef}
+                    data-testid="oauth-google-gis-slot"
+                    className={`w-full min-h-[44px] flex items-center justify-center ${
+                      gisReady ? "" : "hidden"
+                    }`}
+                  />
+                  {!gisReady && (
+                    <button
+                      type="button"
+                      disabled
+                      className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-white border border-stone-200 text-stone-500 text-xs font-semibold flex items-center justify-center gap-2"
+                    >
+                      <Loader2 className="w-4 h-4 animate-spin text-stone-400" />
+                      <span>Menyiapkan Tombol Google...</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="oauth-google-signin-btn"
+                  disabled={loading || oauthLoadingProvider !== null}
+                  onClick={() => handleQuickOAuthSignIn("GOOGLE")}
+                  className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-white hover:bg-stone-50 active:bg-stone-100 border border-stone-300 text-stone-800 text-xs font-bold flex items-center justify-center gap-2.5 shadow-2xs transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  {oauthLoadingProvider === "GOOGLE" ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin text-stone-600" />
+                      <span>Menghubungkan ke Google...</span>
+                    </>
+                  ) : (
+                    <>
+                      <GoogleLogoSvg />
+                      <span>Lanjutkan dengan Google</span>
+                    </>
+                  )}
+                </button>
+              )}
+
+              {oauthLoadingProvider && (
+                <p className="text-[11px] text-center text-stone-500">
+                  Menyelesaikan autentikasi Google ke server Toko Pabrik...
+                </p>
+              )}
+            </div>
+
+            <div className="relative flex items-center py-0.5">
+              <div className="grow border-t border-stone-200" />
+              <span className="shrink mx-3 text-[10.5px] font-semibold uppercase tracking-wider text-stone-400">
+                atau verifikasi OTP WhatsApp / Email
+              </span>
+              <div className="grow border-t border-stone-200" />
+            </div>
+
+            <form onSubmit={handleFormSubmit} className="space-y-3">
             {authMode === "REGISTER" ? (
               <>
                 <div>
@@ -727,6 +1262,7 @@ export function CustomerAuthModal({
               )}
             </button>
           </form>
+          </div>
         ) : (
           <form onSubmit={handleVerifyOtp} className="space-y-3.5">
             {/* Sandbox Preview Banner when external WhatsApp/Email Secrets are not configured yet */}
@@ -843,7 +1379,7 @@ export function CustomerAuthModal({
         <div className="pt-2 text-center">
           <span className="inline-flex items-center gap-1.5 text-[11px] text-stone-400">
             <ShieldCheck className="w-3.5 h-3.5 text-stone-400" />
-            <span>Terverifikasi OTP · Data dilindungi UU PDP No. 27/2022</span>
+            <span>Google &amp; OTP Terverifikasi · Dilindungi UU PDP No. 27/2022</span>
           </span>
         </div>
       </div>
