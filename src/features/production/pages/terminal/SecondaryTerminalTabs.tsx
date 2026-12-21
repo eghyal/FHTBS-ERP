@@ -4,7 +4,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
-  Cpu,
+  Cog,
   Package,
   RefreshCw,
   Search,
@@ -358,7 +358,7 @@ export function FleetStatusTab({
             <TableEmpty
               colSpan={5}
               message="No machines match the current filter."
-              icon={<Cpu />}
+              icon={<Cog />}
             />
           ) : (
             filteredMachines.map((m) => {

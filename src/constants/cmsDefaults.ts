@@ -362,7 +362,7 @@ export const DEFAULT_PUBLIC_CMS: PublicCmsConfig = {
   event_surface_tint: "#ecfdf5",
   event_badge_text_color: "#065f46",
 
-  hero_badge: "Manufaktur Paving Blok & Material",
+  hero_badge: "",
   hero_title_line1: "Spesialis",
   hero_title_highlight: "Jangka Panjang.",
   hero_subtitle:

@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
-  Cpu,
   Cog,
   Search,
   Plus,
@@ -275,7 +274,7 @@ export default function MachineFleet() {
           label="Total Fleet Units"
           value={stats.total}
           subtitle="Active equipment in plant"
-          icon={<Cpu className="w-5 h-5" />}
+          icon={<Cog className="w-5 h-5" />}
           variant="default"
         />
         <StatCard
@@ -355,7 +354,7 @@ export default function MachineFleet() {
           </div>
         ) : filteredMachines.length === 0 ? (
           <div className="py-20 text-center space-y-3">
-            <Cpu className="w-10 h-10 text-stone-300 mx-auto" />
+            <Cog className="w-10 h-10 text-stone-300 mx-auto" />
             <div className="text-sm font-bold text-stone-700">No Machines Found</div>
             <p className="text-xs text-stone-500 max-w-sm mx-auto">
               {searchQuery || categoryFilter !== "ALL" || statusFilter !== "ALL"

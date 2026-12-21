@@ -3,7 +3,7 @@ import {
   Calculator,
   Package,
   Users,
-  Cpu,
+  Factory,
   RefreshCw,
   TrendingUp,
   Info,
@@ -492,7 +492,7 @@ Last Calculated: ${data?.lastUpdated ? new Date(data.lastUpdated).toLocaleString
                     {/* Factory Overhead */}
                     <TableRow className="hover:bg-stone-50/50">
                       <TableCell className="py-2.5 px-4 font-medium text-stone-800 flex items-center gap-2">
-                        <Cpu className="w-3.5 h-3.5 text-amber-600" />
+                        <Factory className="w-3.5 h-3.5 text-amber-600" />
                         Factory Overhead (Machine &amp; Process Routing)
                       </TableCell>
                       <TableCell className="py-2.5 px-4 text-right font-mono tabular-nums text-stone-400 italic">
@@ -609,7 +609,7 @@ Last Calculated: ${data?.lastUpdated ? new Date(data.lastUpdated).toLocaleString
                       : "border-transparent text-stone-500 hover:text-stone-800"
                   }`}
                 >
-                  <Cpu className="w-3.5 h-3.5" />
+                  <Factory className="w-3.5 h-3.5" />
                   Factory Overhead Breakdown
                 </button>
               </div>
@@ -781,7 +781,7 @@ Last Calculated: ${data?.lastUpdated ? new Date(data.lastUpdated).toLocaleString
                 <div className="p-4 rounded-xl border border-stone-200 bg-stone-50/50 space-y-3">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <Cpu className="w-4 h-4 text-stone-700" />
+                      <Factory className="w-4 h-4 text-stone-700" />
                       <h5 className="text-xs font-bold text-stone-900">
                         Factory Overhead Cost (Standard Overhead Rate)
                       </h5>

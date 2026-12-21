@@ -16,7 +16,6 @@ import {
   Truck,
   QrCode,
   Activity,
-  Cpu,
   Radio,
   MessageSquare,
   AlertOctagon,

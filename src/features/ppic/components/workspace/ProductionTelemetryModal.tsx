@@ -4,7 +4,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
-  Cpu,
+  Gauge,
   Layers,
   ListChecks,
   ShieldCheck,
@@ -156,7 +156,7 @@ export const ProductionTelemetryModal: React.FC<
     {
       id: "WORKSTATION_LOAD",
       label: "Workstation Capacity Load",
-      icon: <Cpu className="w-3.5 h-3.5" />,
+      icon: <Gauge className="w-3.5 h-3.5" />,
       badge: stationLoads.length,
     },
     {

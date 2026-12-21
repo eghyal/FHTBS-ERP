@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { GitFork, GitMerge, Cpu, X, ShieldCheck, Lock, ChevronDown, ChevronUp } from "lucide-react";
+import { GitFork, GitMerge, Cog, X, ShieldCheck, Lock, ChevronDown, ChevronUp } from "lucide-react";
 import {
   Table,
   TableHeader,
@@ -371,7 +371,7 @@ export const ProcessRouteConfigTable: React.FC<ProcessRouteConfigTableProps> = R
                               key={m.id}
                               className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 text-[10px] font-medium max-w-full"
                             >
-                              <Cpu className="w-3 h-3 text-emerald-600 shrink-0" />
+                              <Cog className="w-3 h-3 text-emerald-600 shrink-0" />
                               <span className="font-mono font-bold truncate">
                                 {m.item_code}
                               </span>

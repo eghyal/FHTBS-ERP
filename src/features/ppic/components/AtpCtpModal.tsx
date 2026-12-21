@@ -3,7 +3,7 @@ import {
   Truck,
   FolderKanban,
   Gauge,
-  Cpu,
+  Factory,
   Calendar,
   Boxes,
   Clock,
@@ -265,7 +265,7 @@ export const AtpCtpModal: React.FC<AtpCtpModalProps> = ({
             <div className="p-3.5 rounded-xl border border-stone-200 bg-white">
               <div className="flex items-center justify-between text-xs text-stone-500 font-medium">
                 <span>Active Workstations</span>
-                <Cpu className="w-4 h-4 text-stone-600" />
+                <Factory className="w-4 h-4 text-stone-600" />
               </div>
               <div className="mt-1.5 text-lg font-mono font-bold text-stone-900 tabular-nums">
                 {analysis.capacity_telemetry.active_machines}{" "}

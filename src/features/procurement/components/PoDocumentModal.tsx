@@ -414,7 +414,10 @@ export const PoDocumentModal = memo(function PoDocumentModal({
     const poRef = selectedPoDetails.po_number || selectedPoDetails.id || "PO";
     const params = new URLSearchParams();
     params.set("title", `Purchase Order ${poRef}`);
-    params.set("filename", `${String(poRef).replace(/[^a-zA-Z0-9-_]/g, "_")}.pdf`);
+    params.set(
+      "filename",
+      `${String(poRef).replace(/[/\\]+/g, "_ ").replace(/[^a-zA-Z0-9._ -]/g, "_")}.pdf`,
+    );
     params.set("intent", "STAMP");
     params.set("mode", isPoApproved ? "DIRECT" : "AUTHORIZED");
     params.set("returnUrl", "/procurement");

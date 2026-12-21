@@ -1240,14 +1240,6 @@ export default function PublicCmsAdmin() {
                 </div>
 
                 <div className="p-5 space-y-4">
-                  <Input
-                    label="Top Hero Badge Text"
-                    value={cms.hero_badge}
-                    onChange={(e) =>
-                      setCms({ ...cms, hero_badge: e.target.value })
-                    }
-                  />
-
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <Input
                       label="Main Headline (Line 1 - Dark)"

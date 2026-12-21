@@ -291,17 +291,6 @@ export default function PublicHome() {
 
           <div className="max-w-4xl">
             <div className="relative z-20">
-              <div className="hero-anim-item public-glass-badge inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold uppercase tracking-widest text-stone-800 mb-6">
-                <span
-                  className="public-glass-accent-blur -left-1 top-1/2 -translate-y-1/2 w-16 h-9"
-                  style={{ backgroundColor: activePrimaryColor }}
-                  aria-hidden="true"
-                />
-                <span className="public-glass-icon-well w-5 h-5 rounded-full flex items-center justify-center shrink-0 relative z-10">
-                  <Star className="w-3 h-3 text-stone-500" />
-                </span>
-                <span className="relative z-10">{cms.hero_badge}</span>
-              </div>
               <h1 className="hero-anim-item text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-black text-stone-900 tracking-tight leading-[1.1] mb-5 sm:mb-6 relative">
                 {cms.hero_title_line1}{" "}
                 <br className="hidden md:block" />

@@ -25,6 +25,12 @@ import { formatRupiah } from "@/utils/format";
 import { printOfferingLetter } from "@/utils/hrDocuments";
 import { AuthorizeDocModal } from "@/shared/erp/AuthorizeDocModal";
 import { SendEmailModal } from "@/shared/erp/SendEmailModal";
+import {
+  downloadHrCandidateNoticePdf,
+  generateHrCandidatePdfAttachment,
+  getHrNoticePdfFilename,
+  isOfferStageCandidate,
+} from "@/services/hrPdfService";
 import { RecruitmentTalentPoolPanel } from "./RecruitmentTalentPoolPanel";
 import { RecruitmentAnalyticsPanel } from "./RecruitmentAnalyticsPanel";
 import {
@@ -772,27 +778,54 @@ export const HrCandidatesTab: React.FC<HrCandidatesTabProps> = React.memo(
         <SendEmailModal
           isOpen={Boolean(sendOutreachCandidate)}
           onClose={() => setSendOutreachCandidate(null)}
+          division="hr"
           docType="Candidate Notice"
           docNumber={sendOutreachCandidate?.id || ""}
+          docId={sendOutreachCandidate?.id || ""}
           defaultRecipientEmail={sendOutreachCandidate?.email || ""}
           defaultRecipientPhone={sendOutreachCandidate?.phone || ""}
           defaultRecipientName={sendOutreachCandidate?.name || "Candidate"}
           defaultSubject={`[CV Batu Emas Group] Update Rekrutmen: ${sendOutreachCandidate?.job_title || "Posisi"} (${sendOutreachCandidate?.id || ""})`}
           defaultBody={`Yth. Sdr/i ${sendOutreachCandidate?.name || ""},\n\nBerikut kami sampaikan pembaruan proses rekrutmen untuk posisi ${sendOutreachCandidate?.job_title || ""} di CV Batu Emas Group (Status saat ini: ${sendOutreachCandidate?.status || "APPLIED"}).\nTracking ID Anda: ${sendOutreachCandidate?.id || ""}\nPantau status & konfirmasi penawaran Anda melalui: ${typeof window !== "undefined" ? `${window.location.origin}/careers` : "/careers"}\n\nSalam,\nHuman Capital CV Batu Emas Group`}
-          onSend={async ({ to, subject, body }) => {
+          defaultAttachmentFilename={
+            sendOutreachCandidate
+              ? getHrNoticePdfFilename(sendOutreachCandidate)
+              : undefined
+          }
+          allowOptionalAttachment={
+            !isOfferStageCandidate(sendOutreachCandidate?.status)
+          }
+          getPdfAttachment={async () =>
+            sendOutreachCandidate
+              ? generateHrCandidatePdfAttachment(sendOutreachCandidate)
+              : null
+          }
+          onDownloadPdf={async () => {
             if (!sendOutreachCandidate) return;
+            await downloadHrCandidateNoticePdf(sendOutreachCandidate);
+          }}
+          onSendSuccess={async ({ channel, to, subject }) => {
+            if (!sendOutreachCandidate) return;
+            if (channel === "MAILJET") {
+              showToast(
+                `Candidate notice emailed automatically via Mailjet to ${to}`,
+                "success",
+              );
+              onRefresh();
+              return;
+            }
             await apiFetch(
               `/api/hr/applications/${sendOutreachCandidate.id}/notify`,
               {
                 method: "POST",
-                body: JSON.stringify({ channel: "EMAIL", to, subject }),
+                body: {
+                  channel: channel === "WHATSAPP" ? "WHATSAPP" : "EMAIL",
+                  to,
+                  subject,
+                },
               },
               currentUser?.username,
             );
-            const mailtoUrl = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-            if (typeof window !== "undefined") {
-              window.open(mailtoUrl, "_blank", "noopener,noreferrer");
-            }
             showToast(`Email outreach recorded & launched for ${to}`, "success");
             onRefresh();
           }}

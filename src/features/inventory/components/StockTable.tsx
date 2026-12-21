@@ -1,6 +1,6 @@
 import React, { memo } from "react";
 import {
-  Cpu,
+  Cog,
   ShieldCheck,
   Workflow,
   QrCode,
@@ -171,7 +171,7 @@ const StockTableRow = memo(function StockTableRow({
         {isMachine ? (
           <div className="flex flex-col gap-1.5 items-start">
             <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-stone-100 text-stone-800 border border-stone-200 uppercase tracking-wider inline-flex items-center gap-1 font-mono">
-              <Cpu className="w-3 h-3" /> Machinery [MC]
+              <Cog className="w-3 h-3" /> Machinery [MC]
             </span>
             <Badge
               variant={

@@ -15,7 +15,6 @@ import {
   Check,
   Sliders,
   ShieldCheck,
-  Cpu,
   FastForward,
   Boxes,
   ClipboardCheck,

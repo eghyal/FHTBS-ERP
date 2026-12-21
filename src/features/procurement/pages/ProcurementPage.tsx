@@ -9,7 +9,11 @@ import { Button } from "@/shared/ui/Button";
 import { apiFetch } from "@/utils/api";
 import { useEscapeKey, formatIDR } from "@/utils/format";
 import { FileText, ShoppingCart } from "lucide-react";
-import { generatePDF } from "@/services/pdfExportService";
+import {
+  formatSafePdfFilename,
+  generatePDF,
+  generatePdfBase64,
+} from "@/services/pdfExportService";
 import { useAuth } from "@/shared/contexts/AuthContext";
 import { useLanguage } from "@/shared/contexts/LanguageContext";
 import { useToast } from "@/shared/contexts/ToastContext";
@@ -35,7 +39,6 @@ import {
 import {
   ProcurementTopBanners,
   buildPoEmailBody,
-  dispatchPoEmailClient,
 } from "@/features/procurement/components/ProcurementBannersAndEmail";
 import { TaxScheme } from "@/services/financialCalculationService";
 
@@ -361,7 +364,7 @@ export default function Procurement() {
     try {
       await generatePDF(
         exportPdfRef.current,
-        `PO_${selectedDocForEmail.po_number}.pdf`
+        formatSafePdfFilename(`PO_${selectedDocForEmail.po_number}.pdf`),
       );
       showToast(
         "PDF Downloaded. Please attach it to your message.",
@@ -372,6 +375,14 @@ export default function Procurement() {
       showToast("Failed to generate PDF", "error");
     }
   }, [selectedDocForEmail, showToast]);
+
+  const getPoPdfAttachment = useCallback(async () => {
+    if (!exportPdfRef.current || !selectedDocForEmail) return null;
+    return generatePdfBase64(
+      exportPdfRef.current,
+      formatSafePdfFilename(`PO_${selectedDocForEmail.po_number}.pdf`),
+    );
+  }, [selectedDocForEmail]);
 
   const [selectedPoToAuth, setSelectedPoToAuth] = useState<any>(null);
 
@@ -1529,15 +1540,39 @@ export default function Procurement() {
       <SendEmailModal
         isOpen={showEmailModal && selectedDocForEmail !== null}
         onClose={() => setShowEmailModal(false)}
+        division="procurement"
         docType="Purchase Order"
         docNumber={selectedDocForEmail?.po_number || ""}
+        docId={selectedDocForEmail?.id || ""}
         defaultRecipientEmail={selectedDocForEmail?.supplier_email || ""}
         defaultRecipientPhone={selectedDocForEmail?.supplier_phone || ""}
         defaultRecipientName={selectedDocForEmail?.supplier_name || ""}
         defaultSubject={`Purchase Order (PO) - ${selectedDocForEmail?.po_number}`}
         defaultBody={buildPoEmailBody(selectedDocForEmail)}
+        defaultAttachmentFilename={
+          selectedDocForEmail?.po_number
+            ? formatSafePdfFilename(`PO_${selectedDocForEmail.po_number}.pdf`)
+            : undefined
+        }
+        getPdfAttachment={getPoPdfAttachment}
         onDownloadPdf={handleDownloadPdf}
-        onSend={(data) => dispatchPoEmailClient(data, showToast)}
+        onSendSuccess={({ channel, to, copiedSignature }) => {
+          if (channel === "MAILJET") {
+            showToast(
+              `Purchase Order ${selectedDocForEmail?.po_number} emailed automatically to ${to}.`,
+              "success",
+            );
+          } else if (channel === "MAILTO") {
+            showToast(
+              copiedSignature
+                ? "Signature copied! Press Ctrl+V in your email client."
+                : "Opening email client...",
+              "success",
+            );
+          } else {
+            showToast(`Opening WhatsApp for ${to}...`, "success");
+          }
+        }}
       />
 
       {/* Hidden PDF Renderer for List View */}

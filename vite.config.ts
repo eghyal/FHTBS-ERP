@@ -338,6 +338,10 @@ export default defineConfig({
         find: /^pdfjs-dist$/,
         replacement: path.resolve(__dirname, "./node_modules/pdfjs-dist/build/pdf.min.mjs"),
       },
+      {
+        find: /^pdf-lib$/,
+        replacement: path.resolve(__dirname, "./node_modules/pdf-lib/dist/pdf-lib.esm.min.js"),
+      },
       { find: "@", replacement: path.resolve(__dirname, "./src") },
       { find: "react", replacement: path.resolve(__dirname, "./node_modules/react") },
       { find: "react-dom", replacement: path.resolve(__dirname, "./node_modules/react-dom") },
@@ -353,14 +357,14 @@ export default defineConfig({
     dedupe: ["react", "react-dom", "react/jsx-runtime", "react/jsx-dev-runtime"],
   },
   build: {
-    target: "es2020",
-    minify: "esbuild",
-    cssMinify: "esbuild",
+    target: "esnext",
+    minify: false,
+    cssMinify: false,
     sourcemap: false,
     reportCompressedSize: false,
     chunkSizeWarningLimit: 1500,
     rollupOptions: {
-      maxParallelFileOps: 4,
+      maxParallelFileOps: 8,
       treeshake: false,
       external: ["three", /^three\/examples\/jsm\//, "three-pathfinding"],
       output: {
@@ -394,6 +398,9 @@ export default defineConfig({
             }
             if (id.includes("/node_modules/pdfjs-dist/")) {
               return "vendor-pdfjs";
+            }
+            if (id.includes("/node_modules/pdf-lib/")) {
+              return "vendor-pdflib";
             }
             if (id.includes("/node_modules/html-to-image/")) {
               return "vendor-pdf";

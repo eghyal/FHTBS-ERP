@@ -60,16 +60,7 @@ export const PublicCmsLivePreview = React.memo(function PublicCmsLivePreview({
               background: `radial-gradient(ellipse 95% 90% at 50% 0%, ${previewPrimaryColor}14 0%, ${previewSurfaceTint}E6 42%, #ffffff 80%, #F5F5F4 100%)`,
             }}
           >
-            <span className="public-glass-badge inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider text-stone-800">
-              <span
-                className="public-glass-accent-blur -left-1 top-1/2 -translate-y-1/2 w-12 h-7"
-                style={{ backgroundColor: previewPrimaryColor }}
-                aria-hidden="true"
-              />
-              <span className="w-1.5 h-1.5 rounded-full bg-stone-400/70 relative z-10" />
-              <span className="relative z-10">{cms.hero_badge}</span>
-            </span>
-            <h3 className="mt-3 text-2xl font-black tracking-tight text-stone-900 leading-tight">
+            <h3 className="text-2xl font-black tracking-tight text-stone-900 leading-tight">
               {cms.hero_title_line1}{" "}
               <span
                 className="text-transparent bg-clip-text"

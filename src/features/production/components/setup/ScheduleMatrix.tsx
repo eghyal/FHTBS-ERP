@@ -4,7 +4,7 @@ import {
   RefreshCw,
   AlertTriangle,
   CheckCircle2,
-  Cpu,
+  Cog,
   Layers,
   Clock,
 } from "lucide-react";
@@ -173,7 +173,7 @@ export const ConcurrentScheduleMatrix: React.FC<ConcurrentScheduleMatrixProps> =
                           <div className="flex flex-wrap gap-1.5">
                             {conflict.shared_machines.length > 0 && (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-900/50 text-amber-900 dark:text-amber-200 text-[10px] font-mono font-bold">
-                                <Cpu className="w-3 h-3" />
+                                <Cog className="w-3 h-3" />
                                 {conflict.shared_machines.length} Shared Mach
                               </span>
                             )}

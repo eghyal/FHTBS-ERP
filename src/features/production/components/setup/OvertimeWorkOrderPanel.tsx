@@ -8,7 +8,7 @@ import {
   Send,
   ShieldCheck,
   Users,
-  Cpu,
+  Cog,
   RefreshCw,
 } from "lucide-react";
 import { apiFetch } from "@/utils/api";
@@ -431,7 +431,7 @@ export const OvertimeWorkOrderPanel: React.FC<OvertimeWorkOrderPanelProps> = ({
                       {o.status}
                     </span>
                     <span className="font-mono text-stone-600">
-                      <Cpu className="w-3 h-3 inline mr-1" />
+                      <Cog className="w-3 h-3 inline mr-1" />
                       {o.total_man_hours} man-h / {o.total_machine_hours} machine-h
                     </span>
                   </div>

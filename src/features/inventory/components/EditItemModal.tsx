@@ -1,5 +1,5 @@
 import React from "react";
-import { AlertTriangle, Edit, Sparkles, CheckCircle2, ShieldCheck, Cpu } from "lucide-react";
+import { AlertTriangle, Edit, Sparkles, CheckCircle2, ShieldCheck } from "lucide-react";
 import { Modal } from "@/shared/ui/Modal";
 import { Select } from "@/shared/ui/Select";
 import { Button } from "@/shared/ui/Button";

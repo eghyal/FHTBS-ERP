@@ -51,7 +51,11 @@ import {
   TableCell,
   TableEmpty,
 } from "@/shared/ui/Table";
-import { generatePDF } from "@/services/pdfExportService";
+import {
+  formatSafePdfFilename,
+  generatePDF,
+  generatePdfBase64,
+} from "@/services/pdfExportService";
 import { cn } from "@/utils/format";
 import { formatIDR } from "@/utils/format";
 import { canViewDocFinancials } from "@/utils/rbacFinancials";
@@ -126,13 +130,21 @@ export default function Quotations() {
     try {
       await generatePDF(
         exportPdfRef.current,
-        `Quotation_${selectedDocForEmail.quotation_number}.pdf`
+        formatSafePdfFilename(`Quotation_${selectedDocForEmail.quotation_number}.pdf`),
       );
       showToast("PDF Downloaded. Please attach it to your message.", "success");
     } catch (err) {
       console.error(err);
       showToast("Failed to generate PDF", "error");
     }
+  };
+
+  const getQuotationPdfAttachment = async () => {
+    if (!exportPdfRef.current || !selectedDocForEmail) return null;
+    return generatePdfBase64(
+      exportPdfRef.current,
+      formatSafePdfFilename(`Quotation_${selectedDocForEmail.quotation_number}.pdf`),
+    );
   };
 
   const fetchQuotations = useCallback(async () => {
@@ -1412,8 +1424,10 @@ Best regards,`;
       <SendEmailModal
         isOpen={showEmailModal && selectedDocForEmail !== null}
         onClose={() => setShowEmailModal(false)}
+        division="sales"
         docType="Quotation"
         docNumber={selectedDocForEmail?.quotation_number || ""}
+        docId={selectedDocForEmail?.id || ""}
         defaultRecipientEmail={selectedDocForEmail?.customer_email || ""}
         defaultRecipientPhone={
           selectedDocForEmail?.customer_phone ||
@@ -1427,119 +1441,28 @@ Best regards,`;
         }
         defaultSubject={`Quotation - ${selectedDocForEmail?.quotation_number}`}
         defaultBody={getQuotationEmailBody(selectedDocForEmail)}
+        defaultAttachmentFilename={
+          selectedDocForEmail?.quotation_number
+            ? formatSafePdfFilename(`Quotation_${selectedDocForEmail.quotation_number}.pdf`)
+            : undefined
+        }
+        getPdfAttachment={getQuotationPdfAttachment}
         onDownloadPdf={handleDownloadPdf}
-        onSend={async (data) => {
-          let logoSrc = `${window.location.origin}/logo.png`;
-          try {
-            const response = await fetch('/logo.png');
-            const blob = await response.blob();
-            const base64 = await new Promise((resolve) => {
-              const reader = new FileReader();
-              reader.onloadend = () => resolve(reader.result);
-              reader.readAsDataURL(blob);
-            });
-            if (base64) logoSrc = base64 as string;
-          } catch (err) {
-            console.warn("Failed to convert logo to base64", err);
-          }
-
-          const htmlSignature = `
-<table cellpadding="0" cellspacing="0" border="0" style="font-family: Arial, Helvetica, sans-serif; max-width: 650px; background-color: #ffffff; margin-top: 24px; border-top: 2px solid #b02524; padding-top: 16px;">
-  <tr>
-    <td colspan="3" style="padding-bottom: 15px;">
-      <strong style="font-size: 18px; color: #b02524; letter-spacing: 0.5px;">
-        <span style="color: #b02524;"><font color="#b02524">ADMIN SALES</font></span>
-      </strong>
-      <br/>
-      <span style="font-size: 13px; color: #666666;">
-        <span style="color: #666666;"><font color="#666666">Sales &amp; Marketing</font></span>
-      </span>
-    </td>
-  </tr>
-  <tr>
-    <td style="vertical-align: middle; padding-right: 20px; width: 80px;">
-      <img src="${logoSrc}" alt="CV Batu Emas Group Logo" width="80" style="display: block; width: 80px; max-width: 80px; height: auto; border: 0;" />
-    </td>
-    <td style="vertical-align: middle; padding: 0 20px; border-left: 2px solid #e0e0e0; width: 220px; font-size: 12px; color: #555555; line-height: 1.5;">
-      <span style="color: #555555;">
-        <font color="#555555">Dusun Petahunan, Gambiran,<br/>Banyuwangi, Jawa Timur<br/>Indonesia</font>
-      </span>
-    </td>
-    <td style="vertical-align: middle; padding-left: 20px; border-left: 2px solid #e0e0e0;">
-      <table cellpadding="0" cellspacing="0" border="0">
-        <tr>
-          <td style="vertical-align: middle; padding-right: 10px; padding-bottom: 6px;">
-            <img src="https://img.icons8.com/material-outlined/24/555555/mail.png" width="14" height="14" alt="email" style="display: block; border: 0;" />
-          </td>
-          <td style="vertical-align: middle; font-size: 12px; color: #555555; padding-bottom: 6px;">
-            <a href="mailto:pavingjoss@gmail.com" style="color: #555555; text-decoration: none;">
-              <span style="color: #555555;"><font color="#555555">pavingjoss@gmail.com</font></span>
-            </a>
-          </td>
-        </tr>
-        <tr>
-          <td style="vertical-align: middle; padding-right: 10px; padding-bottom: 6px;">
-            <img src="https://img.icons8.com/material-outlined/24/555555/phone.png" width="14" height="14" alt="phone" style="display: block; border: 0;" />
-          </td>
-          <td style="vertical-align: middle; font-size: 12px; color: #555555; padding-bottom: 6px;">
-            <span style="color: #555555;"><font color="#555555">(+62) 811 1111 3993</font></span>
-          </td>
-        </tr>
-        <tr>
-          <td style="vertical-align: middle; padding-right: 10px;">
-            <img src="https://img.icons8.com/material-outlined/24/555555/domain.png" width="14" height="14" alt="web" style="display: block; border: 0;" />
-          </td>
-          <td style="vertical-align: middle; font-size: 12px; color: #555555;">
-            <a href="https://www.pavingjoss.com" style="color: #555555; text-decoration: none;">
-              <span style="color: #555555;"><font color="#555555">www.pavingjoss.com</font></span>
-            </a>
-          </td>
-        </tr>
-      </table>
-    </td>
-  </tr>
-  <tr>
-    <td colspan="3" style="padding-top: 20px; font-size: 9px; color: #999999; line-height: 1.4; text-align: justify;">
-      <span style="color: #999999;">
-        <font color="#999999">The content of this email is confidential and intended for the recipient specified in message only. It is strictly forbidden to share any part of this message with any third party, without a written consent of the sender. If you received this message by mistake, please reply to this message and follow with its deletion, so that we can ensure such a mistake does not occur in the future.</font>
-      </span>
-    </td>
-  </tr>
-</table>
-          `;
-
-          const plainSignature = `\n\nAdmin Sales\nSales & Marketing\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nCV. Batu Emas Group\nDusun Petahunan, Gambiran, Banyuwangi,\nJawa Timur, Indonesia\nm: (+62) 811 1111 3993\ne: pavingjoss@gmail.com\n\nwww.pavingjoss.com`;
-
-          let copied = false;
-          try {
-            if (typeof window !== 'undefined' && window.ClipboardItem) {
-              const htmlBlob = new Blob([htmlSignature], { type: "text/html" });
-              const textBlob = new Blob([plainSignature], { type: "text/plain" });
-              const item = new window.ClipboardItem({
-                "text/html": htmlBlob,
-                "text/plain": textBlob,
-              });
-              await navigator.clipboard.write([item]);
-              copied = true;
-            }
-          } catch (err) {
-            console.warn("Failed to copy rich signature", err);
-          }
-
-          const bodyWithPrompt = data.body + (copied ? "\n\n[PASTE (CTRL+V) YOUR EMAIL SIGNATURE HERE]" : plainSignature);
-
-          const mailtoUrl = `mailto:${data.to}?subject=${encodeURIComponent(data.subject)}&body=${encodeURIComponent(bodyWithPrompt)}`;
-          const a = document.createElement("a");
-          a.href = mailtoUrl;
-          a.target = "_blank";
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          
-          if (copied) {
-            showToast("Signature copied! Press Ctrl+V in your email composer.", "success");
+        onSendSuccess={({ channel, to, copiedSignature }) => {
+          if (channel === "MAILJET") {
+            showToast(
+              `Quotation ${selectedDocForEmail?.quotation_number} emailed automatically to ${to}.`,
+              "success",
+            );
+          } else if (channel === "MAILTO") {
+            showToast(
+              copiedSignature
+                ? "Signature copied! Press Ctrl+V in your email composer."
+                : "Opening default email application...",
+              "success",
+            );
           } else {
-            showToast("Opening default email application...", "success");
+            showToast(`Opening WhatsApp for ${to}...`, "success");
           }
         }}
       />

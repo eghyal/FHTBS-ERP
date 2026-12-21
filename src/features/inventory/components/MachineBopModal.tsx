@@ -4,7 +4,7 @@ import { Button } from "@/shared/ui/Button";
 import { Input } from "@/shared/ui/Input";
 import { Select } from "@/shared/ui/Select";
 import {
-  Cpu,
+  Cog,
   Workflow,
   Link2,
   Unlink,
@@ -160,7 +160,7 @@ export function MachineBopModal({
         <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 text-stone-900 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xs">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-white border border-stone-200 flex items-center justify-center text-stone-700 shadow-2xs">
-              <Cpu className="w-5 h-5" />
+              <Cog className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2">

@@ -3,7 +3,7 @@ import {
   Activity,
   CheckCircle2,
   Clock,
-  Cpu,
+  Gauge,
   Layers,
   ListChecks,
   ShieldCheck,
@@ -161,7 +161,7 @@ export const ProductionStageSummaryTable: React.FC<
             size="xs"
             variant="outline"
             onClick={() => onOpenTelemetryModal("WORKSTATION_LOAD")}
-            leftIcon={<Cpu className="w-3.5 h-3.5" />}
+            leftIcon={<Gauge className="w-3.5 h-3.5" />}
           >
             Workstation Load
           </Button>

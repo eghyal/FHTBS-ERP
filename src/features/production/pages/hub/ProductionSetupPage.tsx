@@ -9,7 +9,7 @@ import {
   Activity,
   Lock,
   ExternalLink,
-  Cpu,
+  CalendarClock,
   Zap,
   AlertTriangle,
   Sliders,
@@ -2601,7 +2601,7 @@ export const ProductionSetupAndMaster: React.FC<ProductionSetupAndMasterProps> =
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-200 dark:border-stone-800 pb-3">
           <div>
             <h3 className="text-xs font-bold text-stone-900 dark:text-stone-100 uppercase tracking-wider flex items-center gap-2">
-              <Cpu className="w-4 h-4 text-stone-700 dark:text-stone-300" />
+              <CalendarClock className="w-4 h-4 text-stone-700 dark:text-stone-300" />
               <span>Finite-Capacity Scheduler V2 (Asia/Jakarta WIB &amp; Full WOT Tail)</span>
             </h3>
             <p className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">

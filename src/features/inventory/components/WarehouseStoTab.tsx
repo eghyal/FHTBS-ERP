@@ -18,7 +18,7 @@ import {
   ChevronDown,
   ChevronUp,
   Edit3,
-  Cpu,
+  PackagePlus,
 } from "lucide-react";
 import { apiFetch } from "@/utils/api";
 import { useToast } from "@/shared/contexts/ToastContext";
@@ -1080,7 +1080,7 @@ export const WarehouseStoTab: React.FC<WarehouseStoTabProps> = ({
                   size="xs"
                   variant="secondary"
                   onClick={handleAddWipWotRow}
-                  leftIcon={<Cpu className="w-3.5 h-3.5" />}
+                  leftIcon={<PackagePlus className="w-3.5 h-3.5" />}
                 >
                   Add WIP on WOT
                 </Button>

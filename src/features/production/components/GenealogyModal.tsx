@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { 
   History, Clock, CheckCircle2, AlertTriangle, ArrowRight, 
-  Layers, Cpu, User, ShieldCheck, RefreshCw, FileText
+  Layers, Cog, User, ShieldCheck, RefreshCw, FileText
 } from "lucide-react";
 import { Modal } from "@/shared/ui/Modal";
 import { Button } from "@/shared/ui/Button";
@@ -186,7 +186,7 @@ export function WotGenealogyModal({ isOpen, onClose, wot }: WotGenealogyModalPro
 
                         {(entry.machine_code || entry.machine_name) && (
                           <span className="flex items-center gap-1 text-[11px] text-stone-500 font-mono">
-                            <Cpu className="w-3 h-3 text-stone-700" />
+                            <Cog className="w-3 h-3 text-stone-700" />
                             {entry.machine_code || entry.machine_name}
                           </span>
                         )}

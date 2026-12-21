@@ -11,7 +11,6 @@ import {
   Layers,
   ArrowRight,
   TrendingUp,
-  Cpu,
   Factory,
   Check,
   Zap,
