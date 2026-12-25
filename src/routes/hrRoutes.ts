@@ -748,6 +748,18 @@ export const hrRouter = Router();
       }
     });
 
+    let cmsTableVerified = false;
+    const ensureCmsTableOnce = () => {
+      if (cmsTableVerified) return;
+      db.prepare(
+        `CREATE TABLE IF NOT EXISTS cms_settings (
+          page TEXT PRIMARY KEY,
+          content_json TEXT NOT NULL
+        )`
+      ).run();
+      cmsTableVerified = true;
+    };
+
     // Gap 2 Solved: CMS Settings (Supports public, shop, careers)
     hrRouter.get("/api/cms/:page", (req, res) => {
       try {
@@ -759,12 +771,7 @@ export const hrRouter = Router();
         res.setHeader("Expires", "0");
 
         const pageKey = String(req.params.page || "").trim().toLowerCase();
-        db.prepare(
-          `CREATE TABLE IF NOT EXISTS cms_settings (
-            page TEXT PRIMARY KEY,
-            content_json TEXT NOT NULL
-          )`
-        ).run();
+        ensureCmsTableOnce();
         const existingCms = db
           .prepare("SELECT content_json FROM cms_settings WHERE page = ?")
           .get(pageKey) as any;
@@ -860,21 +867,34 @@ export const hrRouter = Router();
 
     hrRouter.get("/api/hr/jobs-public", (req, res) => {
       try {
-        const jobs = db
-          .prepare(
-            `SELECT j.*,
-                    p.code as position_code,
-                    pm.default_grade as pos_default_grade,
-                    pm.erp_role_id as pos_erp_role_id
-             FROM hr_jobs j
-             LEFT JOIN hr_positions p ON j.position_id = p.id
-             LEFT JOIN hr_position_map pm ON j.position_id = pm.position_id
-             WHERE j.status IN ('PUBLISHED', 'OPEN')
-               AND j.archived_at IS NULL
-               AND COALESCE(j.hired_count, 0) < COALESCE(NULLIF(j.headcount_quota, 0), 1)
-             ORDER BY j.created_at DESC`,
-          )
-          .all();
+        let jobs: any[] = [];
+        try {
+          jobs = db
+            .prepare(
+              `SELECT j.*,
+                      p.code as position_code,
+                      pm.default_grade as pos_default_grade,
+                      pm.erp_role_id as pos_erp_role_id
+               FROM hr_jobs j
+               LEFT JOIN hr_positions p ON j.position_id = p.id
+               LEFT JOIN hr_position_map pm ON j.position_id = pm.position_id
+               WHERE j.status IN ('PUBLISHED', 'OPEN')
+                 AND j.archived_at IS NULL
+                 AND COALESCE(j.hired_count, 0) < COALESCE(NULLIF(j.headcount_quota, 0), 1)
+               ORDER BY j.created_at DESC`,
+            )
+            .all();
+        } catch (joinErr: any) {
+          console.warn("[HR Public Jobs] Fallback query due to schema variance:", joinErr?.message);
+          jobs = db
+            .prepare(
+              `SELECT * FROM hr_jobs
+               WHERE status IN ('PUBLISHED', 'OPEN')
+                 AND archived_at IS NULL
+               ORDER BY created_at DESC`,
+            )
+            .all();
+        }
         res.json(jobs);
       } catch (e: any) {
         console.error("Fetch HR jobs public failed:", e);

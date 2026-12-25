@@ -48,7 +48,7 @@ export const CardHeader = memo(function CardHeader({
   className,
   title,
   subtitle,
-  icon,
+  icon: _icon,
   actions,
   children,
   ...props
@@ -67,11 +67,6 @@ export const CardHeader = memo(function CardHeader({
       {...props}
     >
       <div className="flex items-center gap-2.5 min-w-0">
-        {icon && (
-          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-stone-100 text-stone-700 flex items-center justify-center shrink-0 [&>svg]:w-3.5 [&>svg]:h-3.5 sm:[&>svg]:w-4 sm:[&>svg]:h-4">
-            {icon}
-          </div>
-        )}
         <div className="min-w-0">
           {title && (
             <h3 className="text-xs sm:text-sm font-bold text-stone-900 tracking-tight truncate">

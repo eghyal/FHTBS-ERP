@@ -1,11 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
-  Zap,
-  AlertTriangle,
-  Users,
   CheckCircle2,
   XCircle,
-  ClipboardCheck,
   Calendar,
   RefreshCw,
   ChevronDown,
@@ -15,7 +11,6 @@ import {
   ExternalLink,
   Coins,
   Search,
-  Wallet,
 } from "lucide-react";
 import { apiFetch } from "@/utils/api";
 import { useAuth } from "@/shared/contexts/AuthContext";
@@ -561,10 +556,7 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
       <div className="bg-white border border-stone-200 rounded-2xl p-5 sm:p-6 shadow-2xs space-y-5">
         {/* Clean ERP Section Header */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-stone-100 pb-4">
-          <div className="flex items-start sm:items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-stone-100 border border-stone-200 flex items-center justify-center text-stone-800 shrink-0">
-              <Zap className="w-4 h-4" />
-            </div>
+          <div className="min-w-0">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-sm font-bold text-stone-900 tracking-tight">
@@ -617,12 +609,9 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
         {/* 4 Concise Hairline KPI Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="border border-stone-200/90 rounded-xl p-3.5 flex flex-col justify-between bg-stone-50/40">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold text-stone-500">
-                Payroll OPEX (6101)
-              </span>
-              <Users className="w-3.5 h-3.5 text-stone-400" />
-            </div>
+            <span className="text-[11px] font-semibold text-stone-500">
+              Payroll OPEX (6101)
+            </span>
             <div className="text-base font-bold font-mono tabular-nums text-stone-900 my-1.5">
               {formatIDR(summary.payroll_opex || 0)}
             </div>
@@ -634,12 +623,9 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
           </div>
 
           <div className="border border-stone-200/90 rounded-xl p-3.5 flex flex-col justify-between bg-stone-50/40">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold text-stone-500">
-                Utilities &amp; Logistics
-              </span>
-              <Zap className="w-3.5 h-3.5 text-stone-400" />
-            </div>
+            <span className="text-[11px] font-semibold text-stone-500">
+              Utilities &amp; Logistics
+            </span>
             <div className="text-base font-bold font-mono tabular-nums text-stone-900 my-1.5">
               {formatIDR(utilitiesAndFleetTotal)}
             </div>
@@ -649,12 +635,9 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
           </div>
 
           <div className="border border-stone-200/90 rounded-xl p-3.5 flex flex-col justify-between bg-stone-50/40">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold text-stone-500">
-                Plant, R&amp;D &amp; Unexpected
-              </span>
-              <AlertTriangle className="w-3.5 h-3.5 text-stone-400" />
-            </div>
+            <span className="text-[11px] font-semibold text-stone-500">
+              Plant, R&amp;D &amp; Unexpected
+            </span>
             <div className="text-base font-bold font-mono tabular-nums text-stone-900 my-1.5">
               {formatIDR(plantAndGeneralTotal)}
             </div>
@@ -664,12 +647,9 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
           </div>
 
           <div className="border border-stone-200/90 rounded-xl p-3.5 flex flex-col justify-between bg-white">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold text-stone-500">
-                Period Realized ({periodKey})
-              </span>
-              <Wallet className="w-3.5 h-3.5 text-emerald-600" />
-            </div>
+            <span className="text-[11px] font-semibold text-stone-500">
+              Period Realized ({periodKey})
+            </span>
             <div className="text-base font-bold font-mono tabular-nums text-emerald-700 my-1.5">
               {formatIDR(summary.total_approved_opex || 0)}
             </div>
@@ -1191,18 +1171,13 @@ export const OpexAndStoHub: React.FC<OpexAndStoHubProps> = ({
       {/* 2. STOCK TAKING OPNAME (STO) AUTHORIZATION PANEL */}
       <div className="bg-white border border-stone-200 rounded-2xl p-5 sm:p-6 shadow-2xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-100 pb-4">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-stone-100 border border-stone-200 flex items-center justify-center text-stone-800 shrink-0">
-              <ClipboardCheck className="w-4 h-4" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-stone-900 tracking-tight">
-                Stock Taking Opname (STO) Authorization
-              </h3>
-              <p className="text-xs text-stone-500 mt-0.5">
-                Review warehouse physical stock variances and authorize GL inventory adjustments ({periodKey}).
-              </p>
-            </div>
+          <div>
+            <h3 className="text-sm font-bold text-stone-900 tracking-tight">
+              Stock Taking Opname (STO) Authorization
+            </h3>
+            <p className="text-xs text-stone-500 mt-0.5">
+              Review warehouse physical stock variances and authorize GL inventory adjustments ({periodKey}).
+            </p>
           </div>
         </div>
 

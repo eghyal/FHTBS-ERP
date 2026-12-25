@@ -79,7 +79,7 @@ function lazyRetry<T extends React.ComponentType<any>>(
 const Overview = lazyRetry(() => import("@/features/dashboard/pages/DashboardPage"));
 const Quotations = lazyRetry(() => import("@/features/sales/pages/QuotationsPage"));
 const DataCenter = lazyRetry(() => import("@/features/admin/pages/DataCenterPage"));
-const ShopFloorExecution = lazyRetry(() => import("@/features/production/pages/ShopFloorExecutionPage"));
+const ShopFloorWorkspace = lazyRetry(() => import("@/features/production/pages/ShopFloorWorkspacePage"));
 const ManPower = lazyRetry(() => import("@/features/production/pages/ManPowerPage"));
 const MachineFleet = lazyRetry(() => import("@/features/production/pages/MachineFleetPage"));
 const Procurement = lazyRetry(() => import("@/features/procurement/pages/ProcurementPage"));
@@ -89,8 +89,6 @@ const PpicProjectDetail = lazyRetry(() => import("@/features/ppic/pages/PpicProj
 const Engineering = lazyRetry(() => import("@/features/production/pages/EngineeringPage"));
 const BopEngineeringPage = lazyRetry(() => import("@/features/production/pages/BopPage"));
 const ProjectDetails = lazyRetry(() => import("@/features/production/pages/ProjectDetailsPage"));
-const ShopFloorProjectDetail = lazyRetry(() => import("@/features/production/pages/ShopFloorProjectDetailPage"));
-const ShopFloorTerminal = lazyRetry(() => import("@/features/production/pages/terminal/FloorTerminalPage"));
 const IncomingMaterial = lazyRetry(() => import("@/features/qc/pages/IncomingMaterialQcPage"));
 const ProcessQualityControl = lazyRetry(() => import("@/features/qc/pages/ProcessQualityControlPage"));
 const Customers = lazyRetry(() => import("@/features/sales/pages/CustomersPage"));
@@ -538,7 +536,20 @@ function AnimatedRoutes() {
                             allowedRoles={["PRODUCTION"]}
                           >
                             <PageWrapper>
-                              <ShopFloorExecution />
+                              <ShopFloorWorkspace />
+                            </PageWrapper>
+                          </ProtectedRoute>
+                        }
+                      />
+                      <Route
+                        path="/production/execution"
+                        element={
+                          <ProtectedRoute
+                            requiredAction={Action.VIEW_PRODUCTION}
+                            allowedRoles={["PRODUCTION"]}
+                          >
+                            <PageWrapper>
+                              <ShopFloorWorkspace />
                             </PageWrapper>
                           </ProtectedRoute>
                         }
@@ -565,32 +576,6 @@ function AnimatedRoutes() {
                           >
                             <PageWrapper>
                               <MachineFleet />
-                            </PageWrapper>
-                          </ProtectedRoute>
-                        }
-                      />
-                      <Route
-                        path="/production/project/:id"
-                        element={
-                          <ProtectedRoute
-                            requiredAction={Action.VIEW_PRODUCTION}
-                            allowedRoles={["PRODUCTION"]}
-                          >
-                            <PageWrapper>
-                              <ShopFloorProjectDetail />
-                            </PageWrapper>
-                          </ProtectedRoute>
-                        }
-                      />
-                      <Route
-                        path="/production/projects/:id"
-                        element={
-                          <ProtectedRoute
-                            requiredAction={Action.VIEW_PRODUCTION}
-                            allowedRoles={["PRODUCTION"]}
-                          >
-                            <PageWrapper>
-                              <ShopFloorProjectDetail />
                             </PageWrapper>
                           </ProtectedRoute>
                         }
@@ -629,7 +614,7 @@ function AnimatedRoutes() {
                             allowedRoles={["PRODUCTION"]}
                           >
                             <PageWrapper>
-                              <ShopFloorTerminal />
+                              <ShopFloorWorkspace />
                             </PageWrapper>
                           </ProtectedRoute>
                         }

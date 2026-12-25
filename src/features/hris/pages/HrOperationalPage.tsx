@@ -8,11 +8,7 @@ import {
   Paperclip,
   ExternalLink,
   Share2,
-  Clock,
-  CheckCircle2,
-  Wallet,
   AlertTriangle,
-  FileEdit,
   Eye,
   X,
   Zap,
@@ -603,10 +599,7 @@ export default function Operational() {
       {/* 4 Concise Hairline KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-white border border-stone-200 rounded-xl p-4 flex flex-col justify-between shadow-2xs">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold text-stone-500">Draft &amp; Revision</span>
-            <FileEdit className="w-3.5 h-3.5 text-amber-600" />
-          </div>
+          <span className="text-[11px] font-semibold text-stone-500">Draft &amp; Revision</span>
           <div className="text-lg font-bold font-mono tabular-nums text-stone-900 my-1">
             {summary.draft_and_revision_count || 0}
           </div>
@@ -616,10 +609,7 @@ export default function Operational() {
         </div>
 
         <div className="bg-white border border-stone-200 rounded-xl p-4 flex flex-col justify-between shadow-2xs">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold text-stone-500">Pending Finance</span>
-            <Clock className="w-3.5 h-3.5 text-stone-600" />
-          </div>
+          <span className="text-[11px] font-semibold text-stone-500">Pending Finance</span>
           <div className="text-lg font-bold font-mono tabular-nums text-stone-900 my-1">
             {summary.pending_count || 0}
           </div>
@@ -629,10 +619,7 @@ export default function Operational() {
         </div>
 
         <div className="bg-white border border-stone-200 rounded-xl p-4 flex flex-col justify-between shadow-2xs">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold text-stone-500">Approved &amp; Paid</span>
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-          </div>
+          <span className="text-[11px] font-semibold text-stone-500">Approved &amp; Paid</span>
           <div className="text-lg font-bold font-mono tabular-nums text-emerald-700 my-1">
             {formatIDR(summary.approved_paid_amount || 0)}
           </div>
@@ -642,10 +629,7 @@ export default function Operational() {
         </div>
 
         <div className="bg-white border border-stone-200 rounded-xl p-4 flex flex-col justify-between shadow-2xs">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold text-stone-500">Accrued (2107)</span>
-            <Wallet className="w-3.5 h-3.5 text-stone-500" />
-          </div>
+          <span className="text-[11px] font-semibold text-stone-500">Accrued (2107)</span>
           <div className="text-lg font-bold font-mono tabular-nums text-stone-900 my-1">
             {formatIDR(summary.accrued_amount || 0)}
           </div>

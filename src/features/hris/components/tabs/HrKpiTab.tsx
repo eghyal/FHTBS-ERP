@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from "react";
-import { Award, Plus, Star, Search, Trophy, Sparkles } from "lucide-react";
+import { Award, Plus, Star, Search, Sparkles } from "lucide-react";
 import { Modal } from "@/shared/ui/Modal";
 import { Button } from "@/shared/ui/Button";
 import { Input } from "@/shared/ui/Input";
@@ -136,18 +136,13 @@ export const HrKpiTab: React.FC<HrKpiTabProps> = React.memo(
           {/* Champions Podium */}
           <div className="lg:col-span-7 hris-glass-panel p-6 rounded-[28px] flex flex-col justify-between space-y-4">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-2xl bg-amber-50 text-amber-600 border border-amber-200/60 flex items-center justify-center">
-                  <Trophy className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-extrabold text-[#121318] tracking-tight">
-                    Top Performers Podium
-                  </h3>
-                  <p className="text-xs font-medium text-[#8E929F]">
-                    Scores ≥ 4.0 qualify for PRq Performance Bonus
-                  </p>
-                </div>
+              <div>
+                <h3 className="text-base font-extrabold text-[#121318] tracking-tight">
+                  Top Performers Podium
+                </h3>
+                <p className="text-xs font-medium text-[#8E929F]">
+                  Scores ≥ 4.0 qualify for PRq Performance Bonus
+                </p>
               </div>
 
               <button

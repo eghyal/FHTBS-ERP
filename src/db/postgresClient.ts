@@ -38,8 +38,8 @@ export async function getPgDb(): Promise<{
 
   if (externalUrl) {
     try {
-      console.log(
-        "[PostgresEngine] Connecting to direct PostgreSQL via environment connection string...",
+      console.info(
+        "[PostgresEngine] Checking direct PostgreSQL pool connectivity...",
       );
       pgPool = new Pool({
         connectionString: externalUrl,
@@ -49,13 +49,15 @@ export async function getPgDb(): Promise<{
             : { rejectUnauthorized: false },
         max: 10,
         idleTimeoutMillis: 30000,
-        connectionTimeoutMillis: 2500,
+        connectionTimeoutMillis: 5000,
+        keepAlive: true,
+        allowExitOnIdle: true,
       });
 
       pgPool.on("error", (poolErr: any) => {
         lastDirectPgError = poolErr?.message || String(poolErr);
-        console.warn(
-          "[PostgresEngine] Background pool client notice:",
+        console.info(
+          "[PostgresEngine] Direct pool notice:",
           lastDirectPgError,
         );
       });
@@ -67,15 +69,14 @@ export async function getPgDb(): Promise<{
       currentMode = "EXTERNAL_PG";
       lastDirectPgError = null;
       isInitialized = true;
-      console.log(
+      console.info(
         "[PostgresEngine] Direct PostgreSQL Pool connected (EXTERNAL_PG).",
       );
       return { mode: currentMode, pool: pgPool };
     } catch (err: any) {
       lastDirectPgError = err?.message || String(err);
-      console.warn(
-        "[PostgresEngine] Direct PostgreSQL connection failed, operating via Supabase REST SDK:",
-        lastDirectPgError,
+      console.info(
+        `[PostgresEngine] Direct TCP pool unavailable (${lastDirectPgError}); using Supabase REST SDK fallback.`,
       );
       if (pgPool) {
         try {
@@ -90,7 +91,7 @@ export async function getPgDb(): Promise<{
 
   currentMode = "SUPABASE_REST";
   isInitialized = true;
-  console.log(
+  console.info(
     "[PostgresEngine] Operating in Curated 2-Engine Mode (Local SQLite + Supabase Cloud REST SDK).",
   );
   return { mode: currentMode, pool: null };

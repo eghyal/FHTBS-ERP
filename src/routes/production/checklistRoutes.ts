@@ -17,31 +17,47 @@ const SUPERVISOR_ROLES = [
   "QA_QC",
 ];
 
-// Helper to run automated check on missed checklists and 24h escalation
-export function syncMissedAndEscalatedChecklists() {
-  try {
-    // 1. Mark past-due open checklists as MISSED
-    db.prepare(`
-      UPDATE daily_checklists
-      SET status = 'MISSED',
-          updated_at = CURRENT_TIMESTAMP
-      WHERE status IN ('OPEN', 'IN_PROGRESS')
-        AND due_at IS NOT NULL
-        AND datetime(due_at) < datetime('now')
-    `).run();
+let lastChecklistSyncAt = 0;
+const CHECKLIST_SYNC_COOLDOWN_MS = 15_000;
 
-    // 2. Escalate missed checklists that remain unresolved after 24 hours
-    db.prepare(`
-      UPDATE daily_checklists
-      SET escalated_at = CURRENT_TIMESTAMP,
-          updated_at = CURRENT_TIMESTAMP
-      WHERE status = 'MISSED'
-        AND due_at IS NOT NULL
-        AND datetime(due_at) < datetime('now', '-24 hours')
-        AND escalated_at IS NULL
-    `).run();
-  } catch (err) {
-    console.warn("Failed to sync missed/escalated checklists:", err);
+// Helper to run automated check on missed checklists and 24h escalation
+export function syncMissedAndEscalatedChecklists(force = false) {
+  const now = Date.now();
+  if (!force && now - lastChecklistSyncAt < CHECKLIST_SYNC_COOLDOWN_MS) {
+    return;
+  }
+
+  try {
+    const runSyncTx = db.transaction(() => {
+      // 1. Mark past-due open checklists as MISSED
+      db.prepare(`
+        UPDATE daily_checklists
+        SET status = 'MISSED',
+            updated_at = CURRENT_TIMESTAMP
+        WHERE status IN ('OPEN', 'IN_PROGRESS')
+          AND due_at IS NOT NULL
+          AND datetime(due_at) < datetime('now')
+      `).run();
+
+      // 2. Escalate missed checklists that remain unresolved after 24 hours
+      db.prepare(`
+        UPDATE daily_checklists
+        SET escalated_at = CURRENT_TIMESTAMP,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE status = 'MISSED'
+          AND due_at IS NOT NULL
+          AND datetime(due_at) < datetime('now', '-24 hours')
+          AND escalated_at IS NULL
+      `).run();
+    });
+
+    runSyncTx();
+    lastChecklistSyncAt = now;
+  } catch (err: any) {
+    const msg = err?.message || String(err);
+    if (!msg.includes("busy executing a query")) {
+      console.warn("Failed to sync missed/escalated checklists:", msg);
+    }
   }
 }
 

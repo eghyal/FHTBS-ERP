@@ -179,18 +179,13 @@ export const HrHandoverTab: React.FC<HrHandoverTabProps> = React.memo(
         <div className="lg:col-span-5 space-y-4">
           <div className="hris-glass-panel p-5 rounded-[28px] space-y-3.5">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-2xl bg-amber-50 text-amber-700 border border-amber-200/60 flex items-center justify-center">
-                  <Repeat className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-extrabold text-[#121318]">
-                    Transition Bridges
-                  </h3>
-                  <p className="text-[11px] font-medium text-[#8E929F]">
-                    {filteredHandovers.length} active or completed handovers
-                  </p>
-                </div>
+              <div>
+                <h3 className="text-sm font-extrabold text-[#121318]">
+                  Transition Bridges
+                </h3>
+                <p className="text-[11px] font-medium text-[#8E929F]">
+                  {filteredHandovers.length} active or completed handovers
+                </p>
               </div>
 
               <button

@@ -138,6 +138,7 @@ export function runPostTableMigrations(targetDb: any) {
 
   safeExec(targetDb, "ALTER TABLE delivery_notes ADD COLUMN delivery_date TEXT;");
   safeExec(targetDb, "ALTER TABLE delivery_notes ADD COLUMN quotation_id TEXT;");
+  safeExec(targetDb, "ALTER TABLE item_supplier_prices ADD COLUMN created_at DATETIME;");
   safeExec(targetDb, "ALTER TABLE delivery_notes ADD COLUMN vehicle_plate TEXT;");
   safeExec(targetDb, "ALTER TABLE delivery_notes ADD COLUMN driver_name TEXT;");
 

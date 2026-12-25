@@ -102,7 +102,7 @@ const WipMovementRow = React.memo(function WipMovementRow({
           density === "compact" && "py-2"
         )}
       >
-        {new Date(evt.timestamp).toLocaleString("id-ID", {
+        {new Date(evt.timestamp).toLocaleString("en-US", {
           day: "2-digit",
           month: "short",
           hour: "2-digit",
@@ -367,7 +367,7 @@ export function WipMovementTable({ onViewTag, className }: WipMovementTableProps
   return (
     <div className={cn("space-y-4", className)}>
       {/* Filter & Toolbar Controls Card */}
-      <div className="bg-white border border-stone-200/80 rounded-2xl p-4 shadow-2xs space-y-4">
+      <div className="bg-white border border-stone-200 rounded-xl p-4 shadow-2xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-stone-100">
           <div className="flex items-center gap-2.5">
             <h3 className="text-sm font-bold text-stone-900">

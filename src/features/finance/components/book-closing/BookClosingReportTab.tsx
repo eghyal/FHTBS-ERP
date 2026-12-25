@@ -1,5 +1,5 @@
 import React from "react";
-import { ArrowRight, CheckCircle2, Download, Lock } from "lucide-react";
+import { ArrowRight, Download } from "lucide-react";
 import { Badge } from "@/shared/ui/Badge";
 import { Button } from "@/shared/ui/Button";
 import {
@@ -46,24 +46,19 @@ export const BookClosingReportTab: React.FC<BookClosingReportTabProps> = React.m
       <div className="space-y-5">
         {!ws.gates.can_generate_report || reportError ? (
           <div className="bg-white border border-stone-200/80 rounded-2xl p-5 sm:p-6 shadow-2xs space-y-4">
-            <div className="flex items-start gap-3.5">
-              <div className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-200/80 flex items-center justify-center text-rose-600 shrink-0">
-                <Lock className="w-4 h-4" />
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-xs sm:text-sm font-bold text-stone-900">
+                  Financial Reports Locked
+                </h3>
+                <Badge variant="danger" size="sm">
+                  Requirements Pending
+                </Badge>
               </div>
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-xs sm:text-sm font-bold text-stone-900">
-                    Financial Reports Locked
-                  </h3>
-                  <Badge variant="danger" size="sm">
-                    Requirements Pending
-                  </Badge>
-                </div>
-                <p className="text-xs text-stone-600">
-                  {reportError ||
-                    "Complete all checklist verifications and balance the Trial Balance within the 15–24 closing window."}
-                </p>
-              </div>
+              <p className="text-xs text-stone-600">
+                {reportError ||
+                  "Complete all checklist verifications and balance the Trial Balance within the 15–24 closing window."}
+              </p>
             </div>
 
             {ws.gates.blocking_reasons.length > 0 && (
@@ -106,32 +101,27 @@ export const BookClosingReportTab: React.FC<BookClosingReportTabProps> = React.m
           <div className="space-y-5">
             {/* Report Action Header */}
             <div className="bg-white border border-stone-200/80 rounded-2xl p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200/80 flex items-center justify-center text-emerald-700 shrink-0">
-                  <CheckCircle2 className="w-4 h-4" />
-                </div>
-                <div className="space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs sm:text-sm font-bold text-stone-900">
-                      {reportData.is_sealed_snapshot
-                        ? `Sealed Report (${reportData.snapshot_id})`
-                        : `Closing Financial Statements (${periodKey})`}
-                    </span>
-                    {reportData.is_sealed_snapshot ? (
-                      <Badge variant="success" size="sm" dot>
-                        Snapshot v{reportData.version}
-                      </Badge>
-                    ) : (
-                      <Badge variant="info" size="sm" dot>
-                        Verified Live
-                      </Badge>
-                    )}
-                  </div>
-                  <div className="text-xs text-stone-500">
+              <div className="space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs sm:text-sm font-bold text-stone-900">
                     {reportData.is_sealed_snapshot
-                      ? `Sealed by @${reportData.sealed_by} on ${new Date(reportData.sealed_at).toLocaleString("en-US")}`
-                      : "100% checklist verified & trial balance reconciled."}
-                  </div>
+                      ? `Sealed Report (${reportData.snapshot_id})`
+                      : `Closing Financial Statements (${periodKey})`}
+                  </span>
+                  {reportData.is_sealed_snapshot ? (
+                    <Badge variant="success" size="sm" dot>
+                      Snapshot v{reportData.version}
+                    </Badge>
+                  ) : (
+                    <Badge variant="info" size="sm" dot>
+                      Verified Live
+                    </Badge>
+                  )}
+                </div>
+                <div className="text-xs text-stone-500">
+                  {reportData.is_sealed_snapshot
+                    ? `Sealed by @${reportData.sealed_by} on ${new Date(reportData.sealed_at).toLocaleString("en-US")}`
+                    : "100% checklist verified & trial balance reconciled."}
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">

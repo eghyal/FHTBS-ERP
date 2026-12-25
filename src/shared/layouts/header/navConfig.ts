@@ -131,13 +131,8 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         action: Action.VIEW_PRODUCTION,
       },
       {
-        name: "Shop Floor Execution",
+        name: "Shop Floor",
         path: "/production",
-        action: Action.VIEW_PRODUCTION,
-      },
-      {
-        name: "Floor Terminal",
-        path: "/shopfloor",
         action: Action.VIEW_PRODUCTION,
       },
     ],

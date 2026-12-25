@@ -6,7 +6,6 @@ import { Select } from "@/shared/ui/Select";
 import { Textarea } from "@/shared/ui/Textarea";
 import { useToast } from "@/shared/contexts/ToastContext";
 import { apiFetch } from "@/utils/api";
-import { ClipboardCheck, Calendar, Clock, AlertTriangle, Layers } from "lucide-react";
 
 interface CreateChecklistModalProps {
   isOpen: boolean;
@@ -67,7 +66,6 @@ export const CreateChecklistModal: React.FC<CreateChecklistModalProps> = ({
     setTargetDate(new Date().toISOString().slice(0, 10));
     setDueTime("17:00");
 
-    // Load available projects
     apiFetch("/api/production/terminal/projects", {}, user?.username)
       .then((res) => {
         if (res.ok && res.data) {
@@ -78,7 +76,6 @@ export const CreateChecklistModal: React.FC<CreateChecklistModalProps> = ({
       .catch(() => {});
   }, [isOpen, defaultProjectId, defaultStationId, defaultWotId, defaultProcessId, user?.username]);
 
-  // Load stations & WOTs if project selected
   useEffect(() => {
     if (!projectId) {
       setStationsList([]);
@@ -108,7 +105,7 @@ export const CreateChecklistModal: React.FC<CreateChecklistModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
-      showToast("Judul checklist wajib diisi", "error");
+      showToast("Checklist title is required", "error");
       return;
     }
 
@@ -140,19 +137,19 @@ export const CreateChecklistModal: React.FC<CreateChecklistModalProps> = ({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         },
-        user?.username
+        user?.username,
       );
 
       if (res.ok && res.data?.ok) {
-        showToast("Checklist SPV berhasil dibuat", "success");
+        showToast("SPV checklist created successfully", "success");
         onSuccess();
         onClose();
       } else {
-        showToast(res.data?.error || "Gagal membuat checklist", "error");
+        showToast(res.data?.error || "Failed to create checklist", "error");
       }
     } catch (err: any) {
       console.error(err);
-      showToast(err.message || "Gagal membuat checklist", "error");
+      showToast(err.message || "Failed to create checklist", "error");
     } finally {
       setIsSubmitting(false);
     }
@@ -162,225 +159,166 @@ export const CreateChecklistModal: React.FC<CreateChecklistModalProps> = ({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={
-        <div className="flex items-center gap-2 text-slate-900 font-semibold text-lg">
-          <div className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-200 flex items-center justify-center text-indigo-600">
-            <ClipboardCheck className="w-5 h-5" />
-          </div>
-          <span>Buat Panduan & Checklist Harian SPV</span>
-        </div>
-      }
+      title="Create SPV Daily Checklist"
       size="lg"
     >
-      <form onSubmit={handleSubmit} className="space-y-4 text-sm text-slate-700">
-        <div>
-          <label className="block text-xs font-semibold text-slate-700 mb-1">
-            Judul Instruksi / Checklist <span className="text-rose-500">*</span>
-          </label>
-          <Input
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Contoh: Kalibrasi mesin bending, verifikasi toleransi lubang 0.2mm"
-            required
-            autoFocus
-          />
-        </div>
+      <form onSubmit={handleSubmit} className="space-y-4 text-sm text-stone-700">
+        <Input
+          label="Instruction / Checklist Title *"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="e.g., Calibrate bending press, verify 0.2 mm hole tolerance"
+          required
+          autoFocus
+        />
 
-        <div>
-          <label className="block text-xs font-semibold text-slate-700 mb-1">
-            Detail Deskripsi & Prosedur Pengecekan
-          </label>
-          <Textarea
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Jelaskan langkah pengecekan spesifik, APD yang wajib dipakai, atau kriteria lolos/gagal..."
-            rows={3}
-          />
-        </div>
+        <Textarea
+          label="Check Procedure & Acceptance Criteria"
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder="Specify verification steps, required PPE, or pass/fail measurement criteria..."
+          rows={3}
+        />
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Prioritas
-            </label>
-            <Select
-              value={priority}
-              onChange={(e) => setPriority(e.target.value as any)}
-            >
-              <option value="LOW">Low (Rendah)</option>
-              <option value="NORMAL">Normal</option>
-              <option value="HIGH">High (Tinggi)</option>
-              <option value="URGENT">Urgent (Kritis / Safety)</option>
-            </Select>
-          </div>
+          <Select
+            label="Priority"
+            value={priority}
+            onChange={(e) => setPriority(e.target.value as any)}
+          >
+            <option value="LOW">Low</option>
+            <option value="NORMAL">Normal</option>
+            <option value="HIGH">High</option>
+            <option value="URGENT">Urgent (Safety / Critical)</option>
+          </Select>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Scope Tingkat
-            </label>
-            <Select
-              value={scope}
-              onChange={(e) => setScope(e.target.value as any)}
-            >
-              <option value="PROCESS">Process Step (Spesifik)</option>
-              <option value="STATION">Station (Area Kerja)</option>
-              <option value="WOT">WOT (Lot / Batch)</option>
-              <option value="PROJECT">Project (Umum)</option>
-            </Select>
-          </div>
+          <Select
+            label="Scope Level"
+            value={scope}
+            onChange={(e) => setScope(e.target.value as any)}
+          >
+            <option value="PROCESS">Process Step (Specific)</option>
+            <option value="STATION">Station (Work Area)</option>
+            <option value="WOT">WOT (Lot / Batch)</option>
+            <option value="PROJECT">Project (General)</option>
+          </Select>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Frekuensi
-            </label>
-            <Select
-              value={frequency}
-              onChange={(e) => setFrequency(e.target.value)}
-            >
-              <option value="DAILY">Daily (Harian)</option>
-              <option value="SHIFT">Per Shift</option>
-              <option value="ONCE">Once (Sekali Pakai)</option>
-            </Select>
-          </div>
+          <Select
+            label="Frequency"
+            value={frequency}
+            onChange={(e) => setFrequency(e.target.value)}
+          >
+            <option value="DAILY">Daily</option>
+            <option value="SHIFT">Per Shift</option>
+            <option value="ONCE">Once</option>
+          </Select>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Proyek Terkait
-            </label>
-            <Select
-              value={projectId}
-              onChange={(e) => setProjectId(e.target.value)}
-            >
-              <option value="">-- Semua Proyek / General Factory --</option>
-              {projectsList.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({p.spk_number || p.id})
-                </option>
-              ))}
-            </Select>
-          </div>
+          <Select
+            label="Related Project"
+            value={projectId}
+            onChange={(e) => setProjectId(e.target.value)}
+          >
+            <option value="">All Projects / General Plant</option>
+            {projectsList.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} ({p.spk_number || p.id})
+              </option>
+            ))}
+          </Select>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Stasiun / Area Kerja
-            </label>
-            <Select
-              value={stationId}
-              onChange={(e) => setStationId(e.target.value)}
-            >
-              <option value="">-- Seluruh Stasiun --</option>
-              {stationsList.map((st) => (
-                <option key={st.id} value={st.id}>
-                  {st.station_name || st.name} ({st.station_code || "STN"})
-                </option>
-              ))}
-            </Select>
-          </div>
+          <Select
+            label="Station / Work Center"
+            value={stationId}
+            onChange={(e) => setStationId(e.target.value)}
+          >
+            <option value="">All Stations</option>
+            {stationsList.map((st) => (
+              <option key={st.id} value={st.id}>
+                {st.station_name || st.name} ({st.station_code || "STN"})
+              </option>
+            ))}
+          </Select>
         </div>
 
         {projectId && (
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              WOT / Lot Terkait (Opsional)
-            </label>
-            <Select
-              value={wotId}
-              onChange={(e) => setWotId(e.target.value)}
-            >
-              <option value="">-- Tidak Terikat WOT Tertentu --</option>
-              {wotsList.map((w) => (
-                <option key={w.id} value={w.id}>
-                  Lot #{w.lot_number} ({w.status}) - Qty: {w.qty || 1}
-                </option>
-              ))}
-            </Select>
-          </div>
+          <Select
+            label="Related WOT / Sub-Lot (Optional)"
+            value={wotId}
+            onChange={(e) => setWotId(e.target.value)}
+          >
+            <option value="">Not bound to a specific WOT</option>
+            {wotsList.map((w) => (
+              <option key={w.id} value={w.id}>
+                Lot #{w.lot_number} ({w.status}) - Qty: {w.qty || 1}
+              </option>
+            ))}
+          </Select>
         )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Target Role Penerima
-            </label>
-            <Select
-              value={assignedRole}
-              onChange={(e) => setAssignedRole(e.target.value)}
-            >
-              <option value="ALL">Semua Operator / Personel Terkait</option>
-              <option value="OPERATOR">Operator Lantai Produksi</option>
-              <option value="SUPERVISOR">Supervisor / Team Leader</option>
-              <option value="QC">Quality Control (QC / QA)</option>
-              <option value="MAINTENANCE">Maintenance & Tooling</option>
-            </Select>
-          </div>
+          <Select
+            label="Target Assignee Role"
+            value={assignedRole}
+            onChange={(e) => setAssignedRole(e.target.value)}
+          >
+            <option value="ALL">All Operators / Floor Staff</option>
+            <option value="OPERATOR">Floor Operator</option>
+            <option value="SUPERVISOR">Supervisor / Team Lead</option>
+            <option value="QC">Quality Control (QC / QA)</option>
+            <option value="MAINTENANCE">Maintenance &amp; Tooling</option>
+          </Select>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Spesifik Petugas (Opsional)
-            </label>
-            <Input
-              value={assignedTo}
-              onChange={(e) => setAssignedTo(e.target.value)}
-              placeholder="Username operator/lead khusus (jika ada)"
-            />
-          </div>
+          <Input
+            label="Specific Assignee (Optional)"
+            value={assignedTo}
+            onChange={(e) => setAssignedTo(e.target.value)}
+            placeholder="Specific operator or lead username"
+          />
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Tanggal Target
-            </label>
-            <Input
-              type="date"
-              value={targetDate}
-              onChange={(e) => setTargetDate(e.target.value)}
-            />
-          </div>
+          <Input
+            label="Target Date"
+            type="date"
+            value={targetDate}
+            onChange={(e) => setTargetDate(e.target.value)}
+          />
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Batas Waktu (Due Time)
-            </label>
-            <Input
-              type="time"
-              value={dueTime}
-              onChange={(e) => setDueTime(e.target.value)}
-            />
-          </div>
+          <Input
+            label="Due Time"
+            type="time"
+            value={dueTime}
+            onChange={(e) => setDueTime(e.target.value)}
+          />
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Shift
-            </label>
-            <Select
-              value={shift}
-              onChange={(e) => setShift(e.target.value)}
-            >
-              <option value="SHIFT_1">Shift 1 (Pagi 08:00 - 16:00)</option>
-              <option value="SHIFT_2">Shift 2 (Sore 16:00 - 00:00)</option>
-              <option value="SHIFT_3">Shift 3 (Malam 00:00 - 08:00)</option>
-            </Select>
-          </div>
+          <Select
+            label="Shift"
+            value={shift}
+            onChange={(e) => setShift(e.target.value)}
+          >
+            <option value="SHIFT_1">Shift 1 (08:00 - 16:00)</option>
+            <option value="SHIFT_2">Shift 2 (16:00 - 00:00)</option>
+            <option value="SHIFT_3">Shift 3 (00:00 - 08:00)</option>
+          </Select>
         </div>
 
-        <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2">
+        <div className="pt-3 border-t border-stone-200 flex items-center justify-end gap-2">
           <Button
             type="button"
-            variant="outline"
+            variant="secondary"
             onClick={onClose}
             disabled={isSubmitting}
           >
-            Batal
+            Cancel
           </Button>
           <Button
             type="submit"
-            className="bg-indigo-600 hover:bg-indigo-700 text-white"
-            disabled={isSubmitting}
+            variant="primary"
+            isLoading={isSubmitting}
           >
-            {isSubmitting ? "Menyimpan..." : "Buat Checklist"}
+            {isSubmitting ? "Saving..." : "Create Checklist"}
           </Button>
         </div>
       </form>

@@ -1,13 +1,9 @@
 import React, { memo } from "react";
 import {
-  ShieldCheck,
   Printer,
   Award,
   TrendingUp,
   Lock,
-  CheckCircle2,
-  AlertOctagon,
-  Coins,
 } from "lucide-react";
 import { Button } from "@/shared/ui/Button";
 import { Badge } from "@/shared/ui/Badge";
@@ -23,78 +19,51 @@ export const ProcessQcTopKpiStrip = memo(function ProcessQcTopKpiStrip({
 }: ProcessQcTopKpiStripProps) {
   return (
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-      <div className="bg-white border border-stone-200/80 rounded-2xl px-4 py-3 shadow-2xs flex items-center justify-between gap-3">
-        <div>
-          <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 block">
-            First Pass Yield (FPY)
-          </span>
-          <span className="font-mono tabular-nums text-lg font-black text-emerald-700 mt-0.5 block">
-            {summary.overall_fpy_pct}%
-          </span>
-        </div>
-        <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-emerald-600 shrink-0">
-          <ShieldCheck className="w-4 h-4" />
-        </div>
+      <div className="bg-white border border-stone-200/80 rounded-2xl px-4 py-3 shadow-2xs">
+        <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 block">
+          First Pass Yield (FPY)
+        </span>
+        <span className="font-mono tabular-nums text-lg font-black text-emerald-700 mt-0.5 block">
+          {summary.overall_fpy_pct}%
+        </span>
       </div>
 
-      <div className="bg-white border border-stone-200/80 rounded-2xl px-4 py-3 shadow-2xs flex items-center justify-between gap-3">
-        <div>
-          <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 block">
-            FAI Steps Approved
+      <div className="bg-white border border-stone-200/80 rounded-2xl px-4 py-3 shadow-2xs">
+        <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 block">
+          FAI Steps Approved
+        </span>
+        <span className="font-mono tabular-nums text-lg font-black text-stone-900 mt-0.5 block">
+          {summary.fai_approved_bop_count}{" "}
+          <span className="text-xs font-semibold text-stone-400">
+            / {summary.total_bop_steps_count} Steps
           </span>
-          <span className="font-mono tabular-nums text-lg font-black text-stone-900 mt-0.5 block">
-            {summary.fai_approved_bop_count}{" "}
-            <span className="text-xs font-semibold text-stone-400">
-              / {summary.total_bop_steps_count} Steps
-            </span>
-          </span>
-        </div>
-        <div className="w-9 h-9 rounded-xl bg-stone-100 border border-stone-200/70 flex items-center justify-center text-stone-700 shrink-0">
-          <CheckCircle2 className="w-4 h-4" />
-        </div>
+        </span>
       </div>
 
-      <div className="bg-white border border-stone-200/80 rounded-2xl px-4 py-3 shadow-2xs flex items-center justify-between gap-3">
-        <div>
-          <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 block">
-            Active Open NCR
-          </span>
-          <span
-            className={cn(
-              "font-mono tabular-nums text-lg font-black mt-0.5 block",
-              summary.open_ncr_count > 0 ? "text-rose-600" : "text-emerald-700"
-            )}
-          >
-            {summary.open_ncr_count}{" "}
-            <span className="text-xs font-semibold text-stone-400">
-              / {summary.total_ncr_count} Total
-            </span>
-          </span>
-        </div>
-        <div
+      <div className="bg-white border border-stone-200/80 rounded-2xl px-4 py-3 shadow-2xs">
+        <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 block">
+          Active Open NCR
+        </span>
+        <span
           className={cn(
-            "w-9 h-9 rounded-xl border flex items-center justify-center shrink-0",
-            summary.open_ncr_count > 0
-              ? "bg-rose-50 border-rose-200/70 text-rose-600"
-              : "bg-stone-100 border-stone-200/70 text-stone-500"
+            "font-mono tabular-nums text-lg font-black mt-0.5 block",
+            summary.open_ncr_count > 0 ? "text-rose-600" : "text-emerald-700"
           )}
         >
-          <AlertOctagon className="w-4 h-4" />
-        </div>
+          {summary.open_ncr_count}{" "}
+          <span className="text-xs font-semibold text-stone-400">
+            / {summary.total_ncr_count} Total
+          </span>
+        </span>
       </div>
 
-      <div className="bg-white border border-stone-200/80 rounded-2xl px-4 py-3 shadow-2xs flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 block">
-            Est. Cost of Poor Quality
-          </span>
-          <span className="font-mono tabular-nums text-base font-black text-amber-700 mt-0.5 block truncate">
-            {formatIDR(summary.total_copq)}
-          </span>
-        </div>
-        <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200/70 flex items-center justify-center text-amber-600 shrink-0">
-          <Coins className="w-4 h-4" />
-        </div>
+      <div className="bg-white border border-stone-200/80 rounded-2xl px-4 py-3 shadow-2xs min-w-0">
+        <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 block">
+          Est. Cost of Poor Quality
+        </span>
+        <span className="font-mono tabular-nums text-base font-black text-amber-700 mt-0.5 block truncate">
+          {formatIDR(summary.total_copq)}
+        </span>
       </div>
     </div>
   );

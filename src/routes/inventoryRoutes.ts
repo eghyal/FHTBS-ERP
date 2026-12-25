@@ -1332,7 +1332,7 @@ import { stockOpnameRouter } from "./warehouse/stockOpnameRoutes.ts";
                COALESCE(inv.max_stock, i.max_stock, 0) as max_stock,
                COALESCE((SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1), 0) as ssot_unit_price,
                CASE WHEN EXISTS (SELECT 1 FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) THEN 0 ELSE 1 END as is_rfq,
-               (SELECT MAX(COALESCE(isp.updated_at, isp.created_at)) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) as price_as_of,
+               (SELECT MAX(isp.updated_at) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) as price_as_of,
                (SELECT COUNT(*) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) as supplier_quotes_count
         FROM items i
         LEFT JOIN inventory inv ON i.id = inv.item_id
@@ -1368,7 +1368,7 @@ import { stockOpnameRouter } from "./warehouse/stockOpnameRoutes.ts";
                COALESCE(inv.max_stock, i.max_stock, 0) as max_stock,
                COALESCE((SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1), 0) as ssot_unit_price,
                CASE WHEN EXISTS (SELECT 1 FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) THEN 0 ELSE 1 END as is_rfq,
-               (SELECT MAX(COALESCE(isp.updated_at, isp.created_at)) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) as price_as_of,
+               (SELECT MAX(isp.updated_at) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) as price_as_of,
                (SELECT COUNT(*) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) as supplier_quotes_count,
                (SELECT COUNT(DISTINCT pb.project_id) FROM boms pb WHERE pb.item_id = i.id) as bom_projects_count
         FROM items i

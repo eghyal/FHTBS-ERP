@@ -36,7 +36,6 @@ import {
   Lock,
   PieChart,
   BookOpen,
-  FileSpreadsheet,
   CheckCircle2,
   AlertTriangle,
   Cloud,
@@ -322,18 +321,13 @@ export default function Finance() {
 
       {/* PROJECT COGS VALUATION */}
       <div className="bg-white border border-stone-200 rounded-2xl p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-stone-100 border border-stone-200 flex items-center justify-center text-stone-700 shrink-0">
-            <Calculator className="w-4 h-4" />
-          </div>
-          <div>
-            <h3 className="text-xs font-bold text-stone-900 uppercase tracking-wider">
-              Project COGS Valuation
-            </h3>
-            <p className="text-xs text-stone-500">
-              Inspect BOM material, direct labor, and overhead cost breakdown per project.
-            </p>
-          </div>
+        <div>
+          <h3 className="text-xs font-bold text-stone-900 uppercase tracking-wider">
+            Project COGS Valuation
+          </h3>
+          <p className="text-xs text-stone-500">
+            Inspect BOM material, direct labor, and overhead cost breakdown per project.
+          </p>
         </div>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
@@ -380,18 +374,13 @@ export default function Finance() {
           className="lg:col-span-2 bg-white border border-stone-200 rounded-2xl p-6 shadow-xs"
         >
           <div className="flex justify-between items-center mb-6">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-stone-50 flex items-center justify-center border border-stone-200">
-                <BarChart4 className="w-5 h-5 text-stone-700" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold uppercase tracking-widest text-stone-900">
-                  {t("Financial Performance")}
-                </h3>
-                <p className="text-xs font-semibold text-stone-500">
-                  {t("Revenue vs COGS (Trailing)")}
-                </p>
-              </div>
+            <div>
+              <h3 className="text-sm font-bold uppercase tracking-widest text-stone-900">
+                {t("Financial Performance")}
+              </h3>
+              <p className="text-xs font-semibold text-stone-500">
+                {t("Revenue vs COGS (Trailing)")}
+              </p>
             </div>
           </div>
           <div className="h-[300px] w-full">
@@ -408,26 +397,16 @@ export default function Finance() {
           className="flex flex-col gap-5"
         >
           <div className="bg-stone-50 border border-stone-200 rounded-2xl p-6 shadow-xs space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className={cn(
-                  "w-10 h-10 rounded-xl flex items-center justify-center border shadow-xs",
-                  isTutupBukuWindow ? "bg-emerald-50 border-emerald-200 text-emerald-700" : "bg-amber-50 border-amber-200 text-amber-700"
-                )}>
-                  {isTutupBukuWindow ? <Download className="w-5 h-5" /> : <Lock className="w-5 h-5" />}
-                </div>
-                <div>
-                  <h4 className="text-sm font-bold text-stone-900">
-                    Export Ledger (CSV)
-                  </h4>
-                  <span className={cn(
-                    "text-[9px] font-black uppercase tracking-widest px-2 py-0.5 rounded-md inline-block mt-0.5",
-                    isTutupBukuWindow ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
-                  )}>
-                    {isTutupBukuWindow ? "CLOSING WINDOW ACTIVE (15th–24th)" : "CLOSING LOCKED (15th–24th)"}
-                  </span>
-                </div>
-              </div>
+            <div>
+              <h4 className="text-sm font-bold text-stone-900">
+                Export Ledger (CSV)
+              </h4>
+              <span className={cn(
+                "text-[9px] font-black uppercase tracking-widest px-2 py-0.5 rounded-md inline-block mt-1",
+                isTutupBukuWindow ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
+              )}>
+                {isTutupBukuWindow ? "CLOSING WINDOW ACTIVE (15th–24th)" : "CLOSING LOCKED (15th–24th)"}
+              </span>
             </div>
 
             <p className="text-xs text-stone-500 font-medium leading-relaxed">
@@ -588,18 +567,13 @@ export default function Finance() {
         className="bg-white border border-stone-200 rounded-2xl p-6 md:p-8 shadow-xs space-y-6"
       >
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-stone-100 pb-5">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shadow-xs">
-              <FileSpreadsheet className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-base font-black text-stone-900 uppercase tracking-wide">
-                Executive Story Table & Performance Narrative
-              </h3>
-              <p className="text-xs font-semibold text-stone-500">
-                Monthly cash flow summary, profitability margins, and cost efficiency analysis
-              </p>
-            </div>
+          <div>
+            <h3 className="text-base font-black text-stone-900 uppercase tracking-wide">
+              Executive Story Table & Performance Narrative
+            </h3>
+            <p className="text-xs font-semibold text-stone-500">
+              Monthly cash flow summary, profitability margins, and cost efficiency analysis
+            </p>
           </div>
 
           <Button

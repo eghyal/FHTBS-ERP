@@ -106,7 +106,7 @@ export const BopRoutingPreviewModal: React.FC<BopRoutingPreviewModalProps> = ({
     year: "numeric",
   });
 
-  const verificationUrl = `${window.location.origin}/production/project/${project.id}`;
+  const verificationUrl = `${window.location.origin}/production/execution?project=${encodeURIComponent(project.id)}&surface=DOCUMENT`;
 
   return (
     <Modal

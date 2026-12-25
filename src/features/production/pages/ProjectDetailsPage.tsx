@@ -17,8 +17,6 @@ import {
   QrCode,
   Activity,
   Radio,
-  MessageSquare,
-  AlertOctagon,
   Calculator,
   ChevronDown,
   ChevronUp,
@@ -373,23 +371,18 @@ export default function ProjectDetails() {
       {/* Active NDP Lockdown Banner */}
       {activeNdps.length > 0 && (
         <div className="bg-rose-50 border-2 border-rose-300 p-4 rounded-2xl flex items-start justify-between gap-4 shadow-xs">
-          <div className="flex items-start gap-3">
-            <div className="w-9 h-9 rounded-xl bg-rose-100 border border-rose-300 text-rose-700 flex items-center justify-center shrink-0 mt-0.5">
-              <AlertOctagon className="w-5 h-5" />
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-black text-rose-900 uppercase tracking-wider">
+                ASSET LOCKDOWN ACTIVE ({activeNdps.length} NDP)
+              </span>
+              <span className="text-[10px] bg-rose-200 text-rose-900 font-extrabold px-2 py-0.5 rounded-full">
+                CRITICAL PATH AT RISK
+              </span>
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-black text-rose-900 uppercase tracking-wider">
-                  ASSET LOCKDOWN ACTIVE ({activeNdps.length} NDP)
-                </span>
-                <span className="text-[10px] bg-rose-200 text-rose-900 font-extrabold px-2 py-0.5 rounded-full">
-                  CRITICAL PATH AT RISK
-                </span>
-              </div>
-              <p className="text-xs text-rose-800 font-medium mt-0.5">
-                {activeNdps.map(n => `${n.ndp_code}: ${n.machine_name || n.affected_machine_id} (${n.description})`).join(" • ")}
-              </p>
-            </div>
+            <p className="text-xs text-rose-800 font-medium mt-0.5">
+              {activeNdps.map(n => `${n.ndp_code}: ${n.machine_name || n.affected_machine_id} (${n.description})`).join(" • ")}
+            </p>
           </div>
         </div>
       )}
@@ -397,13 +390,8 @@ export default function ProjectDetails() {
       {/* Active Floor Requests Alert */}
       {activeFloorRequests.length > 0 && (
         <div className="bg-amber-50 border border-amber-200 p-3.5 rounded-2xl flex items-center justify-between gap-4 shadow-2xs">
-          <div className="flex items-center gap-3">
-            <div className="w-7 h-7 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
-              <MessageSquare className="w-4 h-4" />
-            </div>
-            <div className="text-xs text-amber-900 font-medium">
-              <strong className="font-bold">{activeFloorRequests.length} Active Floor Request(s)</strong> awaiting fulfillment from shop floor.
-            </div>
+          <div className="text-xs text-amber-900 font-medium">
+            <strong className="font-bold">{activeFloorRequests.length} Active Floor Request(s)</strong> awaiting fulfillment from shop floor.
           </div>
         </div>
       )}
@@ -443,25 +431,7 @@ export default function ProjectDetails() {
                   </span>
                 </div>
               ) : (
-                <div className="flex flex-col md:flex-row items-start md:items-center gap-4">
-                  <div
-                    className={cn(
-                      "w-12 h-12 rounded-xl flex items-center justify-center shrink-0 border",
-                      materialFlowMetrics.isOverdue
-                        ? "bg-rose-50 border-rose-200 text-rose-700"
-                        : materialFlowMetrics.isTight
-                        ? "bg-amber-50 border-amber-200 text-amber-700"
-                        : "bg-emerald-50 border-emerald-200 text-emerald-700"
-                    )}
-                  >
-                    {materialFlowMetrics.isOverdue ? (
-                      <AlertTriangle className="w-6 h-6" />
-                    ) : (
-                      <Clock className="w-6 h-6" />
-                    )}
-                  </div>
-
-                  <div className="flex-1 space-y-1">
+                <div className="flex-1 space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-bold text-stone-900">
                         Est. Finish:{" "}
@@ -503,8 +473,7 @@ export default function ProjectDetails() {
                       )}
                     </div>
                   </div>
-                </div>
-              )}
+                )}
             </div>
           )}
 

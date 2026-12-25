@@ -320,6 +320,7 @@ export function runInventoryAndScmMigrations(db: any) {
         item_id TEXT NOT NULL,
         supplier_id TEXT NOT NULL,
         unit_price REAL NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (item_id, supplier_id),
         FOREIGN KEY (item_id) REFERENCES items(id),
@@ -481,6 +482,7 @@ export function runInventoryAndScmMigrations(db: any) {
     safeExec(db, "ALTER TABLE item_supplier_prices ADD COLUMN is_preferred INTEGER DEFAULT 0;");
     safeExec(db, "ALTER TABLE item_supplier_prices ADD COLUMN order_multiple REAL DEFAULT 1;");
     safeExec(db, "ALTER TABLE item_supplier_prices ADD COLUMN lot_sizing_policy TEXT;");
+    safeExec(db, "ALTER TABLE item_supplier_prices ADD COLUMN created_at DATETIME;");
     safeExec(db, "ALTER TABLE procurement_plan_waves ADD COLUMN feasible_order_date TEXT;");
     safeExec(db, "ALTER TABLE procurement_plan_waves ADD COLUMN feasible_arrival_date TEXT;");
     safeExec(db, "ALTER TABLE procurement_plan_waves ADD COLUMN bottleneck_delay_days INTEGER DEFAULT 0;");

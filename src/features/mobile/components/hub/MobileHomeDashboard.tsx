@@ -7,7 +7,6 @@ import {
   MessageSquare,
   Monitor,
   RefreshCw,
-  ShieldCheck,
   UserCheck,
   Zap,
 } from "lucide-react";
@@ -141,17 +140,14 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = React.mem
                       : "border-stone-200/80",
               )}
             >
-              <div className="flex items-center justify-between gap-2 w-full mb-2">
-                <div className="w-8 h-8 rounded-xl bg-stone-50 border border-stone-200/60 flex items-center justify-center shrink-0">
-                  {card.icon}
-                </div>
-                <ChevronRight className="w-4 h-4 text-stone-300" />
-              </div>
-              <div className="w-full">
+              <div className="flex items-center justify-between gap-2 w-full mb-1.5">
                 <div className="text-[11px] font-semibold text-stone-500 truncate">
                   {card.label}
                 </div>
-                <div className="text-base font-bold font-mono tabular-nums text-stone-900 tracking-tight mt-0.5 truncate">
+                <ChevronRight className="w-4 h-4 text-stone-300 shrink-0" />
+              </div>
+              <div className="w-full">
+                <div className="text-base font-bold font-mono tabular-nums text-stone-900 tracking-tight truncate">
                   {isLoading ? "..." : card.value}
                 </div>
                 <div className="text-[10px] text-stone-400 mt-0.5 truncate">
@@ -167,18 +163,13 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = React.mem
       {isManager && totalPendingApprovalsCount > 0 && (
         <div className="bg-white border border-amber-200/90 rounded-3xl p-4 shadow-2xs space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-amber-50 border border-amber-200/80 flex items-center justify-center text-amber-600">
-                <ShieldCheck className="w-4 h-4" />
-              </div>
-              <div>
-                <h2 className="text-xs font-bold text-stone-900">
-                  Pending Approvals
-                </h2>
-                <p className="text-[11px] text-stone-500">
-                  Tap to authorize with Daily PIN
-                </p>
-              </div>
+            <div>
+              <h2 className="text-xs font-bold text-stone-900">
+                Pending Approvals
+              </h2>
+              <p className="text-[11px] text-stone-500">
+                Tap to authorize with Daily PIN
+              </p>
             </div>
             <button
               type="button"

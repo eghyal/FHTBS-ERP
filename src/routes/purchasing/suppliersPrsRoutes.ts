@@ -1606,7 +1606,7 @@ export function registerSuppliersPrsRoutes(purchasingRouter: Router) {
             0
           ) as unit_price,
           CASE WHEN EXISTS (SELECT 1 FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) THEN 0 ELSE 1 END as is_rfq,
-          (SELECT MAX(COALESCE(isp.updated_at, isp.created_at)) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) as price_as_of,
+          (SELECT MAX(isp.updated_at) FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) as price_as_of,
           pr.created_at,
           COALESCE(pri.feasible_delivery_date, pri.expected_delivery_date) as expected_delivery_date,
           pri.feasible_delivery_date,

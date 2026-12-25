@@ -22,7 +22,7 @@ export interface SectionCardProps extends Omit<React.HTMLAttributes<HTMLElement>
 export const SectionCard = memo(function SectionCard({
   title,
   subtitle,
-  icon,
+  icon: _icon,
   badge,
   actions,
   footer,
@@ -34,7 +34,7 @@ export const SectionCard = memo(function SectionCard({
   children,
   ...props
 }: SectionCardProps) {
-  const hasHeader = Boolean(title || subtitle || icon || badge || actions);
+  const hasHeader = Boolean(title || subtitle || badge || actions);
 
   return (
     <section
@@ -53,11 +53,6 @@ export const SectionCard = memo(function SectionCard({
           )}
         >
           <div className="flex items-start gap-2.5 min-w-0">
-            {icon && (
-              <div className="w-8 h-8 rounded-xl bg-stone-100 dark:bg-stone-800 border border-stone-200/80 dark:border-stone-700 flex items-center justify-center text-stone-700 dark:text-stone-300 shrink-0 [&>svg]:w-4 [&>svg]:h-4">
-                {icon}
-              </div>
-            )}
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2 min-w-0">
                 {title && (

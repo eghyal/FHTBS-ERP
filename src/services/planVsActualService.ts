@@ -53,6 +53,15 @@ export interface PlanVsActualStep {
   deviation_reason: string | null;
 }
 
+export interface PlanVsActualSeriesPoint {
+  date: string;
+  label: string;
+  planned_pct: number;
+  actual_pct: number | null;
+  daily_logs_count: number;
+  milestone_label?: string | null;
+}
+
 export interface PlanVsActualComparisonResult {
   ok: boolean;
   project: {
@@ -67,6 +76,7 @@ export interface PlanVsActualComparisonResult {
     lot_size: number;
   };
   steps: PlanVsActualStep[];
+  progress_series: PlanVsActualSeriesPoint[];
   kpi: {
     total_steps: number;
     completed_steps: number;
@@ -110,8 +120,8 @@ export function computePlanVsActual(projectId: string): PlanVsActualComparisonRe
         b.step_sequence,
         b.process_name,
         b.station_id,
-        s.station_name,
-        s.station_code,
+        COALESCE(ps.station_name, s.station_name) AS station_name,
+        COALESCE(ps.station_code, s.station_code) AS station_code,
         b.assigned_machine_id,
         i.item_code AS machine_code,
         i.name AS machine_name,
@@ -124,6 +134,7 @@ export function computePlanVsActual(projectId: string): PlanVsActualComparisonRe
         b.actual_start_date,
         b.actual_end_date
       FROM bill_of_processes b
+      LEFT JOIN project_stations ps ON b.station_id = ps.id
       LEFT JOIN stations s ON b.station_id = s.id
       LEFT JOIN items i ON b.assigned_machine_id = i.id
       WHERE b.project_id = ?
@@ -144,7 +155,11 @@ export function computePlanVsActual(projectId: string): PlanVsActualComparisonRe
         dr.activity,
         dr.issue,
         dr.has_issue,
+        dr.blocker_flag,
         dr.station_id,
+        dr.process_step_id,
+        dr.progress_pct,
+        COALESCE(dr.scope, 'WOT') AS scope,
         dr.reported_by,
         dr.created_at,
         w.current_process_id,
@@ -161,7 +176,15 @@ export function computePlanVsActual(projectId: string): PlanVsActualComparisonRe
   const activeNdps = db
     .prepare(
       `
-      SELECT id, ndp_number, bop_id, affected_machine_id, type, severity, description, status
+      SELECT
+        id,
+        ndp_number,
+        COALESCE(bop_id, bop_step_id) AS bop_id,
+        COALESCE(affected_machine_id, machine_id) AS affected_machine_id,
+        COALESCE(reason_category, 'DOWNTIME') AS type,
+        COALESCE(severity, 'HIGH') AS severity,
+        COALESCE(description, reason_detail, '') AS description,
+        status
       FROM notice_to_down_processes
       WHERE project_id = ? AND status IN ('ACTIVE', 'OPEN')
     `,
@@ -198,12 +221,13 @@ export function computePlanVsActual(projectId: string): PlanVsActualComparisonRe
     const stdHours = Number(step.standard_hours) || (Number(step.cycle_time_minutes || 15) / 60) * (project.qty || 1);
     totalPlannedHours += stdHours;
 
-    // Filter matching daily records by process or station
+    // Filter matching daily records by explicit process_step_id, WOT active process, or station
     const matchingRecords = allDailyRecords.filter(
       (r) =>
+        r.process_step_id === step.id ||
         r.current_bop_id === step.id ||
         r.current_process_id === step.id ||
-        (step.station_id && r.station_id === step.station_id)
+        (step.station_id && !r.process_step_id && r.station_id === step.station_id),
     );
 
     const todayRecords = matchingRecords.filter((r) => r.record_date === todayStr);
@@ -225,11 +249,24 @@ export function computePlanVsActual(projectId: string): PlanVsActualComparisonRe
 
     // Matching active NDP
     const stepNdp = activeNdps.find(
-      (n) => n.bop_id === step.id || (step.assigned_machine_id && n.affected_machine_id === step.assigned_machine_id)
+      (n) => n.bop_id === step.id || (step.assigned_machine_id && n.affected_machine_id === step.assigned_machine_id),
+    );
+
+    // Latest reported PROCESS daily record progress takes precedence if present
+    const latestProcessPctRecord = matchingRecords.find(
+      (r) =>
+        String(r.scope || "").toUpperCase() === "PROCESS" &&
+        r.process_step_id === step.id &&
+        r.progress_pct !== null &&
+        r.progress_pct !== undefined &&
+        Number.isFinite(Number(r.progress_pct)),
     );
 
     // Actual progress & hours
-    const progress = Math.min(100, Math.max(0, Number(step.actual_progress) || 0));
+    const bopProgress = Math.min(100, Math.max(0, Number(step.actual_progress) || 0));
+    const progress = latestProcessPctRecord
+      ? Math.min(100, Math.max(0, Number(latestProcessPctRecord.progress_pct)))
+      : bopProgress;
     const estimatedActualHours = (progress / 100) * stdHours;
     totalActualHours += estimatedActualHours;
 
@@ -247,20 +284,20 @@ export function computePlanVsActual(projectId: string): PlanVsActualComparisonRe
       deviationStatus = "CRITICAL_DELAY";
       deviationReason = stepNdp
         ? `Line stopped by NDP #${stepNdp.ndp_number} (${stepNdp.type})`
-        : "Proses sedang di-pause oleh Floor Terminal";
+        : "Process paused from Shop Floor terminal";
       criticalCount++;
     } else if (plannedEnd && plannedEnd < todayStr) {
       deviationStatus = "CRITICAL_DELAY";
-      deviationReason = `Melewati batas target penyelesaian PPIC (${plannedEnd})`;
+      deviationReason = `Exceeded PPIC planned target date (${plannedEnd})`;
       varianceHours = stdHours * (1 - progress / 100);
       criticalCount++;
     } else if (plannedStart && plannedStart <= todayStr && progress < 25 && rawStatus === "PENDING") {
       deviationStatus = "LAG";
-      deviationReason = "Jadwal sudah dimulai namun proses belum berjalan aktif";
+      deviationReason = "Scheduled start passed but step is not active yet";
       laggingCount++;
     } else if (hasOpenIssue) {
       deviationStatus = "LAG";
-      deviationReason = "Terdapat catatan isu pada floor daily record";
+      deviationReason = "Open issue flagged in floor daily record";
       laggingCount++;
     } else {
       deviationStatus = "ON_TRACK";
@@ -318,6 +355,163 @@ export function computePlanVsActual(projectId: string): PlanVsActualComparisonRe
       ? Math.round(((completedCount + onTrackCount) / totalSteps) * 100)
       : 100;
 
+  // Build Planned vs Actual % dot-line trajectory series
+  const isRealDate = (d?: string | null): d is string =>
+    Boolean(d && /^\d{4}-\d{2}-\d{2}$/.test(d.slice(0, 10)) && !d.startsWith("2099-"));
+
+  const candidateDates: string[] = [todayStr];
+  if (isRealDate(project.start_date)) candidateDates.push(project.start_date.slice(0, 10));
+  if (isRealDate(project.due_date)) candidateDates.push(project.due_date.slice(0, 10));
+  for (const s of steps) {
+    if (isRealDate(s.planned_start_date)) candidateDates.push(s.planned_start_date.slice(0, 10));
+    if (isRealDate(s.planned_end_date)) candidateDates.push(s.planned_end_date.slice(0, 10));
+  }
+  for (const r of allDailyRecords) {
+    if (isRealDate(r.record_date)) candidateDates.push(r.record_date.slice(0, 10));
+  }
+
+  candidateDates.sort();
+  const minDateStr = candidateDates[0] || todayStr;
+  const maxDateStr = candidateDates[candidateDates.length - 1] || todayStr;
+
+  const toUtcMs = (iso: string) => {
+    const [y, m, d] = iso.split("-").map(Number);
+    return Date.UTC(y, (m || 1) - 1, d || 1);
+  };
+  const fromUtcMs = (ms: number) => {
+    const dt = new Date(ms);
+    const y = dt.getUTCFullYear();
+    const m = String(dt.getUTCMonth() + 1).padStart(2, "0");
+    const d = String(dt.getUTCDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  };
+
+  const dayMs = 86400000;
+  const startMs = toUtcMs(minDateStr);
+  const endMs = Math.max(startMs + dayMs * 6, toUtcMs(maxDateStr));
+  const spanDays = Math.max(1, Math.round((endMs - startMs) / dayMs));
+  const sampleStepDays = Math.max(1, Math.ceil(spanDays / 16));
+
+  const timelineDateSet = new Set<string>();
+  for (let ms = startMs; ms <= endMs; ms += sampleStepDays * dayMs) {
+    timelineDateSet.add(fromUtcMs(ms));
+  }
+  timelineDateSet.add(minDateStr);
+  timelineDateSet.add(todayStr);
+  timelineDateSet.add(maxDateStr);
+  for (const r of allDailyRecords) {
+    if (isRealDate(r.record_date)) timelineDateSet.add(r.record_date.slice(0, 10));
+  }
+  const sortedDates = Array.from(timelineDateSet).sort();
+
+  const recordsAscending = [...allDailyRecords].sort((a, b) => {
+    const da = String(a.record_date || "");
+    const dbDate = String(b.record_date || "");
+    if (da !== dbDate) return da.localeCompare(dbDate);
+    return String(a.created_at || "").localeCompare(String(b.created_at || ""));
+  });
+
+  const logsByDate = new Map<string, number>();
+  for (const r of allDailyRecords) {
+    if (isRealDate(r.record_date)) {
+      const k = r.record_date.slice(0, 10);
+      logsByDate.set(k, (logsByDate.get(k) || 0) + 1);
+    }
+  }
+
+  const totalStepWeight = steps.reduce((acc, s) => acc + Math.max(1, s.planned_hours || 1), 0);
+  const currentActualWeighted =
+    totalStepWeight > 0
+      ? steps.reduce((acc, s) => acc + s.actual_progress * Math.max(1, s.planned_hours || 1), 0) /
+        totalStepWeight
+      : 0;
+
+  const formatShortAxisLabel = (iso: string) => {
+    const [y, m, d] = iso.split("-").map(Number);
+    const dt = new Date(y, (m || 1) - 1, d || 1);
+    return dt.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  };
+
+  const progressSeries: PlanVsActualSeriesPoint[] = sortedDates.map((d) => {
+    const dMs = toUtcMs(d);
+
+    let plannedPct = 0;
+    if (steps.length > 0 && totalStepWeight > 0) {
+      let weightedSum = 0;
+      for (const s of steps) {
+        const w = Math.max(1, s.planned_hours || 1);
+        const sStart = isRealDate(s.planned_start_date) ? s.planned_start_date.slice(0, 10) : minDateStr;
+        const sEnd = isRealDate(s.planned_end_date) ? s.planned_end_date.slice(0, 10) : maxDateStr;
+        const sStartMs = toUtcMs(sStart);
+        const sEndMs = Math.max(sStartMs + dayMs, toUtcMs(sEnd));
+        let ratio = 0;
+        if (dMs >= sEndMs) ratio = 1;
+        else if (dMs > sStartMs) ratio = (dMs - sStartMs) / (sEndMs - sStartMs);
+        weightedSum += ratio * 100 * w;
+      }
+      plannedPct = Number((weightedSum / totalStepWeight).toFixed(1));
+    } else {
+      const pEndMs = Math.max(startMs + dayMs, toUtcMs(maxDateStr));
+      const ratio = dMs >= pEndMs ? 1 : dMs <= startMs ? 0 : (dMs - startMs) / (pEndMs - startMs);
+      plannedPct = Number((ratio * 100).toFixed(1));
+    }
+
+    let actualPct: number | null = null;
+    if (d <= todayStr) {
+      if (steps.length > 0 && totalStepWeight > 0) {
+        const pctByStep = new Map<string, number>();
+        for (const r of recordsAscending) {
+          const rDate = isRealDate(r.record_date) ? r.record_date.slice(0, 10) : "";
+          if (!rDate || rDate > d) break;
+          const sid = r.process_step_id || r.current_process_id || r.current_bop_id;
+          if (
+            sid &&
+            r.progress_pct !== null &&
+            r.progress_pct !== undefined &&
+            Number.isFinite(Number(r.progress_pct))
+          ) {
+            pctByStep.set(String(sid), Math.min(100, Math.max(0, Number(r.progress_pct))));
+          }
+        }
+
+        if (pctByStep.size > 0) {
+          let actualSum = 0;
+          for (const s of steps) {
+            const w = Math.max(1, s.planned_hours || 1);
+            const val = pctByStep.get(s.id) ?? (d === todayStr ? s.actual_progress : 0);
+            actualSum += val * w;
+          }
+          actualPct = Number((actualSum / totalStepWeight).toFixed(1));
+        } else {
+          actualPct = d === todayStr ? Number(currentActualWeighted.toFixed(1)) : 0;
+        }
+      } else {
+        actualPct = d === todayStr ? Number(currentActualWeighted.toFixed(1)) : 0;
+      }
+    }
+
+    let milestoneLabel: string | null = null;
+    if (isRealDate(project.due_date) && d === project.due_date.slice(0, 10)) {
+      milestoneLabel = "Target Due";
+    } else if (d === todayStr) {
+      milestoneLabel = "Today";
+    } else {
+      const endingStep = steps.find(
+        (s) => isRealDate(s.planned_end_date) && s.planned_end_date.slice(0, 10) === d,
+      );
+      if (endingStep) milestoneLabel = `#${endingStep.step_sequence} Target`;
+    }
+
+    return {
+      date: d,
+      label: formatShortAxisLabel(d),
+      planned_pct: plannedPct,
+      actual_pct: actualPct,
+      daily_logs_count: logsByDate.get(d) || 0,
+      milestone_label: milestoneLabel,
+    };
+  });
+
   return {
     ok: true,
     project: {
@@ -332,6 +526,7 @@ export function computePlanVsActual(projectId: string): PlanVsActualComparisonRe
       lot_size: project.lot_size || 1,
     },
     steps,
+    progress_series: progressSeries,
     kpi: {
       total_steps: totalSteps,
       completed_steps: completedCount,

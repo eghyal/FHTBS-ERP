@@ -1,7 +1,5 @@
 import React, { useState } from "react";
 import {
-  Settings,
-  ShieldAlert,
   Save,
   Trash2,
   Globe,
@@ -94,18 +92,13 @@ export const HrSettingsTab: React.FC<HrSettingsTabProps> = React.memo(
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
           {/* CMS Form Editor */}
           <div className="lg:col-span-5 hris-glass-panel p-6 sm:p-7 rounded-[30px] flex flex-col justify-between space-y-5">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-stone-100 text-[#121318] border border-white flex items-center justify-center">
-                <Settings className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-base font-extrabold text-[#121318] tracking-tight">
-                  Careers Page CMS (/careers)
-                </h3>
-                <p className="text-xs font-medium text-[#8E929F]">
-                  Edit public /careers hero copy with live preview
-                </p>
-              </div>
+            <div>
+              <h3 className="text-base font-extrabold text-[#121318] tracking-tight">
+                Careers Page CMS (/careers)
+              </h3>
+              <p className="text-xs font-medium text-[#8E929F]">
+                Edit public /careers hero copy with live preview
+              </p>
             </div>
 
             <form
@@ -204,10 +197,7 @@ export const HrSettingsTab: React.FC<HrSettingsTabProps> = React.memo(
 
         {/* BOTTOM VAULT: 180-DAY GDPR DATA PRIVACY & RETENTION SWEEPER */}
         <div className="hris-glass-panel p-6 sm:p-7 rounded-[30px] flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
-          <div className="flex items-start gap-4 max-w-2xl">
-            <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-700 border border-rose-200/70 flex items-center justify-center shrink-0">
-              <ShieldAlert className="w-6 h-6" />
-            </div>
+          <div className="max-w-2xl">
             <div className="space-y-1.5">
               <div className="flex items-center gap-2">
                 <h3 className="text-base font-extrabold text-[#121318]">

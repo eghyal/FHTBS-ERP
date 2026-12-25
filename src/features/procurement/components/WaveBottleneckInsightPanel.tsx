@@ -1,11 +1,7 @@
 import React from "react";
 import {
   AlertTriangle,
-  CheckCircle2,
-  Clock,
-  Activity,
   ArrowRight,
-  ShieldCheck,
   RefreshCw,
 } from "lucide-react";
 import { Button } from "@/shared/ui";
@@ -68,25 +64,7 @@ export const WaveBottleneckInsightPanel: React.FC<
     >
       {/* Top Banner / Verdict */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3.5 border-b border-stone-200/80 dark:border-stone-800">
-        <div className="flex items-start sm:items-center gap-3">
-          <div
-            className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 shadow-2xs border ${
-              isDelayed
-                ? "bg-rose-100 dark:bg-rose-900/60 border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300"
-                : isCompressed
-                ? "bg-amber-100 dark:bg-amber-900/60 border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300"
-                : "bg-emerald-100 dark:bg-emerald-900/60 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300"
-            }`}
-          >
-            {isDelayed ? (
-              <AlertTriangle className="w-5 h-5" />
-            ) : isCompressed ? (
-              <Clock className="w-5 h-5" />
-            ) : (
-              <CheckCircle2 className="w-5 h-5" />
-            )}
-          </div>
-
+        <div className="min-w-0">
           <div className="space-y-0.5">
             <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums">
               <span className="font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
@@ -151,9 +129,8 @@ export const WaveBottleneckInsightPanel: React.FC<
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         {/* Metric 1: Timeline Horizon Alignment */}
         <div className="p-3.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-white/80 dark:bg-stone-900/80 space-y-1">
-          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-            <span>Master Schedule Alignment</span>
-            <Activity className="w-3.5 h-3.5 text-stone-400" />
+          <div className="text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+            Master Schedule Alignment
           </div>
           <div className="text-xs font-bold font-mono text-stone-900 dark:text-stone-100">
             T0 Start: {masterStartDate || "Unscheduled"}
@@ -203,9 +180,8 @@ export const WaveBottleneckInsightPanel: React.FC<
 
         {/* Metric 3: Lead-Time Buffer Slack */}
         <div className="p-3.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-white/80 dark:bg-stone-900/80 space-y-1">
-          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-            <span>Staged Floor Buffer</span>
-            <ShieldCheck className="w-3.5 h-3.5 text-stone-400" />
+          <div className="text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+            Staged Floor Buffer
           </div>
           <div className="text-xs font-bold font-mono text-stone-900 dark:text-stone-100">
             {isDelayed

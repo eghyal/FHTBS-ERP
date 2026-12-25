@@ -1,11 +1,9 @@
 import React, { useState, useMemo } from "react";
 import {
-  CalendarDays,
   Check,
   X,
   Search,
   ShieldCheck,
-  Clock,
   CheckCircle2,
 } from "lucide-react";
 import { apiFetch } from "@/utils/api";
@@ -139,18 +137,13 @@ export const HrLeaveTab: React.FC<HrLeaveTabProps> = React.memo(
         <div className="lg:col-span-5 space-y-5 lg:sticky lg:top-20">
           <div className="hris-glass-panel p-6 rounded-[28px] space-y-4">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-amber-50 text-amber-600 border border-amber-200/60 flex items-center justify-center">
-                  <Clock className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-extrabold text-[#121318] tracking-tight">
-                    Approval Decision Desk
-                  </h3>
-                  <p className="text-xs font-medium text-[#8E929F]">
-                    Instant sync to PRq &amp; Shop Floor ManPower
-                  </p>
-                </div>
+              <div>
+                <h3 className="text-base font-extrabold text-[#121318] tracking-tight">
+                  Approval Decision Desk
+                </h3>
+                <p className="text-xs font-medium text-[#8E929F]">
+                  Instant sync to PRq &amp; Shop Floor ManPower
+                </p>
               </div>
               <span className="px-3 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-xs font-extrabold tabular-nums">
                 {pendingLeaves.length} Queue
@@ -258,18 +251,13 @@ export const HrLeaveTab: React.FC<HrLeaveTabProps> = React.memo(
           {/* Interactive 12-Day Quota Ring Explorer */}
           <div className="hris-glass-panel p-6 rounded-[28px] space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-200/60 flex items-center justify-center">
-                  <CalendarDays className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-extrabold text-[#121318] tracking-tight">
-                    12-Day Annual Entitlement Matrix ({currentYear})
-                  </h3>
-                  <p className="text-xs font-medium text-[#8E929F]">
-                    Visual balance rings · Excess days auto-deduct in PRq
-                  </p>
-                </div>
+              <div>
+                <h3 className="text-base font-extrabold text-[#121318] tracking-tight">
+                  12-Day Annual Entitlement Matrix ({currentYear})
+                </h3>
+                <p className="text-xs font-medium text-[#8E929F]">
+                  Visual balance rings · Excess days auto-deduct in PRq
+                </p>
               </div>
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/80 border border-white text-[11px] font-bold text-emerald-700">
                 <ShieldCheck className="w-3.5 h-3.5" />

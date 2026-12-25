@@ -929,7 +929,7 @@ export function canAccessErpRoute(
   if (cleanPath === "/ppic" || cleanPath.startsWith("/ppic/projects") || cleanPath.startsWith("/ppic/setup-master") || cleanPath === "/ppic/material-allocations" || cleanPath === "/procurement-plan") {
     return checkRoleAndAction(["PPIC"], Action.PLAN_PRODUCTION_MRP);
   }
-  if (cleanPath === "/production" || cleanPath === "/production/manpower" || cleanPath === "/shopfloor" || cleanPath.startsWith("/production/project")) {
+  if (cleanPath === "/production" || cleanPath === "/production/execution" || cleanPath === "/production/manpower" || cleanPath === "/shopfloor") {
     return checkRoleAndAction(["PRODUCTION"], Action.VIEW_PRODUCTION);
   }
   if (cleanPath === "/production/machines") {

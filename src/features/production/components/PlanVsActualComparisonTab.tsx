@@ -6,19 +6,11 @@ import {
   Clock,
   RefreshCw,
   Search,
-  Filter,
-  Calendar,
-  Layers,
-  ArrowRight,
-  TrendingUp,
-  Factory,
   Check,
-  Zap,
 } from "lucide-react";
 import { Button } from "@/shared/ui/Button";
 import { Input } from "@/shared/ui/Input";
 import { Select } from "@/shared/ui/Select";
-import { Badge } from "@/shared/ui/Badge";
 import { StatCard } from "@/shared/ui/StatCard";
 import { useInterval } from "@/hooks/useInterval";
 import { useToast } from "@/shared/contexts/ToastContext";
@@ -31,12 +23,14 @@ interface PlanVsActualComparisonTabProps {
   user: any;
   projects: any[];
   defaultProjectId?: string;
+  defaultWotId?: string;
 }
 
 export const PlanVsActualComparisonTab: React.FC<PlanVsActualComparisonTabProps> = ({
   user,
   projects,
   defaultProjectId,
+  defaultWotId,
 }) => {
   const { showToast } = useToast();
 
@@ -50,46 +44,47 @@ export const PlanVsActualComparisonTab: React.FC<PlanVsActualComparisonTabProps>
   const [deviationFilter, setDeviationFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
 
-  const fetchPlanVsActual = useCallback(async (isBackground: unknown = false) => {
-    if (!selectedProjectId) return;
-    const background = isBackground === true;
-    if (!background) {
-      setIsLoading(true);
-    }
-    try {
-      const res = await apiFetch(
-        `/api/production/plan-vs-actual/${selectedProjectId}`,
-        { silent: background },
-        user?.username
-      );
-      if (res.ok && res.data) {
-        setComparisonData(res.data);
-        if (res.data.steps && res.data.steps.length > 0) {
-          // Keep current step or select first
-          setSelectedStep((prev) => {
-            if (!prev) return res.data.steps[0];
-            const found = res.data.steps.find((s: any) => s.id === prev.id);
-            return found || res.data.steps[0];
-          });
+  const fetchPlanVsActual = useCallback(
+    async (isBackground: unknown = false) => {
+      if (!selectedProjectId) return;
+      const background = isBackground === true;
+      if (!background) {
+        setIsLoading(true);
+      }
+      try {
+        const res = await apiFetch(
+          `/api/production/plan-vs-actual/${selectedProjectId}`,
+          { silent: background },
+          user?.username,
+        );
+        if (res.ok && res.data) {
+          setComparisonData(res.data);
+          if (res.data.steps && res.data.steps.length > 0) {
+            setSelectedStep((prev) => {
+              if (!prev) return res.data.steps[0];
+              const found = res.data.steps.find((s: any) => s.id === prev.id);
+              return found || res.data.steps[0];
+            });
+          }
+        }
+      } catch (err: any) {
+        console.error(err);
+        if (!background) {
+          showToast("Failed to load Plan vs Actual comparison", "error");
+        }
+      } finally {
+        if (!background) {
+          setIsLoading(false);
         }
       }
-    } catch (err: any) {
-      console.error(err);
-      if (!background) {
-        showToast("Gagal memuat perbandingan Plan vs Actual", "error");
-      }
-    } finally {
-      if (!background) {
-        setIsLoading(false);
-      }
-    }
-  }, [selectedProjectId, user?.username, showToast]);
+    },
+    [selectedProjectId, user?.username, showToast],
+  );
 
   useEffect(() => {
     fetchPlanVsActual();
   }, [fetchPlanVsActual]);
 
-  // Polling auto-refresh every 30 seconds
   useInterval(() => fetchPlanVsActual(true), 30000);
 
   const kpi = comparisonData?.kpi || {
@@ -128,18 +123,15 @@ export const PlanVsActualComparisonTab: React.FC<PlanVsActualComparisonTabProps>
   }, [projects, selectedProjectId, comparisonData?.project]);
 
   return (
-    <div className="space-y-6">
-      {/* Top Project Selector & Real-Time Sync Bar */}
-      <div className="bg-white border border-stone-200/90 rounded-2xl p-4 shadow-2xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+    <div className="space-y-4">
+      {/* Top Project Selector & Sync Bar */}
+      <div className="bg-white border border-stone-200 rounded-xl p-3.5 shadow-2xs flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="min-w-[280px]">
-            <label className="block text-[10px] font-bold text-stone-500 uppercase tracking-wider mb-1">
-              Pilih Proyek Manufaktur
-            </label>
+          <div className="min-w-[260px]">
             <Select
+              label="Manufacturing Project"
               value={selectedProjectId}
               onChange={(e) => setSelectedProjectId(e.target.value)}
-              className="text-xs font-semibold h-9"
             >
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -150,14 +142,14 @@ export const PlanVsActualComparisonTab: React.FC<PlanVsActualComparisonTabProps>
           </div>
 
           {selectedProjectObj && (
-            <div className="flex items-center gap-2 pt-4 md:pt-0">
-              <span className="px-2.5 py-1 rounded-lg text-xs font-mono font-bold bg-stone-100 text-stone-800 border border-stone-200">
+            <div className="flex flex-wrap items-center gap-2 pt-2 lg:pt-4">
+              <span className="px-2.5 py-1 rounded-md text-xs font-mono font-bold bg-stone-100 text-stone-800 border border-stone-200">
                 Target: {selectedProjectObj.qty || 1} UNIT
               </span>
-              <span className="px-2.5 py-1 rounded-lg text-xs font-mono font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+              <span className="px-2.5 py-1 rounded-md text-xs font-mono font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
                 Lot Size: {selectedProjectObj.lot_size || 1}
               </span>
-              <span className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-50 text-blue-800 border border-blue-200">
+              <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-stone-50 text-stone-700 border border-stone-200">
                 Customer: {selectedProjectObj.customer || selectedProjectObj.customer_name || "Internal"}
               </span>
             </div>
@@ -165,19 +157,18 @@ export const PlanVsActualComparisonTab: React.FC<PlanVsActualComparisonTabProps>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <div className="text-[11px] text-stone-400 font-mono hidden sm:inline-block">
+          <span className="text-[11px] text-stone-400 font-mono hidden sm:inline-block">
             Auto-refresh 30s
-          </div>
+          </span>
           <Button
             type="button"
             variant="secondary"
             size="sm"
-            onClick={fetchPlanVsActual}
+            onClick={() => fetchPlanVsActual(false)}
             disabled={isLoading}
-            className="gap-1.5"
+            leftIcon={<RefreshCw className={cn("w-3.5 h-3.5", isLoading && "animate-spin")} />}
           >
-            <RefreshCw className={cn("w-3.5 h-3.5", isLoading && "animate-spin")} />
-            <span>Sinkronisasi</span>
+            Sync
           </Button>
         </div>
       </div>
@@ -185,60 +176,58 @@ export const PlanVsActualComparisonTab: React.FC<PlanVsActualComparisonTabProps>
       {/* KPI 5-Column Summary Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
         <StatCard
-          label="Kepatuhan Jadwal (Adherence)"
+          label="Schedule Adherence"
           value={`${kpi.schedule_adherence_pct}%`}
-          subtitle={`${kpi.on_track_steps + kpi.completed_steps}/${kpi.total_steps} proses on-track`}
-          icon={<TrendingUp className="w-4 h-4 text-emerald-600" />}
+          subtitle={`${kpi.on_track_steps + kpi.completed_steps}/${kpi.total_steps} steps on track`}
+          variant="emerald"
         />
         <StatCard
           label="On-Track"
           value={kpi.on_track_steps}
-          subtitle="Sesuai rencana Takt PPIC"
-          icon={<CheckCircle2 className="w-4 h-4 text-emerald-600" />}
+          subtitle="Aligned with PPIC Takt"
         />
         <StatCard
-          label="Lagging (Tertinggal)"
+          label="Lagging"
           value={kpi.lagging_steps}
-          subtitle="Keterlambatan <= 1 Takt"
-          icon={<Clock className="w-4 h-4 text-amber-600" />}
+          subtitle="Delay <= 1 Takt"
+          variant={kpi.lagging_steps > 0 ? "warning" : "default"}
         />
         <StatCard
           label="Critical Delay"
           value={kpi.critical_delay_steps}
-          subtitle="Melewati deadline / NDP"
-          icon={<AlertOctagon className="w-4 h-4 text-rose-600" />}
+          subtitle="Past deadline or NDP"
+          variant={kpi.critical_delay_steps > 0 ? "danger" : "default"}
         />
         <StatCard
-          label="Catatan Aktual Hari Ini"
-          value={`${kpi.today_records_count} Log`}
-          subtitle={`${kpi.open_issues_count} kendala dilaporkan`}
-          icon={<Layers className="w-4 h-4 text-indigo-600" />}
+          label="Actual Logs Today"
+          value={`${kpi.today_records_count} Logs`}
+          subtitle={`${kpi.open_issues_count} open issues reported`}
         />
       </div>
 
-      {/* TWO-COLUMN SPLIT LAYOUT: PLAN (LEFT) VS EMBEDDED ACTUAL PANEL (RIGHT) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* LEFT COLUMN (7 cols): Read-Only Planned PPIC Schedule & Progress Deviation */}
-        <div className="lg:col-span-7 space-y-4">
+      {/* TWO-COLUMN SPLIT LAYOUT: PLAN (LEFT) VS CONSOLIDATED PROCESS LOGGING (RIGHT) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* LEFT COLUMN (6 cols): Read-Only Planned PPIC Schedule & Deviation */}
+        <div className="lg:col-span-6 space-y-3">
           {/* Filter Bar */}
-          <div className="bg-white border border-stone-200/80 rounded-2xl p-3 shadow-2xs flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex items-center bg-stone-100 rounded-lg p-0.5 text-xs font-semibold">
+          <div className="bg-white border border-stone-200 rounded-xl p-3 shadow-2xs flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex flex-wrap items-center bg-stone-100 border border-stone-200 rounded-lg p-0.5 text-xs font-semibold">
               {[
-                { id: "ALL", label: "Semua Proses" },
+                { id: "ALL", label: "All Steps" },
                 { id: "ON_TRACK", label: "On Track" },
                 { id: "LAG", label: "Lagging" },
                 { id: "CRITICAL_DELAY", label: "Critical" },
-                { id: "COMPLETED", label: "Selesai" },
+                { id: "COMPLETED", label: "Completed" },
               ].map((f) => (
                 <button
                   key={f.id}
                   type="button"
                   onClick={() => setDeviationFilter(f.id)}
                   className={cn(
-                    "px-3 py-1.5 rounded-md transition-all cursor-pointer",
+                    "px-3 py-1 rounded-md transition-all cursor-pointer",
                     deviationFilter === f.id
-                      ? "bg-white text-stone-900 shadow-xs font-bold"
-                      : "text-stone-600 hover:text-stone-900"
+                      ? "bg-white text-stone-900 shadow-2xs font-bold border border-stone-200/80"
+                      : "text-stone-600 hover:text-stone-900",
                   )}
                 >
                   {f.label}
@@ -246,24 +235,21 @@ export const PlanVsActualComparisonTab: React.FC<PlanVsActualComparisonTabProps>
               ))}
             </div>
 
-            <div className="relative min-w-[180px]">
-              <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-stone-400" />
-              <Input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari proses/stasiun..."
-                className="text-xs pl-8 h-8"
-              />
-            </div>
+            <Input
+              leftIcon={<Search />}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search process or station..."
+              wrapperClassName="min-w-[200px]"
+            />
           </div>
 
           {/* Process Steps Cards List */}
           {filteredSteps.length === 0 ? (
-            <div className="bg-white border border-stone-200/80 rounded-2xl p-10 text-center text-stone-500 shadow-2xs">
-              <Factory className="w-10 h-10 mx-auto text-stone-300 mb-2" />
-              <h4 className="font-semibold text-slate-800 text-sm">Tidak ada proses ditemukan</h4>
-              <p className="text-xs text-stone-500 mt-1">
-                Proyek ini belum memiliki urutan proses BOP atau tidak sesuai filter.
+            <div className="bg-white border border-stone-200 rounded-xl p-10 text-center text-stone-500 shadow-2xs space-y-1">
+              <h4 className="font-semibold text-stone-800 text-sm">No processes found</h4>
+              <p className="text-xs text-stone-500">
+                This project does not have a BOP sequence yet or none match the active filter.
               </p>
             </div>
           ) : (
@@ -279,21 +265,21 @@ export const PlanVsActualComparisonTab: React.FC<PlanVsActualComparisonTabProps>
                     key={step.id}
                     onClick={() => setSelectedStep(step)}
                     className={cn(
-                      "p-4 rounded-2xl border transition-all cursor-pointer shadow-2xs flex flex-col gap-3",
+                      "p-4 rounded-xl border transition-all cursor-pointer shadow-2xs flex flex-col gap-3",
                       isSelected
-                        ? "border-indigo-500 bg-indigo-50/20 ring-2 ring-indigo-500/20"
+                        ? "border-stone-900 bg-stone-50/70"
                         : "bg-white border-stone-200 hover:border-stone-300",
-                      isCritical && !isSelected && "border-rose-200 bg-rose-50/20"
+                      isCritical && !isSelected && "border-rose-200 bg-rose-50/20",
                     )}
                   >
-                    {/* Header Row: Sequence, Process Name, and Deviation Badge */}
+                    {/* Header Row */}
                     <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-2">
-                        <span className="w-6 h-6 rounded-lg bg-stone-100 text-stone-800 font-mono font-bold text-xs flex items-center justify-center shrink-0">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-6 h-6 rounded-md bg-stone-100 border border-stone-200 text-stone-800 font-mono font-bold text-xs flex items-center justify-center shrink-0">
                           #{step.step_sequence}
                         </span>
                         <div>
-                          <h4 className="text-sm font-bold text-slate-900 leading-snug">
+                          <h4 className="text-sm font-bold text-stone-900 leading-snug">
                             {step.process_name}
                           </h4>
                           <div className="flex items-center gap-1.5 text-xs text-stone-500 mt-0.5">
@@ -301,7 +287,9 @@ export const PlanVsActualComparisonTab: React.FC<PlanVsActualComparisonTabProps>
                             {step.machine_code && (
                               <>
                                 <span className="text-stone-300">·</span>
-                                <span className="font-mono text-stone-600">Mesin: {step.machine_code}</span>
+                                <span className="font-mono text-stone-600">
+                                  Machine: {step.machine_code}
+                                </span>
                               </>
                             )}
                           </div>
@@ -311,14 +299,14 @@ export const PlanVsActualComparisonTab: React.FC<PlanVsActualComparisonTabProps>
                       {/* Deviation Badge */}
                       <span
                         className={cn(
-                          "px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider shrink-0 flex items-center gap-1",
+                          "px-2.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider shrink-0 inline-flex items-center gap-1 border",
                           isDone
-                            ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                            ? "bg-emerald-50 text-emerald-800 border-emerald-200"
                             : isCritical
-                            ? "bg-rose-100 text-rose-800 border border-rose-300"
-                            : isLag
-                            ? "bg-amber-100 text-amber-800 border border-amber-300"
-                            : "bg-blue-50 text-blue-800 border border-blue-200"
+                              ? "bg-rose-50 text-rose-800 border-rose-200"
+                              : isLag
+                                ? "bg-amber-50 text-amber-800 border-amber-200"
+                                : "bg-stone-100 text-stone-800 border-stone-200",
                         )}
                       >
                         {isDone ? (
@@ -347,34 +335,41 @@ export const PlanVsActualComparisonTab: React.FC<PlanVsActualComparisonTabProps>
 
                     {/* Progress Bar & Schedule Target Window */}
                     <div className="space-y-1.5 pt-1">
-                      <div className="flex items-center justify-between text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span className="text-stone-500">
-                          Realisasi Progres: <strong className="text-slate-800">{step.actual_progress}%</strong> ({step.completed_qty}/{step.target_qty} UNIT)
+                          Actual Progress:{" "}
+                          <strong className="text-stone-900 font-mono">
+                            {step.actual_progress}%
+                          </strong>{" "}
+                          ({step.completed_qty}/{step.target_qty} UNIT)
                         </span>
                         <span className="font-mono text-stone-600 text-[11px]">
-                          Target: {step.planned_start_date || "—"} s/d {step.planned_end_date || "—"} ({step.planned_hours}h)
+                          Target: {step.planned_start_date || "—"} to{" "}
+                          {step.planned_end_date || "—"} ({step.planned_hours}h)
                         </span>
                       </div>
-                      <div className="w-full h-2 rounded-full bg-stone-100 overflow-hidden">
+                      <div className="w-full h-1.5 rounded-full bg-stone-100 overflow-hidden">
                         <div
                           className={cn(
                             "h-full rounded-full transition-all",
                             isDone
-                              ? "bg-emerald-500"
+                              ? "bg-emerald-600"
                               : isCritical
-                              ? "bg-rose-500"
-                              : isLag
-                              ? "bg-amber-500"
-                              : "bg-indigo-600"
+                                ? "bg-rose-500"
+                                : isLag
+                                  ? "bg-amber-500"
+                                  : "bg-stone-800",
                           )}
-                          style={{ width: `${Math.min(100, Math.max(2, step.actual_progress))}%` }}
+                          style={{
+                            width: `${Math.min(100, Math.max(2, step.actual_progress))}%`,
+                          }}
                         />
                       </div>
                     </div>
 
                     {/* Deviation Reason Warning */}
                     {step.deviation_reason && (
-                      <div className="p-2 rounded-xl bg-rose-50/80 border border-rose-200 text-rose-800 text-[11px] flex items-center gap-1.5 font-medium">
+                      <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-[11px] flex items-center gap-1.5 font-medium">
                         <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
                         <span>{step.deviation_reason}</span>
                       </div>
@@ -382,17 +377,17 @@ export const PlanVsActualComparisonTab: React.FC<PlanVsActualComparisonTabProps>
 
                     {/* Latest Floor Record Summary */}
                     {step.latest_record ? (
-                      <div className="p-2 rounded-xl bg-stone-50 border border-stone-200/80 text-[11px] text-stone-700 flex items-start justify-between gap-2">
+                      <div className="p-2.5 rounded-lg bg-stone-50 border border-stone-200/80 text-[11px] text-stone-700 flex items-start justify-between gap-2">
                         <div>
                           <span className="text-stone-400 font-mono">
-                            Catatan Terakhir ({step.latest_record.record_date}):{" "}
+                            Latest Log ({step.latest_record.record_date}):{" "}
                           </span>
-                          <span className="font-medium text-slate-800">
+                          <span className="font-medium text-stone-800">
                             {step.latest_record.activity}
                           </span>
                           {step.latest_record.issue && (
-                            <span className="text-rose-600 block mt-0.5">
-                              ⚠️ Kendala: {step.latest_record.issue}
+                            <span className="text-rose-600 block mt-0.5 font-medium">
+                              Issue: {step.latest_record.issue}
                             </span>
                           )}
                         </div>
@@ -401,8 +396,8 @@ export const PlanVsActualComparisonTab: React.FC<PlanVsActualComparisonTabProps>
                         </span>
                       </div>
                     ) : (
-                      <div className="text-[11px] text-stone-400 italic">
-                        Belum ada catatan aktivitas aktual yang dilaporkan untuk stasiun ini hari ini.
+                      <div className="text-[11px] text-stone-400">
+                        No actual floor activity logged for this step yet.
                       </div>
                     )}
                   </div>
@@ -412,25 +407,28 @@ export const PlanVsActualComparisonTab: React.FC<PlanVsActualComparisonTabProps>
           )}
         </div>
 
-        {/* RIGHT COLUMN (5 cols): Embedded Daily Record Panel for Direct Floor Logging */}
-        <div className="lg:col-span-5 sticky top-6 space-y-4">
+        {/* RIGHT COLUMN (6 cols): Consolidated High-Speed Daily Record Panel */}
+        <div className="lg:col-span-6 sticky top-6 space-y-3">
           <DailyRecordPanel
             projectId={selectedProjectId}
             projectName={selectedProjectObj?.name}
             selectedStepId={selectedStep?.id}
             selectedStationId={selectedStep?.station_id || undefined}
+            defaultWotId={defaultWotId}
+            onSelectStepId={(stepId) => {
+              const found = comparisonData?.steps?.find((s) => s.id === stepId);
+              if (found) setSelectedStep(found);
+            }}
             user={user}
-            onRecordCreated={fetchPlanVsActual}
+            onRecordCreated={() => fetchPlanVsActual(false)}
           />
 
-          {/* Quick Guidance Box */}
-          <div className="p-4 bg-indigo-50/60 border border-indigo-200/80 rounded-2xl text-xs text-indigo-900 space-y-1">
-            <div className="font-bold flex items-center gap-1.5 text-indigo-950">
-              <Zap className="w-4 h-4 text-indigo-600" />
-              <span>Sinkronisasi Otomatis Plan vs Actual</span>
+          <div className="p-3.5 bg-stone-50 border border-stone-200 rounded-xl text-xs text-stone-700 space-y-1">
+            <div className="font-bold text-stone-900">
+              Real-Time Plan vs. Actual Sync
             </div>
-            <p className="text-stone-600 leading-relaxed text-[11px]">
-              Setiap catatan harian yang dikirim langsung memperbarui status deviation di kolom kiri secara real-time dan disinkronkan ke Command Center serta telemetri PPIC.
+            <p className="text-stone-500 leading-relaxed text-[11px]">
+              Submitted daily records immediately update process deviation status on the left and synchronize with PPIC telemetry.
             </p>
           </div>
         </div>

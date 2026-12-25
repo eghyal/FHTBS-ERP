@@ -254,25 +254,20 @@ export const HrPayrollTab: React.FC<HrPayrollTabProps> = React.memo(
         {subTab === "PRQ_HUB" && (
           <div className="space-y-5">
             <div className="bg-white p-4 rounded-2xl border border-stone-200/80 shadow-2xs flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-stone-100 border border-stone-200 text-stone-800 flex items-center justify-center shrink-0">
-                  <FileText className="w-5 h-5" />
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-base font-extrabold text-stone-900 leading-tight">
+                    Monthly Payroll Requisition (PRq) Generator
+                  </h3>
+                  <span className="px-2 py-0.5 bg-stone-100 text-stone-800 border border-stone-200 rounded-md text-[10px] font-black uppercase tracking-wider">
+                    HR → Finance
+                  </span>
                 </div>
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-base font-extrabold text-stone-900 leading-tight">
-                      Monthly Payroll Requisition (PRq) Generator
-                    </h3>
-                    <span className="px-2 py-0.5 bg-stone-100 text-stone-800 border border-stone-200 rounded-md text-[10px] font-black uppercase tracking-wider">
-                      HR → Finance
-                    </span>
-                  </div>
-                  <p className="text-xs font-medium text-stone-500 mt-0.5">
-                    {!canPreparePrq
-                      ? "ERP policy restricts PRq creation & submission to the 15th–24th of each month."
-                      : "Auto-syncs Attendance, Certified Overtime, Leave Deductions & Income Tax/Social Security"}
-                  </p>
-                </div>
+                <p className="text-xs font-medium text-stone-500 mt-0.5">
+                  {!canPreparePrq
+                    ? "ERP policy restricts PRq creation & submission to the 15th–24th of each month."
+                    : "Auto-syncs Attendance, Certified Overtime, Leave Deductions & Income Tax/Social Security"}
+                </p>
               </div>
 
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">

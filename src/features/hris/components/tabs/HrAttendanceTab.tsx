@@ -8,11 +8,6 @@ import {
   Pencil,
   Briefcase,
   Search,
-  Sun,
-  Sunset,
-  Moon,
-  Building,
-  Zap,
 } from "lucide-react";
 import { Modal } from "@/shared/ui/Modal";
 import { Button } from "@/shared/ui/Button";
@@ -36,28 +31,24 @@ const SHIFTS = [
     short: "Shift 1 · Morning",
     window: "07:00 – 15:00",
     label: "Shift 1 - Morning (07:00 - 15:00)",
-    icon: <Sun className="w-4 h-4 text-amber-500" />,
   },
   {
     id: "SHIFT_2",
     short: "Shift 2 · Afternoon",
     window: "15:00 – 23:00",
     label: "Shift 2 - Afternoon (15:00 - 23:00)",
-    icon: <Sunset className="w-4 h-4 text-[#F25730]" />,
   },
   {
     id: "SHIFT_3",
     short: "Shift 3 · Night",
     window: "23:00 – 07:00",
     label: "Shift 3 - Night (23:00 - 07:00)",
-    icon: <Moon className="w-4 h-4 text-stone-600" />,
   },
   {
     id: "GENERAL",
     short: "General Office",
     window: "08:00 – 17:00",
     label: "General Office (08:00 - 17:00)",
-    icon: <Building className="w-4 h-4 text-stone-600" />,
   },
 ];
 
@@ -291,14 +282,7 @@ export const HrAttendanceTab: React.FC<HrAttendanceTabProps> = React.memo(
                     : "hris-glass-card hover:bg-white/90 text-[#121318]"
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <div
-                    className={`w-10 h-10 rounded-2xl flex items-center justify-center ${
-                      isSelected ? "bg-white/15" : "bg-stone-100 border border-white"
-                    }`}
-                  >
-                    {s.icon}
-                  </div>
+                <div className="flex items-center justify-end">
                   <span
                     className={`text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${
                       isSelected
@@ -345,18 +329,13 @@ export const HrAttendanceTab: React.FC<HrAttendanceTabProps> = React.memo(
           <div className="lg:col-span-4 space-y-5 lg:sticky lg:top-20">
             <div className="hris-glass-panel p-6 rounded-[28px] space-y-4">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 rounded-2xl bg-amber-50 text-amber-600 border border-amber-200/60 flex items-center justify-center">
-                    <Zap className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-extrabold text-[#121318]">
-                      Overtime Queue
-                    </h3>
-                    <p className="text-[11px] font-medium text-[#8E929F]">
-                      Direct COGS &amp; Payroll OT approval
-                    </p>
-                  </div>
+                <div>
+                  <h3 className="text-sm font-extrabold text-[#121318]">
+                    Overtime Queue
+                  </h3>
+                  <p className="text-[11px] font-medium text-[#8E929F]">
+                    Direct COGS &amp; Payroll OT approval
+                  </p>
                 </div>
                 <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-extrabold tabular-nums">
                   {summaryStats.pendingOtCount} Pending

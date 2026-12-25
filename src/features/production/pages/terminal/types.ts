@@ -64,6 +64,7 @@ export interface DailyRecordEntry {
   station_name?: string | null;
   process_step_id?: string | null;
   process_name?: string | null;
+  process_step_sequence?: number | null;
   progress_pct?: number | null;
   blocker_flag?: number | boolean;
   reported_by?: string | null;
@@ -73,6 +74,16 @@ export interface DailyRecordEntry {
   ndp_severity?: string | null;
   created_at?: string | null;
   is_offline_pending?: boolean;
+}
+
+export interface BatchDailyRecordItem {
+  process_step_id: string;
+  station_id?: string | null;
+  progress_pct?: number | null;
+  blocker_flag?: boolean;
+  record_date?: string;
+  activity: string;
+  issue?: string;
 }
 
 export interface DailyIssueEntry extends DailyRecordEntry {

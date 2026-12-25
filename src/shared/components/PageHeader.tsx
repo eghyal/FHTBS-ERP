@@ -30,8 +30,8 @@ export const PageHeader = memo(function PageHeader({
       )}
     >
       <div className="flex items-center gap-3 flex-1 min-w-0">
-        <div className="shrink-0 flex items-center justify-center">
-          {icon ? (
+        {icon && (
+          <div className="shrink-0 flex items-center justify-center">
             <div
               className={cn(
                 "page-header-icon-box w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-amber-50/80 border border-amber-200/80 dark:bg-amber-950/40 dark:border-amber-800/80 flex items-center justify-center text-amber-700 dark:text-amber-400 shadow-2xs transition-transform duration-200",
@@ -42,10 +42,8 @@ export const PageHeader = memo(function PageHeader({
                 {icon}
               </div>
             </div>
-          ) : (
-            <div className="page-header-icon-box w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-amber-50/80 border border-amber-200/80 dark:bg-amber-950/40 dark:border-amber-800/80" />
-          )}
-        </div>
+          </div>
+        )}
 
         <div className="flex flex-col justify-center min-w-0">
           <div className="flex items-center gap-2 min-w-0">

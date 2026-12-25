@@ -237,6 +237,16 @@ export default function Careers() {
 
       if (signal?.aborted) return;
 
+      if (cmsRes.ok && cmsRes.data && !cmsRes.aborted) {
+        recordServerCmsSnapshot("careers", cmsRes.data);
+        setCmsContent(cmsRes.data);
+      }
+      if (teamRes.ok && Array.isArray(teamRes.data) && !teamRes.aborted) {
+        setTeamMembers(teamRes.data);
+      }
+
+      if (jobsRes.aborted) return;
+
       if (jobsRes.ok) {
         const list = Array.isArray(jobsRes.data) ? jobsRes.data : [];
         setJobs(list);
@@ -254,17 +264,14 @@ export default function Careers() {
           }
           setDeepLinkJobId("");
         }
+      } else {
+        console.warn("[CareersPage] Jobs endpoint returned non-OK status:", jobsRes.error || jobsRes.status);
+        setJobs([]);
+        setApiError(true);
       }
-      if (cmsRes.ok && cmsRes.data) {
-        recordServerCmsSnapshot("careers", cmsRes.data);
-        setCmsContent(cmsRes.data);
-      }
-      if (teamRes.ok) setTeamMembers(teamRes.data);
-
-      if (!jobsRes.ok) throw new Error("Jobs API failed");
     } catch (err) {
       if (!signal?.aborted) {
-        console.error(err);
+        console.warn("[CareersPage] Unable to load public vacancies:", err);
         setJobs([]);
         setApiError(true);
       }

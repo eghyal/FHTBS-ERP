@@ -442,6 +442,7 @@ terminalDailyRecordRouter.get(
             COALESCE(dr.scope, 'WOT') AS scope,
             COALESCE(ps.station_name, b.station_id) AS station_name,
             b.process_name AS process_name,
+            b.step_sequence AS process_step_sequence,
             COALESCE(NULLIF(w.wot_number, ''), NULLIF(w.lot_number, ''), dr.wot_number) AS display_wot_number,
             n.ndp_number,
             n.status AS ndp_status,
@@ -494,6 +495,7 @@ terminalDailyRecordRouter.get(
             COALESCE(dr.scope, 'WOT') AS scope,
             COALESCE(ps.station_name, b.station_id) AS station_name,
             b.process_name AS process_name,
+            b.step_sequence AS process_step_sequence,
             n.ndp_number,
             n.status AS ndp_status,
             n.severity AS ndp_severity
@@ -735,6 +737,229 @@ terminalDailyRecordRouter.post(
       });
     } catch (err: any) {
       console.error("Failed to create daily record:", err);
+      res.status(500).json({ error: err.message });
+    }
+  },
+);
+
+// Batch Create Process-Scoped Daily Records in a single atomic transaction
+terminalDailyRecordRouter.post(
+  "/api/production/terminal/daily-records/batch",
+  requireRole(TERMINAL_ROLES),
+  (req, res) => {
+    try {
+      const {
+        project_id,
+        wot_id,
+        record_date: defaultDate,
+        reported_by,
+        entries,
+      } = req.body || {};
+
+      if (!wot_id) {
+        return res.status(400).json({ error: "wot_id is required for process daily records." });
+      }
+      if (!Array.isArray(entries) || entries.length === 0) {
+        return res.status(400).json({ error: "Provide at least one process log entry." });
+      }
+      if (entries.length > 100) {
+        return res.status(400).json({ error: "Maximum 100 entries per batch submission." });
+      }
+
+      const wot = db
+        .prepare(
+          `
+          SELECT
+            w.*,
+            p.spk_number,
+            p.name AS project_name,
+            COALESCE(
+              NULLIF((
+                SELECT wo.wo_number FROM work_orders wo
+                WHERE wo.id = w.legacy_wo_id
+                   OR (wo.project_id = w.project_id AND (wo.wo_number = w.wot_number OR wo.wo_number = w.lot_number))
+                LIMIT 1
+              ), ''),
+              NULLIF(p.spk_number, '')
+            ) AS resolved_wo_number
+          FROM work_order_tickets w
+          LEFT JOIN projects p ON w.project_id = p.id
+          WHERE w.id = ?
+          `,
+        )
+        .get(wot_id) as any;
+
+      if (!wot) {
+        return res.status(404).json({ error: "WOT not found." });
+      }
+
+      const resolvedProjectId = String(project_id || wot.project_id || "").trim();
+      if (!resolvedProjectId) {
+        return res.status(400).json({ error: "project_id is required." });
+      }
+
+      const cleanDefaultDate = String(defaultDate || "").trim();
+      const resolvedWotNumber = wot.wot_number || wot.lot_number || wot.id;
+      const resolvedWoNumber = String(wot.resolved_wo_number || wot.spk_number || "").trim() || null;
+      const actor = String(reported_by || getActor(req) || "Shop Floor Operator").trim();
+
+      const bopRows = db
+        .prepare(
+          `SELECT id, station_id, process_name FROM bill_of_processes WHERE project_id = ?`,
+        )
+        .all(resolvedProjectId) as Array<{ id: string; station_id?: string | null; process_name?: string | null }>;
+      const bopById = new Map(bopRows.map((b) => [b.id, b]));
+
+      const preparedEntries: Array<{
+        id: string;
+        process_step_id: string;
+        station_id: string | null;
+        record_date: string;
+        activity: string;
+        issue: string | null;
+        has_issue: number;
+        blocker_flag: number;
+        progress_pct: number | null;
+      }> = [];
+
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i] || {};
+        const stepId = String(entry.process_step_id || "").trim();
+        if (!stepId) {
+          return res.status(400).json({ error: `Entry #${i + 1} is missing process_step_id.` });
+        }
+        const entryDate = String(entry.record_date || cleanDefaultDate || "").trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(entryDate)) {
+          return res.status(400).json({ error: `Entry #${i + 1} must use YYYY-MM-DD date format.` });
+        }
+        const cleanAct = String(entry.activity || "").trim();
+        if (!cleanAct) {
+          return res.status(400).json({ error: `Entry #${i + 1} activity is required.` });
+        }
+        const bop = bopById.get(stepId);
+        const resolvedStationId = entry.station_id || bop?.station_id || wot.current_station_id || null;
+        const cleanIssue =
+          typeof entry.issue === "string" && entry.issue.trim() ? entry.issue.trim() : null;
+        const cleanBlocker = entry.blocker_flag ? 1 : 0;
+        const hasIssue = cleanIssue || cleanBlocker ? 1 : 0;
+        const numericPct =
+          entry.progress_pct !== undefined &&
+          entry.progress_pct !== null &&
+          entry.progress_pct !== "" &&
+          Number.isFinite(Number(entry.progress_pct))
+            ? Math.max(0, Math.min(100, Number(entry.progress_pct)))
+            : null;
+
+        preparedEntries.push({
+          id: `DR-${crypto.randomUUID()}`,
+          process_step_id: stepId,
+          station_id: resolvedStationId,
+          record_date: entryDate,
+          activity: cleanAct,
+          issue: cleanIssue,
+          has_issue: hasIssue,
+          blocker_flag: cleanBlocker,
+          progress_pct: numericPct,
+        });
+      }
+
+      const insertRecordStmt = db.prepare(
+        `
+        INSERT INTO wot_daily_records (
+          id, project_id, wot_id, wo_number, wot_number, scope,
+          record_date, activity, issue, has_issue,
+          station_id, process_step_id, progress_pct, attachments_json, blocker_flag,
+          reported_by, idempotency_key,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, 'PROCESS', ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        `,
+      );
+      const insertLogStmt = db.prepare(
+        `
+        INSERT INTO production_logs (
+          id, log_type, project_id, wot_id, station_id, process_id, machine_id,
+          user_id, user_role, device_info, details, timestamp
+        ) VALUES (?, 'DAILY_RECORD', ?, ?, ?, ?, ?, ?, 'OPERATOR', 'ShopFloorTerminal', ?, CURRENT_TIMESTAMP)
+        `,
+      );
+
+      db.transaction(() => {
+        for (const item of preparedEntries) {
+          insertRecordStmt.run(
+            item.id,
+            resolvedProjectId,
+            wot.id,
+            resolvedWoNumber,
+            resolvedWotNumber,
+            item.record_date,
+            item.activity,
+            item.issue,
+            item.has_issue,
+            item.station_id,
+            item.process_step_id,
+            item.progress_pct,
+            item.blocker_flag,
+            actor,
+          );
+          insertLogStmt.run(
+            crypto.randomUUID(),
+            resolvedProjectId,
+            wot.id,
+            item.station_id,
+            item.process_step_id,
+            wot.machine_id || null,
+            actor,
+            JSON.stringify({
+              record_id: item.id,
+              scope: "PROCESS",
+              batch: true,
+              record_date: item.record_date,
+              wot_number: resolvedWotNumber,
+              wo_number: resolvedWoNumber,
+              station_id: item.station_id,
+              process_step_id: item.process_step_id,
+              progress_pct: item.progress_pct,
+              blocker_flag: Boolean(item.blocker_flag),
+              activity: item.activity,
+              issue: item.issue,
+              has_issue: Boolean(item.has_issue),
+            }),
+          );
+        }
+      })();
+
+      const createdIds = preparedEntries.map((p) => p.id);
+      const placeholders = createdIds.map(() => "?").join(",");
+      const createdRecords = db
+        .prepare(`SELECT * FROM wot_daily_records WHERE id IN (${placeholders})`)
+        .all(...createdIds) as any[];
+
+      for (const item of preparedEntries) {
+        emitProductionUpdate("DAILY_RECORD_CREATED", {
+          id: item.id,
+          project_id: resolvedProjectId,
+          scope: "PROCESS",
+          wot_id: wot.id,
+          wot_number: resolvedWotNumber,
+          station_id: item.station_id,
+          process_step_id: item.process_step_id,
+          progress_pct: item.progress_pct,
+          blocker_flag: Boolean(item.blocker_flag),
+          has_issue: Boolean(item.has_issue),
+          record_date: item.record_date,
+        });
+      }
+
+      res.status(201).json({
+        ok: true,
+        success: true,
+        created_count: createdRecords.length,
+        records: createdRecords,
+        data: createdRecords,
+        message: `Saved ${createdRecords.length} process daily log${createdRecords.length > 1 ? "s" : ""}.`,
+      });
+    } catch (err: any) {
+      console.error("Failed to batch create daily records:", err);
       res.status(500).json({ error: err.message });
     }
   },

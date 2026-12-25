@@ -684,18 +684,13 @@ export const HrVacanciesTab: React.FC<HrVacanciesTabProps> = React.memo(
             <div className="lg:col-span-5 space-y-4">
               <div className="hris-glass-panel p-5 rounded-[28px] space-y-3.5">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-10 h-10 rounded-2xl bg-rose-50 text-rose-600 border border-rose-200/60 flex items-center justify-center">
-                      <Briefcase className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <h3 className="text-sm font-extrabold text-[#121318]">
-                        Open Requisitions
-                      </h3>
-                      <p className="text-[11px] font-medium text-[#8E929F]">
-                        {filteredJobs.length} of {jobs.length} roles listed
-                      </p>
-                    </div>
+                  <div>
+                    <h3 className="text-sm font-extrabold text-[#121318]">
+                      Open Requisitions
+                    </h3>
+                    <p className="text-[11px] font-medium text-[#8E929F]">
+                      {filteredJobs.length} of {jobs.length} roles listed
+                    </p>
                   </div>
                 </div>
 

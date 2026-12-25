@@ -24,8 +24,6 @@ import {
   Calendar,
   DollarSign,
   Cloud,
-  ShieldCheck,
-  ShieldAlert,
 } from "lucide-react";
 import { apiFetch } from "@/utils/api";
 import { motion, AnimatePresence } from "motion/react";
@@ -366,23 +364,7 @@ export default function DataCenter() {
             )}
           >
             <div className="flex items-start justify-between gap-4">
-              <div className="flex items-start gap-3.5 min-w-0">
-                <div
-                  className={cn(
-                    "w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border shadow-xs",
-                    qrVerification.status === "verified"
-                      ? "bg-emerald-600 text-white border-emerald-700"
-                      : qrVerification.status === "invalid"
-                        ? "bg-rose-600 text-white border-rose-700"
-                        : "bg-amber-500 text-white border-amber-600",
-                  )}
-                >
-                  {qrVerification.status === "verified" ? (
-                    <ShieldCheck className="w-5 h-5" />
-                  ) : (
-                    <ShieldAlert className="w-5 h-5" />
-                  )}
-                </div>
+              <div className="min-w-0">
                 <div className="min-w-0 space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span

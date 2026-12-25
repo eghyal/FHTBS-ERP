@@ -1,9 +1,4 @@
 import React, { useEffect, useState, useCallback } from "react";
-import {
-  CalendarClock,
-  CheckCircle2,
-  Lock,
-} from "lucide-react";
 import { apiFetch } from "@/utils/api";
 import { useAuth } from "@/shared/contexts/AuthContext";
 import { cn } from "@/utils/format";
@@ -93,14 +88,6 @@ export const ClosingReminderBanner: React.FC<ClosingReminderBannerProps> = ({
         : "text-amber-700 dark:text-amber-400"
       : "text-stone-500 dark:text-stone-400";
 
-  const iconBoxClasses = isHardClosed
-    ? "bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200/80 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400"
-    : isWindowOpen
-      ? allSatisfied
-        ? "bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200/80 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400"
-        : "bg-amber-50 dark:bg-amber-950/50 border-amber-200/80 dark:border-amber-800 text-amber-700 dark:text-amber-400"
-      : "bg-stone-100 dark:bg-stone-800 border-stone-200/80 dark:border-stone-700 text-stone-600 dark:text-stone-400";
-
   if (compact) {
     return (
       <div
@@ -109,39 +96,23 @@ export const ClosingReminderBanner: React.FC<ClosingReminderBannerProps> = ({
           className,
         )}
       >
-        <div className="flex items-center gap-3 min-w-0">
-          <div
-            className={cn(
-              "w-7 h-7 rounded-lg border flex items-center justify-center shrink-0",
-              iconBoxClasses,
-            )}
-          >
-            {isHardClosed ? (
-              <CheckCircle2 className="w-3.5 h-3.5" />
-            ) : isWindowOpen ? (
-              <CalendarClock className="w-3.5 h-3.5" />
-            ) : (
-              <Lock className="w-3.5 h-3.5" />
-            )}
-          </div>
-          <div className="min-w-0 text-xs flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className="font-semibold text-stone-900 dark:text-stone-100">
-              Book Closing · {summary.period_name || summary.period_key}
-            </span>
-            <span aria-hidden="true" className="text-stone-300 dark:text-stone-600">
-              ·
-            </span>
-            <span className={cn("font-semibold", statusToneClass)}>
-              {statusText}
-            </span>
-            <span aria-hidden="true" className="text-stone-300 dark:text-stone-600">
-              ·
-            </span>
-            <span className="font-mono tabular-nums text-stone-600 dark:text-stone-300">
-              {summary.checklist_summary.required_verified}/
-              {summary.checklist_summary.required_total} verified
-            </span>
-          </div>
+        <div className="min-w-0 text-xs flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="font-semibold text-stone-900 dark:text-stone-100">
+            Book Closing · {summary.period_name || summary.period_key}
+          </span>
+          <span aria-hidden="true" className="text-stone-300 dark:text-stone-600">
+            ·
+          </span>
+          <span className={cn("font-semibold", statusToneClass)}>
+            {statusText}
+          </span>
+          <span aria-hidden="true" className="text-stone-300 dark:text-stone-600">
+            ·
+          </span>
+          <span className="font-mono tabular-nums text-stone-600 dark:text-stone-300">
+            {summary.checklist_summary.required_verified}/
+            {summary.checklist_summary.required_total} verified
+          </span>
         </div>
       </div>
     );
@@ -154,23 +125,7 @@ export const ClosingReminderBanner: React.FC<ClosingReminderBannerProps> = ({
         className,
       )}
     >
-      <div className="flex items-center gap-3 min-w-0 flex-1">
-        <div
-          className={cn(
-            "w-8 h-8 rounded-lg border flex items-center justify-center shrink-0",
-            iconBoxClasses,
-          )}
-        >
-          {isHardClosed ? (
-            <CheckCircle2 className="w-4 h-4" />
-          ) : isWindowOpen ? (
-            <CalendarClock className="w-4 h-4" />
-          ) : (
-            <Lock className="w-4 h-4" />
-          )}
-        </div>
-
-        <div className="min-w-0 flex-1 space-y-1.5">
+      <div className="min-w-0 flex-1 space-y-1.5">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs">
             <span className="font-semibold text-stone-900 dark:text-stone-100">
               Book Closing · {summary.period_name || summary.period_key}
@@ -207,7 +162,6 @@ export const ClosingReminderBanner: React.FC<ClosingReminderBannerProps> = ({
               {summary.checklist_summary.completion_pct}%)
             </span>
           </div>
-        </div>
       </div>
     </div>
   );

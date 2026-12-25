@@ -20,7 +20,6 @@ import {
   ShieldCheck,
   RefreshCw,
   History,
-  FileDiff,
   RotateCcw,
   Send,
   Unlock,
@@ -1642,34 +1641,7 @@ export const ProductionSetupAndMaster: React.FC<ProductionSetupAndMasterProps> =
             : "bg-white dark:bg-stone-900 border-stone-200 dark:border-stone-800"
         )}
       >
-        <div className="flex items-start gap-3 min-w-0">
-          <div
-            className={cn(
-              "w-10 h-10 rounded-xl border flex items-center justify-center shrink-0",
-              isPcoEditMode
-                ? "bg-amber-100 dark:bg-amber-950 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300"
-                : isMasterLocked
-                ? "bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300"
-                : isPendingApproval
-                ? "bg-amber-100 dark:bg-amber-950 border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300"
-                : isRevisionStatus
-                ? "bg-rose-100 dark:bg-rose-950 border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300"
-                : "bg-stone-100 dark:bg-stone-800 border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-300"
-            )}
-          >
-            {isPcoEditMode ? (
-              <FileDiff className="w-5 h-5" />
-            ) : isMasterLocked ? (
-              <Lock className="w-5 h-5" />
-            ) : isPendingApproval ? (
-              <Clock className="w-5 h-5" />
-            ) : isRevisionStatus ? (
-              <RotateCcw className="w-5 h-5" />
-            ) : (
-              <Sliders className="w-5 h-5" />
-            )}
-          </div>
-
+        <div className="min-w-0">
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
               <span className="font-bold text-stone-900 dark:text-stone-100">

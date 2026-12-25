@@ -529,31 +529,47 @@ function seedCoreLexiconToMemoryAndDb(): void {
 
 async function loadSqliteLexiconIntoMemoryAsync(): Promise<number> {
   let loaded = 0;
+  const BATCH_SIZE = 4000;
   try {
-    const entryStmt = db.prepare(
-      "SELECT lemma, freq_score FROM kbbi_entries ORDER BY freq_score DESC",
+    const entryBatchStmt = db.prepare(
+      "SELECT rowid AS _rid, lemma, freq_score FROM kbbi_entries WHERE rowid > ? ORDER BY rowid ASC LIMIT ?",
     );
-    let batchCount = 0;
-    for (const row of entryStmt.iterate() as Iterable<{ lemma: string; freq_score: number }>) {
-      addWordToMemoryIndex(row.lemma, row.freq_score || 10);
-      loaded++;
-      batchCount++;
-      if (batchCount >= 4000) {
-        batchCount = 0;
-        await new Promise<void>((resolve) => setImmediate(resolve));
+    let lastEntryRowId = 0;
+    while (true) {
+      const rows = entryBatchStmt.all(lastEntryRowId, BATCH_SIZE) as Array<{
+        _rid: number;
+        lemma: string;
+        freq_score: number;
+      }>;
+      if (rows.length === 0) break;
+      for (const row of rows) {
+        addWordToMemoryIndex(row.lemma, row.freq_score || 10);
+        loaded++;
+        lastEntryRowId = row._rid;
       }
+      if (rows.length < BATCH_SIZE) break;
+      await new Promise<void>((resolve) => setImmediate(resolve));
     }
 
-    const mapStmt = db.prepare("SELECT nonstandard, canonical FROM kbbi_nonstandard_map");
-    for (const m of mapStmt.iterate() as Iterable<{ nonstandard: string; canonical: string }>) {
-      if (m.nonstandard && m.canonical && !CURATED_NONSTANDARD_MAP[m.nonstandard]) {
-        nonStandardMap.set(m.nonstandard.toLowerCase(), m.canonical.toLowerCase());
+    const mapBatchStmt = db.prepare(
+      "SELECT rowid AS _rid, nonstandard, canonical FROM kbbi_nonstandard_map WHERE rowid > ? ORDER BY rowid ASC LIMIT ?",
+    );
+    let lastMapRowId = 0;
+    while (true) {
+      const rows = mapBatchStmt.all(lastMapRowId, BATCH_SIZE) as Array<{
+        _rid: number;
+        nonstandard: string;
+        canonical: string;
+      }>;
+      if (rows.length === 0) break;
+      for (const m of rows) {
+        if (m.nonstandard && m.canonical && !CURATED_NONSTANDARD_MAP[m.nonstandard]) {
+          nonStandardMap.set(m.nonstandard.toLowerCase(), m.canonical.toLowerCase());
+        }
+        lastMapRowId = m._rid;
       }
-      batchCount++;
-      if (batchCount >= 4000) {
-        batchCount = 0;
-        await new Promise<void>((resolve) => setImmediate(resolve));
-      }
+      if (rows.length < BATCH_SIZE) break;
+      await new Promise<void>((resolve) => setImmediate(resolve));
     }
 
     const meta = db

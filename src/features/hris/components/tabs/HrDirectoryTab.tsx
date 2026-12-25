@@ -10,7 +10,6 @@ import {
   Award,
   LayoutGrid,
   List,
-  Building2,
   Sparkles,
   Factory,
   CreditCard,
@@ -461,18 +460,13 @@ export const HrDirectoryTab: React.FC<HrDirectoryTabProps> = React.memo(
           {/* Division Tree Navigator */}
           <div className="hris-glass-panel p-5 rounded-[28px] space-y-4">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-200/60 flex items-center justify-center">
-                  <Building2 className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-extrabold text-[#121318] tracking-tight">
-                    Organization Units
-                  </h3>
-                  <p className="text-[11px] font-medium text-[#8E929F]">
-                    Select a division to filter roster
-                  </p>
-                </div>
+              <div>
+                <h3 className="text-sm font-extrabold text-[#121318] tracking-tight">
+                  Organization Units
+                </h3>
+                <p className="text-[11px] font-medium text-[#8E929F]">
+                  Select a division to filter roster
+                </p>
               </div>
               <span className="text-xs font-extrabold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200/60 tabular-nums">
                 {users.length} Total

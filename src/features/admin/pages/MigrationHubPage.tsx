@@ -586,17 +586,12 @@ export default function CloudMigrationHub() {
 
       {migrating && (
         <Card className="bg-amber-50/90 border-amber-200 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-amber-100 flex items-center justify-center text-amber-700">
-              <RefreshCw className="w-4 h-4 animate-spin" />
+          <div>
+            <div className="text-xs font-bold text-amber-900">
+              Cloud Synchronization in Progress
             </div>
-            <div>
-              <div className="text-xs font-bold text-amber-900">
-                Cloud Synchronization in Progress
-              </div>
-              <div className="text-[11px] text-amber-700">
-                Replicating tables to PostgreSQL cloud storage...
-              </div>
+            <div className="text-[11px] text-amber-700">
+              Replicating tables to PostgreSQL cloud storage...
             </div>
           </div>
           <Badge variant="warning" dot>

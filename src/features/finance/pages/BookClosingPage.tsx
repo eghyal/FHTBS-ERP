@@ -732,38 +732,17 @@ export default function BookClosing() {
       {ws && win && (
         <div className="bg-white border border-stone-200/80 rounded-2xl px-4 py-3.5 shadow-2xs space-y-2.5">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div
-                className={cn(
-                  "w-8 h-8 rounded-xl border flex items-center justify-center shrink-0",
-                  isHardClosed
-                    ? "bg-emerald-50 border-emerald-200/80 text-emerald-700"
-                    : win.is_open
-                      ? "bg-amber-50 border-amber-200/80 text-amber-700"
-                      : "bg-stone-100 border-stone-200/80 text-stone-600",
-                )}
-              >
-                {isHardClosed ? (
-                  <CheckCircle2 className="w-4 h-4" />
-                ) : win.is_open ? (
-                  <CalendarClock className="w-4 h-4" />
-                ) : (
-                  <Lock className="w-4 h-4" />
-                )}
-              </div>
-
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs sm:text-sm font-bold text-stone-900 truncate">
-                    {isHardClosed ? `Period Sealed · ${period?.period_name || periodKey}` : win.message}
-                  </span>
-                  <span className="text-[11px] font-mono text-stone-400">
-                    Window: 15–24 Monthly (WIB)
-                    {periodKey === (win.default_closing_period_key || getDefaultPeriodKey())
-                      ? " · Target: M-1"
-                      : ""}
-                  </span>
-                </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs sm:text-sm font-bold text-stone-900 truncate">
+                  {isHardClosed ? `Period Sealed · ${period?.period_name || periodKey}` : win.message}
+                </span>
+                <span className="text-[11px] font-mono text-stone-400">
+                  Window: 15–24 Monthly (WIB)
+                  {periodKey === (win.default_closing_period_key || getDefaultPeriodKey())
+                    ? " · Target: M-1"
+                    : ""}
+                </span>
               </div>
             </div>
 
