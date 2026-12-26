@@ -501,6 +501,12 @@ export function runInventoryAndScmMigrations(db: any) {
     safeExec(db, "ALTER TABLE pr_items ADD COLUMN is_expedite_required INTEGER DEFAULT 0;");
     safeExec(db, "ALTER TABLE pr_items ADD COLUMN consolidated_sources_json TEXT;");
     safeExec(db, "ALTER TABLE pr_items ADD COLUMN lot_sizing_policy TEXT;");
+    safeExec(db, "ALTER TABLE pr_items ADD COLUMN wave_number INTEGER;");
+    safeExec(db, "ALTER TABLE pr_items ADD COLUMN station_focus TEXT;");
+    safeExec(db, "ALTER TABLE pr_items ADD COLUMN lot_split_label TEXT;");
+    safeExec(db, "ALTER TABLE pr_items ADD COLUMN preferred_supplier_id TEXT;");
+    safeExec(db, "ALTER TABLE pr_items ADD COLUMN preferred_supplier_name TEXT;");
+    safeExec(db, "ALTER TABLE pr_items ADD COLUMN original_baseline_qty REAL;");
 
     // Add revision notes for Revise feature
     safeExec(db, "ALTER TABLE purchase_requests ADD COLUMN revision_note TEXT;");

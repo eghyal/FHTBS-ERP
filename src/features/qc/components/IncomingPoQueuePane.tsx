@@ -35,7 +35,7 @@ export const IncomingPoQueuePane = memo(function IncomingPoQueuePane({
   onOpenReissueGrn,
 }: IncomingPoQueuePaneProps) {
   return (
-    <div className="lg:col-span-5 bg-white border border-stone-200/80 rounded-2xl shadow-2xs overflow-hidden flex flex-col">
+    <div className="lg:col-span-5 xl:col-span-4 bg-white border border-stone-200/80 rounded-2xl shadow-2xs overflow-hidden flex flex-col">
       <div className="p-4 border-b border-stone-200/80 bg-stone-50/70 space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">

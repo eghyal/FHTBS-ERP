@@ -442,6 +442,40 @@ async function startServer() {
     console.log(`Server running on http://localhost:${PORT}`);
     runServerStartupTasks();
   });
+
+  let shuttingDown = false;
+  const shutdownGracefully = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const forceTimer = setTimeout(() => {
+      process.exit(0);
+    }, 1500);
+    forceTimer.unref();
+
+    try {
+      const io = (global as any).io;
+      if (io && typeof io.close === "function") {
+        io.close();
+      }
+    } catch {}
+
+    try {
+      httpServer.close(() => {
+        try {
+          if (sqliteDb && typeof sqliteDb.close === "function") {
+            sqliteDb.close();
+          }
+        } catch {}
+        process.exit(0);
+      });
+    } catch {
+      process.exit(0);
+    }
+    console.log(`[Server] Received ${signal}, shutting down cleanly...`);
+  };
+
+  process.once("SIGTERM", () => shutdownGracefully("SIGTERM"));
+  process.once("SIGINT", () => shutdownGracefully("SIGINT"));
 }
 
 startServer();

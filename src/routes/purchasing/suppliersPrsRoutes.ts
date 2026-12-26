@@ -1602,7 +1602,8 @@ export function registerSuppliersPrsRoutes(purchasingRouter: Router) {
           pri.qty,
           i.uom,
           COALESCE(
-            (SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY CASE WHEN isp.supplier_id = pri.preferred_supplier_id THEN 0 ELSE 1 END ASC, COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1),
+            (SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.supplier_id = pri.preferred_supplier_id AND isp.unit_price > 0 LIMIT 1),
+            (SELECT isp.unit_price FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0 ORDER BY COALESCE(isp.is_preferred, 0) DESC, isp.unit_price ASC LIMIT 1),
             0
           ) as unit_price,
           CASE WHEN EXISTS (SELECT 1 FROM item_supplier_prices isp WHERE isp.item_id = i.id AND isp.unit_price > 0) THEN 0 ELSE 1 END as is_rfq,

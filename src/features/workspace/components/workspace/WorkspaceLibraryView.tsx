@@ -41,7 +41,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { DEPARTMENT_ROUTING_CONFIG } from "./StudioEditor";
+import { DEPARTMENT_ROUTING_CONFIG } from "@/features/workspace/components/workspace/studio/studioConfig";
 import { TargetDepartment, WorkspaceDocument } from "@/types/workspace";
 import { ERP_DEPARTMENT_OPTIONS, normalizeDepartmentToRole } from "@/constants/rbac";
 import {

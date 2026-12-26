@@ -172,6 +172,22 @@ export function runPostTableMigrations(targetDb: any) {
   safeExec(targetDb, "ALTER TABLE purchase_requests ADD COLUMN workflow_current_role TEXT DEFAULT 'SUPERVISOR';");
   safeExec(targetDb, "ALTER TABLE purchase_requests ADD COLUMN step_started_at DATETIME;");
 
+  safeExec(targetDb, "ALTER TABLE pr_items ADD COLUMN plan_id TEXT;");
+  safeExec(targetDb, "ALTER TABLE pr_items ADD COLUMN plan_wave_id TEXT;");
+  safeExec(targetDb, "ALTER TABLE pr_items ADD COLUMN parent_pr_item_id TEXT;");
+  safeExec(targetDb, "ALTER TABLE pr_items ADD COLUMN wave_number INTEGER;");
+  safeExec(targetDb, "ALTER TABLE pr_items ADD COLUMN station_focus TEXT;");
+  safeExec(targetDb, "ALTER TABLE pr_items ADD COLUMN lot_split_label TEXT;");
+  safeExec(targetDb, "ALTER TABLE pr_items ADD COLUMN preferred_supplier_id TEXT;");
+  safeExec(targetDb, "ALTER TABLE pr_items ADD COLUMN preferred_supplier_name TEXT;");
+  safeExec(targetDb, "ALTER TABLE pr_items ADD COLUMN original_baseline_qty REAL;");
+  safeExec(targetDb, "ALTER TABLE pr_items ADD COLUMN feasible_delivery_date TEXT;");
+  safeExec(targetDb, "ALTER TABLE pr_items ADD COLUMN target_need_date TEXT;");
+  safeExec(targetDb, "ALTER TABLE pr_items ADD COLUMN delay_gap_days INTEGER DEFAULT 0;");
+  safeExec(targetDb, "ALTER TABLE pr_items ADD COLUMN is_expedite_required INTEGER DEFAULT 0;");
+  safeExec(targetDb, "ALTER TABLE pr_items ADD COLUMN consolidated_sources_json TEXT;");
+  safeExec(targetDb, "ALTER TABLE pr_items ADD COLUMN lot_sizing_policy TEXT;");
+
   safeExec(targetDb, "ALTER TABLE users ADD COLUMN is_approved INTEGER DEFAULT 0;");
   safeExec(targetDb, "ALTER TABLE users ADD COLUMN level TEXT DEFAULT 'STAFF';");
   safeExec(targetDb, "ALTER TABLE users ADD COLUMN last_seen_at TEXT;");

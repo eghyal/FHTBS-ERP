@@ -316,9 +316,11 @@ function vendorPrebundleBuildPlugin(): Plugin {
         this.emitFile({
           type: "asset",
           fileName: asset.fileName,
-          source: Buffer.from(asset.source),
+          source: asset.source,
         });
       }
+      emittedAssets.length = 0;
+      entryMap.clear();
     },
   };
 }
@@ -632,7 +634,7 @@ export default defineConfig(({ command }) => {
     reportCompressedSize: false,
     chunkSizeWarningLimit: 1500,
     rollupOptions: {
-      maxParallelFileOps: 8,
+      maxParallelFileOps: 4,
       treeshake: false,
       external: ["three", /^three\/examples\/jsm\//, "three-pathfinding"],
       onwarn(warning, defaultHandler) {
